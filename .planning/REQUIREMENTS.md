@@ -12,7 +12,7 @@ to learn where the current machine profile succeeds or stops.
 
 ### Content and gameplay evidence
 
-- [ ] **FIX-02** — A developer can preflight the approved local candidates and
+- [x] **FIX-02** — A developer can preflight the approved local candidates and
   reproduce a run from the exact core build, title revision, input and machine
   profile. The private record identifies the image by digest and records its
   source, boot mode, backup-device status and permitted use. Missing or changed
@@ -105,7 +105,7 @@ Each approved requirement has one owner phase.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| FIX-02 | Phase 24 | Pending |
+| FIX-02 | Phase 24 | Complete |
 | PLAY-04 | Phase 24 | Pending |
 | PLAY-05 | Phase 24 | Pending |
 | RETRO-01 | Phase 25 | Pending |

@@ -6,7 +6,7 @@
     {
       "number": "24",
       "name": "Bounded Retail Triage",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "25",
@@ -20,9 +20,9 @@
     }
   ],
   "next": {
-    "command": "$gsd-discuss-phase 24",
-    "label": "Discuss Phase 24: Bounded Retail Triage",
-    "reason": "The owner approved the v7.0 requirements and roadmap. Phase 24 is the first approved phase."
+    "command": "$gsd-progress --next",
+    "label": "Advance to the next step",
+    "reason": "Phase 1 of 3 · 0% · executing"
   },
-  "updated_at": "2026-11-26T20:50:57.764Z"
+  "updated_at": "2026-11-26T23:15:41.147Z"
 }
