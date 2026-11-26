@@ -102,7 +102,7 @@ actual RetroArch session and the owner's playability decision.
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 24. Bounded Retail Triage | 0/TBD | Not started | - |
+| 24. Bounded Retail Triage | 0/2 | Planned     | - |
 | 25. Deterministic Libretro Session and Throughput | 0/TBD | Not started | - |
 | 26. Live RetroArch Gameplay | 0/TBD | Not started | - |
 
