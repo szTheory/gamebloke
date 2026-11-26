@@ -4,14 +4,18 @@
 from __future__ import annotations
 
 import copy
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
+import unittest
 from pathlib import Path
 from typing import Any
 
@@ -173,7 +177,282 @@ def run_tracer(runner_path: Path, build_dir: Path) -> dict[str, Any]:
     require(receipt_path.is_file(), "private-receipt-missing")
     require(stat.S_IMODE(receipt_path.stat().st_mode) == 0o600,
             "private-receipt-permissions-not-restricted")
+    require(receipt.get("first_confirmed_checkpoint") is None,
+            "generic-runner-result-became-title-checkpoint")
+    require(receipt.get("first_unmet_prerequisite") is None,
+            "timeout-created-unmet-prerequisite")
+    require(receipt.get("progress_assessment", {}).get("state") == "unknown",
+            "single-result-inferred-progress-state")
     return receipt
+
+
+def load_manifest(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+class RetailTriageLocalTest(unittest.TestCase):
+    runner_path: Path
+    build_dir: Path
+
+    def _new_workspace(self) -> tuple[Path, Path, str, dict[str, Any]]:
+        manifest_path, logo_sha = generated_workspace(self.build_dir, self.runner_path)
+        return manifest_path, manifest_path.parent.parent, logo_sha, load_manifest(manifest_path)
+
+    def _refusal(
+        self,
+        manifest_path: Path,
+        workspace: Path,
+        private_root: Path,
+        logo_sha: str,
+        expected_code: str,
+    ) -> None:
+        sentinel = workspace / "runner-started"
+        with self.assertRaises(retail.RetailError) as caught:
+            retail._test_run_case(
+                manifest_path,
+                repo_root=ROOT,
+                private_root=private_root,
+                case_id="tracer",
+                logo_sha256=logo_sha,
+                spawn_sentinel=sentinel,
+            )
+        self.assertEqual(caught.exception.code, expected_code)
+        self.assertFalse(sentinel.exists(), "refused input touched the runner sentinel")
+
+    def _refuse_mutation(
+        self,
+        change,
+        expected_code: str,
+    ) -> None:
+        manifest_path, workspace, logo_sha, manifest = self._new_workspace()
+        private_root = manifest_path.parent
+        change(manifest, workspace, private_root)
+        write_json(manifest_path, manifest)
+        self._refusal(manifest_path, workspace, private_root, logo_sha, expected_code)
+
+    def test_tracer(self) -> None:
+        receipt = run_tracer(self.runner_path, self.build_dir)
+        self.assertEqual(receipt["runner"]["status"], "TIMEOUT")
+        self.assertEqual(receipt["runner"]["reason"], "cycle-budget")
+
+    def test_output_alias_is_rejected_before_spawn(self) -> None:
+        def create_alias(manifest, workspace, private_root):
+            outside = workspace / "outside-output"
+            outside.mkdir(mode=0o700)
+            (private_root / "output-alias").symlink_to(outside, target_is_directory=True)
+            manifest["output_root"] = "output-alias"
+
+        self._refuse_mutation(create_alias, "output-boundary")
+
+    def test_candidate_build_profile_and_permission_fail_closed(self) -> None:
+        self._refuse_mutation(
+            lambda manifest, _workspace, _root: manifest["cases"][0].update(
+                image_path="images/missing.gba"), "candidate-missing"
+        )
+
+        def changed_image(_manifest, _workspace, private_root):
+            image = bytearray((private_root / "images/tracer.gba").read_bytes())
+            image[-1] ^= 0x01
+            (private_root / "images/tracer.gba").write_bytes(image)
+
+        self._refuse_mutation(changed_image, "candidate-identity")
+        self._refuse_mutation(
+            lambda manifest, _workspace, _root: manifest["build"].update(
+                runner_sha256="0" * 64), "runner-binding"
+        )
+        self._refuse_mutation(
+            lambda manifest, _workspace, _root: manifest["profile"].update(
+                profile_version=15), "profile-binding"
+        )
+        self._refuse_mutation(
+            lambda manifest, _workspace, _root: manifest["cases"][0]["source"].update(
+                permitted_use=[]), "permission-missing"
+        )
+
+        def changed_header(manifest, _workspace, _root):
+            manifest["cases"][0]["header"]["title_hex"] = "00" * 12
+
+        self._refuse_mutation(changed_header, "candidate-identity")
+        self._refuse_mutation(
+            lambda manifest, _workspace, _root: manifest["cases"][0].update(
+                revision=1), "candidate-identity"
+        )
+
+    def test_input_bindings_and_timeline_constraints_fail_before_spawn(self) -> None:
+        self._refuse_mutation(
+            lambda manifest, _workspace, _root: manifest["cases"][0].update(
+                input_sha256="0" * 64), "input-binding"
+        )
+        self._refuse_mutation(
+            lambda manifest, _workspace, private_root: (private_root / "inputs/neutral.txt").unlink(),
+            "input-binding",
+        )
+        for script in (
+            b"0 1024\n",
+            b"8 0\n4 0\n",
+            b"18446744073709551616 0\n",
+            b"0  0\n",
+            b"0 0\n" * 257,
+        ):
+            with self.subTest(script_kind=len(script)):
+                def invalid_timeline(manifest, _workspace, private_root, data=script):
+                    path = private_root / "inputs/neutral.txt"
+                    path.write_bytes(data)
+                    manifest["cases"][0]["input_sha256"] = hashlib.sha256(data).hexdigest()
+                self._refuse_mutation(invalid_timeline, "timeline-invalid")
+        self._refuse_mutation(
+            lambda manifest, _workspace, _root: manifest["cases"][0].update(
+                cycle_budget="0"), "timeline-invalid"
+        )
+
+    def test_media_bounds_header_checksum_and_path_containment(self) -> None:
+        def checksum_changed_digest(manifest, _workspace, private_root):
+            image = bytearray((private_root / "images/tracer.gba").read_bytes())
+            image[0xB0] ^= 1
+            image[0xBD] = (-sum(image[0xA0:0xBD]) - 0x19) & 0xFF
+            self.assertEqual(image[0xBD], (-sum(image[0xA0:0xBD]) - 0x19) & 0xFF)
+            (private_root / "images/tracer.gba").write_bytes(image)
+
+        self._refuse_mutation(checksum_changed_digest, "candidate-identity")
+
+        def oversized(manifest, _workspace, private_root):
+            path = private_root / "images/oversized.gba"
+            with path.open("wb") as image:
+                image.truncate(retail.MAX_ROM_BYTES + 1)
+            manifest["cases"][0]["image_path"] = "images/oversized.gba"
+            manifest["cases"][0]["image_sha256"] = "0" * 64
+
+        self._refuse_mutation(oversized, "candidate-identity")
+
+        def odd_sized(manifest, _workspace, private_root):
+            path = private_root / "images/odd.gba"
+            path.write_bytes(b"x" * 193)
+            manifest["cases"][0]["image_path"] = "images/odd.gba"
+            manifest["cases"][0]["image_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+
+        self._refuse_mutation(odd_sized, "candidate-identity")
+
+        self._refuse_mutation(
+            lambda manifest, _workspace, _root: manifest["cases"][0].update(
+                image_path="../escape.gba"), "storage-boundary"
+        )
+
+        def symlink_escape(manifest, workspace, private_root):
+            target = workspace / "outside-image.gba"
+            target.write_bytes((private_root / "images/tracer.gba").read_bytes())
+            (private_root / "images/escape.gba").symlink_to(target)
+            manifest["cases"][0]["image_path"] = "images/escape.gba"
+
+        self._refuse_mutation(symlink_escape, "storage-boundary")
+        with self.assertRaises(retail.RetailError) as caught:
+            retail._contained_path(ROOT, "AGENTS.md", must_exist=True, kind="file")
+        self.assertEqual(caught.exception.code, "storage-boundary")
+
+    def test_ci_refusal_does_not_echo_canary_or_read_manifest(self) -> None:
+        canary = "PRIVATE-CANARY-24-01-02"
+        environment = os.environ.copy()
+        environment["CI"] = "1"
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "preflight", "--manifest", canary],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=environment,
+            timeout=5,
+            check=False,
+            text=True,
+        )
+        combined = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn(canary, combined)
+        self.assertEqual(combined.strip(), "status=REFUSED reason=ci-refused")
+
+    def test_receipt_rejects_false_bindings_exit_mismatch_budget_and_scene(self) -> None:
+        receipt = run_tracer(self.runner_path, self.build_dir)
+        validate = getattr(retail, "validate_receipt", None)
+        self.assertTrue(callable(validate), "receipt validation entry point is missing")
+        admission = receipt["admission"]
+        expected = {
+            "case_id": admission["case_id"],
+            "image_sha256": admission["image_sha256"],
+            "input_file_sha256": admission["input_file_sha256"],
+            "canonical_input_sha256": admission["input_timeline_sha256"],
+            "profile_sha256": admission["profile_sha256"],
+            "build": admission["build"],
+            "cycle_budget": 4096,
+        }
+        self.assertEqual(validate(receipt, expected=expected), [])
+        mutations = []
+        false_binding = copy.deepcopy(receipt)
+        false_binding["admission"]["image_sha256"] = "0" * 64
+        mutations.append((false_binding, "binding"))
+        exit_mismatch = copy.deepcopy(receipt)
+        exit_mismatch["host"]["process_exit"] = 0
+        mutations.append((exit_mismatch, "exit"))
+        over_budget = copy.deepcopy(receipt)
+        over_budget["runner"]["time"]["cycles"] = "4097"
+        mutations.append((over_budget, "time"))
+        fake_scene = copy.deepcopy(receipt)
+        fake_scene["title_evidence"] = {"state": "confirmed", "source": "mailbox"}
+        mutations.append((fake_scene, "scene"))
+        for mutated, expected_error in mutations:
+            with self.subTest(receipt_error=expected_error):
+                errors = validate(mutated, expected=expected)
+                self.assertTrue(errors, "mutated receipt was accepted")
+
+    def test_wrapper_retains_guest_and_host_outcomes_separately(self) -> None:
+        receipt = run_tracer(self.runner_path, self.build_dir)
+        classify = getattr(retail, "classify_wrapper_outcome", None)
+        self.assertTrue(callable(classify), "host and guest outcome classifier is missing")
+        guest_timeout = classify(
+            receipt["runner"], watchdog_expired=False, validation_errors=[]
+        )
+        self.assertEqual(guest_timeout, {"status": "TIMEOUT", "reason": "cycle-budget"})
+        watchdog = classify(
+            receipt["runner"], watchdog_expired=True, validation_errors=[]
+        )
+        self.assertEqual(watchdog, {"status": "HARNESS_FAIL", "reason": "host-watchdog"})
+        malformed = classify(None, watchdog_expired=False, validation_errors=["shape"])
+        self.assertEqual(malformed, {"status": "HARNESS_FAIL", "reason": "runner-result-invalid"})
+        stopped = copy.deepcopy(receipt["runner"])
+        stopped.update(status="GUEST_STOP", reason="cpu-halt", termination="halt")
+        self.assertEqual(
+            classify(stopped, watchdog_expired=False, validation_errors=[]),
+            {"status": "GUEST_STOP", "reason": "cpu-halt"},
+        )
+        missing = copy.deepcopy(receipt["runner"])
+        missing.update(status="MISSING", reason="input-file-not-found")
+        self.assertEqual(
+            classify(missing, watchdog_expired=False, validation_errors=[]),
+            {"status": "MISSING", "reason": "input-file-not-found"},
+        )
+
+    def test_status_alone_is_not_a_stall_and_replays_need_independent_evidence(self) -> None:
+        self.assertEqual(
+            retail.assess_stall([
+                {"attempt_id": "a", "cycle_budget": 4096, "status": "TIMEOUT"},
+                {"attempt_id": "b", "cycle_budget": 8192, "status": "TIMEOUT"},
+            ])["state"],
+            "unknown",
+        )
+        first = {
+            "attempt_id": "a", "cycle_budget": 4096, "sample_interval_cycles": 1024,
+            "progress_samples": [
+                {"cycle": "0", "witness": "pc:08000000"},
+                {"cycle": "1024", "witness": "pc:08000000"},
+            ],
+        }
+        second = {
+            "attempt_id": "b", "cycle_budget": 8192, "sample_interval_cycles": 1024,
+            "progress_samples": [
+                {"cycle": "0", "witness": "pc:08000000"},
+                {"cycle": "1024", "witness": "pc:08000000"},
+            ],
+        }
+        self.assertEqual(retail.assess_stall([first, second])["state"], "stall")
+        a = run_tracer(self.runner_path, self.build_dir)
+        b = run_tracer(self.runner_path, self.build_dir)
+        self.assertNotEqual(a["attempt_id"], b["attempt_id"])
+        self.assertTrue(retail.replay_equivalent(a["runner"], b["runner"]))
 
 
 def main(argv: list[str]) -> int:
@@ -189,23 +468,39 @@ def main(argv: list[str]) -> int:
     try:
         require(runner_path == build_dir / "gamebloke-run", "unexpected-runner-location")
         require(runner_path.is_file(), "runner-missing")
+        RetailTriageLocalTest.runner_path = runner_path
+        RetailTriageLocalTest.build_dir = build_dir
+        suite = unittest.TestSuite()
         if args.case == "tracer":
-            run_tracer(runner_path, build_dir)
+            names = ["test_tracer"]
+        elif args.case == "admission-and-outcomes":
+            names = [
+                "test_output_alias_is_rejected_before_spawn",
+                "test_candidate_build_profile_and_permission_fail_closed",
+                "test_input_bindings_and_timeline_constraints_fail_before_spawn",
+                "test_media_bounds_header_checksum_and_path_containment",
+                "test_ci_refusal_does_not_echo_canary_or_read_manifest",
+                "test_receipt_rejects_false_bindings_exit_mismatch_budget_and_scene",
+                "test_wrapper_retains_guest_and_host_outcomes_separately",
+                "test_status_alone_is_not_a_stall_and_replays_need_independent_evidence",
+            ]
         else:
             raise TestFailure("unknown-test-case")
+        for name in names:
+            suite.addTest(RetailTriageLocalTest(name))
+        result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
+        return 0 if result.wasSuccessful() else 1
     except Exception as error:
-        # Error text may contain paths; never echo it from this local-only test.
+        # Error text may contain local paths; report only a stable code or type.
         reason = error.code if isinstance(error, retail.RetailError) else (
             str(error) if isinstance(error, TestFailure) else type(error).__name__
         )
-        print(f"retail-triage-local: failed ({reason})", file=sys.stderr)
+        print(f"retail-triage-local: setup failed ({reason})", file=sys.stderr)
         return 1
     finally:
         for path in build_dir.glob("retail-controls-*"):
             if path.resolve() not in workspaces_before and path.parent.resolve() == build_dir.resolve():
                 shutil.rmtree(path, ignore_errors=True)
-    print("retail-triage-local: generated tracer passed")
-    return 0
 
 
 if __name__ == "__main__":
