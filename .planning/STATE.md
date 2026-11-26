@@ -3,10 +3,10 @@ gsd_state_version: "1.0"
 milestone: v7.0
 milestone_name: First Commercial Gameplay in RetroArch
 status: planning
-last_updated: "2026-11-26T20:30:08.891Z"
+last_updated: "2026-11-26T20:50:57.764Z"
 last_activity: 2026-11-26
 progress:
-  total_phases: 0
+  total_phases: 3
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -21,16 +21,16 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 
 **Core value:** A fresh Gamebloke instance, given a named GBA profile, content, and timed logical input, produces deterministic, observable, evidence-backed machine behavior, and every result says exactly what it proves and what it does not.
 **Most recent milestone:** v6.0 Public API Host Session Readiness (completed locally; a GSD milestone label, not a software version)
-**Current focus:** Review the v7.0 research and requirements for the approved
-RetroArch gameplay and Hamtaro investigation. Phase discussion follows roadmap
-approval.
+**Current focus:** Phase 24 discussion for the approved v7.0 retail triage.
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Phase: Not started (Phase 24 is first in the approved roadmap)
 Plan: —
-Status: Defining requirements
-Last activity: 2026-11-26 — Milestone v7.0 started
+Status: Ready for phase discussion
+Last activity: 2026-11-26 — Owner approved v7.0 requirements and roadmap
+
+Progress: [░░░░░░░░░░] 0%
 
 
 ## Performance Metrics
@@ -604,6 +604,12 @@ Recent decisions affecting current work:
 - [Phase 23]: The installed public v1 static package is sufficient for the demonstrated host session; no core, API, or dependency change was required.
 - [Phase 23]: Guest state, cycles, logical input, and raw media stay separate from host timing and presentation in the local evidence.
 - [Phase 23]: Managed mGBA remains the active route; the source-cited fit report identifies gaps without claiming integration or compatibility advantage. — The inspected Playstead snapshot still reports managed mGBA 0.10.5. Gamebloke v1 has unqualified bridge and persistence behavior, and route changes are outside this phase.
+- [v7.0 scope]: Mario Kart: Super Circuit's Peach Circuit Time Trial is the
+  primary route. The original WarioWare, Inc.'s first-stage clear is the
+  approved alternate when triage shows Mario Kart is unsuitable. Hamtaro's
+  name-entry probe has an independent endpoint. Use bounded direct-start
+  evidence before bringing a specific BIOS or backup-device prerequisite to
+  scope review. [Scope and evidence](research/V7.0-MILESTONE-SCOPE.md)
 
 ### Pending Todos
 
@@ -692,14 +698,11 @@ Preserve their scope and authority constraints if reopened.
 
 ## Session Continuity
 
-Last session: 2026-11-25T14:40:08.658Z
-Stopped at: Phase 23 complete — all phases complete
+Last session: 2026-11-26T20:50:57.764Z
+Stopped at: v7.0 milestone initialized, ready for Phase 24 discussion
 Resume file: None
 
 ## Operator Next Steps
 
-
-
-
-
-- Start the next milestone with $gsd-new-milestone
+- Start Phase 24 discussion with `$gsd-discuss-phase 24` using the approved
+  [requirements](REQUIREMENTS.md) and [roadmap](ROADMAP.md).

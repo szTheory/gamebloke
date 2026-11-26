@@ -8,12 +8,106 @@
 - ✅ **v4.0 Audio** — Completed locally 2026-11-23; 13/13 requirements, four phases, and five integration flows verified. See [archive](milestones/v4.0-ROADMAP.md) and [audit](milestones/v4.0-MILESTONE-AUDIT.md).
 - ✅ **v5.0 Deterministic Core API and Installed Consumer Proof** — Completed locally 2026-11-24; 9/9 requirements and both phases verified. See [archive](milestones/v5.0-ROADMAP.md) and [audit](milestones/v5.0-MILESTONE-AUDIT.md).
 - ✅ **v6.0 Public API Host Session Readiness** — Completed locally 2026-11-25 with both phases and both end-to-end flows verified. Merged to `main` with required hosted CI green after the follow-up fixes. See [archive](milestones/v6.0-ROADMAP.md), [integration PR](https://github.com/szTheory/gamebloke/pull/9), and [hosted CI](https://github.com/szTheory/gamebloke/actions/runs/45755215519).
+- 🚧 **v7.0 First Commercial Gameplay in RetroArch** — Approved 2026-11-26, phases 24–26.
+
+## v7.0 — First Commercial Gameplay in RetroArch
+
+Complete a fresh-start Peach Circuit Time Trial in Mario Kart: Super Circuit
+with the Gamebloke Libretro module in RetroArch at normal GBA speed, with
+responsive controls, coherent video, and audible gameplay sound. A first-stage
+clear in the original WarioWare, Inc. is the approved alternate if bounded triage
+finds the primary route unsuitable. Independently probe Hamtaro: Ham-Ham
+Heartbreak through new-game name entry. The owner approved the requirements
+and phase sequence on 2026-11-26. Phase work starts with bounded retail triage.
+[Scope and evidence](research/V7.0-MILESTONE-SCOPE.md) · [Requirements](REQUIREMENTS.md)
+
+## Phases
+
+- [ ] **Phase 24: Bounded Retail Triage** - Verify local inputs, select a gameplay route from bounded probes, and record the independent Hamtaro result.
+- [ ] **Phase 25: Deterministic Libretro Session and Throughput** - Verify lifecycle, input, video, and audio through the module and measure its Release throughput.
+- [ ] **Phase 26: Live RetroArch Gameplay** - Qualify the selected gameplay segment on a permitted RetroArch host and obtain the owner's playability decision.
+
+## Phase Details
+
+### Phase 24: Bounded Retail Triage
+
+**Goal**: A developer can reproduce each admitted local probe and use its first confirmed outcome to select a viable route or identify a scope decision.
+
+**Depends on**: Phase 23 (archived milestone baseline)
+
+**Requirements**: FIX-02, PLAY-04, PLAY-05
+
+**Success Criteria** (what must be TRUE):
+
+1. A developer can preflight each approved local candidate before guest execution. The private record binds the exact core build, title and revision, image digest and source, timed input, machine profile, boot mode, backup-device status, and permitted use. Missing or changed inputs produce a named preflight result. Retail images, identifying receipts, saves, and captures stay in ignored local storage. Any public automation uses fixtures reviewed for that environment.
+2. A fresh-state bounded probe starts with Mario Kart: Super Circuit under `agb` direct-start, records the nearest confirmed checkpoint and first unmet prerequisite, and supports the route decision. Switching to the original WarioWare, Inc. requires a documented primary blocker that makes Mario Kart unsuitable and evidence for the alternate. If both routes require materially broader work, the record identifies the scope decision before that work starts.
+3. Independently, a fresh-state Hamtaro: Ham-Ham Heartbreak probe reproduces the scene after new-game name entry or the first blocker within a declared bound. It records the nearest confirmed checkpoint and distinguishes admission, guest stop, stalled progress, timeout, and host failure as applicable. Causal claims cite observed evidence. The historical mGBA timing report supplies the scene rationale.
+
+**Plans**: TBD
+
+Run metadata checks and first-blocker probes before expensive fixes. Evidence
+of a specific BIOS or backup-device prerequisite can trigger a scope review.
+Any expansion requires the applicable authority, including the existing BIOS
+gate. Refresh private evidence when its bound inputs change.
+
+### Phase 25: Deterministic Libretro Session and Throughput
+
+**Goal**: A Libretro consumer can repeat a correct input, video, and audio session through the real module, and a developer can measure the cost of that same work.
+
+**Depends on**: Phase 24
+
+**Requirements**: RETRO-01, RETRO-02, RETRO-03, PERF-02
+
+**Success Criteria** (what must be TRUE):
+
+1. A scripted Libretro consumer can load and reset valid content, unload and reload it, and get clean session state after deinit and reinit. Null, short, odd-sized, and oversized content and unsupported formats have bounded, observable refusal outcomes. A valid retry starts clean. Early guest stop is distinguishable and leaves teardown usable.
+2. An original diagnostic through the real module reports the expected guest response to timed press, hold, and release, and delivers complete frames. Neutral input exposes spontaneous progress. The ABI evidence verifies all ten button mappings, pixel-format negotiation, post-load A/V information, duplicate-frame handling with and without advertised support, and reset delivery.
+3. The consumer receives canonical guest-time signed 16-bit interleaved stereo at 32,768 samples per second per channel. Independent left and right sample expectations and cumulative cadence checks pass across frames. Reset and reload isolate samples, and missing callbacks and partial batch consumption have bounded observable behavior.
+4. A developer can reproduce a Release module throughput measurement from fresh state with fixed input and ordinary audio and video enabled. It records emulated time, wall time, completed frames, frame-time variation, and correct machine output, with separate results for the cheaper original diagnostic and the selected retail workload. Comparisons hold workload and output constant and identify a measured bottleneck before any optimization.
+
+**Plans**: TBD
+
+Use the canonical machine and the Libretro ABI harness for this host-neutral
+proof. Start profiling with the original diagnostic. Choose any internal change
+from current measurements and retain the documented public C API contract.
+If the selected workload falls below native speed, profile the measured
+bottleneck and remeasure targeted fixes with equivalent output before the host
+handoff. A remaining throughput gap stays visible in the handoff.
+
+### Phase 26: Live RetroArch Gameplay
+
+**Goal**: The owner can judge a completed fresh-start commercial gameplay segment in actual RetroArch, backed by measured normal-speed Gamebloke operation on the permitted host.
+
+**Depends on**: Phase 25
+
+**Requirements**: RETRO-04, PERF-03, PLAY-03
+
+**Success Criteria** (what must be TRUE):
+
+1. A local preflight verifies the exact RetroArch executable and Gamebloke module identities, selected content, and compatible target architecture. An isolated configuration enables gameplay audio and usable controls, and writes to isolated output paths that protect private evidence and existing RetroArch configuration and saves. The result distinguishes a host launch refusal from a guest failure.
+2. On the permitted host, the Release module reaches at least 1× native GBA speed unpaced over a representative gameplay interval with audio and video enabled. The live session separately measures paced guest time against wall time and reports frame-time variation against a tolerance fixed before the run. Frameskip, fast-forward, and speed hacks are disabled. Input and build evidence are current for the accepted run.
+3. Using the exact Gamebloke module in actual RetroArch, the owner accepts a fresh-start Peach Circuit Time Trial completion or, under the documented alternate decision, a first-stage clear in the original WarioWare, Inc. The session shows responsive controls, coherent video, and audible game sound. Host access and subjective playability are `blocking-human` gates. Objective checks and measurements are agent-run wherever permitted.
+
+**Plans**: TBD
+
+The owner identifies a permitted RetroArch host before live work begins. The
+shared Mac's documented launch denial remains in force. A scripted or terminal
+Libretro consumer supplies module evidence only. Live acceptance requires the
+actual RetroArch session and the owner's playability decision.
+
+## Progress
+
+| Phase | Plans Complete | Status | Completed |
+|-------|----------------|--------|-----------|
+| 24. Bounded Retail Triage | 0/TBD | Not started | - |
+| 25. Deterministic Libretro Session and Throughput | 0/TBD | Not started | - |
+| 26. Live RetroArch Gameplay | 0/TBD | Not started | - |
 
 ## Rolling Horizon
 
 Refreshed on 2026-11-26 after the v6.0 merge and the v7.0 scope decision. The
 owner selected RetroArch first, then LibFuturo Player, then Playstead through
-LibFuturo. The v7.0 requirements and phase roadmap are pending review.
+LibFuturo. Phases 24–26 carry the approved v7.0 scope.
 
 ### Near term
 

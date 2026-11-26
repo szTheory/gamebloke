@@ -1,12 +1,28 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v7.0",
-  "phases": [],
+  "milestone": "v7.0 — First Commercial Gameplay in RetroArch",
+  "phases": [
+    {
+      "number": "24",
+      "name": "Bounded Retail Triage",
+      "status": "pending"
+    },
+    {
+      "number": "25",
+      "name": "Deterministic Libretro Session and Throughput",
+      "status": "pending"
+    },
+    {
+      "number": "26",
+      "name": "Live RetroArch Gameplay",
+      "status": "pending"
+    }
+  ],
   "next": {
-    "command": "$gsd-new-milestone",
-    "label": "Continue milestone setup",
-    "reason": "v7.0 scope is approved. Review research, requirements, and the roadmap before discussing a phase."
+    "command": "$gsd-discuss-phase 24",
+    "label": "Discuss Phase 24: Bounded Retail Triage",
+    "reason": "The owner approved the v7.0 requirements and roadmap. Phase 24 is the first approved phase."
   },
-  "updated_at": "2026-11-26T20:30:08.896Z"
+  "updated_at": "2026-11-26T20:50:57.764Z"
 }

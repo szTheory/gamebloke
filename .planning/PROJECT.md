@@ -23,8 +23,8 @@ says exactly what it proves and what it does not.
 The latest completed GSD milestone is v6.0 Public API Host Session Readiness.
 Its six requirements and both phases passed local verification. The integration
 PR merged into `main`, and required hosted CI passed after follow-up CI fixes.
-The owner approved the v7.0 scope below. Requirements and phase sequencing
-are under review. [Integration PR](https://github.com/szTheory/gamebloke/pull/9) ·
+The owner approved the v7.0 scope, requirements and phase sequencing.
+[Integration PR](https://github.com/szTheory/gamebloke/pull/9) ·
 [Hosted CI](https://github.com/szTheory/gamebloke/actions/runs/45755215519)
 
 ## Most Recent Completed Milestone: v6.0 Public API Host Session Readiness
@@ -173,7 +173,7 @@ approved sequence through LibFuturo Player and Playstead.
 - [ ] Capture reproducible evidence for the Hamtaro name-entry checkpoint or
   its first blocker.
 
-Formal REQ-IDs and acceptance criteria are pending the v7.0 requirements review.
+See the approved [v7.0 requirements](REQUIREMENTS.md) and [phase roadmap](ROADMAP.md).
 
 Fixture provenance remains required for every added test image; a digest proves identity, not redistribution rights.
 
@@ -316,4 +316,4 @@ authority.
 4. Update Context with current state
 
 ---
-*Last updated 2026-11-26 after the owner approved the v7.0 scope.*
+*Last updated 2026-11-26 after the owner approved the v7.0 requirements and roadmap.*
