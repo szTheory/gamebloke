@@ -570,6 +570,43 @@ class RetailTriageLocalTest(unittest.TestCase):
         result = policy({"preflight_status": "ADMITTED", "scene_claim": claim})
         self.assertEqual(result["state"], "unverified")
 
+    def test_scene_policy_does_not_promote_generic_runner_observations(self) -> None:
+        result = retail.scene_disposition({
+            "preflight_status": "ADMITTED",
+            "runner_status": "TIMEOUT",
+            "raw_video_sha256": "f" * 64,
+            "scene_claim": None,
+        })
+        self.assertEqual(result["state"], "unverified")
+
+    def test_hamtaro_scene_evidence_is_independent_of_commercial_gate(self) -> None:
+        claim = title_claim("confirmed")
+        claim.update(
+            target="post-name-entry-scene",
+            input_received=True,
+            name_submission_observed=True,
+        )
+        scene = retail.scene_disposition({
+            "preflight_status": "ADMITTED",
+            "scene_claim": claim,
+        })
+        blocked_handoff = retail.handoff_disposition(
+            {"status": "owner-decision", "scope_decision_required": True}, scene,
+            scope_decision=True,
+        )
+        self.assertEqual(scene["state"], "confirmed")
+        self.assertEqual(blocked_handoff["status"], "owner-decision")
+
+    def test_handoff_never_marks_unverified_lane_claims_ready(self) -> None:
+        canary = "PRIVATE-HANDOFF-CANARY"
+        result = retail.handoff_disposition(
+            {"status": "selected", "selected_route": "warioware-inc", "note": canary},
+            {"state": "confirmed", "reason": "unverified-scene"},
+        )
+        self.assertFalse(result["ready"])
+        self.assertEqual(result["status"], "evidence-incomplete")
+        self.assertNotIn(canary, json.dumps(result))
+
 
 def main(argv: list[str]) -> int:
     import argparse
@@ -609,7 +646,13 @@ def main(argv: list[str]) -> int:
                 "test_probe_order_keeps_hamtaro_independent_and_alternate_gated",
             ]
         elif args.case == "scene-policy":
-            names = ["test_scene_policy_rejects_unsupported_project_signal"]
+            names = [
+                "test_scene_policy_rejects_unsupported_project_signal",
+                "test_scene_policy_does_not_promote_generic_runner_observations",
+                "test_hamtaro_scene_evidence_is_independent_of_commercial_gate",
+            ]
+        elif args.case == "handoff-policy":
+            names = ["test_handoff_never_marks_unverified_lane_claims_ready"]
         else:
             raise TestFailure("unknown-test-case")
         for name in names:
