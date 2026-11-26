@@ -436,6 +436,12 @@ class RetailTriageLocalTest(unittest.TestCase):
         )
         first = {
             "attempt_id": "a", "cycle_budget": 4096, "sample_interval_cycles": 1024,
+            "input_binding": {
+                "image_sha256": "a" * 64,
+                "input_timeline_sha256": "b" * 64,
+                "profile_sha256": "c" * 64,
+                "runner_sha256": "d" * 64,
+            },
             "progress_samples": [
                 {"cycle": "0", "witness": "pc:08000000"},
                 {"cycle": "1024", "witness": "pc:08000000"},
@@ -443,6 +449,7 @@ class RetailTriageLocalTest(unittest.TestCase):
         }
         second = {
             "attempt_id": "b", "cycle_budget": 8192, "sample_interval_cycles": 1024,
+            "input_binding": copy.deepcopy(first["input_binding"]),
             "progress_samples": [
                 {"cycle": "0", "witness": "pc:08000000"},
                 {"cycle": "1024", "witness": "pc:08000000"},

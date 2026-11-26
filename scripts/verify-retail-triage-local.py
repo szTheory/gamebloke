@@ -45,10 +45,10 @@ SAFE_REASONS = {
     "runner-binding": "runner-binding",
     "profile-binding": "profile-binding",
     "input-binding": "input-binding",
+    "output-boundary": "output-boundary",
     "permission-missing": "permission-missing",
     "storage-boundary": "storage-boundary",
     "timeline-invalid": "timeline-invalid",
-    "output-boundary": "output-boundary",
     "ci-refused": "ci-refused",
     "watchdog": "host-watchdog",
     "result-invalid": "runner-result-invalid",
@@ -529,10 +529,18 @@ def _candidate_and_input(
     if len(image) % 2 != 0 or _sha256(image) != case.get("image_sha256"):
         raise RetailError("candidate-identity")
     _validate_case_header(image, case, logo_sha256)
-    input_path = _contained_path(
-        private_root, case.get("input_path", ""), must_exist=True, kind="file"
-    )
-    input_bytes = _bounded_read(input_path, MAX_INPUT_BYTES, minimum=0)
+    try:
+        input_path = _contained_path(
+            private_root, case.get("input_path", ""), must_exist=True, kind="file"
+        )
+    except RetailError as exc:
+        if exc.code == "candidate-missing":
+            raise RetailError("input-binding") from exc
+        raise
+    try:
+        input_bytes = _bounded_read(input_path, MAX_INPUT_BYTES, minimum=0)
+    except RetailError as exc:
+        raise RetailError("input-binding") from exc
     if _sha256(input_bytes) != case.get("input_sha256"):
         raise RetailError("input-binding")
     events = _parse_timeline(input_bytes)
@@ -614,9 +622,15 @@ def _preflight(
     if manifest.get("profile") != expected_profile:
         raise RetailError("profile-binding")
 
-    output_root = _contained_path(
-        private_root, manifest.get("output_root", ""), must_exist=False, kind="dir"
-    )
+    output_root_value = manifest.get("output_root", "")
+    if not isinstance(output_root_value, str) or len(PurePosixPath(output_root_value).parts) != 1:
+        raise RetailError("output-boundary")
+    try:
+        _contained_path(
+            private_root, output_root_value, must_exist=False, kind="dir"
+        )
+    except RetailError as exc:
+        raise RetailError("output-boundary") from exc
     cases = _case_table(manifest, test_mode=test_mode)
     if selected_case_id is not None:
         case = cases.get(selected_case_id)
@@ -700,17 +714,31 @@ def validate_native_result(
     claim = native.get("claim")
     if not isinstance(fixture, dict) or not isinstance(claim, dict):
         return errors + ["identity-shape"]
-    if fixture.get("ran") is not True or fixture.get("rom_sha256") != image_sha256:
+    ran = fixture.get("ran")
+    if not isinstance(ran, bool):
+        errors.append("ran-shape")
+        ran = False
+    status = native.get("status")
+    guest_statuses = {"PASS", "GUEST_FAIL", "GUEST_STOP", "TIMEOUT"}
+    nonrun_statuses = {"MISSING", "SKIPPED", "REFUSED"}
+    if status in guest_statuses and ran is not True:
+        errors.append("guest-status-without-run")
+    if status in nonrun_statuses and ran is not False:
+        errors.append("nonrun-status-ran")
+    if ran and fixture.get("rom_sha256") != image_sha256:
         errors.append("image-binding")
     cart = claim.get("cart")
-    if not isinstance(cart, dict) or cart.get("rom_sha256") != image_sha256:
+    if not isinstance(cart, dict) or (ran and cart.get("rom_sha256") != image_sha256):
         errors.append("claim-binding")
     timeline = claim.get("input_timeline")
-    if (
-        not isinstance(timeline, dict)
-        or timeline.get("kind") != "script"
-        or timeline.get("sha256") != canonical_input_sha256
-    ):
+    if ran:
+        if (
+            not isinstance(timeline, dict)
+            or timeline.get("kind") != "script"
+            or timeline.get("sha256") != canonical_input_sha256
+        ):
+            errors.append("timeline-binding")
+    elif isinstance(timeline, dict) and timeline.get("kind") == "script" and timeline.get("sha256") != canonical_input_sha256:
         errors.append("timeline-binding")
     time_doc = native.get("time")
     if not isinstance(time_doc, dict):
@@ -721,13 +749,17 @@ def validate_native_result(
         actual_budget = _decimal(time_doc.get("budget_cycles"))
     except RetailError:
         return errors + ["time-decimal"]
-    if actual_budget != budget or cycles > budget or instructions < 1 or cycles < 1:
+    if actual_budget != budget or cycles > budget or (ran and (instructions < 1 or cycles < 1)):
         errors.append("time-bound")
-    if native.get("status") == "TIMEOUT":
+    if status == "TIMEOUT":
         if native.get("reason") != "cycle-budget" or native.get("termination") != "timeout":
             errors.append("timeout-relation")
-    elif native.get("status") == "PASS" and native.get("termination") != "mailbox-complete":
+    elif status == "PASS" and native.get("termination") != "mailbox-complete":
         errors.append("pass-relation")
+    elif status in nonrun_statuses and not isinstance(native.get("reason"), str):
+        errors.append("nonrun-reason")
+    if status == "REFUSED" and not isinstance(native.get("refusal"), dict):
+        errors.append("refusal-shape")
     semantic = native.get("semantic")
     if not isinstance(semantic, dict) or semantic.get("state") not in {
         "absent", "pending", "pass", "fail", "malformed"
@@ -784,6 +816,18 @@ def assess_stall(runs: list[dict[str, Any]]) -> dict[str, Any]:
         return {"state": "unknown", "reason": "fresh-attempts-required"}
     if a.get("cycle_budget") == b.get("cycle_budget"):
         return {"state": "unknown", "reason": "distinct-bounds-required"}
+    binding_a = a.get("input_binding")
+    binding_b = b.get("input_binding")
+    if (
+        not isinstance(binding_a, dict)
+        or binding_a != binding_b
+        or not all(
+            isinstance(binding_a.get(field), str)
+            and re.fullmatch(r"[0-9a-f]{64}", binding_a[field])
+            for field in ("image_sha256", "input_timeline_sha256", "profile_sha256", "runner_sha256")
+        )
+    ):
+        return {"state": "unknown", "reason": "matching-input-bindings-required"}
     samples_a = a.get("progress_samples")
     samples_b = b.get("progress_samples")
     interval = a.get("sample_interval_cycles")
@@ -799,19 +843,150 @@ def assess_stall(runs: list[dict[str, Any]]) -> dict[str, Any]:
         return {"state": "unknown", "reason": "machine-samples-unavailable"}
     if any(not isinstance(sample, dict) or not sample.get("witness") for sample in samples_a + samples_b):
         return {"state": "unknown", "reason": "meaningful-witness-required"}
-    def unchanged(samples: list[dict[str, Any]]) -> bool:
+    def unchanged(samples: list[dict[str, Any]], bound: int) -> bool:
         try:
             cycles = [_decimal(sample.get("cycle")) for sample in samples]
         except RetailError:
             return False
+        if any(cycle > bound for cycle in cycles) or cycles != sorted(cycles):
+            return False
+        witnesses = [sample.get("witness") for sample in samples]
+        if any(
+            not isinstance(witness, str)
+            or not re.fullmatch(
+                r"(?:pc:[0-9a-fA-F]{8}|state-sha256:[0-9a-f]{64}|checkpoint:[A-Za-z0-9._-]{1,80})",
+                witness,
+            )
+            for witness in witnesses
+        ):
+            return False
         return (
             cycles[-1] - cycles[0] >= interval
-            and len({sample.get("witness") for sample in samples}) == 1
+            and len(set(witnesses)) == 1
         )
-    if unchanged(samples_a) and unchanged(samples_b):
-        return {"state": "stall-candidate", "reason": "repeated-sampled-state",
+    try:
+        bound_a = int(a.get("cycle_budget"))
+        bound_b = int(b.get("cycle_budget"))
+    except (TypeError, ValueError):
+        return {"state": "unknown", "reason": "invalid-cycle-bounds"}
+    if bound_a <= 0 or bound_b <= 0:
+        return {"state": "unknown", "reason": "invalid-cycle-bounds"}
+    if unchanged(samples_a, bound_a) and unchanged(samples_b, bound_b):
+        return {"state": "stall", "reason": "repeated-sampled-state",
                 "sample_interval_cycles": interval}
     return {"state": "progress-or-unknown", "reason": "samples-changed"}
+
+
+def classify_wrapper_outcome(
+    native: Any,
+    *,
+    watchdog_expired: bool,
+    validation_errors: list[str],
+) -> dict[str, str]:
+    """Keep host failure separate from the runner's exact native classification."""
+    if watchdog_expired:
+        return {"status": "HARNESS_FAIL", "reason": "host-watchdog"}
+    if validation_errors or not isinstance(native, dict):
+        return {"status": "HARNESS_FAIL", "reason": "runner-result-invalid"}
+    status = native.get("status")
+    if status not in {
+        "PASS", "GUEST_FAIL", "GUEST_STOP", "HARNESS_FAIL", "TIMEOUT",
+        "CANCELLED", "MISSING", "SKIPPED", "REFUSED",
+    }:
+        return {"status": "HARNESS_FAIL", "reason": "runner-result-invalid"}
+    reason = native.get("reason")
+    return {
+        "status": status,
+        "reason": reason if isinstance(reason, str) and reason else "bounded-result",
+    }
+
+
+def validate_receipt(receipt: Any, *, expected: dict[str, Any]) -> list[str]:
+    """Validate the wrapper record against independently supplied bindings."""
+    required = {
+        "case_id", "image_sha256", "input_file_sha256", "canonical_input_sha256",
+        "profile_sha256", "build", "cycle_budget",
+    }
+    if not isinstance(receipt, dict) or receipt.get("schema") != "gamebloke.retail-receipt/1":
+        return ["receipt-shape"]
+    if not isinstance(expected, dict) or set(expected) != required:
+        return ["expected-binding-shape"]
+    errors: list[str] = []
+    admission = receipt.get("admission")
+    host = receipt.get("host")
+    wrapper = receipt.get("wrapper")
+    native = receipt.get("runner")
+    if not isinstance(admission, dict) or not isinstance(host, dict) or not isinstance(wrapper, dict):
+        return ["receipt-section-shape"]
+    if admission.get("state") != "ADMITTED":
+        errors.append("admission-state")
+    binding_fields = {
+        "case_id": "case_id",
+        "image_sha256": "image_sha256",
+        "input_file_sha256": "input_file_sha256",
+        "input_timeline_sha256": "canonical_input_sha256",
+        "profile_sha256": "profile_sha256",
+        "build": "build",
+    }
+    for receipt_field, expected_field in binding_fields.items():
+        if admission.get(receipt_field) != expected[expected_field]:
+            errors.append(f"binding:{expected_field}")
+    if not isinstance(receipt.get("attempt_id"), str) or not receipt["attempt_id"]:
+        errors.append("attempt-identity")
+    source = admission.get("source")
+    if not isinstance(source, dict) or source.get("permitted_use") not in (
+        ["local-only"], ["local-test-only"]
+    ):
+        errors.append("permission-binding")
+    if admission.get("backup_device") not in {"unknown", "none", "sram", "eeprom", "flash"}:
+        errors.append("backup-device-binding")
+    process_exit = host.get("process_exit")
+    watchdog = host.get("watchdog_expired")
+    if (process_exit is not None and (not isinstance(process_exit, int) or isinstance(process_exit, bool))) or not isinstance(watchdog, bool):
+        errors.append("host-shape")
+        process_exit = -1
+    try:
+        budget = _decimal(str(expected["cycle_budget"]))
+    except RetailError:
+        errors.append("expected-budget")
+        budget = 0
+    native_errors = ["watchdog"] if watchdog else validate_native_result(
+        native,
+        image_sha256=str(expected["image_sha256"]),
+        input_sha256=str(expected["input_file_sha256"]),
+        canonical_input_sha256=str(expected["canonical_input_sha256"]),
+        budget=budget,
+        exit_code=process_exit if isinstance(process_exit, int) else -1,
+    )
+    errors.extend(f"runner:{error}" for error in native_errors)
+    expected_wrapper = classify_wrapper_outcome(
+        native,
+        watchdog_expired=watchdog if isinstance(watchdog, bool) else False,
+        validation_errors=native_errors,
+    )
+    if wrapper.get("status") != expected_wrapper["status"] or wrapper.get("reason") != expected_wrapper["reason"]:
+        errors.append("wrapper-outcome")
+    if wrapper.get("validation_errors") != native_errors:
+        errors.append("wrapper-validation-errors")
+    if receipt.get("title_evidence") is not None:
+        evidence = receipt.get("title_evidence")
+        if not isinstance(evidence, dict):
+            errors.append("title-evidence-shape")
+        elif evidence.get("state") not in {"unavailable", "confirmed", "first-blocker"}:
+            errors.append("title-evidence-state")
+        elif evidence.get("state") in {"confirmed", "first-blocker"} and (
+            evidence.get("kind") not in {"project-semantic-signal", "raw-video-review", "human-visual-review"}
+            or not isinstance(evidence.get("evidence_sha256"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", evidence["evidence_sha256"])
+        ):
+            errors.append("title-evidence-unbound")
+    if receipt.get("first_confirmed_checkpoint") is not None and receipt.get("title_evidence") is None:
+        errors.append("checkpoint-without-title-evidence")
+    if receipt.get("first_unmet_prerequisite") is not None and receipt.get("title_evidence") is None:
+        errors.append("prerequisite-without-title-evidence")
+    if receipt.get("confidence") not in {"none", "low", "medium", "high"}:
+        errors.append("confidence-state")
+    return errors
 
 
 def _run_admitted(
@@ -886,10 +1061,11 @@ def _run_admitted(
         budget=budget,
         exit_code=process.returncode if process.returncode is not None else -1,
     ) if not timed_out else ["watchdog"]
-    wrapper_status = "HARNESS_FAIL" if timed_out or errors else native.get("status", "HARNESS_FAIL")
-    wrapper_reason = "host-watchdog" if timed_out else (
-        "runner-result-invalid" if errors else str(native.get("reason") or "none")
+    wrapper_outcome = classify_wrapper_outcome(
+        native, watchdog_expired=timed_out, validation_errors=errors
     )
+    wrapper_status = wrapper_outcome["status"]
+    wrapper_reason = wrapper_outcome["reason"]
     receipt = {
         "schema": "gamebloke.retail-receipt/1",
         "attempt_id": attempt_id,
@@ -929,6 +1105,20 @@ def _run_admitted(
         },
         "confidence": "none",
     }
+    expected_bindings = {
+        "case_id": admission.selected_case_id,
+        "image_sha256": image_sha,
+        "input_file_sha256": input_sha,
+        "canonical_input_sha256": admission.canonical_input_sha256,
+        "profile_sha256": admission.profile_sha256,
+        "build": admission.manifest.get("build"),
+        "cycle_budget": budget,
+    }
+    receipt_errors = validate_receipt(receipt, expected=expected_bindings)
+    receipt["receipt_validation_errors"] = receipt_errors
+    if receipt_errors:
+        receipt["wrapper"]["status"] = "HARNESS_FAIL"
+        receipt["wrapper"]["reason"] = "runner-result-invalid"
     _write_private(
         attempt / "receipt.json",
         (json.dumps(receipt, sort_keys=True, separators=(",", ":")) + "\n").encode(),
@@ -1013,7 +1203,9 @@ def run_cli(argv: list[str], *, env: dict[str, str] | None = None) -> int:
             result_status == "TIMEOUT"
             and isinstance(receipt.get("runner"), dict)
             and receipt["runner"].get("reason") == "cycle-budget"
-        ) else "bounded-result"
+        ) else (receipt["wrapper"]["reason"] if receipt["wrapper"]["reason"] in {
+            "host-watchdog", "runner-result-invalid"
+        } else "bounded-result")
         print(f"status={result_status} reason={reason}")
         return 0 if result_status == "PASS" else 1
     except RetailError as exc:
