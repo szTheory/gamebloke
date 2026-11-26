@@ -193,7 +193,7 @@ def load_manifest(path: Path) -> dict[str, Any]:
 def title_claim(state: str) -> dict[str, Any]:
     return {
         "state": state,
-        "kind": "project-semantic-signal",
+        "kind": "human-visual-review",
         "evidence_sha256": "e" * 64,
         "observation": "synthetic title-specific transition",
         "attempt_ids": ["attempt-a", "attempt-b"],
@@ -535,6 +535,41 @@ class RetailTriageLocalTest(unittest.TestCase):
         }
         self.assertEqual(policy(primary)["selected_route"], "mario-kart-super-circuit")
 
+    def test_probe_order_keeps_hamtaro_independent_and_alternate_gated(self) -> None:
+        allowed = getattr(retail, "probe_order_allowed", None)
+        self.assertTrue(callable(allowed), "probe-order policy is missing")
+        self.assertTrue(allowed(
+            "hamtaro-ham-ham-heartbreak",
+            primary_preflight_status="REFUSED",
+            primary_attempt_present=False,
+            alternate_authorized=False,
+        ))
+        self.assertFalse(allowed(
+            "hamtaro-ham-ham-heartbreak",
+            primary_preflight_status="ADMITTED",
+            primary_attempt_present=False,
+            alternate_authorized=False,
+        ))
+        self.assertFalse(allowed(
+            "warioware-inc",
+            primary_preflight_status="ADMITTED",
+            primary_attempt_present=True,
+            alternate_authorized=False,
+        ))
+
+    def test_scene_policy_rejects_unsupported_project_signal(self) -> None:
+        policy = getattr(retail, "scene_disposition", None)
+        self.assertTrue(callable(policy), "scene policy is missing")
+        claim = title_claim("confirmed")
+        claim.update(
+            kind="project-semantic-signal",
+            target="post-name-entry-scene",
+            input_received=True,
+            name_submission_observed=True,
+        )
+        result = policy({"preflight_status": "ADMITTED", "scene_claim": claim})
+        self.assertEqual(result["state"], "unverified")
+
 
 def main(argv: list[str]) -> int:
     import argparse
@@ -571,7 +606,10 @@ def main(argv: list[str]) -> int:
                 "test_route_policy_requires_replay_bound_primary_blocker",
                 "test_route_policy_selects_alternate_only_with_its_own_target_evidence",
                 "test_route_policy_keeps_in_scope_primary_checkpoint_selected",
+                "test_probe_order_keeps_hamtaro_independent_and_alternate_gated",
             ]
+        elif args.case == "scene-policy":
+            names = ["test_scene_policy_rejects_unsupported_project_signal"]
         else:
             raise TestFailure("unknown-test-case")
         for name in names:
