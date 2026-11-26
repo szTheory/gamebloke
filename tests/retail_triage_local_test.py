@@ -461,6 +461,26 @@ class RetailTriageLocalTest(unittest.TestCase):
         self.assertNotEqual(a["attempt_id"], b["attempt_id"])
         self.assertTrue(retail.replay_equivalent(a["runner"], b["runner"]))
 
+    def test_route_policy_does_not_switch_on_timeout_or_unexplained_stop(self) -> None:
+        policy = getattr(retail, "route_disposition", None)
+        self.assertTrue(callable(policy), "route-policy evaluator is missing")
+        primary = {
+            "preflight_status": "ADMITTED",
+            "attempts": [
+                {"status": "TIMEOUT", "reason": "cycle-budget"},
+                {"status": "TIMEOUT", "reason": "cycle-budget"},
+            ],
+            "blocker": None,
+        }
+        alternate = {
+            "preflight_status": "ADMITTED",
+            "attempts": [{"status": "PASS", "reason": "mailbox-complete"}],
+        }
+        decision = policy(primary, alternate)
+        self.assertEqual(decision["status"], "pending")
+        self.assertFalse(decision["fallback_eligible"])
+        self.assertIsNone(decision["selected_route"])
+
 
 def main(argv: list[str]) -> int:
     import argparse
@@ -491,6 +511,8 @@ def main(argv: list[str]) -> int:
                 "test_wrapper_retains_guest_and_host_outcomes_separately",
                 "test_status_alone_is_not_a_stall_and_replays_need_independent_evidence",
             ]
+        elif args.case == "route-policy":
+            names = ["test_route_policy_does_not_switch_on_timeout_or_unexplained_stop"]
         else:
             raise TestFailure("unknown-test-case")
         for name in names:
