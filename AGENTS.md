@@ -2,10 +2,9 @@
 
 ## Start here
 
-This is a pre-GSD setup. Read .planning/bootstrap/START-HERE.md before changing
-planning state. The bootstrap seed and research are kickoff input, not a frozen
-specification. Let the installed GSD workflow create and validate
-.planning/PROJECT.md, REQUIREMENTS.md, ROADMAP.md, and STATE.md.
+Resume from `.planning/STATE.md` and `.planning/ROADMAP.md`. Read
+`.planning/bootstrap/START-HERE.md` before changing planning state. Use the
+installed OpenGSD workflows to create and validate the current planning files.
 
 The owner selected **Gamebloke** as the working name for a Game Boy Advance
 emulator. A small old project uses the same name for a handheld Apple IIe
@@ -18,10 +17,9 @@ question without materially new collision evidence.
 - Aim for an accurate, useful, portable GBA emulator. Keep the long-term
   capability goal ambitious while making the first profile and delivery
   sequence explicit.
-- Identify what Gamebloke should add beyond the existing managed mGBA GBA route
-  in Playstead. The owner has chosen to start this project; that question should
-  shape product requirements and integration priorities, not become a reason to
-  undo the project start.
+- Qualify commercial-game play through Gamebloke's Libretro core in RetroArch
+  first, then a GBA session in LibFuturo Player. Evaluate Playstead reuse through
+  LibFuturo after both sides support the matching profile.
 - Keep deterministic machine behavior separate from host clocks, files,
   physical controller discovery and mapping, windowing, audio/video presentation,
   persistent file writes, and multiplayer transport.
@@ -43,6 +41,10 @@ question without materially new collision evidence.
   does not establish broad compatibility or hardware accuracy.
 
 ## GSD discussion and project learning
+
+Use the interactive `$gsd-new-milestone` workflow for milestone kickoff. A
+selected product direction informs discovery. Preserve the workflow's scope,
+research, requirements, and roadmap reviews before advancing to a phase.
 
 Use Codex for OpenGSD until the owner explicitly switches runtimes. The owner
 switches between Codex and Claude regularly; preserve both runtime model mappings

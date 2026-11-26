@@ -1,23 +1,12 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v6.0 — Public API Host Session Readiness",
-  "phases": [
-    {
-      "number": "22",
-      "name": "Archived Installed-Consumer Evidence",
-      "status": "complete"
-    },
-    {
-      "number": "23",
-      "name": "Public API Host Session and Playstead Fit",
-      "status": "complete"
-    }
-  ],
+  "milestone": "v6.0",
+  "phases": [],
   "next": {
-    "command": "$gsd-progress",
-    "label": "Show progress",
-    "reason": "Unsure of state — showing progress"
+    "command": "$gsd-new-milestone",
+    "label": "Start a new milestone",
+    "reason": "All phases complete — start a new milestone"
   },
-  "updated_at": "2026-11-25T16:53:27.658Z"
+  "updated_at": "2026-11-26T14:33:56.094Z"
 }

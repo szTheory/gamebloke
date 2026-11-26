@@ -102,15 +102,11 @@ carryovers.
 
 ## Next Milestone Directions
 
-No next scope has been selected. Start with an evidence-backed scoping session
-using the refreshed `.planning/ROADMAP.md`. The strongest candidate is an
-owner-selected clean Playstead source snapshot and a read-only route-feasibility
-slice, promoted only if separately authorized fixture use and an independent
-guest oracle are available. If those inputs are unavailable or the fit report
-shows no distinct value beside managed mGBA, compare a named cartridge
-save-device scenario or targeted compatibility evidence instead. Package
-publication and software releases remain gated by rights, licensing, package
-readiness, qualification claims, and owner authority.
+The owner selected commercial GBA gameplay through Gamebloke in RetroArch
+first, then LibFuturo Player, then Playstead reuse through LibFuturo. Use the
+interactive `$gsd-new-milestone` workflow to choose the first milestone's
+scope, requirements, and roadmap. The [rolling horizon](ROADMAP.md) records
+the starting evidence and open choices.
 
 ## Requirements
 

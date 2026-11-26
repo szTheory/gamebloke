@@ -11,37 +11,28 @@
 
 ## Rolling Horizon
 
-Refreshed on 2026-11-26 after the v6.0 merge. Next-milestone scope is pending
-owner selection. GSD milestone labels are planning identifiers.
+Refreshed on 2026-11-26 after the v6.0 merge. The owner selected RetroArch first,
+then LibFuturo Player, then Playstead through LibFuturo. Use `$gsd-new-milestone`
+to establish and review the next milestone's scope, requirements, and roadmap.
 
 ### Near term
 
-- **Recommended candidate — clean Playstead route-feasibility assessment.**
-  Promote only after the owner selects a clean current source baseline and the
-  assessment has separately authorized fixture use and an independent guest
-  oracle. Use the Playstead sibling's committed revision
-  `2974f74d1f76f719db24811944e9b3e4f29aed7d` as the candidate baseline. It tracks
-  the six source files cited in the prior assessment, and all six have local
-  modifications. Inspect the committed tree in isolation. Compare a bounded,
-  guest-cycle input replay with observable guest results against the managed
-  mGBA route. Require a fresh replay, a deliberately wrong expected guest
-  result that fails, and a comparison that can rule out distinct value if the
-  managed route already meets the same need. Preserve mGBA as the default
-  unless the owner approves a route change.
-- **Alternative — one consumer-driven save-device slice.** Promote when a
-  named scenario requires save continuity and selects the exact device,
-  expected outcome, permitted fixture, and persistence adapter. Do not infer
-  save type from a title or filename.
-- **Alternative — targeted compatibility or portability evidence.** Promote
-  when a profile, observable claim, independent oracle, rights-cleared fixture,
-  and runnable environment are identified. Keep legacy `DIAG-04`, `DET-02`,
-  model-timing disputes, and host qualification as separate evidence gates.
+- **Commercial GBA gameplay in RetroArch.** Use the existing Gamebloke Libretro
+  core. Discuss the first title and gameplay segment, host and speed targets,
+  and whether the scenario needs BIOS or save-device work. The current adapter
+  discards audio callbacks. Earlier installed RetroArch launch was denied by
+  managed macOS policy, so live launch remains a human gate. Preserve exact
+  local content-use approval and automate independently checkable behavior.
+  [Previous Libretro evidence](../docs/verification.md#interactive-libretro-local-path)
+- **LibFuturo Player follows.** Evaluate a real GBA session through the public
+  SDK and Player with the profile demonstrated in RetroArch. Resolve any API,
+  profile, or persistence gap from observed consumer behavior.
 
 ### Mid term
 
-- If a clean Playstead assessment shows a measurable value, plan an opt-in
-  route that keeps mGBA available and default. Require separate route authority,
-  fixture rights, and guest-oracle evidence before implementation.
+- Evaluate Playstead reuse through LibFuturo once both sides qualify the same
+  GBA profile and applicable persistence behavior. Keep managed mGBA as the
+  default pending a route decision supported by Playstead evidence.
 - Add a save adapter only for a selected backup device and consumer result;
   keep persistent writes out of the deterministic core.
 - Expand CPU, cartridge, and timing support from named evidence needs. Keep
@@ -85,7 +76,9 @@ owner selection. GSD milestone labels are planning identifiers.
   `Shipped:` heading. The state and milestone index now use recognized labels
   for the verified v6.0 closeout.
 - The PR projection kept the historical Phase 1–5 directories under
-  `.planning/phases/`. They belong to v1.0. Preserve that attribution and
-  verify callers that refer to those paths before the startup workflow clears
-  the active phase directory. The archived Phase 22–23 working records remain
-  on the local `gsd/v4.0-audio` branch.
+  `.planning/phases/`. They belong to v1.0 and the ARM diagnostic matrix cites
+  the Phase 05 source note at its tracked path. A scratch run confirmed that
+  blanket cleanup would misarchive them under v6.0. There are no v6.0 active
+  phase directories to move. Preserve these paths during milestone startup.
+  The archived Phase 22–23 working records remain on the local
+  `gsd/v4.0-audio` branch.
