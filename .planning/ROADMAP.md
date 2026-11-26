@@ -43,7 +43,10 @@ and phase sequence on 2026-11-26. Phase work starts with bounded retail triage.
 2. A fresh-state bounded probe starts with Mario Kart: Super Circuit under `agb` direct-start, records the nearest confirmed checkpoint and first unmet prerequisite, and supports the route decision. Switching to the original WarioWare, Inc. requires a documented primary blocker that makes Mario Kart unsuitable and evidence for the alternate. If both routes require materially broader work, the record identifies the scope decision before that work starts.
 3. Independently, a fresh-state Hamtaro: Ham-Ham Heartbreak probe reproduces the scene after new-game name entry or the first blocker within a declared bound. It records the nearest confirmed checkpoint and distinguishes admission, guest stop, stalled progress, timeout, and host failure as applicable. Causal claims cite observed evidence. The historical mGBA timing report supplies the scene rationale.
 
-**Plans**: TBD
+**Plans**: 0/2 plans executed
+
+- [ ] 24-01-PLAN.md — Bind private admission and verify the bounded runner with generated controls.
+- [ ] 24-02-PLAN.md — Probe the commercial route and Hamtaro, then record the evidence or scope decision.
 
 Run metadata checks and first-blocker probes before expensive fixes. Evidence
 of a specific BIOS or backup-device prerequisite can trigger a scope review.
