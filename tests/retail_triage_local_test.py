@@ -189,6 +189,23 @@ def run_tracer(runner_path: Path, build_dir: Path) -> dict[str, Any]:
 def load_manifest(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
+
+def title_claim(state: str) -> dict[str, Any]:
+    return {
+        "state": state,
+        "kind": "project-semantic-signal",
+        "evidence_sha256": "e" * 64,
+        "observation": "synthetic title-specific transition",
+        "attempt_ids": ["attempt-a", "attempt-b"],
+        "fresh_replays_match": True,
+        "input_binding": {
+            "image_sha256": "a" * 64,
+            "input_timeline_sha256": "b" * 64,
+            "profile_sha256": "c" * 64,
+            "runner_sha256": "d" * 64,
+        },
+    }
+
 class RetailTriageLocalTest(unittest.TestCase):
     runner_path: Path
     build_dir: Path
@@ -481,6 +498,43 @@ class RetailTriageLocalTest(unittest.TestCase):
         self.assertFalse(decision["fallback_eligible"])
         self.assertIsNone(decision["selected_route"])
 
+    def test_route_policy_requires_replay_bound_primary_blocker(self) -> None:
+        policy = getattr(retail, "route_disposition", None)
+        self.assertTrue(callable(policy), "route-policy evaluator is missing")
+        blocker = title_claim("first-blocker")
+        blocker["scope_collision"] = "v7.0-primary-endpoint"
+        primary = {"preflight_status": "ADMITTED", "blocker": blocker}
+        self.assertTrue(policy(primary)["fallback_eligible"])
+        blocker["attempt_ids"] = ["attempt-a"]
+        self.assertFalse(policy(primary)["fallback_eligible"])
+
+    def test_route_policy_selects_alternate_only_with_its_own_target_evidence(self) -> None:
+        policy = getattr(retail, "route_disposition", None)
+        self.assertTrue(callable(policy), "route-policy evaluator is missing")
+        blocker = title_claim("first-blocker")
+        blocker["scope_collision"] = "v7.0-primary-endpoint"
+        primary = {"preflight_status": "ADMITTED", "blocker": blocker}
+        alternate = {
+            "preflight_status": "ADMITTED",
+            "target_checkpoint": title_claim("confirmed"),
+            "scope_fit": "in-scope",
+        }
+        self.assertEqual(policy(primary, alternate)["selected_route"], "warioware-inc")
+        alternate["target_checkpoint"] = None
+        decision = policy(primary, alternate)
+        self.assertTrue(decision["fallback_eligible"])
+        self.assertIsNone(decision["selected_route"])
+
+    def test_route_policy_keeps_in_scope_primary_checkpoint_selected(self) -> None:
+        policy = getattr(retail, "route_disposition", None)
+        self.assertTrue(callable(policy), "route-policy evaluator is missing")
+        primary = {
+            "preflight_status": "ADMITTED",
+            "checkpoint": title_claim("confirmed"),
+            "scope_fit": "in-scope",
+        }
+        self.assertEqual(policy(primary)["selected_route"], "mario-kart-super-circuit")
+
 
 def main(argv: list[str]) -> int:
     import argparse
@@ -512,7 +566,12 @@ def main(argv: list[str]) -> int:
                 "test_status_alone_is_not_a_stall_and_replays_need_independent_evidence",
             ]
         elif args.case == "route-policy":
-            names = ["test_route_policy_does_not_switch_on_timeout_or_unexplained_stop"]
+            names = [
+                "test_route_policy_does_not_switch_on_timeout_or_unexplained_stop",
+                "test_route_policy_requires_replay_bound_primary_blocker",
+                "test_route_policy_selects_alternate_only_with_its_own_target_evidence",
+                "test_route_policy_keeps_in_scope_primary_checkpoint_selected",
+            ]
         else:
             raise TestFailure("unknown-test-case")
         for name in names:

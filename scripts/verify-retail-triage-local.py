@@ -807,6 +807,91 @@ def replay_equivalent(first: dict[str, Any], second: dict[str, Any]) -> bool:
     return canonical_observations(first) == canonical_observations(second)
 
 
+def _confirmed_title_claim(value: Any, *, required_state: str) -> bool:
+    if not isinstance(value, dict) or value.get("state") != required_state:
+        return False
+    if value.get("kind") not in {
+        "project-semantic-signal", "raw-video-review", "human-visual-review",
+        "validated-exception-trace",
+    }:
+        return False
+    if not isinstance(value.get("evidence_sha256"), str) or not re.fullmatch(
+        r"[0-9a-f]{64}", value["evidence_sha256"]
+    ):
+        return False
+    observation = value.get("observation")
+    attempts = value.get("attempt_ids")
+    return (
+        isinstance(observation, str)
+        and bool(observation.strip())
+        and isinstance(attempts, list)
+        and len(attempts) >= 2
+        and all(isinstance(item, str) and item for item in attempts)
+        and len(set(attempts)) == len(attempts)
+        and value.get("fresh_replays_match") is True
+        and isinstance(value.get("input_binding"), dict)
+        and all(
+            isinstance(value["input_binding"].get(field), str)
+            and re.fullmatch(r"[0-9a-f]{64}", value["input_binding"][field])
+            for field in ("image_sha256", "input_timeline_sha256", "profile_sha256", "runner_sha256")
+        )
+    )
+
+
+def route_disposition(primary: Any, alternate: Any = None) -> dict[str, Any]:
+    """Decide whether current evidence supports a route or a gated fallback."""
+    pending = {
+        "status": "pending",
+        "selected_route": None,
+        "fallback_eligible": False,
+        "scope_decision_required": False,
+        "reason": "primary-evidence-incomplete",
+    }
+    if not isinstance(primary, dict) or primary.get("preflight_status") != "ADMITTED":
+        pending["reason"] = "primary-not-admitted"
+        return pending
+    checkpoint = primary.get("checkpoint")
+    if (
+        _confirmed_title_claim(checkpoint, required_state="confirmed")
+        and primary.get("scope_fit") == "in-scope"
+    ):
+        return {
+            **pending,
+            "status": "selected",
+            "selected_route": "mario-kart-super-circuit",
+            "reason": "primary-checkpoint-supported",
+        }
+
+    blocker = primary.get("blocker")
+    if not _confirmed_title_claim(blocker, required_state="first-blocker"):
+        return pending
+    if blocker.get("scope_collision") != "v7.0-primary-endpoint":
+        return pending
+
+    pending.update(
+        fallback_eligible=True,
+        reason="primary-blocker-supports-fallback-probe",
+    )
+    if blocker.get("scope_expansion") in {"bios", "backup-device", "machine-profile", "broader-milestone"}:
+        pending.update(
+            status="owner-decision",
+            scope_decision_required=True,
+            reason="primary-blocker-requires-scope-decision",
+        )
+    if not isinstance(alternate, dict) or alternate.get("preflight_status") != "ADMITTED":
+        return pending
+    if not _confirmed_title_claim(
+        alternate.get("target_checkpoint"), required_state="confirmed"
+    ) or alternate.get("scope_fit") != "in-scope":
+        return pending
+    pending.update(
+        status="selected",
+        selected_route="warioware-inc",
+        reason="alternate-target-supported",
+    )
+    return pending
+
+
 def assess_stall(runs: list[dict[str, Any]]) -> dict[str, Any]:
     """Return a stall only with independent bounds and sampled machine evidence."""
     if len(runs) != 2:
