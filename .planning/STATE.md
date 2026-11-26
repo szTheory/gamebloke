@@ -1,38 +1,37 @@
 ---
 gsd_state_version: "1.0"
-milestone: v6.0
-status: completed
-stopped_at: Phase 23 complete — all phases complete
-last_updated: "2026-11-26T14:15:38.283Z"
-last_activity: 2026-11-25
-last_activity_desc: Milestone v6.0 completed and archived
-state_head: d2bbad0e40a1f1a691b5259be6eac4bb3d708ec7
+milestone: v7.0
+milestone_name: First Commercial Gameplay in RetroArch
+status: planning
+last_updated: "2026-11-26T20:30:08.891Z"
+last_activity: 2026-11-26
 progress:
-  total_phases: 2
-  completed_phases: 2
-  total_plans: 3
-  completed_plans: 3
-  percent: 100
-milestone_name: Public API Host Session Readiness
-current_phase: 23
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-11-25)
+See: .planning/PROJECT.md (updated 2026-11-26)
 
 **Core value:** A fresh Gamebloke instance, given a named GBA profile, content, and timed logical input, produces deterministic, observable, evidence-backed machine behavior, and every result says exactly what it proves and what it does not.
 **Most recent milestone:** v6.0 Public API Host Session Readiness (completed locally; a GSD milestone label, not a software version)
-**Current focus:** No next milestone scope is selected. Use the rolling horizon in `.planning/ROADMAP.md`; remote publication and merge remain owner-controlled.
+**Current focus:** Review the v7.0 research and requirements for the approved
+RetroArch gameplay and Hamtaro investigation. Phase discussion follows roadmap
+approval.
 
 ## Current Position
 
-Phase: Milestone v6.0 complete
+Phase: Not started (defining requirements)
 Plan: —
-Status: v6.0 milestone complete
-Last activity: 2026-11-25 — Milestone v6.0 completed and archived
+Status: Defining requirements
+Last activity: 2026-11-26 — Milestone v7.0 started
+
 
 ## Performance Metrics
 
@@ -612,11 +611,13 @@ None yet.
 
 ### Blockers/Concerns
 
-No active blocker prevents v6.0 Phases 22–23. The following carryovers are
-historical or conditional gates from earlier phases. Preserve them if their
-exact scope is reopened, but do not treat them as authority to start new
-hosted runs, merge changes, author BIOS content, publish, or perform physical
-qualification during v6.0.
+- `blocking-human` for v7.0 live acceptance. The owner must identify a permitted
+  RetroArch host and judge the scoped gameplay session. The earlier managed
+  macOS launch denial remains in effect for this workflow. Requirements,
+  planning, and automated checks can proceed within their approved scope.
+
+The remaining entries are historical or conditional gates from earlier phases.
+Preserve their scope and authority constraints if reopened.
 
 - Before the Phase5 merge, owner must decide the [producer-ancestry merge exception](phases/05-toolchain-spike-original-diagnostics-and-arm-thumb-completio/05-MERGE-PROVENANCE.md). Cheap graph simulation proves squash would break the source guard; a merge commit preserves it and current rules permit that method. No merge is authorized yet; current PR verification can continue.
 

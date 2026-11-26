@@ -1,12 +1,12 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v6.0",
+  "milestone": "v7.0",
   "phases": [],
   "next": {
     "command": "$gsd-new-milestone",
-    "label": "Start a new milestone",
-    "reason": "All phases complete — start a new milestone"
+    "label": "Continue milestone setup",
+    "reason": "v7.0 scope is approved. Review research, requirements, and the roadmap before discussing a phase."
   },
-  "updated_at": "2026-11-26T14:33:56.094Z"
+  "updated_at": "2026-11-26T20:30:08.896Z"
 }

@@ -11,19 +11,23 @@
 
 ## Rolling Horizon
 
-Refreshed on 2026-11-26 after the v6.0 merge. The owner selected RetroArch first,
-then LibFuturo Player, then Playstead through LibFuturo. Use `$gsd-new-milestone`
-to establish and review the next milestone's scope, requirements, and roadmap.
+Refreshed on 2026-11-26 after the v6.0 merge and the v7.0 scope decision. The
+owner selected RetroArch first, then LibFuturo Player, then Playstead through
+LibFuturo. The v7.0 requirements and phase roadmap are pending review.
 
 ### Near term
 
-- **Commercial GBA gameplay in RetroArch.** Use the existing Gamebloke Libretro
-  core. Discuss the first title and gameplay segment, host and speed targets,
-  and whether the scenario needs BIOS or save-device work. The current adapter
-  discards audio callbacks. Earlier installed RetroArch launch was denied by
-  managed macOS policy, so live launch remains a human gate. Preserve exact
-  local content-use approval and automate independently checkable behavior.
-  [Previous Libretro evidence](../docs/verification.md#interactive-libretro-local-path)
+- **Commercial GBA gameplay in RetroArch.** The owner approved a normal-speed
+  Peach Circuit Time Trial in Mario Kart: Super Circuit with sound and controls,
+  with WarioWare, Inc.'s first-stage clear as the alternate. The bounded hard-case
+  investigation is Hamtaro: Ham-Ham Heartbreak's new-game name entry. Success
+  for the investigation is the next scene or a reproducible first blocker.
+- The adapter discards audio callbacks and the prior diagnostic benchmark
+  measured about 15 frames per second. Measure current throughput with a fixed
+  workload, automate callback checks with an original diagnostic, and keep live
+  RetroArch acceptance gated on a permitted host. BIOS or save-device work
+  depends on evidence from the selected gameplay target and the relevant scope
+  and authority decisions. [Previous Libretro evidence](../docs/verification.md#interactive-libretro-local-path)
 - **LibFuturo Player follows.** Evaluate a real GBA session through the public
   SDK and Player with the profile demonstrated in RetroArch. Resolve any API,
   profile, or persistence gap from observed consumer behavior.
@@ -35,6 +39,14 @@ to establish and review the next milestone's scope, requirements, and roadmap.
   default pending a route decision supported by Playstead evidence.
 - Add a save adapter only for a selected backup device and consumer result;
   keep persistent writes out of the deterministic core.
+- Expand the commercial playtest list by distinct behaviors. Drill Dozer's
+  Area 4-2 miniboss is a sprite-budget candidate, Mother 3's rhythm combos a
+  pacing candidate, and Pokémon Emerald a Flash and clock candidate. Select a
+  scene with an observable outcome and an efficient access route. Turn
+  reproducible core failures into small original regression fixtures.
+  [Drill Dozer report](https://github.com/mgba-emu/mgba/issues/2391) ·
+  [Mother 3 report](https://github.com/mgba-emu/mgba/issues/822) ·
+  [Emerald cartridge configuration](https://github.com/mgba-emu/mgba/blob/master/src/gba/overrides.c#L107)
 - Expand CPU, cartridge, and timing support from named evidence needs. Keep
   project-selected behavior distinct from hardware facts and compatibility
   claims.
@@ -46,6 +58,8 @@ to establish and review the next milestone's scope, requirements, and roadmap.
   resolved. Physical hardware qualification remains a separate owner gate.
 - Broader compatibility claims require exact profiles, BIOS modes, cartridge
   and save devices, optional peripherals, and independent evidence.
+- Accessory and unusual cartridge work needs a named scenario and suitable
+  local content. The owner approved proceeding with the existing set for v7.0.
 
 ### Decision notes
 

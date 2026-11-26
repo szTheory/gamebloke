@@ -23,8 +23,8 @@ says exactly what it proves and what it does not.
 The latest completed GSD milestone is v6.0 Public API Host Session Readiness.
 Its six requirements and both phases passed local verification. The integration
 PR merged into `main`, and required hosted CI passed after follow-up CI fixes.
-The rolling horizon in `.planning/ROADMAP.md` presents candidates for the next
-milestone. [Integration PR](https://github.com/szTheory/gamebloke/pull/9) ·
+The owner approved the v7.0 scope below. Requirements and phase sequencing
+are under review. [Integration PR](https://github.com/szTheory/gamebloke/pull/9) ·
 [Hosted CI](https://github.com/szTheory/gamebloke/actions/runs/45755215519)
 
 ## Most Recent Completed Milestone: v6.0 Public API Host Session Readiness
@@ -100,13 +100,38 @@ carryovers.
 
 </details>
 
-## Next Milestone Directions
+## Current Milestone: v7.0 First Commercial Gameplay in RetroArch
 
-The owner selected commercial GBA gameplay through Gamebloke in RetroArch
-first, then LibFuturo Player, then Playstead reuse through LibFuturo. Use the
-interactive `$gsd-new-milestone` workflow to choose the first milestone's
-scope, requirements, and roadmap. The [rolling horizon](ROADMAP.md) records
-the starting evidence and open choices.
+**Goal:** Complete a Peach Circuit Time Trial in Mario Kart: Super Circuit from
+a fresh launch in RetroArch with the Gamebloke Libretro core, normal gameplay
+speed, responsive controls, and audible game sound.
+
+**Target features:**
+
+- Use the canonical machine through the existing Libretro adapter. Verify the
+  input, video, audio, and reset behavior with original diagnostics. Measure
+  emulator throughput separately from host pacing and CI runtime.
+- Use the original WarioWare, Inc. as the alternate gameplay target, with a
+  first-stage clear as its endpoint. Start triage with the existing `agb`
+  direct-start profile. Promote BIOS or backup-device work only if evidence
+  for the selected scenario warrants it and the applicable scope and authority
+  decisions are resolved.
+- Investigate Hamtaro: Ham-Ham Heartbreak from a fresh launch through name
+  entry. Record either arrival in the next scene or the first reproducible
+  blocker. Keep the observed Gamebloke outcome separate from the historical
+  mGBA timing report. [Historical report](https://github.com/mgba-emu/mgba/issues/2131)
+- Keep the first real RetroArch session and subjective playability acceptance
+  as a `blocking-human` gate. The owner still needs to identify a permitted
+  host. The shared Mac's previous launch denial remains in effect for this
+  workflow. [Prior launch result](../docs/verification.md#interactive-libretro-local-path)
+
+The owner authorized local access to the supplied gameplay set. Copies live in
+the ignored `private/owner-roms/gameplay-test/` directory. The supplied set is
+sufficient for v7.0. The GBA Video and e-Reader cases stay in the longer-term
+coverage list. Keep retail input and private outputs local.
+
+The [rolling horizon](ROADMAP.md) tracks further representative cases and the
+approved sequence through LibFuturo Player and Playstead.
 
 ## Requirements
 
@@ -143,8 +168,12 @@ the starting evidence and open choices.
 
 ### Active
 
-No next-milestone requirements are active. Formal REQ-IDs will be defined in
-`.planning/REQUIREMENTS.md` when a new milestone scope is selected.
+- [ ] Deliver one scoped, normal-speed commercial gameplay session in
+  RetroArch with Gamebloke video, audio, and controls.
+- [ ] Capture reproducible evidence for the Hamtaro name-entry checkpoint or
+  its first blocker.
+
+Formal REQ-IDs and acceptance criteria are pending the v7.0 requirements review.
 
 Fixture provenance remains required for every added test image; a digest proves identity, not redistribution rights.
 
@@ -263,6 +292,7 @@ These are deferred, not abandoned. Each records what evidence would promote it.
 | Automation-first verification and CI efficiency (owner, 2026-11-16) | Shift repeatable verification left; minimize UAT through useful automated evidence; use CI for recurring value; preflight long work and inspect measured critical paths without weakening checks | ✓ Adopted as the default in Verification and Iteration Policy above |
 | Evidence-first milestone and phase discussions (owner, 2026-11-19) | Start from roadmap recommendations and options; use relevant parallel research, primary sources, an adversarial pass, provenance, and a diminishing-returns stop; apply the same approach to milestone and phase scope | ✓ Adopted in Milestone and Phase Scoping Policy above |
 | Carry v1.0 Phase 6 evidence gaps into v2.0 (owner, 2026-11-15) | Archive v1.0 while preserving ARM/Thumb source-bound evaluation (`DIAG-04`) and hosted Linux x64 GCC/Clang (`DET-02`) as open; do not relabel local results as passes for those claims | Recorded in `.planning/STATE.md` and the archived v1.0 audit; no hosted run or publication authorized |
+| First commercial-game evidence (owner, 2026-11-26) | Combine a short, acclaimed baseline with a named hard scene. Use one representative per distinct technical problem as later coverage expands. | v7.0 scope approved. Live RetroArch host selection and playability acceptance are open. |
 | Project license | Owner authority. The repo is public with no LICENSE file yet, so default copyright applies until the owner chooses one. | — Pending (owner gate) |
 
 ## Evolution
@@ -286,4 +316,4 @@ authority.
 4. Update Context with current state
 
 ---
-*Last updated 2026-11-26 after verifying the v6.0 merge and hosted CI.*
+*Last updated 2026-11-26 after the owner approved the v7.0 scope.*
