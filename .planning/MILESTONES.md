@@ -1,10 +1,10 @@
 # Milestones
 
-## v6.0 Public API Host Session Readiness (Completed locally: 2026-11-25)
+## v6.0 Public API Host Session Readiness (Shipped: 2026-11-26)
 
 **Phases completed:** 2 phases, 3 plans, 7 tasks
 **Verification:** 6/6 requirements satisfied; 2/2 phases passed goal verification; 2/2 end-to-end flows complete. Audit status is `tech_debt` for the historical Playstead snapshot, Linux helper coverage, and unpublished local branch.
-**Outcome:** Local GSD milestone complete. No hosted CI run, software release, package publication, Playstead route change, or hardware qualification occurred. Remote `main` had no open PR or status/workflow run at closeout.
+**Outcome:** Local closeout completed November 25. The integration PR merged into `main` on November 26 UTC, and the required hosted CI passed after two follow-up CI fixes. Software release, package publication, Playstead route changes, and hardware qualification were outside this closeout. [Integration PR](https://github.com/szTheory/gamebloke/pull/9) · [Hosted CI](https://github.com/szTheory/gamebloke/actions/runs/45755215519)
 **Closeout:** Open-artifact audit found no open items. One previously acknowledged v1.0 verification gap remains carried forward.
 **What's next:** No scope is selected. Use `.planning/ROADMAP.md` for a clean Playstead route-feasibility assessment, a consumer-driven save-device slice, or targeted compatibility evidence; obtain owner authorization before publication or merge.
 

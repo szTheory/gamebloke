@@ -20,13 +20,12 @@ says exactly what it proves and what it does not.
 
 ## Current State
 
-The latest locally completed GSD milestone is v6.0 Public API Host Session
-Readiness. Its six requirements and both phases passed local verification. No
-software release, package publication, or hardware qualification is claimed.
-The milestone history remains on the current local branch; remote `main` has
-not been updated or qualified in this closeout. No next milestone scope is
-selected; use the rolling horizon in `.planning/ROADMAP.md` to start that
-discussion.
+The latest completed GSD milestone is v6.0 Public API Host Session Readiness.
+Its six requirements and both phases passed local verification. The integration
+PR merged into `main`, and required hosted CI passed after follow-up CI fixes.
+The rolling horizon in `.planning/ROADMAP.md` presents candidates for the next
+milestone. [Integration PR](https://github.com/szTheory/gamebloke/pull/9) ·
+[Hosted CI](https://github.com/szTheory/gamebloke/actions/runs/45755215519)
 
 ## Most Recent Completed Milestone: v6.0 Public API Host Session Readiness
 
@@ -38,13 +37,12 @@ Playstead assessment maps six host capabilities to the exact inspected
 snapshot and preserves its unknowns.
 
 The milestone audit found no unsatisfied requirements, broken integration
-links, or broken end-to-end flows. Its non-blocking limits are the historical
-Playstead snapshot, the lack of Linux execution for the host-only snapshot
-helper, and the fact that this local branch has not been published to remote
-`main`. The full canonical CMake workflow and optional diagnostics lane passed
-locally; focused CI-policy checks validated the fast hygiene prerequisite.
-No hosted run, `act` replay, Docker resource, software release, or publication
-occurred. The GSD milestone label is not a Gamebloke software version.
+links, or broken end-to-end flows. Its remaining evidence limits are the
+historical Playstead snapshot and macOS-only execution of the host snapshot
+helper. The full canonical CMake workflow and optional diagnostics lane passed
+locally. The later hosted run passed on Linux and macOS, including sanitizers
+and diagnostic toolchain checks. Software release, package publication, and
+physical qualification are separate gates.
 
 <details>
 <summary>Previous completed milestone: v5.0 Deterministic Core API and Installed Consumer Proof</summary>
@@ -185,7 +183,7 @@ These are deferred, not abandoned. Each records what evidence would promote it.
 - **Bootstrap pack:** `.planning/bootstrap/` (dated 2026-11-09) is research input, not specification.
 - **Repository state at init:** No source code. Public GitHub repo `szTheory/gamebloke` was created on 2026-11-09 at the owner's direction so CI can run early.
 - **Current implementation:** C17/CMake core, deterministic headless runner, Libretro module, dependency-free terminal frontend, and versioned opaque C API with an installed static component. The v6.0 relocated consumer demonstrates guest semantics, timed input, literal raw video/audio, and refusal/retry behavior. The shared machine-time path drives timers, CPU IRQ/HALT sampling, WAITCNT-aware bus costs, DMA arbitration, PPU boundaries, PSG/Direct Sound, and raw media capture. PPU modes 0–5 and the six-source audio mixer retain semantic, replay, and production-runner evidence. Selected timing remains project-model policy: Game Pak prefetch is unmodeled; DMA-latch, HBlank, and within-line visibility disputes remain open; hardware qualification is UNKNOWN. Phase 21 and 23 diagnostics have separate local-use grants; neither implies redistribution. LibFuturo adoption and contract changes are deferred; Phase 6 `DIAG-04` and `DET-02` remain open.
-- **v6.0 verification and integration:** Six requirements and two phases passed local verification. The historical Playstead report is tied to its captured source state; the live sibling fingerprint changed. The current local branch has not been published or merged to remote `main`; no open PR or hosted status was present at closeout. No software release or package publication occurred.
+- **v6.0 verification and integration:** Six requirements and two phases passed local verification. The Playstead report describes its captured historical source state. The integration PR and two CI follow-ups are on `main`, and the latest required hosted check passed. [Hosted CI](https://github.com/szTheory/gamebloke/actions/runs/45755215519)
 
 ## Constraints
 
@@ -292,4 +290,4 @@ authority.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-11-25 after completing v6.0 locally and recording its evidence limits*
+*Last updated 2026-11-26 after verifying the v6.0 merge and hosted CI.*

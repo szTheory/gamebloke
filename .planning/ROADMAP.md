@@ -7,23 +7,27 @@
 - ✅ **v3.0 PPU Modes and Composition** — Completed locally 2026-11-21; deterministic modes 0–5 and composition model verified. No software release or hardware qualification claimed. See [archive](milestones/v3.0-ROADMAP.md) and [audit](milestones/v3.0-MILESTONE-AUDIT.md).
 - ✅ **v4.0 Audio** — Completed locally 2026-11-23; 13/13 requirements, four phases, and five integration flows verified. See [archive](milestones/v4.0-ROADMAP.md) and [audit](milestones/v4.0-MILESTONE-AUDIT.md).
 - ✅ **v5.0 Deterministic Core API and Installed Consumer Proof** — Completed locally 2026-11-24; 9/9 requirements and both phases verified. See [archive](milestones/v5.0-ROADMAP.md) and [audit](milestones/v5.0-MILESTONE-AUDIT.md).
-- ✅ **v6.0 Public API Host Session Readiness** — Completed locally 2026-11-25; 6/6 requirements, two phases, and two end-to-end flows verified. Audit records historical Playstead evidence and remote-main integration as explicit limits. See [archive](milestones/v6.0-ROADMAP.md) and [audit](milestones/v6.0-MILESTONE-AUDIT.md).
+- ✅ **v6.0 Public API Host Session Readiness** — Completed locally 2026-11-25 with both phases and both end-to-end flows verified. Merged to `main` with required hosted CI green after the follow-up fixes. See [archive](milestones/v6.0-ROADMAP.md), [integration PR](https://github.com/szTheory/gamebloke/pull/9), and [hosted CI](https://github.com/szTheory/gamebloke/actions/runs/45755215519).
 
 ## Rolling Horizon
 
-Refreshed after the local v6.0 closeout on 2026-11-25. No next milestone scope
-has been selected. GSD milestone labels are planning identifiers, not Gamebloke
-software versions.
+Refreshed on 2026-11-26 after the v6.0 merge. Next-milestone scope is pending
+owner selection. GSD milestone labels are planning identifiers.
 
 ### Near term
 
 - **Recommended candidate — clean Playstead route-feasibility assessment.**
   Promote only after the owner selects a clean current source baseline and the
   assessment has separately authorized fixture use and an independent guest
-  oracle. First establish whether Gamebloke offers a distinct host capability
-  beside managed mGBA. Preserve mGBA as the default unless the owner approves a
-  route change. The current v6.0 report describes its captured historical
-  snapshot; its freshness guard refuses the changed live checkout.
+  oracle. Use the Playstead sibling's committed revision
+  `2974f74d1f76f719db24811944e9b3e4f29aed7d` as the candidate baseline. It tracks
+  the six source files cited in the prior assessment, and all six have local
+  modifications. Inspect the committed tree in isolation. Compare a bounded,
+  guest-cycle input replay with observable guest results against the managed
+  mGBA route. Require a fresh replay, a deliberately wrong expected guest
+  result that fails, and a comparison that can rule out distinct value if the
+  managed route already meets the same need. Preserve mGBA as the default
+  unless the owner approves a route change.
 - **Alternative — one consumer-driven save-device slice.** Promote when a
   named scenario requires save continuity and selects the exact device,
   expected outcome, permitted fixture, and persistence adapter. Do not infer
@@ -60,13 +64,28 @@ software versions.
 - A cheap hygiene check now blocks expensive CI jobs when repository
   consistency fails. The existing full test selection and required-check
   visibility remain intact; focused workflow mutation controls passed.
-- No hosted CI run, `act` replay, Docker lane, or software release occurred for
-  v6.0. A GitHub check of the current remote `main` found no open PR, status, or
-  workflow run; the local milestone branch remains unpublished. Owner
-  authorization and passing required hosted checks are needed before merge.
+- The first two post-merge pushes were superseded. The final push passed all
+  required jobs in about ten minutes. Ubuntu GCC's canonical CMake workflow
+  took about nine minutes and was the critical path. Hygiene took 36 seconds,
+  diagnostics and sanitizers finished in parallel, and the final status check
+  took a few seconds. Retain the prepared-build reuse from the CI follow-up.
+  [CI reuse PR](https://github.com/szTheory/gamebloke/pull/10) ·
+  [Hosted CI](https://github.com/szTheory/gamebloke/actions/runs/45755215519)
 - The Playstead source snapshot changed after capture. The fit report remains
   bound to its recorded snapshot; current fit is unknown until a clean baseline
   is selected.
 - Phase 6 `DIAG-04` and `DET-02`, hardware timing disputes, publication,
   licensing, and physical qualification remain separate evidence or owner
   gates. No result in v6.0 closes them.
+
+### OpenGSD handoff
+
+- The installed launcher returned `unknown` for the closeout status
+  `Awaiting next milestone`. The new-milestone reader also looked for a
+  `Shipped:` heading. The state and milestone index now use recognized labels
+  for the verified v6.0 closeout.
+- The PR projection kept the historical Phase 1–5 directories under
+  `.planning/phases/`. They belong to v1.0. Preserve that attribution and
+  verify callers that refer to those paths before the startup workflow clears
+  the active phase directory. The archived Phase 22–23 working records remain
+  on the local `gsd/v4.0-audio` branch.
