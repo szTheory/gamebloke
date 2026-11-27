@@ -19,13 +19,13 @@ to learn where the current machine profile succeeds or stops.
   inputs are reported before a guest runs. Retail images, identifying private
   receipts, saves and captures stay in ignored local storage. Automated public
   checks, if added, use fixtures reviewed for that environment.
-- [ ] **PLAY-04** — From a fresh state, a developer can reproduce Hamtaro:
+- [x] **PLAY-04** — From a fresh state, a developer can reproduce Hamtaro:
   Ham-Ham Heartbreak reaching the scene after new-game name entry, or reproduce
   the first blocker within a declared bound. The record identifies the nearest
   confirmed checkpoint and distinguishes admission, guest stop, stalled progress,
   timeout and host failure when applicable. It attributes causes only when the
   evidence supports them.
-- [ ] **PLAY-05** — A developer can run bounded local probes of the primary
+- [x] **PLAY-05** — A developer can run bounded local probes of the primary
   gameplay route and identify its first unmet prerequisite. Probe Mario Kart:
   Super Circuit first. Use WarioWare, Inc. as the approved alternate when the
   primary route has a documented blocker that makes it unsuitable for this
@@ -106,8 +106,8 @@ Each approved requirement has one owner phase.
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | FIX-02 | Phase 24 | Complete |
-| PLAY-04 | Phase 24 | Pending |
-| PLAY-05 | Phase 24 | Pending |
+| PLAY-04 | Phase 24 | Complete |
+| PLAY-05 | Phase 24 | Complete |
 | RETRO-01 | Phase 25 | Pending |
 | RETRO-02 | Phase 25 | Pending |
 | RETRO-03 | Phase 25 | Pending |

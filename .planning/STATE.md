@@ -4,17 +4,17 @@ milestone: v7.0
 milestone_name: First Commercial Gameplay in RetroArch
 current_phase: 24
 current_phase_name: Bounded Retail Triage
-status: executing
-stopped_at: Completed 24-01-PLAN.md
-last_updated: "2026-11-26T23:16:20.151Z"
+status: verifying
+stopped_at: Completed 24-02-PLAN.md; blocking owner scope decision required before Phase 25
+last_updated: "2026-11-27T01:15:56.339Z"
 last_activity: 2026-11-26
 last_activity_desc: Phase 24 execution started
-state_head: 8d79d9b70912cdb175e6cc07b7fc8913f10cd684
+state_head: 24c426ebf4385f38af980be12ce0e77e2e4b46c7
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 2
-  completed_plans: 1
+  completed_plans: 2
   percent: 0
 ---
 
@@ -32,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 
 Phase: 24 (Bounded Retail Triage) — EXECUTING
 Plan: 2 of 2
-Status: Executing Phase 24
+Status: Phase complete — ready for verification
 Last activity: 2026-11-26 — Phase 24 execution started
 
 Progress: [░░░░░░░░░░] 0%
@@ -220,6 +220,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 23 P01 | 322min | 3 tasks | 5 files |
 | Phase 23 P02 | 1d | 2 tasks | 9 files |
 | Phase 24 P01 | 17m 10s | 2 tasks | 2 files |
+| Phase 24 P02 | 1h 59m | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -619,6 +620,8 @@ Recent decisions affecting current work:
 - [Phase 24]: Keep local permission as a separate binding from matching content digests.
 - [Phase 24]: Require matching immutable inputs and meaningful machine witnesses before classifying a stall.
 - [Phase 24]: Use generated controls only for this wave; do not infer retail compatibility or rights from them.
+- [Phase 24]: Keep the conditional alternate unselected unless it has its own supported endpoint evidence.
+- [Phase 24]: Preserve the owner scope gate and do not expand profile work before an explicit decision.
 
 ### Pending Todos
 
@@ -657,6 +660,7 @@ Preserve their scope and authority constraints if reopened.
 - Phase 6 is archived with evidence gaps and remains incomplete. ARM and Thumb stop before their source-bound evaluators (`DIAG-04`); hosted Linux x64 GCC/Clang evidence is absent (`DET-02`). Do not relabel either as passed. No hosted run or publication is needed for the v2.0 planning handoff.
 - Phase 7 plan-path hygiene was resolved on 2026-11-16 by replacing local absolute paths with `$HOME` references. The canonical local workflow passed after the correction; see the Phase 7 Plan 01 deferred-items record.
 - macOS managed LaunchServices denied the installed RetroArch smoke with kLSNoLaunchPermissionErr; that result remains historical and was not retried. The owner ran the dependency-free terminal Libretro host and accepted the visible original demo; G6 is recorded as accepted for this scope. The terminal preview is downsampled and sub-real-time, and does not establish hardware qualification or broad compatibility.
+- Phase 24 D-06 blocking-human owner scope decision remains open. The sanitized private handoff is non-ready; do not begin expanded profile work or Phase 25 until the owner chooses whether to retain the current scope or authorize separately scoped rights-reviewed work.
 
 ## Deferred Items
 
@@ -707,8 +711,8 @@ Preserve their scope and authority constraints if reopened.
 
 ## Session Continuity
 
-Last session: 2026-11-26T23:16:20.101Z
-Stopped at: Completed 24-01-PLAN.md
+Last session: 2026-11-27T01:15:56.313Z
+Stopped at: Completed 24-02-PLAN.md; blocking owner scope decision required before Phase 25
 Resume file: None
 
 ## Operator Next Steps
