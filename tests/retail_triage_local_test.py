@@ -251,6 +251,14 @@ class RetailTriageLocalTest(unittest.TestCase):
         self.assertEqual(receipt["runner"]["status"], "TIMEOUT")
         self.assertEqual(receipt["runner"]["reason"], "cycle-budget")
 
+    def test_profile_binding_defaults_to_tracked_logo_authority(self) -> None:
+        profile_sha, logo_sha = retail._profile_binding(ROOT)
+        expected_profile_sha = hashlib.sha256(
+            (ROOT / "profiles/agb.json").read_bytes()
+        ).hexdigest()
+        self.assertEqual(profile_sha, expected_profile_sha)
+        self.assertRegex(logo_sha, r"^[0-9a-f]{64}$")
+
     def test_exception_trace_capture_has_bounded_capacity(self) -> None:
         manifest_path, logo_sha = generated_workspace(self.build_dir, self.runner_path)
         manifest = load_manifest(manifest_path)
@@ -698,6 +706,7 @@ def main(argv: list[str]) -> int:
             names = ["test_tracer", "test_exception_trace_capture_has_bounded_capacity"]
         elif args.case == "admission-and-outcomes":
             names = [
+                "test_profile_binding_defaults_to_tracked_logo_authority",
                 "test_output_alias_is_rejected_before_spawn",
                 "test_candidate_build_profile_and_permission_fail_closed",
                 "test_input_bindings_and_timeline_constraints_fail_before_spawn",

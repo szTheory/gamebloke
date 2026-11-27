@@ -360,7 +360,7 @@ def _build_binding(root: Path, runner_path: Path) -> dict[str, Any]:
     }
 
 
-def _profile_binding(root: Path, logo_override: str | None) -> tuple[str, str]:
+def _profile_binding(root: Path, logo_override: str | None = None) -> tuple[str, str]:
     profile_path = _contained_path(
         root, PROFILE_RELATIVE, must_exist=True, kind="file", ignored=False
     )
