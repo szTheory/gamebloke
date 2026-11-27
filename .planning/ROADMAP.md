@@ -121,6 +121,27 @@ walkthrough, and an installed-consumer smoke path. Make missing audio,
 cartridge saves, and save states clear to the owner; Phase 25 already covers
 audio, so do not duplicate that implementation scope.
 
+### Phase 999.2: Broader RetroArch compatibility and startup diagnostics (BACKLOG)
+
+**Goal:** Developers can explain no-frame launches in a separately selected,
+rights-reviewed GBA title set by distinguishing guest startup/stops, frame
+production, and host presentation.
+**Requirements:** TBD
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (promote with `$gsd-review-backlog` when ready)
+
+Capture notes (2026-11-27): The owner reports black screens in RetroArch for
+Hamtaro: Ham-Ham Heartbreak, F-Zero, and Castlevania after assigning the
+playlist to Gamebloke. This is a user-observed presentation result; no
+per-content RetroArch log is available (`log_to_file` is disabled), so it does
+not identify a guest or video cause. Prior Phase 24 evidence independently
+records a first blocker for Hamtaro under its BIOS-none profile, without
+claiming a scene. F-Zero and Castlevania are outside the three Phase 24
+candidate roles. Keep this as future scope; it does not reopen Phase 24 or
+clear its D-06 owner decision gate.
+
 ## Progress
 
 | Phase | Plans Complete | Status | Completed |
