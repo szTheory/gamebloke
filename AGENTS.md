@@ -161,3 +161,10 @@ and agent-run logo-digest extraction/verification. Keep them under the existing
 ignored `/private/owner-roms/` directory. This local permission supersedes the
 earlier owner-must-run-the-helper procedure for these files; it grants no
 permission to commit or upload their bytes or use them in public CI.
+
+Owner clarification (2026-11-26): local gameplay inspection and bounded runs may
+use regular `.gba` files directly inside `private/owner-roms/gameplay-test/`.
+Do not inspect subdirectories or other file extensions, including `.agb`. The
+Phase 24 probe scope remains limited to its three approved candidate roles.
+This authorization does not extend to BIOS or save files, public CI use,
+committing or uploading content, or redistribution.

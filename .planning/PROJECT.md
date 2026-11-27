@@ -126,9 +126,13 @@ speed, responsive controls, and audible game sound.
   workflow. [Prior launch result](../docs/verification.md#interactive-libretro-local-path)
 
 The owner authorized local access to the supplied gameplay set. Copies live in
-the ignored `private/owner-roms/gameplay-test/` directory. The supplied set is
-sufficient for v7.0. The GBA Video and e-Reader cases stay in the longer-term
-coverage list. Keep retail input and private outputs local.
+the ignored `private/owner-roms/gameplay-test/` directory. On 2026-11-26, the
+owner clarified that local gameplay inspection and bounded runs may use regular
+`.gba` files directly in that directory; subdirectories and other extensions,
+including `.agb`, are outside that authorization. Phase 24 remains limited to
+the three approved v7.0 candidate roles. The supplied set is sufficient for
+v7.0. The GBA Video and e-Reader cases stay in the longer-term coverage list.
+Keep retail input and private outputs local.
 
 The [rolling horizon](ROADMAP.md) tracks further representative cases and the
 approved sequence through LibFuturo Player and Playstead.
@@ -293,6 +297,7 @@ These are deferred, not abandoned. Each records what evidence would promote it.
 | Evidence-first milestone and phase discussions (owner, 2026-11-19) | Start from roadmap recommendations and options; use relevant parallel research, primary sources, an adversarial pass, provenance, and a diminishing-returns stop; apply the same approach to milestone and phase scope | ✓ Adopted in Milestone and Phase Scoping Policy above |
 | Carry v1.0 Phase 6 evidence gaps into v2.0 (owner, 2026-11-15) | Archive v1.0 while preserving ARM/Thumb source-bound evaluation (`DIAG-04`) and hosted Linux x64 GCC/Clang (`DET-02`) as open; do not relabel local results as passes for those claims | Recorded in `.planning/STATE.md` and the archived v1.0 audit; no hosted run or publication authorized |
 | First commercial-game evidence (owner, 2026-11-26) | Combine a short, acclaimed baseline with a named hard scene. Use one representative per distinct technical problem as later coverage expands. | v7.0 scope approved. Live RetroArch host selection and playability acceptance are open. |
+| Local gameplay file boundary (owner, 2026-11-26) | Permit local bounded use of regular `.gba` entries directly in `private/owner-roms/gameplay-test/`; exclude subdirectories and other extensions. Phase 24 still uses only its three approved candidate roles. | Local use only; no BIOS/save expansion, commit, public CI, or redistribution |
 | Project license | Owner authority. The repo is public with no LICENSE file yet, so default copyright applies until the owner chooses one. | — Pending (owner gate) |
 
 ## Evolution

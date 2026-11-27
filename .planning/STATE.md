@@ -709,6 +709,15 @@ Preserve their scope and authority constraints if reopened.
 - **Historical CTest note:** The Phase 12 two-worker decision predates this measurement and remains accurate for that phase. The four-worker change is limited to the canonical `ci` test preset; ASan and other diagnostic presets retain their two-worker limit.
 - **Resource status:** The task-owned container, temporary snapshot, process and build outputs are removed. The pinned Ubuntu image predated this task and remains an intentionally retained shared cache. The named source-only scratch checkout is intentionally retained because it holds the locally verified, unpushed candidate; the owner is next to authorize or decline another hosted attempt.
 
+## Phase 24 Local Evidence and Efficiency — 2026-11-26
+
+- **Owner correction:** Local gameplay inspection and bounded runs are authorized for regular `.gba` files directly in `private/owner-roms/gameplay-test/`; subdirectories and other extensions, including `.agb`, are excluded. Phase 24 remains limited to its three approved candidate roles. No public CI or redistribution is authorized.
+- **Scope observation:** The initial one-level discovery read bounded 192-byte headers from direct `.gba` and `.agb` entries. It emitted no filenames or digests and did not read nested directories, BIOS, or save files. After the owner clarified the boundary, subsequent candidate admission and probes used only direct `.gba` entries.
+- **Phase result:** The primary route has a verified BIOS-dependent software-interrupt blocker under the current BIOS-none profile; this does not establish a title-wide requirement. The conditional alternate did not establish its own endpoint and remains unselected. Hamtaro has an independently verified first blocker; no named scene was claimed. The private handoff remains non-ready pending the D-06 owner scope decision.
+- **Measured local CI:** `cmake --workflow --preset ci` passed in 181 seconds. CTest took 171.87 seconds, post-inventory took 0.55 seconds, and the remaining workflow stages together were about 8.6 seconds by subtraction. The inventory ran 551 tests and recorded 726 allowed ARM-toolchain-absent skips. No hosted CI/CD, `act`, or Docker run was needed.
+- **Critical path review:** The measured CTest cost data's two largest cases were `timer.costs.contract` (84.01 seconds) and `profile.nc.cpu_policy_value` (83.45 seconds), both protecting distinct timing/profile contracts. The existing four-worker selection and full coverage remain; no safe coverage-preserving reduction was identified. Cheap generated and receipt checks ran before the canonical workflow.
+- **Evidence reuse:** After final documentation commits, only the recorded Git source revision changed; runner/source inputs, profile, candidate and input bindings, machine bindings, and guest observations matched. Existing completed attempts were revalidated at the final head without another guest replay.
+
 ## Session Continuity
 
 Last session: 2026-11-27T01:15:56.313Z
@@ -717,5 +726,6 @@ Resume file: None
 
 ## Operator Next Steps
 
-- Start Phase 24 discussion with `$gsd-discuss-phase 24` using the approved
-  [requirements](REQUIREMENTS.md) and [roadmap](ROADMAP.md).
+- Resolve the Phase 24 D-06 owner scope decision. Keep Phase 25 blocked until
+  the owner either retains the current scope or authorizes separately scoped
+  work after rights and authority review.
