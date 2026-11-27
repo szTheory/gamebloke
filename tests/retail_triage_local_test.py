@@ -251,6 +251,36 @@ class RetailTriageLocalTest(unittest.TestCase):
         self.assertEqual(receipt["runner"]["status"], "TIMEOUT")
         self.assertEqual(receipt["runner"]["reason"], "cycle-budget")
 
+    def test_exception_trace_capture_has_bounded_capacity(self) -> None:
+        manifest_path, logo_sha = generated_workspace(self.build_dir, self.runner_path)
+        manifest = load_manifest(manifest_path)
+        image_path = manifest_path.parent / manifest["cases"][0]["image_path"]
+        image = bytearray(image_path.read_bytes())
+        image[0:4] = bytes.fromhex("000000ef")
+        image_path.write_bytes(image)
+        manifest["cases"][0]["image_sha256"] = hashlib.sha256(image).hexdigest()
+        write_json(manifest_path, manifest)
+        admission = retail._preflight(
+            manifest_path,
+            repo_root=ROOT,
+            private_root=manifest_path.parent,
+            selected_case_id="tracer",
+            test_logo_sha256=logo_sha,
+            test_mode=True,
+        )
+        receipt = retail._run_admitted(
+            admission,
+            watchdog_seconds=8.0,
+            trace_mask=4,
+        )
+        self.assertEqual(receipt["wrapper"]["status"], "GUEST_STOP")
+        self.assertEqual(receipt["runner"]["reason"], "no-bios-swi")
+        trace = receipt["runner"].get("trace")
+        self.assertIsInstance(trace, dict)
+        self.assertTrue(trace["complete"])
+        self.assertGreater(int(trace["count"]), 0)
+        self.assertLessEqual(int(trace["count"]), retail.TRACE_RECORD_CAPACITY)
+
     def test_output_alias_is_rejected_before_spawn(self) -> None:
         def create_alias(manifest, workspace, private_root):
             outside = workspace / "outside-output"
@@ -607,6 +637,46 @@ class RetailTriageLocalTest(unittest.TestCase):
         self.assertEqual(result["status"], "evidence-incomplete")
         self.assertNotIn(canary, json.dumps(result))
 
+    def test_handoff_ready_companion_requires_two_verified_lanes(self) -> None:
+        route = retail.route_disposition({
+            "preflight_status": "ADMITTED",
+            "checkpoint": title_claim("confirmed"),
+            "scope_fit": "in-scope",
+        })
+        scene_claim = title_claim("confirmed")
+        scene_claim.update(
+            target="post-name-entry-scene",
+            input_received=True,
+            name_submission_observed=True,
+        )
+        scene = retail.scene_disposition({
+            "preflight_status": "ADMITTED",
+            "scene_claim": scene_claim,
+        })
+        result = retail.handoff_disposition(
+            route, scene, route_verified=True, scene_verified=True
+        )
+        self.assertEqual(result["status"], "ready")
+        self.assertTrue(result["ready"])
+
+    def test_handoff_single_lane_and_scope_mutations_stay_blocked(self) -> None:
+        route = {"status": "selected", "selected_route": "mario-kart-super-circuit"}
+        scene = {"state": "confirmed"}
+        self.assertFalse(retail.handoff_disposition(
+            route, scene, route_verified=False, scene_verified=True
+        )["ready"])
+        self.assertFalse(retail.handoff_disposition(
+            route, scene, route_verified=True, scene_verified=False
+        )["ready"])
+        self.assertEqual(retail.handoff_disposition(
+            route, scene, scope_decision=True,
+            route_verified=True, scene_verified=True,
+        )["status"], "owner-decision")
+        unresolved = {"state": "unverified"}
+        self.assertFalse(retail.handoff_disposition(
+            route, unresolved, route_verified=True, scene_verified=True
+        )["ready"])
+
 
 def main(argv: list[str]) -> int:
     import argparse
@@ -625,7 +695,7 @@ def main(argv: list[str]) -> int:
         RetailTriageLocalTest.build_dir = build_dir
         suite = unittest.TestSuite()
         if args.case == "tracer":
-            names = ["test_tracer"]
+            names = ["test_tracer", "test_exception_trace_capture_has_bounded_capacity"]
         elif args.case == "admission-and-outcomes":
             names = [
                 "test_output_alias_is_rejected_before_spawn",
@@ -652,7 +722,11 @@ def main(argv: list[str]) -> int:
                 "test_hamtaro_scene_evidence_is_independent_of_commercial_gate",
             ]
         elif args.case == "handoff-policy":
-            names = ["test_handoff_never_marks_unverified_lane_claims_ready"]
+            names = [
+                "test_handoff_never_marks_unverified_lane_claims_ready",
+                "test_handoff_ready_companion_requires_two_verified_lanes",
+                "test_handoff_single_lane_and_scope_mutations_stay_blocked",
+            ]
         else:
             raise TestFailure("unknown-test-case")
         for name in names:
