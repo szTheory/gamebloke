@@ -1,0 +1,25 @@
+# Gamebloke RetroArch core metadata
+
+display_name = "Gamebloke"
+corename = "Gamebloke"
+categories = "Emulator"
+supported_extensions = "gba"
+
+manufacturer = "Nintendo"
+systemname = "Game Boy Advance"
+systemid = "game_boy_advance"
+
+supports_no_game = "false"
+savestate = "false"
+cheats = "false"
+input_descriptors = "true"
+memory_descriptors = "false"
+libretro_saves = "false"
+core_options = "false"
+load_subsystem = "false"
+hw_render = "false"
+needs_fullpath = "false"
+disk_control = "false"
+is_experimental = "true"
+
+description = "Experimental Game Boy Advance core for .gba content. The current Libretro adapter does not provide audio, persistent cartridge saves or save states."
