@@ -98,6 +98,29 @@ shared Mac's documented launch denial remains in force. A scripted or terminal
 Libretro consumer supplies module evidence only. Live acceptance requires the
 actual RetroArch session and the owner's playability decision.
 
+## Backlog
+
+### Phase 999.1: RetroArch installation and first-launch UX (BACKLOG)
+
+**Goal:** On a supported host, an owner can install or select the Gamebloke
+Libretro core, associate `.gba` content with it, and understand unsupported
+features before launching content.
+**Requirements:** TBD
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (promote with `$gsd-review-backlog` when ready)
+
+Capture notes (2026-11-27): The installed RetroArch module existed, but the
+configured core-info directory lacked `gamebloke_libretro.info`; the generated
+`gameplay-test` playlist entries were associated with `DETECT`. RetroArch's
+`No Core` state also requires explicitly loading a core before content when no
+association resolves. Add reproducible install/packaging of the module and
+matching metadata, automatic or guided `.gba` association, a clear first-launch
+walkthrough, and an installed-consumer smoke path. Make missing audio,
+cartridge saves, and save states clear to the owner; Phase 25 already covers
+audio, so do not duplicate that implementation scope.
+
 ## Progress
 
 | Phase | Plans Complete | Status | Completed |
