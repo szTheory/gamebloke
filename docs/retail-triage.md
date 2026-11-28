@@ -51,6 +51,9 @@ Start the primary first with its neutral input and declared initial 120-frame
 guest bound. The CLI enforces the case’s cycle bound and a separate 90-second
 host watchdog. Use a fresh process for every attempt, keep its log private, and
 preserve baseline results unchanged. Repeat the exact tuple from fresh state.
+Each receipt binds the exact manifest digest and case input. Editing the
+manifest invalidates older attempts for route or scene decisions; repeat the
+same bounded tuple under the new manifest before relying on its receipts.
 Only if that evidence documents a reproducible blocker that collides with the
 approved endpoint may the conditional alternate run. Its own admitted attempt
 and target evidence are required before it can be selected. Run the independent

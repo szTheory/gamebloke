@@ -18,6 +18,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -120,6 +121,31 @@ def generated_workspace(build_dir: Path, runner_path: Path) -> tuple[Path, str]:
         ],
     }
     manifest_path = private_root / "manifest.json"
+    write_json(manifest_path, manifest)
+    return manifest_path, logo_sha
+
+
+def generated_route_workspace(
+    build_dir: Path,
+    runner_path: Path,
+    case_titles: dict[str, str],
+) -> tuple[Path, str]:
+    manifest_path, logo_sha = generated_workspace(build_dir, runner_path)
+    manifest = load_manifest(manifest_path)
+    template = manifest["cases"][0]
+    cases = []
+    for case_id, title in case_titles.items():
+        case = copy.deepcopy(template)
+        case["id"] = case_id
+        case["title"] = title
+        case["source"] = {
+            "kind": "owner-approved",
+            "reference": "generated-local-only-control",
+            "revision": "generated-1",
+            "permitted_use": ["local-only"],
+        }
+        cases.append(case)
+    manifest["cases"] = cases
     write_json(manifest_path, manifest)
     return manifest_path, logo_sha
 
@@ -573,6 +599,107 @@ class RetailTriageLocalTest(unittest.TestCase):
         }
         self.assertEqual(policy(primary)["selected_route"], "mario-kart-super-circuit")
 
+    def test_changed_input_manifest_invalidates_route_and_alternate_authorization(self) -> None:
+        role_titles = {
+            "primary-control": "Primary generated control",
+            "alternate-control": "Alternate generated control",
+            "scene-control": "Scene generated control",
+        }
+        profile_sha = hashlib.sha256((ROOT / "profiles/agb.json").read_bytes()).hexdigest()
+        manifest_path, logo_sha = generated_route_workspace(
+            self.build_dir, self.runner_path, role_titles
+        )
+        private_root = manifest_path.parent
+        manifest = load_manifest(manifest_path)
+        with (
+            patch.object(retail, "PRIMARY_CASE_ID", "primary-control"),
+            patch.object(retail, "ALTERNATE_CASE_ID", "alternate-control"),
+            patch.object(retail, "HAMTARO_CASE_ID", "scene-control"),
+            patch.object(retail, "APPROVED_TITLES", role_titles),
+            patch.object(retail, "_profile_binding", return_value=(profile_sha, logo_sha)),
+        ):
+            admission = retail._preflight(
+                manifest_path,
+                repo_root=ROOT,
+                private_root=private_root,
+                selected_case_id="primary-control",
+            )
+            receipts = [
+                retail._run_admitted(admission, watchdog_seconds=8.0)
+                for _ in range(2)
+            ]
+            binding = receipts[0]["admission"]
+            blocker = title_claim("first-blocker")
+            blocker.update(
+                attempt_ids=[item["attempt_id"] for item in receipts],
+                scope_collision="v7.0-primary-endpoint",
+                input_binding={
+                    "image_sha256": binding["image_sha256"],
+                    "input_timeline_sha256": binding["input_timeline_sha256"],
+                    "profile_sha256": binding["profile_sha256"],
+                    "runner_sha256": binding["build"]["runner_sha256"],
+                },
+            )
+            write_json(
+                private_root / "decisions/route.json",
+                {
+                    "schema": "gamebloke.retail-route/1",
+                    "primary": {"preflight_status": "ADMITTED", "blocker": blocker},
+                },
+            )
+
+            changed_input = b"0 0\n1 1\n"
+            input_path = private_root / manifest["cases"][0]["input_path"]
+            input_path.write_bytes(changed_input)
+            manifest["cases"][0]["input_sha256"] = hashlib.sha256(changed_input).hexdigest()
+            write_json(manifest_path, manifest)
+            current = retail._preflight(
+                manifest_path,
+                repo_root=ROOT,
+                private_root=private_root,
+                selected_case_id="primary-control",
+            )
+            retail._save_preflight(
+                private_root, manifest_path, "primary-control",
+                admission=current, error=None,
+            )
+            current_preflight, current_admission, preflight_valid = retail._verified_preflight(
+                manifest_path,
+                repo_root=ROOT,
+                private_root=private_root,
+                manifest=current.manifest,
+                case_id="primary-control",
+            )
+            self.assertTrue(preflight_valid)
+            self.assertIsNotNone(current_preflight)
+            self.assertIsNotNone(current_admission)
+            current_receipts, attempts_valid = retail._verified_attempts(
+                manifest_path,
+                repo_root=ROOT,
+                private_root=private_root,
+                manifest=current.manifest,
+                case_id="primary-control",
+                expected_admission=current_admission,
+            )
+            self.assertFalse(attempts_valid)
+            self.assertEqual(current_receipts, [])
+
+            route, route_valid = retail._verified_route(
+                manifest_path,
+                repo_root=ROOT,
+                private_root=private_root,
+                manifest=current.manifest,
+                primary_preflight=current_preflight,
+                primary_receipts=current_receipts,
+                alternate_preflight=None,
+                alternate_receipts=[],
+            )
+            self.assertFalse(route_valid)
+            self.assertIsNone(route["selected_route"])
+            self.assertFalse(retail._probe_order_allowed(
+                manifest_path, private_root, current.manifest, "alternate-control"
+            ))
+
     def test_probe_order_keeps_hamtaro_independent_and_alternate_gated(self) -> None:
         allowed = getattr(retail, "probe_order_allowed", None)
         self.assertTrue(callable(allowed), "probe-order policy is missing")
@@ -722,6 +849,7 @@ def main(argv: list[str]) -> int:
                 "test_route_policy_requires_replay_bound_primary_blocker",
                 "test_route_policy_selects_alternate_only_with_its_own_target_evidence",
                 "test_route_policy_keeps_in_scope_primary_checkpoint_selected",
+                "test_changed_input_manifest_invalidates_route_and_alternate_authorization",
                 "test_probe_order_keeps_hamtaro_independent_and_alternate_gated",
             ]
         elif args.case == "scene-policy":

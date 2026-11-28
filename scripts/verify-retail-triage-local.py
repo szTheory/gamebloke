@@ -81,6 +81,7 @@ class Admission:
     private_root: Path
     manifest_path: Path
     manifest: dict[str, Any]
+    manifest_sha256: str
     selected_case: dict[str, Any] | None
     selected_case_id: str | None
     candidate_bytes: bytes | None
@@ -445,7 +446,7 @@ def _canonical_timeline_sha256(events: tuple[tuple[int, int], ...]) -> str:
     return _sha256(bytes(canonical))
 
 
-def _manifest_object(path: Path) -> dict[str, Any]:
+def _manifest_object_with_digest(path: Path) -> tuple[dict[str, Any], str]:
     try:
         data = _bounded_read(path, 2 * 1024 * 1024, minimum=1)
     except RetailError as exc:
@@ -455,7 +456,11 @@ def _manifest_object(path: Path) -> dict[str, Any]:
     manifest = _json_load(data)
     if not isinstance(manifest, dict) or manifest.get("schema") != "gamebloke.retail-probe/1":
         raise RetailError("manifest-invalid")
-    return manifest
+    return manifest, _sha256(data)
+
+
+def _manifest_object(path: Path) -> dict[str, Any]:
+    return _manifest_object_with_digest(path)[0]
 
 
 def _exact_keys(value: Any, required: set[str]) -> bool:
@@ -608,7 +613,7 @@ def _preflight(
     resolved_manifest = _contained_path(
         private_root, manifest_rel, must_exist=True, kind="file"
     )
-    manifest = _manifest_object(resolved_manifest)
+    manifest, manifest_sha256 = _manifest_object_with_digest(resolved_manifest)
     if set(manifest) != {"schema", "build", "profile", "output_root", "cases"}:
         raise RetailError("manifest-invalid")
 
@@ -674,6 +679,7 @@ def _preflight(
         private_root=private_root,
         manifest_path=resolved_manifest,
         manifest=manifest,
+        manifest_sha256=manifest_sha256,
         selected_case=selected_case,
         selected_case_id=selected_case_id,
         candidate_bytes=candidate_bytes,
@@ -777,7 +783,7 @@ def _stored_attempts(
         except (OSError, RetailError):
             continue
         if (
-            receipt.get("schema") == "gamebloke.retail-receipt/1"
+            receipt.get("schema") == "gamebloke.retail-receipt/2"
             and (receipt.get("admission") or {}).get("case_id") == case_id
         ):
             attempts.append(receipt)
@@ -1168,7 +1174,7 @@ def validate_receipt(receipt: Any, *, expected: dict[str, Any]) -> list[str]:
         "case_id", "image_sha256", "input_file_sha256", "canonical_input_sha256",
         "profile_sha256", "build", "cycle_budget",
     }
-    if not isinstance(receipt, dict) or receipt.get("schema") != "gamebloke.retail-receipt/1":
+    if not isinstance(receipt, dict) or receipt.get("schema") != "gamebloke.retail-receipt/2":
         return ["receipt-shape"]
     if not isinstance(expected, dict) or set(expected) != required:
         return ["expected-binding-shape"]
@@ -1181,6 +1187,10 @@ def validate_receipt(receipt: Any, *, expected: dict[str, Any]) -> list[str]:
         return ["receipt-section-shape"]
     if admission.get("state") != "ADMITTED":
         errors.append("admission-state")
+    if not isinstance(admission.get("manifest_sha256"), str) or not re.fullmatch(
+        r"[0-9a-f]{64}", admission["manifest_sha256"]
+    ):
+        errors.append("manifest-binding")
     binding_fields = {
         "case_id": "case_id",
         "image_sha256": "image_sha256",
@@ -1261,6 +1271,12 @@ def _run_admitted(
     case = admission.selected_case
     if case is None or admission.candidate_bytes is None or admission.input_bytes is None:
         raise RetailError("candidate-missing")
+    try:
+        current_manifest_sha256 = _file_sha256(admission.manifest_path)
+    except OSError as exc:
+        raise RetailError("manifest-invalid") from exc
+    if current_manifest_sha256 != admission.manifest_sha256:
+        raise RetailError("manifest-invalid")
     output_path = _contained_path(
         admission.private_root,
         admission.manifest["output_root"],
@@ -1347,10 +1363,11 @@ def _run_admitted(
     wrapper_status = wrapper_outcome["status"]
     wrapper_reason = wrapper_outcome["reason"]
     receipt = {
-        "schema": "gamebloke.retail-receipt/1",
+        "schema": "gamebloke.retail-receipt/2",
         "attempt_id": attempt_id,
         "admission": {
             "state": "ADMITTED",
+            "manifest_sha256": admission.manifest_sha256,
             "case_id": admission.selected_case_id,
             "title": case.get("title"),
             "region": case.get("region"),
@@ -1449,7 +1466,10 @@ def _save_preflight(
     error: str | None,
 ) -> None:
     try:
-        manifest_sha256 = _file_sha256(manifest_path)
+        manifest_sha256 = (
+            admission.manifest_sha256 if admission is not None
+            else _file_sha256(manifest_path)
+        )
     except OSError:
         manifest_sha256 = None
     record: dict[str, Any] = {
@@ -1561,8 +1581,15 @@ def _verify_attempt_directory(
     private_root: Path,
     manifest: dict[str, Any],
     case_id: str,
+    expected_admission: Admission,
 ) -> tuple[dict[str, Any] | None, bool]:
     try:
+        if (
+            expected_admission.selected_case_id != case_id
+            or expected_admission.manifest != manifest
+            or expected_admission.manifest_sha256 != _file_sha256(expected_admission.manifest_path)
+        ):
+            return None, False
         _contained_path(private_root, _relative(directory, private_root),
                         must_exist=True, kind="dir")
         receipt_path = directory / "receipt.json"
@@ -1592,13 +1619,27 @@ def _verify_attempt_directory(
         canonical_sha256 = _canonical_timeline_sha256(events)
         expected_build = _build_binding(repo_root, repo_root / manifest["build"]["runner_path"])
         profile_sha256, _ = _profile_binding(repo_root)
+        current_case = expected_admission.selected_case
+        current_image = expected_admission.candidate_bytes
+        current_input = expected_admission.input_bytes
         if (
-            image_sha256 != admission.get("image_sha256")
+            current_case is None
+            or current_image is None
+            or current_input is None
+            or current_case != case
+            or image != current_image
+            or input_data != current_input
+            or image_sha256 != admission.get("image_sha256")
             or image_sha256 != case.get("image_sha256")
+            or admission.get("manifest_sha256") != expected_admission.manifest_sha256
             or input_sha256 != admission.get("input_file_sha256")
+            or input_sha256 != _sha256(current_input)
             or canonical_sha256 != admission.get("input_timeline_sha256")
+            or canonical_sha256 != expected_admission.canonical_input_sha256
             or admission.get("profile_sha256") != profile_sha256
+            or admission.get("profile_sha256") != expected_admission.profile_sha256
             or admission.get("build") != expected_build
+            or admission.get("build") != expected_admission.manifest.get("build")
         ):
             return receipt, False
         try:
@@ -1674,7 +1715,12 @@ def _verified_preflight(
             "profile_sha256": admission.profile_sha256,
             "build": manifest.get("build"),
         }
-        return record, admission, binding == expected and record.get("reason") == "metadata-valid"
+        return record, admission, (
+            binding == expected
+            and record.get("reason") == "metadata-valid"
+            and admission.manifest_sha256 == manifest_sha256
+            and admission.manifest == manifest
+        )
     reason = record.get("reason")
     if not isinstance(reason, str) or reason not in set(SAFE_REASONS) | {"metadata-valid"}:
         return record, None, False
@@ -1698,7 +1744,14 @@ def _verified_attempts(
     private_root: Path,
     manifest: dict[str, Any],
     case_id: str,
+    expected_admission: Admission | None,
 ) -> tuple[list[dict[str, Any]], bool]:
+    if expected_admission is not None:
+        try:
+            if expected_admission.manifest_path.resolve(strict=True) != manifest_path.resolve(strict=True):
+                return [], False
+        except OSError:
+            return [], False
     output_root = private_root / manifest.get("output_root", "")
     if not output_root.exists():
         return [], True
@@ -1722,12 +1775,16 @@ def _verified_attempts(
             continue
         if (receipt.get("admission") or {}).get("case_id") != case_id:
             continue
+        if expected_admission is None:
+            valid = False
+            continue
         checked, is_valid = _verify_attempt_directory(
             directory,
             repo_root=repo_root,
             private_root=private_root,
             manifest=manifest,
             case_id=case_id,
+            expected_admission=expected_admission,
         )
         if not is_valid or checked is None:
             valid = False
@@ -1804,7 +1861,7 @@ def _lane_snapshot(
     case_id: str,
     require_attempt_if_admitted: bool = True,
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]], bool]:
-    preflight, _admission, preflight_valid = _verified_preflight(
+    preflight, admission, preflight_valid = _verified_preflight(
         manifest_path,
         repo_root=repo_root,
         private_root=private_root,
@@ -1817,6 +1874,7 @@ def _lane_snapshot(
         private_root=private_root,
         manifest=manifest,
         case_id=case_id,
+        expected_admission=admission,
     )
     if preflight is None:
         return None, receipts, False
@@ -2075,17 +2133,32 @@ def _alternate_gate(
     if not isinstance(primary, dict) or primary.get("preflight_status") != "ADMITTED":
         return False
     try:
-        current = _preflight(
+        preflight, current, preflight_valid = _verified_preflight(
             manifest_path,
             repo_root=_repo_root(),
             private_root=private_root,
-            selected_case_id=PRIMARY_CASE_ID,
+            manifest=manifest,
+            case_id=PRIMARY_CASE_ID,
         )
-    except RetailError:
+    except (OSError, RetailError):
+        return False
+    if not preflight_valid or preflight is None or current is None:
+        return False
+    if preflight.get("state") != "ADMITTED":
+        return False
+    attempts, attempts_valid = _verified_attempts(
+        manifest_path,
+        repo_root=_repo_root(),
+        private_root=private_root,
+        manifest=manifest,
+        case_id=PRIMARY_CASE_ID,
+        expected_admission=current,
+    )
+    if not attempts_valid:
         return False
     if not _claim_matches_attempts(
         primary.get("blocker"),
-        _stored_attempts(manifest_path, private_root, manifest, PRIMARY_CASE_ID),
+        attempts,
         expected_case=PRIMARY_CASE_ID,
     ):
         return False
@@ -2105,9 +2178,28 @@ def _probe_order_allowed(
     manifest_sha256 = _file_sha256(manifest_path)
     primary_preflight = _latest_preflight(manifest_path.parent, PRIMARY_CASE_ID, manifest_sha256)
     primary_state = primary_preflight.get("state") if primary_preflight else None
-    primary_attempt_present = bool(
-        _stored_attempts(manifest_path, private_root, manifest, PRIMARY_CASE_ID)
-    )
+    primary_attempt_present = False
+    if primary_state == "ADMITTED":
+        try:
+            _preflight_record, current, preflight_valid = _verified_preflight(
+                manifest_path,
+                repo_root=_repo_root(),
+                private_root=private_root,
+                manifest=manifest,
+                case_id=PRIMARY_CASE_ID,
+            )
+            if preflight_valid and current is not None:
+                attempts, attempts_valid = _verified_attempts(
+                    manifest_path,
+                    repo_root=_repo_root(),
+                    private_root=private_root,
+                    manifest=manifest,
+                    case_id=PRIMARY_CASE_ID,
+                    expected_admission=current,
+                )
+                primary_attempt_present = attempts_valid and bool(attempts)
+        except (OSError, RetailError):
+            primary_attempt_present = False
     alternate_authorized = (
         _alternate_gate(manifest_path, private_root, manifest)
         if case_id == ALTERNATE_CASE_ID
