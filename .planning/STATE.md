@@ -1,21 +1,21 @@
 ---
 gsd_state_version: "1.0"
 milestone: v8.0
+milestone_name: RetroArch Core Setup and First-Launch Readiness
 current_phase: 25
 current_phase_name: Installable Libretro Core and Relocated Module Proof
-status: planning
-stopped_at: v8.0 roadmap prepared for owner review after requirements approval.
-last_updated: "2026-11-30T16:15:59Z"
+status: Roadmap approved; Phase 25 discussion is next
+stopped_at: v8.0 roadmap approved; ready for Phase 25 discussion.
+last_updated: "2026-11-30T16:27:48.574Z"
 last_activity: 2026-11-30
-last_activity_desc: Mapped the five approved v8.0 requirements to Phases 25–27
-state_head: 6173516eb5333ac0d92d295c58a03ec414dd67b3
+last_activity_desc: Owner approved the v8.0 roadmap; Phase 25 discussion is next.
+state_head: e304a7940d322ac235e4bdcad8dc9fc071c7e172
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
   percent: 0
-milestone_name: RetroArch Core Setup and First-Launch Readiness
 ---
 
 # Project State
@@ -26,14 +26,14 @@ See: .planning/PROJECT.md (updated 2026-11-30)
 
 **Core value:** A fresh Gamebloke instance, given a named GBA profile, content, and timed logical input, produces deterministic, observable, evidence-backed machine behavior, and every result says exactly what it proves and what it does not.
 **Most recent milestone:** v7.0 Retail Route Triage and Diagnostic Libretro Foundation (completed locally; a GSD milestone label, not a software release)
-**Current focus:** Review the v8.0 roadmap for RetroArch core setup and first-launch readiness
+**Current focus:** Phase 25 discussion: Installable Libretro Core and Relocated Module Proof
 
 ## Current Position
 
 Phase: 25 of 27 (Installable Libretro Core and Relocated Module Proof)
 Plan: —
-Status: Planning — roadmap approval pending
-Last activity: 2026-11-30 — All five owner-approved requirements mapped to Phases 25–27.
+Status: Roadmap approved; Phase 25 discussion is next
+Last activity: 2026-11-30 — Owner approved the v8.0 roadmap; Phase 25 discussion is next.
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -752,7 +752,7 @@ Preserve their scope and authority constraints if reopened.
 ## Session Continuity
 
 Last session: 2026-11-30T16:15:59Z
-Stopped at: v8.0 roadmap prepared for owner review after requirements approval.
+Stopped at: v8.0 roadmap approved; ready for Phase 25 discussion.
 Resume file: None.
 
 ## Operator Next Steps
