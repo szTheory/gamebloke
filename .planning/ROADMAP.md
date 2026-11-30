@@ -2,124 +2,101 @@
 
 ## Milestones
 
-- ✅ **v1.0 Evidence Spine** — Archived 2026-11-15 with Phase 6 incomplete and `DIAG-04` / `DET-02` carried forward. See [archive](milestones/v1.0-ROADMAP.md) and [audit](milestones/v1.0-MILESTONE-AUDIT.md).
+- ✅ **v1.0 Evidence Spine** — Archived 2026-11-15 with Phase 6 incomplete; `DIAG-04` and `DET-02` carried forward. See [archive](milestones/v1.0-ROADMAP.md) and [audit](milestones/v1.0-MILESTONE-AUDIT.md).
 - ✅ **v2.0 Time, Interrupts, DMA, First Pixels** — Completed locally 2026-11-19; scoped Playable 0 demo accepted. No software release or hardware qualification claimed. See [archive](milestones/v2.0-ROADMAP.md).
 - ✅ **v3.0 PPU Modes and Composition** — Completed locally 2026-11-21; deterministic modes 0–5 and composition model verified. No software release or hardware qualification claimed. See [archive](milestones/v3.0-ROADMAP.md) and [audit](milestones/v3.0-MILESTONE-AUDIT.md).
-- ✅ **v4.0 Audio** — Completed locally 2026-11-23; 13/13 requirements, four phases, and five integration flows verified. See [archive](milestones/v4.0-ROADMAP.md) and [audit](milestones/v4.0-MILESTONE-AUDIT.md).
+- ✅ **v4.0 Audio** — Completed locally 2026-11-23; 13/13 requirements and five integration flows verified. See [archive](milestones/v4.0-ROADMAP.md) and [audit](milestones/v4.0-MILESTONE-AUDIT.md).
 - ✅ **v5.0 Deterministic Core API and Installed Consumer Proof** — Completed locally 2026-11-24; 9/9 requirements and both phases verified. See [archive](milestones/v5.0-ROADMAP.md) and [audit](milestones/v5.0-MILESTONE-AUDIT.md).
-- ✅ **v6.0 Public API Host Session Readiness** — Completed locally 2026-11-25 with both phases and both end-to-end flows verified. Merged to `main` with required hosted CI green after the follow-up fixes. See [archive](milestones/v6.0-ROADMAP.md), [integration PR](https://github.com/szTheory/gamebloke/pull/9), and [hosted CI](https://github.com/szTheory/gamebloke/actions/runs/45755215519).
-- 🚧 **v7.0 First Commercial Gameplay in RetroArch** — Approved 2026-11-26, phases 24–26.
+- ✅ **v6.0 Public API Host Session Readiness** — Completed locally 2026-11-25; both phases and end-to-end flows verified. See [archive](milestones/v6.0-ROADMAP.md) and [audit](milestones/v6.0-MILESTONE-AUDIT.md).
+- ✅ **v7.0 Retail Route Triage and Diagnostic Libretro Foundation** — Completed locally 2026-11-30 after an approved scope change; 6/6 active requirements passed. No commercial gameplay, retail-speed, software-release, or hardware-qualification claim is made. See [archive](milestones/v7.0-ROADMAP.md) and [audit](milestones/v7.0-MILESTONE-AUDIT.md).
+- 🚧 **v8.0 RetroArch Core Setup and First-Launch Readiness** — Phases 25–27. Requirements approved on 2026-11-30. Roadmap awaiting approval.
 
-## v7.0 — First Commercial Gameplay in RetroArch
+## v8.0 — RetroArch Core Setup and First-Launch Readiness
 
-Complete a fresh-start Peach Circuit Time Trial in Mario Kart: Super Circuit
-with the Gamebloke Libretro module in RetroArch at normal GBA speed, with
-responsive controls, coherent video, and audible gameplay sound. A first-stage
-clear in the original WarioWare, Inc. is the approved alternate if bounded triage
-finds the primary route unsuitable. Independently probe Hamtaro: Ham-Ham
-Heartbreak through new-game name entry. The owner approved the requirements
-and phase sequence on 2026-11-26. Phase work starts with bounded retail triage.
-[Scope and evidence](research/V7.0-MILESTONE-SCOPE.md) · [Requirements](REQUIREMENTS.md)
+Developers can locally install the Gamebloke Libretro core with its metadata,
+verify the relocated module, and explicitly select it for the generated
+no-BIOS GBA diagnostic through an isolated RetroArch setup. The owner
+approved direct selection on 2026-11-30. Actual RetroArch discovery and
+visible first launch require owner confirmation on a permitted host.
+[Approved requirements](REQUIREMENTS.md) ·
+[Research and sources](research/v8.0-retroarch-core-setup/SUMMARY.md)
+
+Outside v8.0 scope are persistent playlist association, automatic library
+scanning, changes to global RetroArch settings, Windows until the `.dll`
+suffix and verification lane are supported, commercial content and
+compatibility or performance claims, BIOS support and profile changes,
+persistent saves and save states, online distribution, and release. The
+authorized local BIOS file is outside v8.0 and G4 remains open.
 
 ## Phases
 
-- [ ] **Phase 24: Bounded Retail Triage** - Verify local inputs, select a gameplay route from bounded probes, and record the independent Hamtaro result.
-- [ ] **Phase 25: Deterministic Libretro Session and Throughput** - Verify lifecycle, input, video, and audio through the module and measure its Release throughput.
-- [ ] **Phase 26: Live RetroArch Gameplay** - Qualify the selected gameplay segment on a permitted RetroArch host and obtain the owner's playability decision.
+- [ ] **Phase 25: Installable Libretro Core and Relocated Module Proof** - Install the paired core and metadata and verify the relocated module with the generated diagnostic.
+- [ ] **Phase 26: Isolated RetroArch Setup and First-Use Guide** - Prepare and check direct core selection and document the supported setup and evidence.
+- [ ] **Phase 27: Permitted-Host RetroArch First Launch** - Confirm actual core discovery and visible diagnostic launch on a permitted host (`blocking-human`).
 
 ## Phase Details
 
-### Phase 24: Bounded Retail Triage
+### Phase 25: Installable Libretro Core and Relocated Module Proof
 
-**Goal**: A developer can reproduce each admitted local probe and use its first confirmed outcome to select a viable route or identify a scope decision.
+**Goal**: A developer can install the Gamebloke Libretro core and its matching metadata together and verify the module after moving the install.
 
-**Depends on**: Phase 23 (archived milestone baseline)
+**Depends on**: Phase 24.1 (archived v7.0 diagnostic Libretro baseline)
 
-**Requirements**: FIX-02, PLAY-04, PLAY-05
-
-**Success Criteria** (what must be TRUE):
-
-1. A developer can preflight each approved local candidate before guest execution. The private record binds the exact core build, title and revision, image digest and source, timed input, machine profile, boot mode, backup-device status, and permitted use. Missing or changed inputs produce a named preflight result. Retail images, identifying receipts, saves, and captures stay in ignored local storage. Any public automation uses fixtures reviewed for that environment.
-2. A fresh-state bounded probe starts with Mario Kart: Super Circuit under `agb` direct-start, records the nearest confirmed checkpoint and first unmet prerequisite, and supports the route decision. Switching to the original WarioWare, Inc. requires a documented primary blocker that makes Mario Kart unsuitable and evidence for the alternate. If both routes require materially broader work, the record identifies the scope decision before that work starts.
-3. Independently, a fresh-state Hamtaro: Ham-Ham Heartbreak probe reproduces the scene after new-game name entry or the first blocker within a declared bound. It records the nearest confirmed checkpoint and distinguishes admission, guest stop, stalled progress, timeout, and host failure as applicable. Causal claims cite observed evidence. The historical mGBA timing report supplies the scene rationale.
-
-**Plans**: 2/2 plans executed
-
-- [x] 24-01-PLAN.md — Bind private admission and verify the bounded runner with generated controls.
-- [x] 24-02-PLAN.md — Probe the commercial route and Hamtaro, then record the evidence or scope decision.
-
-Run metadata checks and first-blocker probes before expensive fixes. Evidence
-of a specific BIOS or backup-device prerequisite can trigger a scope review.
-Any expansion requires the applicable authority, including the existing BIOS
-gate. Refresh private evidence when its bound inputs change.
-
-### Phase 25: Deterministic Libretro Session and Throughput
-
-**Goal**: A Libretro consumer can repeat a correct input, video, and audio session through the real module, and a developer can measure the cost of that same work.
-
-**Depends on**: Phase 24
-
-**Requirements**: RETRO-01, RETRO-02, RETRO-03, PERF-02
+**Requirements**: PKG-01, SMOKE-01
 
 **Success Criteria** (what must be TRUE):
 
-1. A scripted Libretro consumer can load and reset valid content, unload and reload it, and get clean session state after deinit and reinit. Null, short, odd-sized, and oversized content and unsupported formats have bounded, observable refusal outcomes. A valid retry starts clean. Early guest stop is distinguishable and leaves teardown usable.
-2. An original diagnostic through the real module reports the expected guest response to timed press, hold, and release, and delivers complete frames. Neutral input exposes spontaneous progress. The ABI evidence verifies all ten button mappings, pixel-format negotiation, post-load A/V information, duplicate-frame handling with and without advertised support, and reset delivery.
-3. The consumer receives canonical guest-time signed 16-bit interleaved stereo at 32,768 samples per second per channel. Independent left and right sample expectations and cumulative cadence checks pass across frames. Reset and reload isolate samples, and missing callbacks and partial batch consumption have bounded observable behavior.
-4. A developer can reproduce a Release module throughput measurement from fresh state with fixed input and ordinary audio and video enabled. It records emulated time, wall time, completed frames, frame-time variation, and correct machine output, with separate results for the cheaper original diagnostic and the selected retail workload. Comparisons hold workload and output constant and identify a measured bottleneck before any optimization.
+1. A developer can opt into the Libretro CMake install component under a prefix they choose and locate both the platform module and exact same-basename `.info` file in inspectable relative destinations.
+2. The package check passes on Ubuntu x86_64 (`.so`) and macOS arm64 (`.dylib`), including after relocating the prefix. Missing or misnamed metadata fails the check. The layout checks use no local-only content.
+3. The existing dynamic consumer loads the module from the relocated install and gets the expected guest behavior from the locally generated no-BIOS diagnostic. The check refuses missing installed artifacts and verifies the relevant content refusals, state and buffer postconditions, and clean retry through the installed module. Generated diagnostic bytes stay outside public CI.
 
 **Plans**: TBD
 
-Use the canonical machine and the Libretro ABI harness for this host-neutral
-proof. Start profiling with the original diagnostic. Choose any internal change
-from current measurements and retain the documented public C API contract.
-If the selected workload falls below native speed, profile the measured
-bottleneck and remeasure targeted fixes with equivalent output before the host
-handoff. A remaining throughput gap stays visible in the handoff.
+### Phase 26: Isolated RetroArch Setup and First-Use Guide
 
-### Phase 26: Live RetroArch Gameplay
-
-**Goal**: The owner can judge a completed fresh-start commercial gameplay segment in actual RetroArch, backed by measured normal-speed Gamebloke operation on the permitted host.
+**Goal**: A developer can prepare and inspect a direct RetroArch launch for the installed Gamebloke core and generated diagnostic, and see what the evidence supports.
 
 **Depends on**: Phase 25
 
-**Requirements**: RETRO-04, PERF-03, PLAY-03
+**Requirements**: SETUP-01, DOC-01
 
 **Success Criteria** (what must be TRUE):
 
-1. A local preflight verifies the exact RetroArch executable and Gamebloke module identities, selected content, and compatible target architecture. An isolated configuration enables gameplay audio and usable controls, and writes to isolated output paths that protect private evidence and existing RetroArch configuration and saves. The result distinguishes a host launch refusal from a guest failure.
-2. On the permitted host, the Release module reaches at least 1× native GBA speed unpaced over a representative gameplay interval with audio and video enabled. The live session separately measures paced guest time against wall time and reports frame-time variation against a tolerance fixed before the run. Frameskip, fast-forward, and speed hacks are disabled. Input and build evidence are current for the accepted run.
-3. Using the exact Gamebloke module in actual RetroArch, the owner accepts a fresh-start Peach Circuit Time Trial completion or, under the documented alternate decision, a first-stage clear in the original WarioWare, Inc. The session shows responsive controls, coherent video, and audible game sound. Host access and subjective playability are `blocking-human` gates. Objective checks and measurements are agent-run wherever permitted.
+1. A developer can prepare a launch command with a dedicated RetroArch configuration, the explicit installed Gamebloke module path, and the generated `.gba` diagnostic. The setup identifies the installed metadata location and creates no persistent playlist association.
+2. Automated checks verify the selected core and content, that all writable RetroArch paths used by the flow stay under the task root, and that the normal user configuration and playlists are untouched. Wrong core or content selection, a wrong extension, and escaping writable paths fail preflight. The checks run without opening RetroArch.
+3. A developer can follow the guide from install through direct selection for the supported platform matrix. The guide states that persistent cartridge saves and save states are unsupported, describes audio evidence at the Phase 24.1 Libretro boundary, and identifies actual RetroArch discovery and presentation as a separate pending check.
 
 **Plans**: TBD
 
-The owner identifies a permitted RetroArch host before live work begins. The
-shared Mac's documented launch denial remains in force. A scripted or terminal
-Libretro consumer supplies module evidence only. Live acceptance requires the
-actual RetroArch session and the owner's playability decision.
+### Phase 27: Permitted-Host RetroArch First Launch
+
+**Goal**: On a permitted host, the owner can confirm that RetroArch discovers the installed Gamebloke core and visibly opens the generated diagnostic using the isolated setup.
+
+**Depends on**: Phase 26
+
+**Requirements**: APP-01
+
+**Gate**: `blocking-human`. The owner identifies a permitted host and confirms
+the visible result. Host availability is unconfirmed. The prior managed macOS
+launch denial remains in force, with no retry or bypass. This gate follows the
+automated phases and leaves their work independent of host availability.
+
+**Success Criteria** (what must be TRUE):
+
+1. In the actual application on the permitted host, the owner can discover the installed Gamebloke core and see its matching metadata through the isolated configuration.
+2. The owner can explicitly open the generated `.gba` diagnostic with that installed core and observe its visible output. The record identifies the host and RetroArch version, ties the observation to the installed artifacts, and reports application discovery and presentation separately from the automated consumer result.
+
+**Plans**: TBD
 
 ## Backlog
 
-### Phase 999.1: RetroArch installation and first-launch UX (BACKLOG)
+### Promoted: RetroArch installation and first-launch setup
 
-**Goal:** On a supported host, an owner can install or select the Gamebloke
-Libretro core, associate `.gba` content with it, and understand unsupported
-features before launching content.
-**Requirements:** TBD
-**Plans:** 0 plans
-
-Plans:
-- [ ] TBD (promote with `$gsd-review-backlog` when ready)
-
-Capture notes (2026-11-27): The installed RetroArch module existed, but the
-configured core-info directory lacked `gamebloke_libretro.info`; the generated
-`gameplay-test` playlist entries were associated with `DETECT`. RetroArch's
-`No Core` state also requires explicitly loading a core before content when no
-association resolves. Add reproducible install/packaging of the module and
-matching metadata, automatic or guided `.gba` association, a clear first-launch
-walkthrough, and an installed-consumer smoke path. Make missing audio,
-cartridge saves, and save states clear to the owner; Phase 25 already covers
-audio, so do not duplicate that implementation scope.
+Former backlog item 999.1 is covered by Phases 25–27. In the 2026-11-27
+capture, the installed module existed, the configured core-info directory
+lacked `gamebloke_libretro.info`, and the generated `gameplay-test` playlist
+entries used `DETECT`. RetroArch showed `No Core` when no association
+resolved. The owner selected explicit core loading for v8.0.
 
 ### Phase 999.2: Broader RetroArch compatibility and startup diagnostics (BACKLOG)
 
@@ -146,32 +123,109 @@ clear its D-06 owner decision gate.
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 24. Bounded Retail Triage | 2/2 | In Progress | - |
-| 25. Deterministic Libretro Session and Throughput | 0/TBD | Not started | - |
-| 26. Live RetroArch Gameplay | 0/TBD | Not started | - |
+| 25. Installable Libretro Core and Relocated Module Proof | 0/TBD | Not started | — |
+| 26. Isolated RetroArch Setup and First-Use Guide | 0/TBD | Not started | — |
+| 27. Permitted-Host RetroArch First Launch | 0/TBD | Blocked pending a permitted host (`blocking-human`) | — |
 
 ## Rolling Horizon
 
-Refreshed on 2026-11-26 after the v6.0 merge and the v7.0 scope decision. The
-owner selected RetroArch first, then LibFuturo Player, then Playstead through
-LibFuturo. Phases 24–26 carry the approved v7.0 scope.
+Refreshed on 2026-11-30 after the v7.0 closeout and a source/route review. The
+selected integration order remains RetroArch, then LibFuturo Player, then
+Playstead through LibFuturo. Phases 24 and 24.1 define the completed v7.0
+scope. The owner authorized research into the exact SWI/BIOS blocker and a
+one-purpose primary-route R0-R2 and candidate-extent capture. Neither
+authorization included a BIOS handler/provider or profile expansion. On
+2026-11-30 the owner separately authorized local use of the exact ignored BIOS
+file after identity verification; this does not authorize support/profile code,
+a BIOS stub, public CI, or redistribution.
+
+### Immediate
+
+- **Confirmed:** Under the current `agb` direct-start/no-BIOS, ROM-only profile,
+  the selected Mario Kart route stops at Thumb SWI `0x0B` with `no-bios-swi`.
+  This is the first confirmed blocker for that route, not a diagnosis of the
+  whole game. The captured register and candidate-extent interpretation as
+  `CpuSet` remains conditional; the available Nintendo-authored AGB Programming
+  Manual points to a separate per-call reference that was not located. A
+  targeted public-source search on 2026-11-30 still found no official-hosted
+  per-call reference; secondary SWI tables do not qualify the service meaning.
+- **Still unknown:** What the SWI requires under Nintendo's definition, what
+  the route needs after this stop, whether WarioWare reaches a named endpoint,
+  and whether Hamtaro reaches its proposed scene. No retail workload speed or
+  completed commercial gameplay was established. RetroArch black screens do
+  not distinguish a guest stop from missing frame production or presentation.
+- **Owner gate:** D-06 allows research and scope definition only. It does not
+  authorize a BIOS handler/provider, profile expansion, a BIOS stub, probes
+  outside the three approved roles, public CI, or redistribution. The owner
+  later authorized local runtime use of exactly
+  `private/owner-roms/gba_bios.bin`. Its size and published fingerprint match
+  the GBA BIOS record in [libretro-database](https://github.com/libretro/libretro-database/blob/master/dat/System.dat).
+  This confirms identity, not provenance or broader rights. G4 remains open
+  for authored BIOS-stub code.
+- **Current machine limit:** `agb` still declares `bios_provider: none`; the
+  core has no path to load this BIOS file. The file authorization does not
+  implement a provider, change the profile, identify the route's next
+  checkpoint, or authorize another title probe. Keep BIOS runtime/profile
+  support as a separately scoped future decision.
+- **Next evidence:** Define an authorized BIOS-aware runtime/profile path and
+  obtain a permitted RetroArch host before advancing the commercial route. If
+  a direct SWI implementation is proposed, first source-qualify the per-call
+  behavior. Until these boundaries are scoped, keep commercial-route
+  implementation stopped.
 
 ### Near term
 
-- **Commercial GBA gameplay in RetroArch.** The owner approved a normal-speed
-  Peach Circuit Time Trial in Mario Kart: Super Circuit with sound and controls,
-  with WarioWare, Inc.'s first-stage clear as the alternate. The bounded hard-case
-  investigation is Hamtaro: Ham-Ham Heartbreak's new-game name entry. Success
-  for the investigation is the next scene or a reproducible first blocker.
-- The adapter discards audio callbacks and the prior diagnostic benchmark
-  measured about 15 frames per second. Measure current throughput with a fixed
-  workload, automate callback checks with an original diagnostic, and keep live
-  RetroArch acceptance gated on a permitted host. BIOS or save-device work
-  depends on evidence from the selected gameplay target and the relevant scope
-  and authority decisions. [Previous Libretro evidence](../docs/verification.md#interactive-libretro-local-path)
-- **LibFuturo Player follows.** Evaluate a real GBA session through the public
-  SDK and Player with the profile demonstrated in RetroArch. Resolve any API,
-  profile, or persistence gap from observed consumer behavior.
+- **Selected v8.0 scope: RetroArch installation and first-launch readiness.**
+  The module and `gamebloke_libretro.info` exist, but
+  CMake does not install either; the current dynamic consumer proves the
+  Libretro ABI, not RetroArch core discovery or `.gba` association. Add a
+  reproducible paired install and isolated explicit-selection path, clear
+  unsupported-feature guidance, and generated-fixture checks. Verify the
+  relocated install layout on the existing Ubuntu x86_64 and macOS arm64 CI
+  platforms and use the generated diagnostic only in the permitted local
+  consumer check. Windows remains deferred until its expected `.dll` suffix
+  and verification lane are supported. The first frontend route remains
+  limited to the generated no-BIOS diagnostic and explicit selection. Keep
+  actual RetroArch app discovery and launch as a
+  `blocking-human` gate on a permitted host; the prior managed macOS launch
+  denial remains in force and must not be retried or bypassed.
+- **Deferred candidate: unblock one commercial startup route.** Promote only
+  when the SWI meaning is source-qualified, the owner resolves any BIOS/profile
+  authority needed, the selected local content has a documented rights basis,
+  and a permitted RetroArch host is identified. Start from the first observed
+  blocker and stop at the next named checkpoint; do not promise broad
+  compatibility.
+- Keep the test ladder small and staged: the original Gamebloke diagnostic for
+  the core/Libretro boundary; the already integrated local-only jsmolka
+  ARM/Thumb/memory cases; targeted mGBA timing, DMA, IRQ, I/O, or video cases
+  only when a confirmed gap makes one relevant; then a bounded commercial route
+  for compatibility evidence. Test-ROM passes do not establish title
+  compatibility or hardware accuracy. See
+  [GBA test-ROM ladder](research/GBA-TEST-ROM-LADDER.md).
+- The original v7.0 requirements PERF-02, RETRO-04, PERF-03, and PLAY-03 remain
+  deferred. If a commercial route becomes viable, measure the exact Release
+  workload first, then qualify the exact module in actual RetroArch on a
+  permitted host. The owner's playability decision remains a human gate.
+  [Previous Libretro evidence](../docs/verification.md#interactive-libretro-local-path)
+
+### Later candidate: Retail Startup and First Playable Route (not approved)
+
+- A possible goal is to advance one selected commercial title from the
+  confirmed startup stop to a named interactive checkpoint, then measure and
+  try that exact route in RetroArch. The four deferred requirements are
+  recorded in the archived v7.0 `REQUIREMENTS.md`; they are not approved
+  successor-milestone scope.
+- **Promote when:** the SWI behavior has an authoritative interpretation, the
+  owner has resolved any BIOS/boot-profile authority, a candidate has a
+  rights-cleared local basis, and a permitted RetroArch host is identified.
+  Until then, keep commercial-route implementation deferred and work on the
+  independent first-launch boundary.
+- Do not expand into broad video, timing, save-device, or peripheral work
+  unless a new named checkpoint or a targeted test identifies that need.
+  See [next-milestone compatibility scope](research/NEXT-MILESTONE-COMPATIBILITY-SCOPE.md).
+- **LibFuturo Player follows.** Test a real GBA session only after Gamebloke
+  has a demonstrated profile in RetroArch; consider Playstead reuse only when
+  both sides support that same profile and persistence behavior.
 
 ### Mid term
 
@@ -200,7 +254,8 @@ LibFuturo. Phases 24–26 carry the approved v7.0 scope.
 - Broader compatibility claims require exact profiles, BIOS modes, cartridge
   and save devices, optional peripherals, and independent evidence.
 - Accessory and unusual cartridge work needs a named scenario and suitable
-  local content. The owner approved proceeding with the existing set for v7.0.
+  local content. Current local-content authority does not imply distribution
+  rights, save-file authority, or BIOS authority.
 
 ### Decision notes
 
@@ -230,10 +285,14 @@ LibFuturo. Phases 24–26 carry the approved v7.0 scope.
   `Awaiting next milestone`. The new-milestone reader also looked for a
   `Shipped:` heading. The state and milestone index now use recognized labels
   for the verified v6.0 closeout.
-- The PR projection kept the historical Phase 1–5 directories under
-  `.planning/phases/`. They belong to v1.0 and the ARM diagnostic matrix cites
-  the Phase 05 source note at its tracked path. A scratch run confirmed that
-  blanket cleanup would misarchive them under v6.0. There are no v6.0 active
-  phase directories to move. Preserve these paths during milestone startup.
-  The archived Phase 22–23 working records remain on the local
-  `gsd/v4.0-audio` branch.
+- The historical Phase 1–5 directories under `.planning/phases/` belong to
+  v1.0, and the ARM diagnostic matrix cites the Phase 05 source note at its
+  tracked path. At v8.0 startup, GSD reports five phase directories and would
+  misarchive these v1 paths under v7.0; preserve them. The v7.0 phase records
+  are already in `.planning/milestones/v7.0-phases/`, so there are no v7.0
+  active phase directories to move. The archived Phase 22–23 working records
+  remain on the local `gsd/v4.0-audio` branch.
+- GSD's milestone initializer recognized only the `Shipped:` status label in
+  `.planning/MILESTONES.md`; v7.0 was already locally closed but used
+  `Completed locally:`. The v7.0 index now uses the recognized label, while its
+  closeout text continues to state that no software release occurred.

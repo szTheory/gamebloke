@@ -48,15 +48,20 @@ The owner authorized local runtime use of exactly `private/owner-roms/gba_bios.b
 
 ## Traceability
 
-Populated by roadmap creation; every v1 requirement must map to exactly one phase.
+Each v1 requirement maps to one roadmap phase.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
+| PKG-01 | Phase 25 | Pending |
+| SETUP-01 | Phase 26 | Pending |
+| SMOKE-01 | Phase 25 | Pending |
+| DOC-01 | Phase 26 | Pending |
+| APP-01 | Phase 27 | Pending (`blocking-human`, permitted host required) |
 
 **Coverage:**
 - v1 requirements: 5 total
-- Mapped to phases: 0
-- Unmapped: 5 (roadmap pending)
+- Mapped to phases: 5
+- Unmapped: 0
 
 ---
 *Requirements defined: 2026-11-30*

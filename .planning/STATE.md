@@ -1,15 +1,16 @@
 ---
 gsd_state_version: "1.0"
 milestone: v8.0
-current_phase_name: defining requirements
+current_phase: 25
+current_phase_name: Installable Libretro Core and Relocated Module Proof
 status: planning
-stopped_at: v7.0 was audited, passed, and archived locally. No successor milestone has been selected.
-last_updated: "2026-11-30T15:59:44.394Z"
+stopped_at: v8.0 roadmap prepared for owner review after requirements approval.
+last_updated: "2026-11-30T16:15:59Z"
 last_activity: 2026-11-30
-last_activity_desc: Milestone v8.0 started
-state_head: 810b6d2384e6fbe67f9cedb122cfd678803844c1
+last_activity_desc: Mapped the five approved v8.0 requirements to Phases 25–27
+state_head: 6173516eb5333ac0d92d295c58a03ec414dd67b3
 progress:
-  total_phases: 0
+  total_phases: 3
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -25,15 +26,16 @@ See: .planning/PROJECT.md (updated 2026-11-30)
 
 **Core value:** A fresh Gamebloke instance, given a named GBA profile, content, and timed logical input, produces deterministic, observable, evidence-backed machine behavior, and every result says exactly what it proves and what it does not.
 **Most recent milestone:** v7.0 Retail Route Triage and Diagnostic Libretro Foundation (completed locally; a GSD milestone label, not a software release)
-**Current focus:** Define v8.0 requirements for RetroArch core setup and first-launch readiness
+**Current focus:** Review the v8.0 roadmap for RetroArch core setup and first-launch readiness
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Phase: 25 of 27 (Installable Libretro Core and Relocated Module Proof)
 Plan: —
-Status: Defining requirements
-Last activity: 2026-11-30 — Milestone v8.0 started
+Status: Planning — roadmap approval pending
+Last activity: 2026-11-30 — All five owner-approved requirements mapped to Phases 25–27.
 
+Progress: [░░░░░░░░░░] 0%
 
 ## Performance Metrics
 
@@ -634,6 +636,13 @@ None yet.
 
 ### Blockers/Concerns
 
+The v8.0 roadmap awaits owner approval before Phase 25 begins. In Phase 27,
+APP-01 is `blocking-human` until the owner identifies a permitted host and
+confirms actual RetroArch discovery and visible first launch. Preserve the
+prior managed macOS launch denial. Phase 25 installation and relocated-module
+checks and Phase 26 setup and guidance can proceed after roadmap approval
+independently of the host gate.
+
 There is no blocker to the completed v7.0 scope. If commercial gameplay is
 promoted into a future milestone, its route, rights, BIOS G4, permitted host,
 and owner playability decisions remain open gates. Do not treat those future
@@ -671,6 +680,7 @@ Preserve their scope and authority constraints if reopened.
 
 - Phase 24.1 inserted after Phase 24: Split out diagnostic-only Libretro session work so it can proceed while the Phase 24 commercial route remains unresolved; retail throughput and Phase 26 remain gated. (URGENT)
 - Phase 24.1 inserted after Phase 24: Added diagnostic-only Libretro session work so real-module lifecycle/input/video/audio can proceed without a selected retail route; Phase 25 retail throughput and Phase 26 remain gated. (URGENT)
+- v8.0 continues after completed Phase 24.1. The earlier proposed v7.0 phases numbered 25 and 26 referred to deferred commercial work. The active phases use the owner's approved direct-selection diagnostic scope, with package and relocated-module checks first, isolated setup and guidance second, and the permitted-host gate last. See [v8.0 roadmap](ROADMAP.md).
 
 ## Deferred Items
 
@@ -741,11 +751,10 @@ Preserve their scope and authority constraints if reopened.
 
 ## Session Continuity
 
-Last session: 2026-11-30T01:31:05Z
-Stopped at: v7.0 was audited, passed, and archived locally. No successor milestone has been selected.
-Resume file: none; the old Phase 25 handoff was retired at milestone closeout.
+Last session: 2026-11-30T16:15:59Z
+Stopped at: v8.0 roadmap prepared for owner review after requirements approval.
+Resume file: None.
 
 ## Operator Next Steps
 
-
-- No action is needed now. When ready to choose the next scope, start `$gsd-new-milestone` and review the rolling roadmap options.
+- The owner reviews the proposed phase sequence. Once approved, resume the OpenGSD milestone handoff at Phase 25.
