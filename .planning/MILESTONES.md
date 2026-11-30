@@ -1,5 +1,22 @@
 # Milestones
 
+## v7.0 Retail Route Triage and Diagnostic Libretro Foundation (Shipped: 2026-11-30)
+
+**Phases completed:** 2 phases, 4 plans, 9 tasks
+**Verification:** 6/6 active requirements satisfied; both phase verifications passed; both local end-to-end paths are wired; Nyquist validation is complete.
+**Outcome:** Bounded commercial-route evidence and the diagnostic Libretro foundation are complete. No commercial game was confirmed playable. This is a local milestone closeout, not a software release or hardware qualification.
+**Closeout:** The audit passed and local planning files were archived. No commit or tag was created; this milestone did not produce a software release, and milestone numbering is separate from software versions.
+**Deferred:** PERF-02, RETRO-04, PERF-03, and PLAY-03 remain future requirements. The D-06 and BIOS G4 gates remain open. No successor milestone has been selected.
+**Scope note:** The earlier Phase 24 boundary mistake is recorded in the archived review and validation files; see the [milestone audit](milestones/v7.0-MILESTONE-AUDIT.md).
+
+**Key accomplishments:**
+- A standard-library admission CLI binds generated inputs, the exact build and profile, timed input, and bounded runner output to private receipts.
+- Fresh private probes and generated controls distinguish route eligibility, independent scene evidence, and a blocking scope decision.
+- Delivered bounded deterministic PCM through the real Libretro consumer and verified it with a local-only generated diagnostic.
+- Honored duplicate-frame negotiation and resent the cached complete frame after a stop when the frontend had not accepted duplication.
+
+---
+
 ## v6.0 Public API Host Session Readiness (Shipped: 2026-11-26)
 
 **Phases completed:** 2 phases, 3 plans, 7 tasks

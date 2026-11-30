@@ -1,47 +1,44 @@
 ---
 gsd_state_version: "1.0"
-milestone: v7.0
-milestone_name: First Commercial Gameplay in RetroArch
-current_phase: 24
-current_phase_name: Bounded Retail Triage
-status: verifying
-stopped_at: Completed 24-02-PLAN.md; blocking owner scope decision required before Phase 25
-last_updated: "2026-11-27T01:15:56.339Z"
-last_activity: 2026-11-26
-last_activity_desc: Phase 24 execution started
-state_head: 24c426ebf4385f38af980be12ce0e77e2e4b46c7
+milestone: v8.0
+current_phase_name: defining requirements
+status: planning
+stopped_at: v7.0 was audited, passed, and archived locally. No successor milestone has been selected.
+last_updated: "2026-11-30T15:59:44.394Z"
+last_activity: 2026-11-30
+last_activity_desc: Milestone v8.0 started
+state_head: 810b6d2384e6fbe67f9cedb122cfd678803844c1
 progress:
-  total_phases: 3
+  total_phases: 0
   completed_phases: 0
-  total_plans: 2
-  completed_plans: 2
+  total_plans: 0
+  completed_plans: 0
   percent: 0
+milestone_name: RetroArch Core Setup and First-Launch Readiness
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-11-26)
+See: .planning/PROJECT.md (updated 2026-11-30)
 
 **Core value:** A fresh Gamebloke instance, given a named GBA profile, content, and timed logical input, produces deterministic, observable, evidence-backed machine behavior, and every result says exactly what it proves and what it does not.
-**Most recent milestone:** v6.0 Public API Host Session Readiness (completed locally; a GSD milestone label, not a software version)
-**Current focus:** Phase 24 — Bounded Retail Triage
+**Most recent milestone:** v7.0 Retail Route Triage and Diagnostic Libretro Foundation (completed locally; a GSD milestone label, not a software release)
+**Current focus:** Define v8.0 requirements for RetroArch core setup and first-launch readiness
 
 ## Current Position
 
-Phase: 24 (Bounded Retail Triage) — EXECUTING
-Plan: 2 of 2
-Status: Phase complete — ready for verification
-Last activity: 2026-11-26 — Phase 24 execution started
-
-Progress: [░░░░░░░░░░] 0%
+Phase: Not started (defining requirements)
+Plan: —
+Status: Defining requirements
+Last activity: 2026-11-30 — Milestone v8.0 started
 
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 130
+- Total plans completed: 134
 - Average duration: -
 - Total execution time: 0.0 hours
 
@@ -67,6 +64,8 @@ Progress: [░░░░░░░░░░] 0%
 | 21 | 2 | - | - |
 | 22 | 1 | - | - |
 | 23 | 2 | - | - |
+| 24.1 | 2 | - | - |
+| 24 | 2 | - | - |
 
 **Recent Trend:** Not enough data to calculate yet.
 
@@ -221,6 +220,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 23 P02 | 1d | 2 tasks | 9 files |
 | Phase 24 P01 | 17m 10s | 2 tasks | 2 files |
 | Phase 24 P02 | 1h 59m | 3 tasks | 3 files |
+| Phase 24.1 P02 | not measured | 2 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -622,6 +622,11 @@ Recent decisions affecting current work:
 - [Phase 24]: Use generated controls only for this wave; do not infer retail compatibility or rights from them.
 - [Phase 24]: Keep the conditional alternate unselected unless it has its own supported endpoint evidence.
 - [Phase 24]: Preserve the owner scope gate and do not expand profile work before an explicit decision.
+- [Phase 24.1]: Gate NULL frame delivery on an accepted affirmative frontend capability response and a completed cached frame.
+- [Phase 24.1]: Keep duplicate-frame integration coverage in the local-only generated-diagnostic lane.
+- [Phase 24.1]: Dynamic Libretro consumer now verifies lifecycle, timed input, complete-frame fallback, capability-aware duplication, and bounded stereo PCM through the real module. — Keep the generated diagnostic and integration checks local-only under their recorded rights limits; Phase 24 retail qualification and BIOS G4 remain separate gates.
+- [Phase 24]: Owner decision (2026-11-29): Keep the existing Phase 24 commercial-route stop; do not start Phase 25 or further route investigation unless the owner reopens scope. — The primary route stops at a BIOS-dependent SWI, the alternate has no verified endpoint, D-06 authorizes research and scope definition only, and BIOS G4 remains open. This preserves existing authority and scope limits.
+- [Phase 24]: Owner decision (2026-11-29): Reopen a narrow, research-only review of the existing commercial route candidates to clarify the observed SWI blocker; no BIOS files/use, implementation, or new titles are authorized. — The review found no accessible first-party per-call reference. v7.0 was rescoped and closed at route triage plus the diagnostic Libretro foundation; future retail work remains gated.
 
 ### Pending Todos
 
@@ -629,10 +634,10 @@ None yet.
 
 ### Blockers/Concerns
 
-- `blocking-human` for v7.0 live acceptance. The owner must identify a permitted
-  RetroArch host and judge the scoped gameplay session. The earlier managed
-  macOS launch denial remains in effect for this workflow. Requirements,
-  planning, and automated checks can proceed within their approved scope.
+There is no blocker to the completed v7.0 scope. If commercial gameplay is
+promoted into a future milestone, its route, rights, BIOS G4, permitted host,
+and owner playability decisions remain open gates. Do not treat those future
+gates as approval to resume retail work.
 
 The remaining entries are historical or conditional gates from earlier phases.
 Preserve their scope and authority constraints if reopened.
@@ -660,7 +665,12 @@ Preserve their scope and authority constraints if reopened.
 - Phase 6 is archived with evidence gaps and remains incomplete. ARM and Thumb stop before their source-bound evaluators (`DIAG-04`); hosted Linux x64 GCC/Clang evidence is absent (`DET-02`). Do not relabel either as passed. No hosted run or publication is needed for the v2.0 planning handoff.
 - Phase 7 plan-path hygiene was resolved on 2026-11-16 by replacing local absolute paths with `$HOME` references. The canonical local workflow passed after the correction; see the Phase 7 Plan 01 deferred-items record.
 - macOS managed LaunchServices denied the installed RetroArch smoke with kLSNoLaunchPermissionErr; that result remains historical and was not retried. The owner ran the dependency-free terminal Libretro host and accepted the visible original demo; G6 is recorded as accepted for this scope. The terminal preview is downsampled and sub-real-time, and does not establish hardware qualification or broad compatibility.
-- Phase 24 D-06 blocking-human owner scope decision remains open. The sanitized private handoff is non-ready; do not begin expanded profile work or Phase 25 until the owner chooses whether to retain the current scope or authorize separately scoped rights-reviewed work.
+- Phase 24 D-06 owner decision was received on 2026-11-27: the owner authorizes a separately scoped, rights-reviewed investigation of the exact primary-route SWI/BIOS blocker and the next evidence-based gap. This authorizes research and scope definition only. It does not authorize BIOS bytes or use, BIOS-stub implementation (G4 remains open), new title probes outside the three approved roles, public CI, or redistribution. The sanitized private handoff remains non-ready; this decision is not gameplay qualification or approval to implement a broader profile.
+
+### Roadmap Evolution
+
+- Phase 24.1 inserted after Phase 24: Split out diagnostic-only Libretro session work so it can proceed while the Phase 24 commercial route remains unresolved; retail throughput and Phase 26 remain gated. (URGENT)
+- Phase 24.1 inserted after Phase 24: Added diagnostic-only Libretro session work so real-module lifecycle/input/video/audio can proceed without a selected retail route; Phase 25 retail throughput and Phase 26 remain gated. (URGENT)
 
 ## Deferred Items
 
@@ -718,14 +728,24 @@ Preserve their scope and authority constraints if reopened.
 - **Critical path review:** The measured CTest cost data's two largest cases were `timer.costs.contract` (84.01 seconds) and `profile.nc.cpu_policy_value` (83.45 seconds), both protecting distinct timing/profile contracts. The existing four-worker selection and full coverage remain; no safe coverage-preserving reduction was identified. Cheap generated and receipt checks ran before the canonical workflow.
 - **Evidence reuse:** After final documentation commits, only the recorded Git source revision changed; runner/source inputs, profile, candidate and input bindings, machine bindings, and guest observations matched. Existing completed attempts were revalidated at the final head without another guest replay.
 
+## Phase 24 SWI Scope Research — 2026-11-27
+
+- **Authorization:** D-06 authorized research and scope definition; the owner separately authorized one-purpose pre-entry R0-R2 and candidate-extent instrumentation for the approved primary route. Neither decision authorizes implementation, profile expansion, BIOS use, or a new title probe. G4 remains open.
+- **Measured observation:** A fresh exception-trace-only replay of the approved primary route, under the current direct-start/no-BIOS, ROM-only profile, recorded Thumb SWI `0x0B`. The guest stopped with `no-bios-swi` after 249,275 guest cycles and 479 instructions, before the declared 120-frame bound. The trace completed with one exception record. No video or audio capture was requested.
+- **Authorized follow-up capture:** The owner separately authorized a one-purpose fresh replay with pre-exception R0-R2 and candidate memory-extent reporting. It reproduced the same `no-bios-swi` stop at 249,275 cycles and 479 instructions, with one matching Thumb SWI `0x0B` trace record. Under the secondary `CpuSet` interpretation, the captured fields describe 224 incrementing 32-bit units (candidate 896-byte source and destination spans) from ROM address space to IWRAM (CPU internal working RAM). The exact registers and addresses remain only in ignored private evidence. No guest-memory bytes, video, or audio were captured.
+- **Service-name evidence:** mGBA source and GBATEK independently map `0x0B` to `CpuSet`, making that the likely interpretation. These are not Nintendo's per-call reference. Nintendo's AGB Programming Manual documents the general R0-R3 argument convention and points to a separate AGB System Call Reference; a targeted search found only a secondary inventory lead and did not locate the reference itself. The exact captured registers and addresses remain in ignored private evidence; their `CpuSet` roles and candidate extents remain conditional inference.
+- **Verifier boundary:** This one-purpose trace receipt returned `EVIDENCE_INCOMPLETE` for the primary route because it lacks the full route disposition/handoff. It does not close Phase 24 or establish a post-handler checkpoint.
+- **Next evidence:** Locate the primary per-call reference before treating the service name or candidate spans as qualified. The register capture is complete, but its CpuSet interpretation remains secondary-source inference. Do not infer renderer, timing, backup-device, or performance work from this first stop.
+- **Scope gates:** G4 BIOS-stub review remains open. No BIOS bytes/use, handler implementation, profile change, title expansion, public fixture, or Phase 25 work follows from this research result.
+- See [Phase 24 SWI scope research](research/PHASE24-SWI-SCOPE.md) and [provisional compatibility scope](research/NEXT-MILESTONE-COMPATIBILITY-SCOPE.md). Raw trace, receipt, content bindings, and other private evidence remain in ignored local storage.
+
 ## Session Continuity
 
-Last session: 2026-11-27T01:15:56.313Z
-Stopped at: Completed 24-02-PLAN.md; blocking owner scope decision required before Phase 25
-Resume file: None
+Last session: 2026-11-30T01:31:05Z
+Stopped at: v7.0 was audited, passed, and archived locally. No successor milestone has been selected.
+Resume file: none; the old Phase 25 handoff was retired at milestone closeout.
 
 ## Operator Next Steps
 
-- Resolve the Phase 24 D-06 owner scope decision. Keep Phase 25 blocked until
-  the owner either retains the current scope or authorizes separately scoped
-  work after rights and authority review.
+
+- No action is needed now. When ready to choose the next scope, start `$gsd-new-milestone` and review the rolling roadmap options.

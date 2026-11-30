@@ -90,6 +90,17 @@ physical hardware qualification, and subjective judgment as explicit human
 gates. Do not turn routine plan steps or useful local verification into
 approval requests.
 
+### Commercial compatibility evidence
+
+Distinguish generic ROM loading from game compatibility. Treat a black screen
+as an observation, then report loader admission, guest progress or stop reason,
+valid-frame status, and frontend presentation separately. Advance from the
+first confirmed blocker and replay the same route after each material fix;
+expand to video, timing, save-device, or other machine work only when evidence
+identifies that need. Keep a small, rights-reviewed test-ROM ladder: component
+tests support only their named behavior, while a bounded commercial route is
+required for a commercial-compatibility claim.
+
 ## Verification, CI, and releases
 
 - Target zero owner UAT for objectively machine-checkable behavior. Run and inspect useful local CLI/API checks; add integration, guest, installed-consumer, host, or smoke checks only when each proves a distinct boundary. Use throwaway local checks when they provide useful feedback without recurring CI value. Do not ask the owner to run commands or builds the agent can run safely.
@@ -168,3 +179,18 @@ Do not inspect subdirectories or other file extensions, including `.agb`. The
 Phase 24 probe scope remains limited to its three approved candidate roles.
 This authorization does not extend to BIOS or save files, public CI use,
 committing or uploading content, or redistribution.
+
+Owner correction (2026-11-29): locating an authorized manifest and checking its
+receipt metadata are agent-owned tasks. Search the already authorized project
+storage and continue when the manifest matches the approved scope; do not ask
+the owner to find files or perform artifact forensics. This does not widen the
+approved candidate, extension, BIOS, save, or redistribution boundaries above.
+
+Owner correction (2026-11-30): the owner authorized local inspection and use
+of exactly `private/owner-roms/gba_bios.bin` as a GBA BIOS runtime input after
+identity verification. Keep it under the ignored `private/` tree; never stage,
+commit, upload, use in public CI, or redistribute it. The matching fingerprint
+establishes file identity only, not acquisition provenance or broader rights.
+This file-specific authorization does not change the current `agb` profile,
+authorize BIOS support/profile implementation, or clear G4's separate gate on
+authored BIOS-stub code. It does not extend to other BIOS or save files.
