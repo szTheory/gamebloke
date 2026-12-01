@@ -115,7 +115,7 @@ Task 2 RED evidence at `.gsd/tdd-evidence/26-01/unsupported-platform-red.json` w
 - **Verification:** The refusal matrix passed with empty task roots and preserved sentinels.
 - **Committed in:** `40bd481`
 
-**Total deviations:** 2 auto-fixed (1 Rule 1 bug, 1 Rule 3 blocking issue)  
+**Total deviations:** 2 auto-fixed (1 Rule 1 bug, 1 Rule 3 blocking issue)
 **Impact on plan:** Both fixes preserve the requested path-safety contract and stay within the synthetic preflight scope.
 
 ## Issues Encountered
@@ -137,6 +137,6 @@ Plan 26-02 can document the verified preparation interface and its limits. This 
 - Confirmed the final plan-head measurement is `730a54d145bff1785898e65c271a79ef57d6ab09`.
 
 ---
-*Phase: 26-isolated-retroarch-setup-and-first-use-guide*  
+*Phase: 26-isolated-retroarch-setup-and-first-use-guide*
 *Completed: 2026-12-01*
 
