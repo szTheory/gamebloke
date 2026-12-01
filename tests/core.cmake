@@ -87,6 +87,14 @@ gbl_add_test(
     -P "${CMAKE_SOURCE_DIR}/tests/gates/runner_relocation.cmake")
 
 if(GBL_LANE STREQUAL "ci")
+  find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+  gbl_add_test(
+    NAME retroarch.setup.preflight
+    LABELS gate integration libretro
+    COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_SOURCE_DIR}/tests/retroarch_preflight_test.py")
+  set_tests_properties(retroarch.setup.preflight PROPERTIES TIMEOUT 5)
+
   gbl_add_test(
     NAME libretro.package.layout
     LABELS gate integration libretro
