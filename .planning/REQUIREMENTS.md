@@ -11,7 +11,7 @@ Make the existing Libretro module and its matching metadata installable, explici
 
 ### Install and direct launch
 
-- [ ] **PKG-01**: A developer can install the Gamebloke Libretro module and its exact same-basename `.info` file together through an opt-in, relocatable CMake component under a caller-selected prefix. The installed layout uses relative destinations and is verified on the existing Ubuntu x86_64 and macOS arm64 CI platforms.
+- [x] **PKG-01**: A developer can install the Gamebloke Libretro module and its exact same-basename `.info` file together through an opt-in, relocatable CMake component under a caller-selected prefix. The installed layout uses relative destinations and is verified on the existing Ubuntu x86_64 and macOS arm64 CI platforms.
 - [ ] **SETUP-01**: A developer can launch the generated Gamebloke `.gba` diagnostic with the installed core explicitly selected through a dedicated RetroArch configuration. All writable RetroArch paths used by the flow remain under the isolated task root; the setup does not modify normal user configuration or create persistent playlist associations.
 
 ### Installed-consumer proof and guidance
@@ -52,7 +52,7 @@ Each v1 requirement maps to one roadmap phase.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| PKG-01 | Phase 25 | Pending |
+| PKG-01 | Phase 25 | Complete |
 | SETUP-01 | Phase 26 | Pending |
 | SMOKE-01 | Phase 25 | Complete |
 | DOC-01 | Phase 26 | Pending |
@@ -65,4 +65,4 @@ Each v1 requirement maps to one roadmap phase.
 
 ---
 *Requirements defined: 2026-11-30*
-*Last updated: 2026-11-30 after owner scope approval*
+*Last updated: 2026-11-30 after Phase 25 hosted verification*

@@ -2,20 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v8.0
 milestone_name: RetroArch Core Setup and First-Launch Readiness
-current_phase: 25
-current_phase_name: Installable Libretro Core and Relocated Module Proof
-status: Phase 25 package checks pass on both hosts; one measured 10-minute diagnostics retry is authorized
-stopped_at: Synchronize the 10-minute diagnostics budget and controls, then run the one authorized hosted retry
-last_updated: "2026-12-01T04:21:23Z"
+current_phase: 26
+current_phase_name: Isolated RetroArch Setup and First-Use Guide
+status: planning
+stopped_at: Phase 25 complete, ready to plan Phase 26
+last_updated: "2026-12-01T04:55:46Z"
 last_activity: 2026-12-01
-last_activity_desc: Owner authorized one hosted retry with a 10-minute macOS ARM diagnostics budget after the prior run hit the 8-minute cap.
-state_head: 4e21bc9de5e59c09bdbec70480b2b8654036584e
+last_activity_desc: Phase 25 complete, transitioned to Phase 26
+state_head: 7f48f134e20d5fd0a2c08742bb65077d7cbb2b68
 progress:
   total_phases: 3
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 2
   completed_plans: 2
-  percent: 0
+  percent: 33
 ---
 
 # Project State
@@ -26,21 +26,21 @@ See: .planning/PROJECT.md (updated 2026-11-30)
 
 **Core value:** A fresh Gamebloke instance, given a named GBA profile, content, and timed logical input, produces deterministic, observable, evidence-backed machine behavior, and every result says exactly what it proves and what it does not.
 **Most recent milestone:** v7.0 Retail Route Triage and Diagnostic Libretro Foundation (completed locally; a GSD milestone label, not a software release)
-**Current focus:** Complete the owner-authorized 10-minute macOS ARM diagnostics retry for Phase 25
+**Current focus:** Plan and execute Phase 26, the isolated RetroArch setup and first-use guide
 
 ## Current Position
 
-Phase: 25 of 27 (Installable Libretro Core and Relocated Module Proof)
-Plan: 25-01 and 25-02 complete; both native package checks passed, but required CI is not green.
-Status: Phase 25 package tests pass on both platforms; one measured 10-minute hosted retry is authorized.
-Last activity: 2026-12-01 — Owner authorized one retry with a 10-minute macOS ARM diagnostics budget.
+Phase: 26 of 27 (Isolated RetroArch Setup and First-Use Guide)
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-11-30 — Phase 25 complete, transitioned to Phase 26
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [███░░░░░░░] 33%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 134
+- Total plans completed: 136
 - Average duration: -
 - Total execution time: 0.0 hours
 
@@ -68,6 +68,7 @@ Progress: [░░░░░░░░░░] 0%
 | 23 | 2 | - | - |
 | 24.1 | 2 | - | - |
 | 24 | 2 | - | - |
+| 25 | 2 | - | - |
 
 **Recent Trend:** Not enough data to calculate yet.
 
@@ -636,15 +637,12 @@ None yet.
 
 ### Blockers/Concerns
 
-The v8.0 roadmap is approved. Phase 25's local implementation and automated
-checks are complete, but PKG-01 remains `blocking-human` until the owner renews
-hosted-run authorization and approves an authorized way to run this candidate
-while the no-stage/no-commit restriction remains in force. Both Ubuntu x86_64
-and macOS arm64 hosted package results are required before Phase 25 completes;
-Phase 26 must not auto-advance while that gate is open. In Phase 27, APP-01 is
-also `blocking-human` until the owner identifies a permitted host and confirms
-actual RetroArch discovery and visible first launch. Preserve the prior
-managed macOS launch denial.
+The v8.0 roadmap is approved. Phase 25 is complete: hosted run 46575650653
+passed the Ubuntu x86_64 and macOS arm64 package checks, all required workflow
+jobs, and the 10-minute macOS ARM diagnostics lane. Phase 26 is ready to plan.
+In Phase 27, APP-01 remains `blocking-human` until the owner identifies a
+permitted host and confirms actual RetroArch discovery and visible first
+launch. Preserve the prior managed macOS launch denial.
 
 There is no blocker to the completed v7.0 scope. If commercial gameplay is
 promoted into a future milestone, its route, rights, BIOS G4, permitted host,
@@ -754,19 +752,15 @@ Preserve their scope and authority constraints if reopened.
 
 ## Session Continuity
 
-Last session: 2026-12-01T04:21:23Z
-Stopped at: Owner authorized one hosted retry with a 10-minute cap for macOS ARM diagnostics.
-Resume file: Synchronize the workflow, exact job budget, source preflight, and negative controls; run local checks; push once; inspect that hosted run. If any required job is red, stop and request fresh direction.
+Last session: 2026-12-01T04:55:46Z
+Stopped at: Phase 25 complete; continuing the autonomous workflow with Phase 26
+Resume file: Run Phase 26 smart discuss, plan, implementation, and verification. Do not launch RetroArch; preserve Phase 27 as a blocking-human gate.
 
 ## Operator Next Steps
 
-- Hosted run 46560897794 for candidate `4e21bc9` passed
-  `libretro.package.layout` in both Ubuntu x86_64 and macOS arm64 build jobs.
-  `CI required` failed because `diagnostics (darwin-arm64, arm)` was cancelled
-  at its 8-minute limit after 551/551 tests and the post-inventory check
-  passed. The owner authorized one retry with a 10-minute macOS ARM
-  diagnostics limit. Keep the workflow, exact budget manifest, preflight
-  baseline, and mismatch controls synchronized. Push one candidate update and
-  inspect only that resulting hosted run. If any required job is red, stop
-  without retrying. Keep Phase 25 pending and Phase 26 stopped until the retry
-  resolves the required gate.
+- Phase 25 is complete at `7f48f134e20d5fd0a2c08742bb65077d7cbb2b68`;
+  hosted run 46575650653 passed every required job, including all 551 macOS
+  ARM diagnostics tests in 359.86 seconds under the authorized 10-minute cap.
+- Continue with Phase 26. Keep its setup checks headless and preserve Phase 27
+  as a `blocking-human` gate; the managed macOS RetroArch launch denial has
+  not been retried or bypassed.

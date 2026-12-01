@@ -25,8 +25,10 @@ Libretro Foundation. Its six in-scope requirements and both phases passed local
 verification. The route evidence did not confirm a playable commercial game;
 retail throughput and live RetroArch gameplay were deferred. v8.0 is selected
 for RetroArch core setup and first-launch readiness; its requirements and
-roadmap are being formalized. The SWI source, BIOS authority, and G4 gates
-remain open. No software release or hardware qualification is claimed.
+roadmap are approved, and Phase 25's install and relocated-consumer work is
+complete. Phase 26 covers isolated setup and guidance; actual RetroArch first
+launch remains a separate owner gate. The SWI source, BIOS authority, and G4
+gates remain open. No software release or hardware qualification is claimed.
 
 ## Current Milestone: v8.0 RetroArch Core Setup and First-Launch Readiness
 
@@ -149,6 +151,11 @@ option; v8.0 now covers the independent first-launch boundary.
 
 ### Validated
 
+- ✓ **PKG-01, SMOKE-01:** The opt-in Libretro module/metadata component installs
+  as a relocatable pair, and the relocated module passes the generated
+  no-BIOS diagnostic consumer checks. Ubuntu x86_64 and macOS arm64 package
+  checks plus all required hosted jobs passed in run 46575650653 — Phase 25.
+
 - ✓ Named `agb` machine profile with direct-start/no-BIOS boot policy, ROM-only cartridge scope, and explicit evidence labels — Phase 3, extended through Phase 10. The profile does not claim backup devices or hardware-qualified timing.
 - ✓ Portable canonical machine core with caller-owned deterministic state and host services kept behind adapters — Phase 3 and Phases 7–10.
 - ✓ A deterministic headless runner reports guest semantics, machine time, device/CPU observations, and supported raw video and audio separately — Phases 4, 7, and 10; raw audio was added in v4.0.
@@ -182,14 +189,9 @@ option; v8.0 now covers the independent first-launch boundary.
 
 ### Active
 
-- **PKG-01:** Install the platform module and matching `.info` metadata as one
-  opt-in, relocatable CMake component, with an inspectable installed layout.
 - **SETUP-01:** Select the installed Gamebloke core explicitly for the generated
   `.gba` diagnostic through an isolated RetroArch configuration whose writable
   paths stay inside the task root; do not create persistent playlist state.
-- **SMOKE-01:** Load the relocated module in the existing dynamic consumer and
-  verify the generated diagnostic's expected behavior and refusal/state
-  postconditions without using commercial content or BIOS input.
 - **DOC-01:** Explain the supported platform matrix and first-use steps, and
   accurately describe persistent cartridge saves, save states, audio evidence,
   and the limits of installed-consumer proof.
@@ -346,4 +348,4 @@ evidence, rights, host access, and owner authority.
 4. Update Context with current state
 
 ---
-*Last updated 2026-11-30 during v8.0 milestone kickoff; v7.0 remains the latest completed milestone.*
+*Last updated 2026-11-30 after Phase 25 verification; v7.0 remains the latest completed milestone.*

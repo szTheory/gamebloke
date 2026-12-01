@@ -9,7 +9,7 @@
 - ✅ **v5.0 Deterministic Core API and Installed Consumer Proof** — Completed locally 2026-11-24; 9/9 requirements and both phases verified. See [archive](milestones/v5.0-ROADMAP.md) and [audit](milestones/v5.0-MILESTONE-AUDIT.md).
 - ✅ **v6.0 Public API Host Session Readiness** — Completed locally 2026-11-25; both phases and end-to-end flows verified. See [archive](milestones/v6.0-ROADMAP.md) and [audit](milestones/v6.0-MILESTONE-AUDIT.md).
 - ✅ **v7.0 Retail Route Triage and Diagnostic Libretro Foundation** — Completed locally 2026-11-30 after an approved scope change; 6/6 active requirements passed. No commercial gameplay, retail-speed, software-release, or hardware-qualification claim is made. See [archive](milestones/v7.0-ROADMAP.md) and [audit](milestones/v7.0-MILESTONE-AUDIT.md).
-- 🚧 **v8.0 RetroArch Core Setup and First-Launch Readiness** — Phases 25–27. Requirements approved on 2026-11-30. Roadmap awaiting approval.
+- 🚧 **v8.0 RetroArch Core Setup and First-Launch Readiness** — Phases 25–27. Requirements and roadmap approved on 2026-11-30; Phase 25 is complete.
 
 ## v8.0 — RetroArch Core Setup and First-Launch Readiness
 
@@ -30,7 +30,7 @@ authorized local BIOS file is outside v8.0 and G4 remains open.
 
 ## Phases
 
-- [ ] **Phase 25: Installable Libretro Core and Relocated Module Proof** - Install the paired core and metadata and verify the relocated module with the generated diagnostic.
+- [x] **Phase 25: Installable Libretro Core and Relocated Module Proof** - Install the paired core and metadata and verify the relocated module with the generated diagnostic. (completed 2026-11-30)
 - [ ] **Phase 26: Isolated RetroArch Setup and First-Use Guide** - Prepare and check direct core selection and document the supported setup and evidence.
 - [ ] **Phase 27: Permitted-Host RetroArch First Launch** - Confirm actual core discovery and visible diagnostic launch on a permitted host (`blocking-human`).
 
@@ -50,16 +50,14 @@ authorized local BIOS file is outside v8.0 and G4 remains open.
 2. The package check passes on Ubuntu x86_64 (`.so`) and macOS arm64 (`.dylib`), including after relocating the prefix. Missing or misnamed metadata fails the check. The layout checks use no local-only content.
 3. The existing dynamic consumer loads the module from the relocated install and gets the expected guest behavior from the locally generated no-BIOS diagnostic. The check refuses missing installed artifacts and verifies the relevant content refusals, state and buffer postconditions, and clean retry through the installed module. Generated diagnostic bytes stay outside public CI.
 
-**Plans**: 2/2 plans executed
+**Plans**: 2/2 plans complete
 - [x] 25-01-PLAN.md
 - [x] 25-02-PLAN.md
 
-**Gate** (`blocking-human`): The content-free package test is implemented and
-passes locally, but the Ubuntu x86_64 and macOS arm64 hosted results are still
-required for PKG-01. The owner must renew hosted-run authorization and approve
-an authorized way to run this candidate while the no-stage/no-commit
-restriction remains in force. Keep Phase 25 in progress and do not
-auto-advance Phase 26 until both hosted jobs pass.
+**Hosted evidence:** Run [46575650653](https://github.com/szTheory/gamebloke/actions/runs/46575650653)
+passed the required workflow for candidate `7f48f134e20d5fd0a2c08742bb65077d7cbb2b68`,
+including the Ubuntu x86_64 and macOS arm64 package checks and the macOS ARM
+diagnostics lane. Phase 25 is complete; no human gate remains for this phase.
 
 ### Phase 26: Isolated RetroArch Setup and First-Use Guide
 
@@ -132,7 +130,7 @@ clear its D-06 owner decision gate.
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 25. Installable Libretro Core and Relocated Module Proof | 2/2 | In Progress | — |
+| 25. Installable Libretro Core and Relocated Module Proof | 2/2 | Complete    | 2026-11-30 |
 | 26. Isolated RetroArch Setup and First-Use Guide | 0/TBD | Not started | — |
 | 27. Permitted-Host RetroArch First Launch | 0/TBD | Blocked pending a permitted host (`blocking-human`) | — |
 
