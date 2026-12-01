@@ -109,6 +109,7 @@ and the inventory check, and a stale `junit.xml` is deleted only at configure.
 | `Linux runner audio` | `sh scripts/linux-lane.sh runner-audio gcc` | Focused pinned Linux GCC build, audio writer controls, CLI and result-schema gates before the full matrix. |
 | `asan` | `sh scripts/linux-lane.sh asan` | AddressSanitizer and UBSan with clang-21. Linux only; the script runs it in a digest-pinned `ubuntu:26.04` container (needs Docker). |
 | `hygiene` | `cmake --workflow --preset hygiene` | The hygiene and signature gates and their controls, plus the Phase 2 evidence validators and their controls, with no compile of the product. |
+| RetroArch first use | [Isolated first-use guide](retroarch-first-use.md) | Builds and installs the Libretro component, generates the local BIOS-free diagnostic, and prepares a command for inspection without launching RetroArch. |
 | `local-timer0` | See [the Timer 0 fixture notice](../tests/fixtures/timer0-NOTICE.md) | Local-only guest generation/indexing and Timer 0 bus-time/determinism checks. Refuses to configure when `CI` is truthy; never use in hosted CI. |
 | `local CPU fixtures` | `sh scripts/run-local-cpu-suites.sh --fetch --build-dir build/ci` | Local-only jsmolka ARM, Thumb, and memory suites; never run in hosted CI. |
 

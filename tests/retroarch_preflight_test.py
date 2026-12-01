@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import runpy
 import shlex
 import shutil
@@ -174,7 +175,9 @@ class RetroArchPreflightTests(unittest.TestCase):
 
     def test_first_use_guide_matches_build_and_preparation_contract(self) -> None:
         guide = (ROOT / "docs/retroarch-first-use.md").read_text(encoding="utf-8")
+        verify_guide = (ROOT / "docs/verify.md").read_text(encoding="utf-8")
         cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        metadata = (ROOT / "adapters/libretro/gamebloke_libretro.info").read_text(encoding="utf-8")
         manifest = json.loads(
             (ROOT / "tests/fixtures/libretro-audio-manifest.json").read_text(encoding="utf-8")
         )
@@ -215,7 +218,40 @@ class RetroArchPreflightTests(unittest.TestCase):
         self.assertIn("--target gamebloke_libretro gbl_libretro_audio_provenance", guide)
         self.assertIn('row["build"]["artifact"]["path"]', guide)
         self.assertIn('row["id"] == "libretro-audio-diagnostic"', guide)
+        self.assertIn("tests/fixtures/libretro-audio-manifest.json", guide)
         self.assertNotIn("glob(", guide)
+
+        verify_link = re.search(
+            r"\[Isolated first-use guide\]\(([^)]+)\)", verify_guide
+        )
+        self.assertIsNotNone(verify_link)
+        verify_target = (ROOT / "docs" / verify_link.group(1)).resolve()
+        self.assertEqual(verify_target, (ROOT / "docs/retroarch-first-use.md").resolve())
+        self.assertTrue(verify_target.is_file())
+        for link in re.findall(r"\]\(([^)]+)\)", guide):
+            if link.startswith(("https://", "http://")):
+                continue
+            target = (ROOT / "docs" / link.split("#", 1)[0]).resolve()
+            self.assertTrue(target.is_file(), f"broken guide link: {link}")
+
+        for feature in ("libretro_saves = false", "savestate = false"):
+            self.assertIn(feature, guide)
+            metadata_key = feature.split("=", 1)[0].strip()
+            metadata_row = next(
+                line for line in metadata.splitlines()
+                if line.strip().startswith(metadata_key + " ")
+            )
+            self.assertRegex(metadata_row, r'=\s*"false"$')
+        normalized_guide = " ".join(guide.split()).lower()
+        for evidence in (
+            "phase 24.1", "scripted dynamic libretro consumer",
+            "32,768 samples per second", "not evidence of retroarch host audio",
+            "phase 25 verification report", "relocated installed module",
+            "phase 26 checks command preparation", "synthetic profile sentinels",
+            "actual application discovery, visible presentation", "permitted host",
+            "blocking-human", "do not launch it or try to work around that policy",
+        ):
+            self.assertIn(evidence, normalized_guide)
 
         documented_options = ("--prefix", "--diagnostic", "--task-root", "--retroarch")
         for option in documented_options:
