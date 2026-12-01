@@ -4,17 +4,17 @@ milestone: v8.0
 milestone_name: RetroArch Core Setup and First-Launch Readiness
 current_phase: 25
 current_phase_name: Installable Libretro Core and Relocated Module Proof
-status: Roadmap approved; Phase 25 discussion is next
-stopped_at: v8.0 roadmap approved; ready for Phase 25 discussion.
-last_updated: "2026-11-30T16:27:48.574Z"
-last_activity: 2026-11-30
-last_activity_desc: Owner approved the v8.0 roadmap; Phase 25 discussion is next.
-state_head: e304a7940d322ac235e4bdcad8dc9fc071c7e172
+status: Phase 25 corrected candidate ready for one hosted retry
+stopped_at: Corrected report passes local hygiene; update PR 12 to trigger the single authorized hosted attempt
+last_updated: "2026-12-01T02:21:49Z"
+last_activity: 2026-12-01
+last_activity_desc: Corrected verification report passed the local hygiene workflow; one hosted retry is authorized.
+state_head: 885da1cb1f93394bab319bdd9c16a6b4b1c1d072
 progress:
   total_phases: 3
   completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
+  total_plans: 2
+  completed_plans: 2
   percent: 0
 ---
 
@@ -26,14 +26,14 @@ See: .planning/PROJECT.md (updated 2026-11-30)
 
 **Core value:** A fresh Gamebloke instance, given a named GBA profile, content, and timed logical input, produces deterministic, observable, evidence-backed machine behavior, and every result says exactly what it proves and what it does not.
 **Most recent milestone:** v7.0 Retail Route Triage and Diagnostic Libretro Foundation (completed locally; a GSD milestone label, not a software release)
-**Current focus:** Phase 25 discussion: Installable Libretro Core and Relocated Module Proof
+**Current focus:** Run the single authorized corrected candidate on the hosted Ubuntu/macOS matrix
 
 ## Current Position
 
 Phase: 25 of 27 (Installable Libretro Core and Relocated Module Proof)
-Plan: —
-Status: Roadmap approved; Phase 25 discussion is next
-Last activity: 2026-11-30 — Owner approved the v8.0 roadmap; Phase 25 discussion is next.
+Plan: 25-01 and 25-02 complete; corrected candidate is ready for hosted verification.
+Status: Phase 25 corrected candidate ready for one hosted retry.
+Last activity: 2026-12-01 — Corrected verification report passed the local hygiene workflow.
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -636,12 +636,15 @@ None yet.
 
 ### Blockers/Concerns
 
-The v8.0 roadmap awaits owner approval before Phase 25 begins. In Phase 27,
-APP-01 is `blocking-human` until the owner identifies a permitted host and
-confirms actual RetroArch discovery and visible first launch. Preserve the
-prior managed macOS launch denial. Phase 25 installation and relocated-module
-checks and Phase 26 setup and guidance can proceed after roadmap approval
-independently of the host gate.
+The v8.0 roadmap is approved. Phase 25's local implementation and automated
+checks are complete, but PKG-01 remains `blocking-human` until the owner renews
+hosted-run authorization and approves an authorized way to run this candidate
+while the no-stage/no-commit restriction remains in force. Both Ubuntu x86_64
+and macOS arm64 hosted package results are required before Phase 25 completes;
+Phase 26 must not auto-advance while that gate is open. In Phase 27, APP-01 is
+also `blocking-human` until the owner identifies a permitted host and confirms
+actual RetroArch discovery and visible first launch. Preserve the prior
+managed macOS launch denial.
 
 There is no blocker to the completed v7.0 scope. If commercial gameplay is
 promoted into a future milestone, its route, rights, BIOS G4, permitted host,
@@ -751,10 +754,16 @@ Preserve their scope and authority constraints if reopened.
 
 ## Session Continuity
 
-Last session: 2026-11-30T16:15:59Z
-Stopped at: v8.0 roadmap approved; ready for Phase 25 discussion.
-Resume file: None.
+Last session: 2026-12-01T02:21:49Z
+Stopped at: The sanitized candidate passed the local hygiene workflow; one corrected hosted attempt is authorized.
+Resume file: Update PR 12 with the sanitized candidate and inspect its single corrected run. Stop on any red result.
 
 ## Operator Next Steps
 
-- The owner reviews the proposed phase sequence. Once approved, resume the OpenGSD milestone handoff at Phase 25.
+- Hosted PR #12 run 46558813589 failed `hygiene.tree` because
+  `25-VERIFICATION.md` contained absolute local links. The required build,
+  ASan, and diagnostics jobs were skipped, and `CI required` failed. The
+  owner authorized one sanitized correction and one hosted attempt. If any
+  required job is red after that attempt, stop and request fresh direction.
+  Keep Phase 25 pending and Phase 26 stopped until both native package jobs
+  pass.

@@ -56,6 +56,18 @@ def generated_image() -> tuple[bytes, str, str]:
     return bytes(image), title.hex(), game_code.hex()
 
 
+def generated_role_headers(case_ids: Any) -> dict[str, dict[str, Any]]:
+    _image, title_hex, game_code_hex = generated_image()
+    return {
+        case_id: {
+            "title_hex": title_hex,
+            "game_code_hex": game_code_hex,
+            "revision": 0,
+        }
+        for case_id in case_ids
+    }
+
+
 def write_json(path: Path, value: Any) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.write_text(json.dumps(value, sort_keys=True) + "\n", encoding="utf-8")
@@ -133,21 +145,62 @@ def generated_route_workspace(
     manifest_path, logo_sha = generated_workspace(build_dir, runner_path)
     manifest = load_manifest(manifest_path)
     template = manifest["cases"][0]
+    private_root = manifest_path.parent
+    generated_image_path = private_root / "images" / "tracer.gba"
+    scoped_image_path = private_root / "gameplay-test" / "route-control.gba"
+    scoped_image_path.parent.mkdir(mode=0o700)
+    shutil.copyfile(generated_image_path, scoped_image_path)
+    os.chmod(scoped_image_path, 0o600)
     cases = []
     for case_id, title in case_titles.items():
         case = copy.deepcopy(template)
         case["id"] = case_id
         case["title"] = title
+        case["image_path"] = "gameplay-test/route-control.gba"
         case["source"] = {
             "kind": "owner-approved",
-            "reference": "generated-local-only-control",
+            "reference": "self-asserted-control-metadata",
             "revision": "generated-1",
             "permitted_use": ["local-only"],
         }
         cases.append(case)
     manifest["cases"] = cases
     write_json(manifest_path, manifest)
+    write_json(
+        private_root / retail.APPROVED_BINDINGS_FILENAME,
+        {
+            "schema": "gamebloke.phase24-candidate-bindings/1",
+            "authority": "owner-authorized-local-gba-phase24-scope",
+            "permitted_use": "local-only",
+            "roles": {
+                case["id"]: {
+                    "image_path": case["image_path"],
+                    "image_sha256": case["image_sha256"],
+                    "image_bytes": scoped_image_path.stat().st_size,
+                    "header": case["header"],
+                }
+                for case in cases
+            },
+        },
+    )
     return manifest_path, logo_sha
+
+
+def refresh_generated_role_binding(manifest_path: Path, case_id: str) -> None:
+    """Enroll a changed generated control image as a fresh synthetic identity."""
+    manifest = load_manifest(manifest_path)
+    case = next(item for item in manifest["cases"] if item["id"] == case_id)
+    image_path = manifest_path.parent / case["image_path"]
+    image = image_path.read_bytes()
+    receipt_path = manifest_path.parent / retail.APPROVED_BINDINGS_FILENAME
+    receipt = load_manifest(receipt_path)
+    receipt["roles"][case_id] = {
+        "image_path": case["image_path"],
+        "image_sha256": hashlib.sha256(image).hexdigest(),
+        "image_bytes": len(image),
+        "header": case["header"],
+    }
+    write_json(receipt_path, receipt)
 
 
 def run_tracer(runner_path: Path, build_dir: Path) -> dict[str, Any]:
@@ -346,7 +399,11 @@ class RetailTriageLocalTest(unittest.TestCase):
         )
         self._refuse_mutation(
             lambda manifest, _workspace, _root: manifest["cases"][0]["source"].update(
-                permitted_use=[]), "permission-missing"
+                permitted_use=[]), "manifest-invalid"
+        )
+        self._refuse_mutation(
+            lambda manifest, _workspace, _root: manifest["cases"][0].update(
+                backup_device={}), "candidate-identity"
         )
 
         def changed_header(manifest, _workspace, _root):
@@ -357,6 +414,245 @@ class RetailTriageLocalTest(unittest.TestCase):
             lambda manifest, _workspace, _root: manifest["cases"][0].update(
                 revision=1), "candidate-identity"
         )
+
+    def test_production_admission_enforces_owner_path_scope(self) -> None:
+        manifest_path, logo_sha = generated_route_workspace(
+            self.build_dir, self.runner_path, retail.APPROVED_TITLES
+        )
+        private_root = manifest_path.parent
+        invalid_paths = (
+            "images/tracer.gba",
+            "gameplay-test/nested/route-control.gba",
+            "gameplay-test/route-control.agb",
+            "gameplay-test/../gameplay-test/route-control.gba",
+        )
+        with (
+            patch.object(
+                retail,
+                "APPROVED_HEADERS",
+                generated_role_headers(retail.APPROVED_TITLES),
+            ),
+            patch.object(retail, "_profile_binding", return_value=(
+                hashlib.sha256((ROOT / "profiles/agb.json").read_bytes()).hexdigest(),
+                logo_sha,
+            )),
+        ):
+            for raw_path in invalid_paths:
+                with self.subTest(image_path=raw_path):
+                    manifest = load_manifest(manifest_path)
+                    for case in manifest["cases"]:
+                        case["image_path"] = raw_path
+                    write_json(manifest_path, manifest)
+                    with self.assertRaises(retail.RetailError) as caught:
+                        retail._preflight(
+                            manifest_path,
+                            repo_root=ROOT,
+                            private_root=private_root,
+                            selected_case_id=retail.PRIMARY_CASE_ID,
+                        )
+                    self.assertEqual(caught.exception.code, "permission-missing")
+
+            manifest = load_manifest(manifest_path)
+            for case in manifest["cases"]:
+                case["image_path"] = "gameplay-test/route-control.gba"
+            manifest["cases"][0]["input_path"] = "owner-private.sav"
+            write_json(manifest_path, manifest)
+            with self.assertRaises(retail.RetailError) as caught:
+                retail._preflight(
+                    manifest_path,
+                    repo_root=ROOT,
+                    private_root=private_root,
+                    selected_case_id=retail.PRIMARY_CASE_ID,
+                )
+            self.assertEqual(caught.exception.code, "permission-missing")
+
+            manifest["cases"][0]["input_path"] = "inputs/neutral.txt"
+            write_json(manifest_path, manifest)
+            (private_root / retail.APPROVED_BINDINGS_FILENAME).unlink()
+            with self.assertRaises(retail.RetailError) as caught:
+                retail._preflight(
+                    manifest_path,
+                    repo_root=ROOT,
+                    private_root=private_root,
+                    selected_case_id=retail.PRIMARY_CASE_ID,
+                )
+            self.assertEqual(caught.exception.code, "permission-missing")
+
+    def test_production_role_header_cannot_be_redefined_by_manifest(self) -> None:
+        manifest_path, logo_sha = generated_route_workspace(
+            self.build_dir, self.runner_path, retail.APPROVED_TITLES
+        )
+        private_root = manifest_path.parent
+        image, _title_hex, _code_hex = generated_image()
+        other_image = bytearray(image)
+        other_image[0xA0:0xAC] = b"OTHER IMAGE!"
+        other_image[0xAC:0xB0] = b"OTHR"
+        other_image[0xBD] = (-sum(other_image[0xA0:0xBD]) - 0x19) & 0xFF
+        other_path = private_root / "gameplay-test" / "other.gba"
+        other_path.write_bytes(other_image)
+        os.chmod(other_path, 0o600)
+        other_header = {
+            "title_hex": bytes(other_image[0xA0:0xAC]).hex(),
+            "game_code_hex": bytes(other_image[0xAC:0xB0]).hex(),
+            "revision": int(other_image[0xBC]),
+        }
+        same_header_image = bytearray(image)
+        same_header_image[-1] ^= 0x01
+        with (
+            patch.object(
+                retail,
+                "APPROVED_HEADERS",
+                generated_role_headers(retail.APPROVED_TITLES),
+            ),
+            patch.object(retail, "_profile_binding", return_value=(
+                hashlib.sha256((ROOT / "profiles/agb.json").read_bytes()).hexdigest(),
+                logo_sha,
+            )),
+        ):
+            for redefine_header in (True, False):
+                manifest = load_manifest(manifest_path)
+                primary = next(
+                    case for case in manifest["cases"]
+                    if case["id"] == retail.PRIMARY_CASE_ID
+                )
+                primary["image_path"] = (
+                    "gameplay-test/other.gba"
+                    if redefine_header
+                    else "gameplay-test/route-control.gba"
+                )
+                if not redefine_header:
+                    (private_root / primary["image_path"]).write_bytes(same_header_image)
+                changed_image = other_image if redefine_header else same_header_image
+                primary["image_sha256"] = hashlib.sha256(changed_image).hexdigest()
+                if redefine_header:
+                    primary["header"] = other_header
+                write_json(manifest_path, manifest)
+                with self.subTest(manifest_redefines_header=redefine_header):
+                    with self.assertRaises(retail.RetailError) as caught:
+                        retail._preflight(
+                            manifest_path,
+                            repo_root=ROOT,
+                            private_root=private_root,
+                            selected_case_id=retail.PRIMARY_CASE_ID,
+                        )
+                    self.assertEqual(caught.exception.code, "candidate-identity")
+
+    def test_malformed_preflight_records_are_ignored_and_probe_status_is_safe(self) -> None:
+        workspace = Path(tempfile.mkdtemp(
+            prefix="retail-preflight-controls-", dir=self.build_dir
+        ))
+        try:
+            preflight_dir = workspace / "preflight"
+            preflight_dir.mkdir(mode=0o700)
+            digest = "a" * 64
+            base = {
+                "schema": "gamebloke.retail-preflight/1",
+                "case_id": retail.PRIMARY_CASE_ID,
+                "manifest_sha256": digest,
+                "state": "ADMITTED",
+                "created_epoch": 10,
+                "created_epoch_ns": 10_000_000_001,
+                "reason": "metadata-valid",
+            }
+            prefix = retail.PRIMARY_CASE_ID + "-"
+            write_json(preflight_dir / (prefix + "m-old.json"), base)
+            write_json(
+                preflight_dir / (prefix + "n-new.json"),
+                dict(
+                    base,
+                    state="REFUSED",
+                    reason="candidate-identity",
+                    created_epoch=10,
+                    created_epoch_ns=10_000_000_002,
+                ),
+            )
+            for name, change in (
+                ("a-list-epoch.json", {"created_epoch": []}),
+                ("b-object-epoch.json", {"created_epoch": {"x": 1}}),
+                ("c-bool-epoch.json", {"created_epoch": True}),
+                ("d-list-state.json", {"state": []}),
+                ("e-object-state.json", {"state": {"x": 1}}),
+                ("g-list-nanoseconds.json", {"created_epoch_ns": []}),
+            ):
+                write_json(preflight_dir / (prefix + name), dict(base, **change))
+            write_json(preflight_dir / (prefix + "f-non-object.json"), ["not", "a", "record"])
+
+            records = retail._preflight_records(workspace, retail.PRIMARY_CASE_ID)
+            self.assertEqual(len(records), 2)
+            latest = retail._latest_preflight(workspace, retail.PRIMARY_CASE_ID, digest)
+            self.assertIsNotNone(latest)
+            self.assertEqual(latest["state"], "REFUSED")
+            self.assertEqual(latest["created_epoch"], 10)
+            self.assertEqual(latest["created_epoch_ns"], 10_000_000_002)
+            self.assertFalse(retail.probe_order_allowed(
+                retail.HAMTARO_CASE_ID,
+                primary_preflight_status=[],
+                primary_attempt_present=False,
+                alternate_authorized=False,
+            ))
+            self.assertFalse(retail.probe_order_allowed(
+                retail.ALTERNATE_CASE_ID,
+                primary_preflight_status={"state": "ADMITTED"},
+                primary_attempt_present=True,
+                alternate_authorized=True,
+            ))
+        finally:
+            shutil.rmtree(workspace, ignore_errors=True)
+
+    def test_stale_primary_refusal_does_not_unlock_independent_probe(self) -> None:
+        manifest_path, logo_sha = generated_route_workspace(
+            self.build_dir, self.runner_path, retail.APPROVED_TITLES
+        )
+        private_root = manifest_path.parent
+        profile_sha = hashlib.sha256((ROOT / "profiles/agb.json").read_bytes()).hexdigest()
+        with (
+            patch.object(
+                retail,
+                "APPROVED_HEADERS",
+                generated_role_headers(retail.APPROVED_TITLES),
+            ),
+            patch.object(retail, "_profile_binding", return_value=(profile_sha, logo_sha)),
+        ):
+            retail._save_preflight(
+                private_root,
+                manifest_path,
+                retail.PRIMARY_CASE_ID,
+                admission=None,
+                error="candidate-missing",
+            )
+            self.assertFalse(retail._probe_order_allowed(
+                manifest_path,
+                private_root,
+                load_manifest(manifest_path),
+                retail.HAMTARO_CASE_ID,
+            ))
+            with patch.object(
+                retail,
+                "_verified_preflight",
+                side_effect=retail.RetailError("storage-boundary"),
+            ):
+                self.assertFalse(retail._probe_order_allowed(
+                    manifest_path,
+                    private_root,
+                    load_manifest(manifest_path),
+                    retail.HAMTARO_CASE_ID,
+                ))
+
+    def test_untrusted_runner_status_shape_is_a_validation_error(self) -> None:
+        errors = retail.validate_native_result(
+            {
+                "schema": "gamebloke.result/1",
+                "status": [],
+                "fixture": {},
+                "claim": {},
+            },
+            image_sha256="a" * 64,
+            input_sha256="b" * 64,
+            canonical_input_sha256="c" * 64,
+            budget=4096,
+            exit_code=1,
+        )
+        self.assertIn("status-shape", errors)
 
     def test_input_bindings_and_timeline_constraints_fail_before_spawn(self) -> None:
         self._refuse_mutation(
@@ -589,6 +885,25 @@ class RetailTriageLocalTest(unittest.TestCase):
         self.assertTrue(decision["fallback_eligible"])
         self.assertIsNone(decision["selected_route"])
 
+    def test_scope_expansion_keeps_alternate_pending_for_owner_decision(self) -> None:
+        blocker = title_claim("first-blocker")
+        blocker.update(
+            scope_collision="v7.0-primary-endpoint",
+            scope_expansion="bios",
+        )
+        alternate = {
+            "preflight_status": "ADMITTED",
+            "target_checkpoint": title_claim("confirmed"),
+            "scope_fit": "in-scope",
+        }
+        decision = retail.route_disposition(
+            {"preflight_status": "ADMITTED", "blocker": blocker}, alternate
+        )
+        self.assertEqual(decision["status"], "owner-decision")
+        self.assertFalse(decision["fallback_eligible"])
+        self.assertTrue(decision["scope_decision_required"])
+        self.assertIsNone(decision["selected_route"])
+
     def test_route_policy_keeps_in_scope_primary_checkpoint_selected(self) -> None:
         policy = getattr(retail, "route_disposition", None)
         self.assertTrue(callable(policy), "route-policy evaluator is missing")
@@ -616,6 +931,7 @@ class RetailTriageLocalTest(unittest.TestCase):
             patch.object(retail, "ALTERNATE_CASE_ID", "alternate-control"),
             patch.object(retail, "HAMTARO_CASE_ID", "scene-control"),
             patch.object(retail, "APPROVED_TITLES", role_titles),
+            patch.object(retail, "APPROVED_HEADERS", generated_role_headers(role_titles)),
             patch.object(retail, "_profile_binding", return_value=(profile_sha, logo_sha)),
         ):
             admission = retail._preflight(
@@ -699,6 +1015,105 @@ class RetailTriageLocalTest(unittest.TestCase):
             self.assertFalse(retail._probe_order_allowed(
                 manifest_path, private_root, current.manifest, "alternate-control"
             ))
+
+    def test_alternate_gate_requires_matching_blocker_artifact(self) -> None:
+        role_titles = {
+            "primary-control": "Primary generated control",
+            "alternate-control": "Alternate generated control",
+            "scene-control": "Scene generated control",
+        }
+        profile_sha = hashlib.sha256((ROOT / "profiles/agb.json").read_bytes()).hexdigest()
+        manifest_path, logo_sha = generated_route_workspace(
+            self.build_dir, self.runner_path, role_titles
+        )
+        private_root = manifest_path.parent
+        manifest = load_manifest(manifest_path)
+        image_path = private_root / manifest["cases"][0]["image_path"]
+        image = bytearray(image_path.read_bytes())
+        image[0:4] = bytes.fromhex("000000ef")  # A bounded generated ARM SWI stop.
+        image_path.write_bytes(image)
+        manifest["cases"][0]["image_sha256"] = hashlib.sha256(image).hexdigest()
+        write_json(manifest_path, manifest)
+        refresh_generated_role_binding(manifest_path, "primary-control")
+
+        with (
+            patch.object(retail, "PRIMARY_CASE_ID", "primary-control"),
+            patch.object(retail, "ALTERNATE_CASE_ID", "alternate-control"),
+            patch.object(retail, "HAMTARO_CASE_ID", "scene-control"),
+            patch.object(retail, "APPROVED_TITLES", role_titles),
+            patch.object(retail, "APPROVED_HEADERS", generated_role_headers(role_titles)),
+            patch.object(retail, "_profile_binding", return_value=(profile_sha, logo_sha)),
+        ):
+            admission = retail._preflight(
+                manifest_path,
+                repo_root=ROOT,
+                private_root=private_root,
+                selected_case_id="primary-control",
+            )
+            retail._save_preflight(
+                private_root, manifest_path, "primary-control",
+                admission=admission, error=None,
+            )
+            receipts = [
+                retail._run_admitted(admission, watchdog_seconds=8.0, trace_mask=4)
+                for _ in range(2)
+            ]
+            self.assertTrue(all(item["wrapper"]["status"] == "GUEST_STOP" for item in receipts))
+            binding = receipts[0]["admission"]
+            blocker = title_claim("first-blocker")
+            evidence_rel = "decision-evidence/primary-trace.jsonl"
+            evidence_path = private_root / evidence_rel
+            blocker.update(
+                kind="validated-exception-trace",
+                evidence_path=evidence_rel,
+                attempt_ids=[item["attempt_id"] for item in receipts],
+                scope_collision="v7.0-primary-endpoint",
+                scope_expansion="in-scope",
+                input_binding={
+                    "image_sha256": binding["image_sha256"],
+                    "input_timeline_sha256": binding["input_timeline_sha256"],
+                    "profile_sha256": binding["profile_sha256"],
+                    "runner_sha256": binding["build"]["runner_sha256"],
+                },
+            )
+            route_path = private_root / "decisions/route.json"
+
+            def save_route() -> None:
+                write_json(route_path, {
+                    "schema": "gamebloke.retail-route/1",
+                    "primary": {"preflight_status": "ADMITTED", "blocker": blocker},
+                })
+
+            save_route()
+            self.assertFalse(retail._alternate_gate(manifest_path, private_root, manifest))
+
+            evidence_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            evidence_path.write_bytes(b"generated exception trace evidence\n")
+            blocker["evidence_sha256"] = "0" * 64
+            save_route()
+            self.assertFalse(retail._alternate_gate(manifest_path, private_root, manifest))
+
+            blocker["evidence_sha256"] = hashlib.sha256(evidence_path.read_bytes()).hexdigest()
+            save_route()
+            self.assertFalse(retail._alternate_gate(manifest_path, private_root, manifest))
+
+            captured_trace = (
+                private_root
+                / manifest["output_root"]
+                / f"attempt-{receipts[0]['attempt_id']}"
+                / "trace.jsonl"
+            ).read_bytes()
+            self.assertTrue(retail._captured_trace_matches(
+                captured_trace, blocker["attempt_ids"], receipts
+            ), "trace evidence did not match a cited captured SWI attempt")
+            evidence_path.write_bytes(captured_trace)
+            blocker["evidence_sha256"] = hashlib.sha256(captured_trace).hexdigest()
+            save_route()
+            self.assertTrue(retail._alternate_gate(manifest_path, private_root, manifest))
+
+            blocker["scope_expansion"] = "bios"
+            save_route()
+            self.assertFalse(retail._alternate_gate(manifest_path, private_root, manifest))
 
     def test_probe_order_keeps_hamtaro_independent_and_alternate_gated(self) -> None:
         allowed = getattr(retail, "probe_order_allowed", None)
@@ -821,7 +1236,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--case", required=True)
     args = parser.parse_args(argv)
     runner_path = Path(args.runner).resolve()
-    build_dir = ROOT / "build" / "phase24-retail"
+    build_dir = runner_path.parent
     workspaces_before = {path.resolve() for path in build_dir.glob("retail-controls-*")}
     try:
         require(runner_path == build_dir / "gamebloke-run", "unexpected-runner-location")
@@ -836,6 +1251,10 @@ def main(argv: list[str]) -> int:
                 "test_profile_binding_defaults_to_tracked_logo_authority",
                 "test_output_alias_is_rejected_before_spawn",
                 "test_candidate_build_profile_and_permission_fail_closed",
+                "test_production_admission_enforces_owner_path_scope",
+                "test_production_role_header_cannot_be_redefined_by_manifest",
+                "test_malformed_preflight_records_are_ignored_and_probe_status_is_safe",
+                "test_untrusted_runner_status_shape_is_a_validation_error",
                 "test_input_bindings_and_timeline_constraints_fail_before_spawn",
                 "test_media_bounds_header_checksum_and_path_containment",
                 "test_ci_refusal_does_not_echo_canary_or_read_manifest",
@@ -848,9 +1267,12 @@ def main(argv: list[str]) -> int:
                 "test_route_policy_does_not_switch_on_timeout_or_unexplained_stop",
                 "test_route_policy_requires_replay_bound_primary_blocker",
                 "test_route_policy_selects_alternate_only_with_its_own_target_evidence",
+                "test_scope_expansion_keeps_alternate_pending_for_owner_decision",
                 "test_route_policy_keeps_in_scope_primary_checkpoint_selected",
                 "test_changed_input_manifest_invalidates_route_and_alternate_authorization",
+                "test_alternate_gate_requires_matching_blocker_artifact",
                 "test_probe_order_keeps_hamtaro_independent_and_alternate_gated",
+                "test_stale_primary_refusal_does_not_unlock_independent_probe",
             ]
         elif args.case == "scene-policy":
             names = [

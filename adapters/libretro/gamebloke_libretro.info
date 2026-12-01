@@ -22,4 +22,4 @@ needs_fullpath = "false"
 disk_control = "false"
 is_experimental = "true"
 
-description = "Experimental Game Boy Advance core for .gba content. The current Libretro adapter does not provide audio, persistent cartridge saves or save states."
+description = "Experimental Game Boy Advance core for .gba content with deterministic software audio output. Persistent cartridge saves and save states are not supported."

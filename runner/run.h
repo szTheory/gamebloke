@@ -49,6 +49,9 @@ typedef struct gbl_runner_options {
     size_t input_event_count;
     /* A non-NULL path requests one valid raw mode-3 frame. */
     const char *video_output_path;
+    /* Opt-in pre-entry R0-R2 capture for Thumb SWI 0x0B. Requires an
+     * exception-only trace written to a private trace path. */
+    bool capture_swi0b_context;
     /* A non-NULL path requests a bounded reset-anchored PCM interval. */
     const char *audio_output_path;
     /* Zero selects the validated cycle budget when audio output is requested. */
@@ -99,6 +102,14 @@ typedef struct gbl_runner_phase9_observation {
     bool latch_fallback_known;
     bool latch_fallback_observed;
 } gbl_runner_phase9_observation;
+
+typedef struct gbl_runner_swi0b_context_observation {
+    bool present;
+    uint64_t trace_sequence;
+    uint32_t r0;
+    uint32_t r1;
+    uint32_t r2;
+} gbl_runner_swi0b_context_observation;
 
 typedef struct gbl_runner_phase10_observation {
     bool observed;
@@ -214,6 +225,7 @@ typedef struct gbl_runner_result {
     char input_timeline_sha256[GBL_SHA256_HEX_CAPACITY];
     gbl_runner_phase8_observation phase8;
     gbl_runner_phase9_observation phase9;
+    gbl_runner_swi0b_context_observation swi0b_context;
     gbl_runner_phase10_observation phase10;
     gbl_runner_audio_observation audio;
     bool has_timer0_if_request;

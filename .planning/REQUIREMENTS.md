@@ -16,7 +16,7 @@ Make the existing Libretro module and its matching metadata installable, explici
 
 ### Installed-consumer proof and guidance
 
-- [ ] **SMOKE-01**: An automated dynamic consumer can load the relocated installed module, run the generated no-BIOS diagnostic, and check its expected guest behavior plus relevant content-refusal and state/buffer postconditions without using commercial content or BIOS input.
+- [x] **SMOKE-01**: An automated dynamic consumer can load the relocated installed module, run the generated no-BIOS diagnostic, and check its expected guest behavior plus relevant content-refusal and state/buffer postconditions without using commercial content or BIOS input.
 - [ ] **DOC-01**: A developer can follow a first-use guide that names the supported platform matrix and install/direct-launch steps, explains that persistent cartridge saves and save states are unsupported, bounds audio claims to the existing Libretro evidence, and distinguishes installed-consumer proof from live RetroArch discovery and presentation.
 
 ### Live RetroArch application gate
@@ -54,7 +54,7 @@ Each v1 requirement maps to one roadmap phase.
 |-------------|-------|--------|
 | PKG-01 | Phase 25 | Pending |
 | SETUP-01 | Phase 26 | Pending |
-| SMOKE-01 | Phase 25 | Pending |
+| SMOKE-01 | Phase 25 | Complete |
 | DOC-01 | Phase 26 | Pending |
 | APP-01 | Phase 27 | Pending (`blocking-human`, permitted host required) |
 

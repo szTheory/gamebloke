@@ -2,15 +2,21 @@
 #define _DARWIN_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "libretro.h"
+#if defined(GBL_LIBRETRO_AUDIO_EXPECTED_SHA256)
+#include "sha256.h"
+#endif
 
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -77,6 +83,7 @@ typedef struct frontend_state {
     unsigned state_queries;
     unsigned queries_per_key[10];
     unsigned frames;
+    unsigned complete_callbacks;
     unsigned nonzero_pixels;
     uint32_t sampled_pixel;
     uint32_t neutral_marker_pixel;
@@ -84,21 +91,192 @@ typedef struct frontend_state {
     uint32_t right_marker_pixel;
     uint64_t frame_digest;
     unsigned duplicate_callbacks;
+    unsigned can_dupe_queries;
+    unsigned last_video_width;
+    unsigned last_video_height;
+    size_t last_video_pitch;
+    bool last_video_was_null;
     bool callback_shape_ok;
     bool poll_preceded_queries;
     bool input_descriptors_ok;
 } frontend_state;
 
+typedef enum can_dupe_reply {
+    CAN_DUPE_UNAVAILABLE,
+    CAN_DUPE_FALSE,
+    CAN_DUPE_TRUE,
+    CAN_DUPE_REJECT_AFTER_TRUE
+} can_dupe_reply;
+
+#define AUDIO_TEST_CAPACITY 40000u
+#define AUDIO_QUEUE_CAPACITY 8192u
+
+typedef enum audio_batch_behavior {
+    AUDIO_BATCH_FULL,
+    AUDIO_BATCH_ZERO,
+    AUDIO_BATCH_HALF,
+    AUDIO_BATCH_OVERCONSUME
+} audio_batch_behavior;
+
+typedef struct audio_test_state {
+    int16_t samples[AUDIO_TEST_CAPACITY * 2u];
+    size_t frames;
+    size_t offered_frames;
+    unsigned batch_calls;
+    unsigned single_calls;
+    bool overflow;
+} audio_test_state;
+
 static frontend_state frontend;
+static audio_test_state audio_output;
+static audio_batch_behavior audio_batch_mode = AUDIO_BATCH_FULL;
+static unsigned audio_overflow_notices;
+static unsigned guest_stop_notices;
+static bool guest_stop_reason_observed;
+static unsigned audio_load_notices;
+static can_dupe_reply can_dupe_answer = CAN_DUPE_UNAVAILABLE;
 
 static void test_log(enum retro_log_level level, const char *format, ...)
 {
-    (void)level;
-    (void)format;
+    char message[512];
+    va_list arguments;
+    va_start(arguments, format);
+    (void)vsnprintf(message, sizeof(message), format, arguments);
+    va_end(arguments);
+    if (level == RETRO_LOG_WARN &&
+        strstr(message, "audio queue full") != NULL) {
+        ++audio_overflow_notices;
+    }
+    if (level == RETRO_LOG_INFO &&
+        strstr(message,
+               "audio output is available, saves and serialization are unsupported") !=
+            NULL) {
+        ++audio_load_notices;
+    }
+    if (level == RETRO_LOG_ERROR) {
+        if (strstr(message, "Gamebloke guest stopped") != NULL) {
+            ++guest_stop_notices;
+            if (strstr(message, "termination=2") != NULL &&
+                strstr(message, "reason=8") != NULL) {
+                guest_stop_reason_observed = true;
+            }
+        }
+        fprintf(stderr, "libretro-core: %s\n", message);
+    }
+}
+
+static void audio_test_reset(void)
+{
+    memset(&audio_output, 0, sizeof(audio_output));
+}
+
+static bool audio_test_append(int16_t left, int16_t right)
+{
+    if (audio_output.frames >= AUDIO_TEST_CAPACITY) {
+        audio_output.overflow = true;
+        return false;
+    }
+    audio_output.samples[audio_output.frames * 2u] = left;
+    audio_output.samples[audio_output.frames * 2u + 1u] = right;
+    ++audio_output.frames;
+    return true;
+}
+
+static void test_audio_sample(int16_t left, int16_t right)
+{
+    ++audio_output.single_calls;
+    (void)audio_test_append(left, right);
+}
+
+static size_t test_audio_batch(const int16_t *samples, size_t frames)
+{
+    size_t accepted = frames;
+    size_t index;
+
+    ++audio_output.batch_calls;
+    audio_output.offered_frames += frames;
+    if (frames != 0u && samples == NULL) {
+        audio_output.overflow = true;
+        return 0u;
+    }
+    if (audio_batch_mode == AUDIO_BATCH_OVERCONSUME) return frames + 1u;
+    if (audio_batch_mode == AUDIO_BATCH_ZERO) accepted = 0u;
+    if (audio_batch_mode == AUDIO_BATCH_HALF) accepted = frames / 2u;
+    if (accepted > AUDIO_TEST_CAPACITY - audio_output.frames) {
+        audio_output.overflow = true;
+        return 0u;
+    }
+    for (index = 0u; index < accepted; ++index) {
+        if (!audio_test_append(samples[index * 2u], samples[index * 2u + 1u]))
+            break;
+    }
+    return accepted;
+}
+
+static bool audio_pair_matches_model(int16_t left, int16_t right)
+{
+    return right == 0 && (left == INT16_C(7680) ||
+                          left == -INT16_C(7680));
+}
+
+static bool audio_stream_matches_model(const int16_t *samples, size_t frames)
+{
+    bool started = false;
+    bool saw_positive = false;
+    bool saw_negative = false;
+    size_t index;
+
+    if (samples == NULL) return false;
+    for (index = 0u; index < frames; ++index) {
+        const int16_t left = samples[index * 2u];
+        const int16_t right = samples[index * 2u + 1u];
+        if (!started && left == 0 && right == 0) continue;
+        started = true;
+        if (!audio_pair_matches_model(left, right)) return false;
+        saw_positive = saw_positive || left == INT16_C(7680);
+        saw_negative = saw_negative || left == -INT16_C(7680);
+    }
+    return started && saw_positive && saw_negative;
+}
+
+static bool audio_cadence_matches(unsigned run_frames, size_t sample_frames)
+{
+    const uint64_t initial_visible_cycles = UINT64_C(160) * UINT64_C(1232);
+    const uint64_t frame_cycles = UINT64_C(280896);
+    const uint64_t sample_cycles = UINT64_C(512);
+    const uint64_t cycle_bound = initial_visible_cycles +
+        (uint64_t)(run_frames - 1u) * frame_cycles;
+    const uint64_t minimum = cycle_bound / sample_cycles;
+    const uint64_t maximum = (cycle_bound + sample_cycles) / sample_cycles;
+
+    return run_frames != 0u && (uint64_t)sample_frames >= minimum &&
+           (uint64_t)sample_frames <= maximum;
+}
+
+static bool audio_prefix_matches(const int16_t *actual, size_t actual_frames,
+                                 const int16_t *expected,
+                                 size_t expected_frames)
+{
+    if (actual == NULL || expected == NULL || actual_frames < expected_frames)
+        return false;
+    return memcmp(actual, expected,
+                  expected_frames * 2u * sizeof(int16_t)) == 0;
 }
 
 static bool test_environment(unsigned command, void *data)
 {
+    if (command == RETRO_ENVIRONMENT_GET_CAN_DUPE) {
+        bool *can_dupe = data;
+        ++frontend.can_dupe_queries;
+        if (can_dupe == NULL) return false;
+        if (can_dupe_answer == CAN_DUPE_UNAVAILABLE) return false;
+        if (can_dupe_answer == CAN_DUPE_FALSE) {
+            *can_dupe = false;
+            return true;
+        }
+        *can_dupe = true;
+        return can_dupe_answer == CAN_DUPE_TRUE;
+    }
     if (command == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT) {
         enum retro_pixel_format format;
         if (data == NULL) return false;
@@ -151,12 +329,17 @@ static void test_video_refresh(const void *data, unsigned width,
     size_t index;
     frontend.callback_shape_ok = width == 240u && height == 160u &&
                                  pitch == 240u * sizeof(uint32_t);
+    frontend.last_video_width = width;
+    frontend.last_video_height = height;
+    frontend.last_video_pitch = pitch;
+    frontend.last_video_was_null = data == NULL;
     ++frontend.frames;
     if (!frontend.callback_shape_ok) return;
     if (data == NULL) {
         ++frontend.duplicate_callbacks;
         return;
     }
+    ++frontend.complete_callbacks;
     count = (size_t)width * (size_t)height;
     frontend.nonzero_pixels = 0u;
     frontend.frame_digest = UINT64_C(1469598103934665603);
@@ -169,6 +352,277 @@ static void test_video_refresh(const void *data, unsigned width,
     frontend.background_pixel = pixels[0];
     frontend.neutral_marker_pixel = frontend.sampled_pixel;
     frontend.right_marker_pixel = pixels[(size_t)80u * width + 128u];
+}
+
+static void test_input_poll(void);
+static int16_t test_input_state(unsigned port, unsigned device,
+                                unsigned index, unsigned id);
+
+static uint32_t read_le32(const uint8_t *bytes)
+{
+    return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8u) |
+           ((uint32_t)bytes[2] << 16u) | ((uint32_t)bytes[3] << 24u);
+}
+
+static void write_le32(uint8_t *bytes, uint32_t value)
+{
+    bytes[0] = (uint8_t)value;
+    bytes[1] = (uint8_t)(value >> 8u);
+    bytes[2] = (uint8_t)(value >> 16u);
+    bytes[3] = (uint8_t)(value >> 24u);
+}
+
+static bool make_post_frame_stop_control(const struct retro_game_info *game,
+                                         uint8_t *control,
+                                         size_t *branch_offset_out)
+{
+    const size_t code_begin = 0x100u;
+    const size_t code_end = 0x300u;
+    size_t offset;
+    size_t matches = 0u;
+    size_t branch_offset = 0u;
+
+    if (game == NULL || game->data == NULL || control == NULL ||
+        branch_offset_out == NULL || game->size != 0x400u) {
+        return false;
+    }
+    memcpy(control, game->data, game->size);
+    for (offset = code_begin; offset + 8u <= code_end; offset += 4u) {
+        if (read_le32(control + offset) == UINT32_C(0xE3150010) &&
+            read_le32(control + offset + 4u) == UINT32_C(0x0A000001)) {
+            ++matches;
+            branch_offset = offset + 4u;
+        }
+    }
+    if (matches != 1u) return false;
+    write_le32(control + branch_offset, UINT32_C(0x07F000F0));
+    *branch_offset_out = branch_offset;
+    return true;
+}
+
+static bool duplicate_case_failure(const char *name, const char *reason)
+{
+    fprintf(stderr, "libretro-test: duplicate case %s failed: %s\n", name,
+            reason);
+    return false;
+}
+
+static bool run_duplicate_case(core_api *api,
+                               const struct retro_game_info *game,
+                               uint8_t *control,
+                               uint64_t neutral_digest,
+                               can_dupe_reply answer,
+                               bool expect_duplicate,
+                               bool reinitialize,
+                               const char *name)
+{
+    struct retro_game_info stopped_game = *game;
+    const unsigned query_count_before = frontend.can_dupe_queries;
+    unsigned frame_count_before;
+    unsigned complete_count_before;
+    unsigned frame;
+
+    api->unload_game();
+    if (reinitialize) {
+        api->deinit();
+        api->init();
+        api->set_video_refresh(test_video_refresh);
+        api->set_audio_sample(NULL);
+        api->set_audio_sample_batch(NULL);
+        api->set_input_poll(test_input_poll);
+        api->set_input_state(test_input_state);
+    }
+    can_dupe_answer = answer;
+    api->set_environment(test_environment);
+
+    stopped_game.data = control;
+    frontend.buttons = 0u;
+    guest_stop_notices = 0u;
+    guest_stop_reason_observed = false;
+    frame_count_before = frontend.frames;
+    complete_count_before = frontend.complete_callbacks;
+    if (!api->load_game(&stopped_game)) {
+        return duplicate_case_failure(name,
+                                      "post-frame control was refused at load");
+    }
+    for (frame = 0u; frame < 3u; ++frame) {
+        api->run();
+        if (frontend.complete_callbacks > complete_count_before &&
+            frontend.frame_digest == neutral_digest &&
+            frontend.neutral_marker_pixel == UINT32_C(0x0000FF00) &&
+            frontend.background_pixel == UINT32_C(0x00101010)) {
+            break;
+        }
+    }
+    if (frontend.complete_callbacks == complete_count_before ||
+        frontend.frames == frame_count_before ||
+        frontend.frame_digest != neutral_digest ||
+        frontend.neutral_marker_pixel != UINT32_C(0x0000FF00) ||
+        frontend.background_pixel != UINT32_C(0x00101010) ||
+        frontend.last_video_was_null || !frontend.callback_shape_ok) {
+        return duplicate_case_failure(name,
+                                      "neutral precursor frame was not complete and expected");
+    }
+
+    frontend.buttons = (uint16_t)(1u << 4u);
+    for (frame = 0u; frame < 2u; ++frame) {
+        const unsigned callbacks_before = frontend.frames;
+        const unsigned complete_before = frontend.complete_callbacks;
+        const unsigned duplicate_before = frontend.duplicate_callbacks;
+        api->run();
+        if (frontend.frames != callbacks_before + 1u ||
+            frontend.last_video_width != 240u ||
+            frontend.last_video_height != 160u ||
+            frontend.last_video_pitch != 240u * sizeof(uint32_t) ||
+            !frontend.callback_shape_ok) {
+            return duplicate_case_failure(name,
+                                          "terminal callback count or shape was wrong");
+        }
+        if (expect_duplicate) {
+            if (!frontend.last_video_was_null ||
+                frontend.duplicate_callbacks != duplicate_before + 1u ||
+                frontend.complete_callbacks != complete_before ||
+                frontend.frame_digest != neutral_digest) {
+                return duplicate_case_failure(name,
+                                              "affirmative reply did not send a NULL duplicate");
+            }
+        } else if (frontend.last_video_was_null ||
+                   frontend.duplicate_callbacks != duplicate_before ||
+                   frontend.complete_callbacks != complete_before + 1u ||
+                   frontend.frame_digest != neutral_digest) {
+            return duplicate_case_failure(name,
+                                          "declined or unavailable reply did not resend cached pixels");
+        }
+        if (guest_stop_notices != 1u || !guest_stop_reason_observed) {
+            return duplicate_case_failure(name,
+                                          "guest stop was not logged once with no-BIOS reason");
+        }
+    }
+    if (frontend.can_dupe_queries != query_count_before + 1u) {
+        return duplicate_case_failure(name,
+                                      "capability query was not observed once");
+    }
+    puts(expect_duplicate
+        ? "PASS libretro.frontend.duplicate capability=true callback=NULL"
+        : (answer == CAN_DUPE_FALSE
+            ? "PASS libretro.frontend.duplicate capability=false callback=complete"
+            : "PASS libretro.frontend.duplicate capability=unavailable callback=complete"));
+    return true;
+}
+
+static bool run_duplicate_contract(core_api *api,
+                                   const struct retro_game_info *game)
+{
+    uint8_t *control;
+    size_t patched_branch = 0u;
+    uint64_t neutral_digest = 0u;
+    unsigned frame;
+    unsigned callbacks_before;
+    unsigned complete_before;
+    unsigned duplicate_before;
+    unsigned query_count_before;
+
+    if (game == NULL || game->data == NULL || game->size != 0x400u) {
+        return duplicate_case_failure("setup", "fixture is not the verified 1 KiB diagnostic");
+    }
+    frontend.buttons = 0u;
+    callbacks_before = frontend.frames;
+    complete_before = frontend.complete_callbacks;
+    for (frame = 0u; frame < 3u; ++frame) {
+        api->run();
+        if (frontend.complete_callbacks > complete_before &&
+            frontend.neutral_marker_pixel == UINT32_C(0x0000FF00) &&
+            frontend.background_pixel == UINT32_C(0x00101010)) {
+            break;
+        }
+    }
+    if (frontend.frames == callbacks_before ||
+        frontend.complete_callbacks == complete_before ||
+        frontend.neutral_marker_pixel != UINT32_C(0x0000FF00) ||
+        frontend.background_pixel != UINT32_C(0x00101010) ||
+        frontend.last_video_was_null || !frontend.callback_shape_ok) {
+        fprintf(stderr,
+            "libretro-test: duplicate setup state frames=%u complete=%u marker=%08" PRIx32 " background=%08" PRIx32 " null=%s shape=%s digest=%016" PRIx64 "\n",
+            frontend.frames - callbacks_before,
+            frontend.complete_callbacks - complete_before,
+            frontend.neutral_marker_pixel, frontend.background_pixel,
+            frontend.last_video_was_null ? "yes" : "no",
+            frontend.callback_shape_ok ? "ok" : "bad",
+            frontend.frame_digest);
+        return duplicate_case_failure("setup", "original neutral frame was not valid");
+    }
+    neutral_digest = frontend.frame_digest;
+    control = malloc(game->size);
+    if (control == NULL) {
+        return duplicate_case_failure("setup", "post-frame control allocation failed");
+    }
+    if (!make_post_frame_stop_control(game, control, &patched_branch)) {
+        memset(control, 0, game->size);
+        free(control);
+        return duplicate_case_failure("setup", "unique aligned stop signature was not found");
+    }
+    printf("INFO libretro.frontend.duplicate patched_branch_offset=0x%zx neutral_digest=%016" PRIx64 "\n",
+           patched_branch, neutral_digest);
+    if (!run_duplicate_case(api, game, control, neutral_digest,
+                            CAN_DUPE_FALSE, false, false, "false") ||
+        !run_duplicate_case(api, game, control, neutral_digest,
+                            CAN_DUPE_TRUE, true, false, "true") ||
+        !run_duplicate_case(api, game, control, neutral_digest,
+                            CAN_DUPE_REJECT_AFTER_TRUE, false, true,
+                            "unavailable")) {
+        api->unload_game();
+        memset(control, 0, game->size);
+        free(control);
+        return false;
+    }
+
+    api->unload_game();
+    can_dupe_answer = CAN_DUPE_FALSE;
+    query_count_before = frontend.can_dupe_queries;
+    api->set_environment(test_environment);
+    if (frontend.can_dupe_queries != query_count_before + 1u) {
+        memset(control, 0, game->size);
+        free(control);
+        return duplicate_case_failure("reload", "capability was not queried for the valid reload");
+    }
+    frontend.buttons = 0u;
+    callbacks_before = frontend.frames;
+    complete_before = frontend.complete_callbacks;
+    duplicate_before = frontend.duplicate_callbacks;
+    if (!api->load_game(game)) {
+        memset(control, 0, game->size);
+        free(control);
+        return duplicate_case_failure("reload", "valid original guest was refused after controls");
+    }
+    for (frame = 0u; frame < 3u; ++frame) {
+        api->run();
+        if (frontend.complete_callbacks > complete_before &&
+            frontend.neutral_marker_pixel == UINT32_C(0x0000FF00) &&
+            frontend.frame_digest == neutral_digest) {
+            break;
+        }
+    }
+    if (frontend.frames == callbacks_before ||
+        frontend.complete_callbacks == complete_before ||
+        frontend.frame_digest != neutral_digest || frontend.last_video_was_null ||
+        frontend.duplicate_callbacks != duplicate_before ||
+        !frontend.callback_shape_ok) {
+        fprintf(stderr,
+            "libretro-test: duplicate reload state callbacks=%u complete=%u duplicates=%u null=%s shape=%s digest=%016" PRIx64 " expected=%016" PRIx64 "\n",
+            frontend.frames - callbacks_before,
+            frontend.complete_callbacks - complete_before,
+            frontend.duplicate_callbacks,
+            frontend.last_video_was_null ? "yes" : "no",
+            frontend.callback_shape_ok ? "ok" : "bad",
+            frontend.frame_digest, neutral_digest);
+        memset(control, 0, game->size);
+        free(control);
+        return duplicate_case_failure("reload", "valid guest inherited stale frame or capability state");
+    }
+    memset(control, 0, game->size);
+    free(control);
+    puts("PASS libretro.frontend.duplicate cases=false,true,unavailable fresh_reload=valid");
+    return true;
 }
 
 static uint64_t monotonic_nanoseconds(void)
@@ -305,6 +759,93 @@ static uint8_t *read_content(const char *path, size_t *size_out)
     *size_out = (size_t)length;
     return bytes;
 }
+
+#if defined(GBL_LIBRETRO_AUDIO_EXPECTED_SHA256)
+static uint8_t *read_content_with_expected_sha256(const char *path,
+                                                  size_t *size_out,
+                                                  const char *expected_sha256)
+{
+    int file_fd;
+    struct stat before;
+    struct stat after;
+    uint8_t *bytes;
+    char actual_sha256[GBL_SHA256_HEX_CAPACITY];
+    size_t offset = 0u;
+    const size_t expected_size = 0x400u;
+    uint8_t extra;
+    ssize_t extra_read;
+    bool okay = true;
+
+    if (path == NULL || size_out == NULL || expected_sha256 == NULL ||
+        strlen(expected_sha256) != GBL_SHA256_HEX_CAPACITY - 1u) {
+        return NULL;
+    }
+    file_fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (file_fd < 0) return NULL;
+    if (fstat(file_fd, &before) != 0 || !S_ISREG(before.st_mode) ||
+        before.st_size != (off_t)expected_size) {
+        (void)close(file_fd);
+        return NULL;
+    }
+    bytes = malloc(expected_size);
+    if (bytes == NULL) {
+        (void)close(file_fd);
+        return NULL;
+    }
+    while (offset < expected_size) {
+        const ssize_t amount = read(file_fd, bytes + offset,
+                                    expected_size - offset);
+        if (amount < 0 && errno == EINTR) continue;
+        if (amount <= 0) {
+            okay = false;
+            break;
+        }
+        offset += (size_t)amount;
+    }
+    extra_read = -1;
+    if (okay) {
+        do {
+            extra_read = read(file_fd, &extra, sizeof(extra));
+        } while (extra_read < 0 && errno == EINTR);
+        if (extra_read != 0) okay = false;
+    }
+    if (fstat(file_fd, &after) != 0 ||
+        before.st_dev != after.st_dev || before.st_ino != after.st_ino ||
+        !S_ISREG(after.st_mode) || after.st_size != (off_t)expected_size) {
+        okay = false;
+    }
+    if (close(file_fd) != 0) okay = false;
+    if (!okay || !gbl_sha256_span(bytes, expected_size, actual_sha256) ||
+        strcmp(actual_sha256, expected_sha256) != 0) {
+        memset(bytes, 0, expected_size);
+        free(bytes);
+        memset(actual_sha256, 0, sizeof(actual_sha256));
+        return NULL;
+    }
+    memset(actual_sha256, 0, sizeof(actual_sha256));
+    *size_out = expected_size;
+    return bytes;
+}
+
+static bool read_content_rejects_wrong_sha256(const char *path)
+{
+    char wrong_sha256[GBL_SHA256_HEX_CAPACITY] =
+        GBL_LIBRETRO_AUDIO_EXPECTED_SHA256;
+    size_t rejected_size = 0u;
+    uint8_t *rejected_content;
+
+    wrong_sha256[0] = wrong_sha256[0] == '0' ? '1' : '0';
+    rejected_content = read_content_with_expected_sha256(path, &rejected_size,
+                                                          wrong_sha256);
+    memset(wrong_sha256, 0, sizeof(wrong_sha256));
+    if (rejected_content != NULL) {
+        memset(rejected_content, 0, rejected_size);
+        free(rejected_content);
+        return false;
+    }
+    return rejected_size == 0u;
+}
+#endif
 
 static bool copy_file(const char *source_path, const char *destination_path)
 {
@@ -462,6 +1003,432 @@ cleanup:
     return okay;
 }
 
+static bool audio_contract_failure(const char *message)
+{
+    fprintf(stderr, "libretro-test: audio contract failed: %s\n", message);
+    return false;
+}
+
+static bool run_timed_input_contract(core_api *api,
+                                     uint64_t neutral_frame_digest)
+{
+    unsigned frames_waited;
+
+    /* Neutral input must leave the authored guest in its initial state. */
+    run_frames(api, 8u);
+    if (frontend.frame_digest != neutral_frame_digest ||
+        frontend.neutral_marker_pixel != UINT32_C(0x0000FF00) ||
+        frontend.right_marker_pixel == UINT32_C(0x0000FF00)) {
+        fputs("libretro-test: neutral input caused spontaneous guest progress\n",
+              stderr);
+        return false;
+    }
+
+    frontend.buttons = (uint16_t)(1u << 4u);
+    if (!wait_for_marker(api, true, UINT32_C(0x0000FF00), &frames_waited)) {
+        fputs("libretro-test: timed RIGHT press did not move the guest marker\n",
+              stderr);
+        return false;
+    }
+    if (frontend.frame_digest == neutral_frame_digest) {
+        fputs("libretro-test: RIGHT input did not deliver a changed complete frame\n",
+              stderr);
+        return false;
+    }
+
+    /* Keep RIGHT held while A is pressed, then release each input in turn. */
+    frontend.buttons = (uint16_t)((1u << 4u) | 1u);
+    if (!wait_for_marker(api, true, UINT32_C(0x00FF0000), &frames_waited)) {
+        fputs("libretro-test: holding RIGHT while pressing A failed\n", stderr);
+        return false;
+    }
+    frontend.buttons = 1u;
+    if (!wait_for_marker(api, false, UINT32_C(0x00FF0000), &frames_waited)) {
+        fputs("libretro-test: releasing RIGHT while holding A failed\n", stderr);
+        return false;
+    }
+    frontend.buttons = 0u;
+    if (!wait_for_marker(api, false, UINT32_C(0x0000FF00), &frames_waited)) {
+        fputs("libretro-test: releasing A did not restore the neutral marker\n",
+              stderr);
+        return false;
+    }
+
+    api->reset();
+    run_frames(api, 20u);
+    if (frontend.frame_digest != neutral_frame_digest ||
+        frontend.neutral_marker_pixel != UINT32_C(0x0000FF00) ||
+        frontend.duplicate_callbacks != 0u || !frontend.callback_shape_ok) {
+        fputs("libretro-test: reset did not restore complete non-duplicate frames\n",
+              stderr);
+        return false;
+    }
+    puts("PASS libretro.input timed_right_hold_a_release neutral_control=yes");
+    return true;
+}
+
+static bool run_guest_stop_contract(core_api *api,
+                                    const struct retro_game_info *game,
+                                    uint64_t neutral_frame_digest)
+{
+    uint8_t *stopped_content;
+    struct retro_game_info stopped_game;
+
+    if (game == NULL || game->data == NULL || game->size < 4u) {
+        fputs("libretro-test: guest-stop control has no source content\n", stderr);
+        return false;
+    }
+    stopped_content = malloc(game->size);
+    if (stopped_content == NULL) {
+        fputs("libretro-test: guest-stop control allocation failed\n", stderr);
+        return false;
+    }
+    memcpy(stopped_content, game->data, game->size);
+    /* ARM undefined-space encoding; the no-BIOS guest must stop at entry. */
+    stopped_content[0] = UINT8_C(0xF0);
+    stopped_content[1] = UINT8_C(0x00);
+    stopped_content[2] = UINT8_C(0xF0);
+    stopped_content[3] = UINT8_C(0xE7);
+    stopped_game = *game;
+    stopped_game.data = stopped_content;
+
+    api->unload_game();
+    guest_stop_notices = 0u;
+    guest_stop_reason_observed = false;
+    if (!api->load_game(&stopped_game)) {
+        fputs("libretro-test: early-stop diagnostic was refused at load\n", stderr);
+        memset(stopped_content, 0, game->size);
+        free(stopped_content);
+        return false;
+    }
+    api->run();
+    api->run();
+    if (guest_stop_notices != 1u || !guest_stop_reason_observed) {
+        fprintf(stderr,
+                "libretro-test: early guest stop was not distinguished once (notices=%u reason=%s)\n",
+                guest_stop_notices,
+                guest_stop_reason_observed ? "guest-stop" : "unknown");
+        memset(stopped_content, 0, game->size);
+        free(stopped_content);
+        return false;
+    }
+
+    api->unload_game();
+    memset(stopped_content, 0, game->size);
+    free(stopped_content);
+    if (!api->load_game(game)) {
+        fputs("libretro-test: teardown after guest stop blocked a valid reload\n",
+              stderr);
+        return false;
+    }
+    api->reset();
+    run_frames(api, 20u);
+    if (frontend.frame_digest != neutral_frame_digest ||
+        frontend.neutral_marker_pixel != UINT32_C(0x0000FF00) ||
+        frontend.duplicate_callbacks != 0u || !frontend.callback_shape_ok) {
+        fputs("libretro-test: valid reload after guest stop was not fresh\n",
+              stderr);
+        return false;
+    }
+    puts("PASS libretro.lifecycle early_guest_stop=reported_once teardown_reload=fresh");
+    return true;
+}
+
+static bool run_audio_contract(core_api *api,
+                               const struct retro_game_info *game)
+{
+    static int16_t baseline_one[AUDIO_TEST_CAPACITY * 2u];
+    static int16_t baseline_three[AUDIO_TEST_CAPACITY * 2u];
+    static int16_t baseline_nine[AUDIO_TEST_CAPACITY * 2u];
+    static int16_t baseline_sixteen[AUDIO_TEST_CAPACITY * 2u];
+    static int16_t negative_samples[AUDIO_TEST_CAPACITY * 2u + 2u];
+    struct retro_system_av_info av = { 0 };
+    size_t baseline_one_frames;
+    size_t baseline_three_frames;
+    size_t baseline_nine_frames;
+    size_t baseline_sixteen_frames;
+    size_t first_signal;
+    uint64_t baseline_video_digest;
+
+    api->get_system_av_info(&av);
+    if (av.geometry.base_width != 240u || av.geometry.base_height != 160u ||
+        av.geometry.max_width != 240u || av.geometry.max_height != 160u ||
+        av.geometry.aspect_ratio != 1.5f ||
+        av.timing.fps != 16777216.0 / 280896.0 ||
+        av.timing.sample_rate != 32768.0) {
+        return audio_contract_failure(
+            "post-load geometry or advertised A/V timing is wrong");
+    }
+    api->set_audio_sample(test_audio_sample);
+    api->set_audio_sample_batch(test_audio_batch);
+    audio_batch_mode = AUDIO_BATCH_FULL;
+
+    audio_test_reset();
+    api->reset();
+    api->run();
+    baseline_one_frames = audio_output.frames;
+    if (audio_output.overflow || audio_output.batch_calls != 1u ||
+        audio_output.single_calls != 0u || baseline_one_frames == 0u ||
+        !audio_cadence_matches(1u, baseline_one_frames)) {
+        return audio_contract_failure(
+            "batch callback selection or first-run sample cadence is wrong");
+    }
+    memcpy(baseline_one, audio_output.samples,
+           baseline_one_frames * 2u * sizeof(int16_t));
+
+    audio_test_reset();
+    api->reset();
+    run_frames(api, 3u);
+    baseline_three_frames = audio_output.frames;
+    if (audio_output.overflow || audio_output.batch_calls != 3u ||
+        audio_output.single_calls != 0u ||
+        !audio_cadence_matches(3u, baseline_three_frames) ||
+        !audio_stream_matches_model(audio_output.samples,
+                                    baseline_three_frames)) {
+        return audio_contract_failure(
+            "batch samples, stereo values, or cumulative cadence are wrong");
+    }
+    memcpy(baseline_three, audio_output.samples,
+           baseline_three_frames * 2u * sizeof(int16_t));
+    baseline_video_digest = frontend.frame_digest;
+
+    first_signal = 0u;
+    while (first_signal < baseline_three_frames &&
+           baseline_three[first_signal * 2u] == 0) {
+        ++first_signal;
+    }
+    if (first_signal == baseline_three_frames ||
+        audio_pair_matches_model(baseline_three[first_signal * 2u + 1u],
+                                 baseline_three[first_signal * 2u])) {
+        return audio_contract_failure(
+            "the channel-order negative control was vacuous");
+    }
+    negative_samples[0] = INT16_C(1234);
+    negative_samples[1] = 0;
+    memcpy(negative_samples + 2u, baseline_three,
+           baseline_three_frames * 2u * sizeof(int16_t));
+    if (audio_prefix_matches(negative_samples, baseline_three_frames + 1u,
+                             baseline_three, baseline_three_frames)) {
+        return audio_contract_failure(
+            "the stale-prefix negative control was vacuous");
+    }
+    puts("PASS libretro.audio.negative_controls swapped_stereo_and_stale_prefix=yes");
+
+    api->set_audio_sample(test_audio_sample);
+    api->set_audio_sample_batch(NULL);
+    audio_test_reset();
+    api->reset();
+    run_frames(api, 3u);
+    if (audio_output.overflow || audio_output.batch_calls != 0u ||
+        audio_output.single_calls == 0u ||
+        audio_output.frames != baseline_three_frames ||
+        memcmp(audio_output.samples, baseline_three,
+               baseline_three_frames * 2u * sizeof(int16_t)) != 0) {
+        return audio_contract_failure(
+            "single-sample and batch callbacks delivered different streams");
+    }
+
+    api->set_audio_sample(NULL);
+    api->set_audio_sample_batch(NULL);
+    audio_test_reset();
+    api->reset();
+    run_frames(api, 3u);
+    if (audio_output.frames != 0u || audio_output.batch_calls != 0u ||
+        audio_output.single_calls != 0u ||
+        frontend.frame_digest != baseline_video_digest) {
+        return audio_contract_failure(
+            "missing callbacks changed guest output or retained samples");
+    }
+    api->set_audio_sample_batch(test_audio_batch);
+    audio_batch_mode = AUDIO_BATCH_FULL;
+    audio_test_reset();
+    api->run();
+    if (audio_output.frames < 547u || audio_output.frames > 550u ||
+        !audio_stream_matches_model(audio_output.samples, audio_output.frames)) {
+        return audio_contract_failure(
+            "audio accumulated while callbacks were absent");
+    }
+
+    api->set_audio_sample(test_audio_sample);
+    api->set_audio_sample_batch(test_audio_batch);
+    audio_batch_mode = AUDIO_BATCH_FULL;
+    audio_test_reset();
+    api->reset();
+    run_frames(api, 9u);
+    baseline_nine_frames = audio_output.frames;
+    if (audio_output.overflow ||
+        !audio_cadence_matches(9u, baseline_nine_frames) ||
+        !audio_stream_matches_model(audio_output.samples,
+                                    baseline_nine_frames)) {
+        return audio_contract_failure("nine-run baseline is invalid");
+    }
+    memcpy(baseline_nine, audio_output.samples,
+           baseline_nine_frames * 2u * sizeof(int16_t));
+
+    audio_batch_mode = AUDIO_BATCH_ZERO;
+    audio_test_reset();
+    api->reset();
+    api->run();
+    if (audio_output.frames != 0u || audio_output.offered_frames == 0u) {
+        return audio_contract_failure("zero batch acceptance was not exercised");
+    }
+    audio_batch_mode = AUDIO_BATCH_HALF;
+    run_frames(api, 7u);
+    audio_batch_mode = AUDIO_BATCH_FULL;
+    api->run();
+    if (audio_output.overflow ||
+        audio_output.frames != baseline_nine_frames ||
+        !audio_cadence_matches(9u, audio_output.frames) ||
+        !audio_stream_matches_model(audio_output.samples, audio_output.frames) ||
+        memcmp(audio_output.samples, baseline_nine,
+               baseline_nine_frames * 2u * sizeof(int16_t)) != 0) {
+        return audio_contract_failure(
+            "partial batch acceptance lost, duplicated, reordered, or omitted the final run");
+    }
+
+    audio_test_reset();
+    audio_batch_mode = AUDIO_BATCH_OVERCONSUME;
+    api->reset();
+    api->run();
+    if (audio_output.frames != 0u || audio_output.offered_frames == 0u) {
+        return audio_contract_failure("over-consumption control was not exercised");
+    }
+    audio_batch_mode = AUDIO_BATCH_FULL;
+    api->run();
+    if (audio_output.overflow ||
+        !audio_cadence_matches(2u, audio_output.frames) ||
+        !audio_prefix_matches(audio_output.samples, audio_output.frames,
+                              baseline_nine,
+                              audio_output.frames)) {
+        return audio_contract_failure(
+            "over-consumption corrupted or discarded queued samples");
+    }
+
+    audio_test_reset();
+    audio_batch_mode = AUDIO_BATCH_FULL;
+    api->reset();
+    run_frames(api, 16u);
+    baseline_sixteen_frames = audio_output.frames;
+    if (audio_output.overflow || baseline_sixteen_frames <= AUDIO_QUEUE_CAPACITY ||
+        baseline_sixteen_frames > AUDIO_TEST_CAPACITY ||
+        !audio_cadence_matches(16u, baseline_sixteen_frames)) {
+        return audio_contract_failure("queue-capacity audio baseline is invalid");
+    }
+    memcpy(baseline_sixteen, audio_output.samples,
+           baseline_sixteen_frames * 2u * sizeof(int16_t));
+
+    audio_overflow_notices = 0u;
+    audio_test_reset();
+    audio_batch_mode = AUDIO_BATCH_ZERO;
+    api->reset();
+    run_frames(api, 15u);
+    if (audio_output.frames != 0u || audio_overflow_notices != 0u) {
+        return audio_contract_failure(
+            "the queue overflowed before its configured 250 ms bound");
+    }
+    audio_batch_mode = AUDIO_BATCH_FULL;
+    audio_output.offered_frames = 0u;
+    api->run();
+    if (audio_output.overflow || audio_output.frames != AUDIO_QUEUE_CAPACITY ||
+        audio_output.offered_frames != AUDIO_QUEUE_CAPACITY ||
+        audio_overflow_notices != 1u ||
+        memcmp(audio_output.samples,
+               baseline_sixteen +
+                   (baseline_sixteen_frames - AUDIO_QUEUE_CAPACITY) * 2u,
+               AUDIO_QUEUE_CAPACITY * 2u * sizeof(int16_t)) != 0) {
+        return audio_contract_failure(
+            "overflow did not retain exactly the newest bounded audio suffix");
+    }
+
+    audio_batch_mode = AUDIO_BATCH_ZERO;
+    audio_test_reset();
+    api->reset();
+    api->run();
+    audio_test_reset();
+    audio_batch_mode = AUDIO_BATCH_FULL;
+    api->reset();
+    api->run();
+    if (audio_output.frames != baseline_one_frames ||
+        memcmp(audio_output.samples, baseline_one,
+               baseline_one_frames * 2u * sizeof(int16_t)) != 0) {
+        return audio_contract_failure("reset leaked queued samples");
+    }
+
+    audio_batch_mode = AUDIO_BATCH_ZERO;
+    api->reset();
+    api->run();
+    api->unload_game();
+    audio_batch_mode = AUDIO_BATCH_FULL;
+    audio_test_reset();
+    if (!api->load_game(game)) {
+        return audio_contract_failure("reload failed after queued audio");
+    }
+    api->run();
+    if (audio_output.frames != baseline_one_frames ||
+        memcmp(audio_output.samples, baseline_one,
+               baseline_one_frames * 2u * sizeof(int16_t)) != 0) {
+        return audio_contract_failure("unload/reload leaked queued samples");
+    }
+
+    audio_batch_mode = AUDIO_BATCH_ZERO;
+    api->reset();
+    api->run();
+    {
+        struct retro_game_info invalid = *game;
+        invalid.size = 0u;
+        if (api->load_game(&invalid)) {
+            return audio_contract_failure("invalid replacement was accepted");
+        }
+    }
+    audio_batch_mode = AUDIO_BATCH_FULL;
+    audio_test_reset();
+    api->run();
+    if (audio_output.frames != 0u || !api->load_game(game)) {
+        return audio_contract_failure(
+            "invalid replacement retained audio or blocked a valid retry");
+    }
+    api->run();
+    if (audio_output.frames != baseline_one_frames ||
+        memcmp(audio_output.samples, baseline_one,
+               baseline_one_frames * 2u * sizeof(int16_t)) != 0) {
+        return audio_contract_failure(
+            "recovery after replacement refusal leaked samples");
+    }
+
+    audio_batch_mode = AUDIO_BATCH_ZERO;
+    api->reset();
+    api->run();
+    api->deinit();
+    api->init();
+    frontend.allow_pixel_format = true;
+    api->set_environment(test_environment);
+    api->set_video_refresh(test_video_refresh);
+    api->set_audio_sample(test_audio_sample);
+    api->set_audio_sample_batch(test_audio_batch);
+    api->set_input_poll(test_input_poll);
+    api->set_input_state(test_input_state);
+    audio_batch_mode = AUDIO_BATCH_FULL;
+    audio_test_reset();
+    if (!api->load_game(game)) {
+        return audio_contract_failure("load failed after deinit/reinit");
+    }
+    api->run();
+    if (audio_output.frames != baseline_one_frames ||
+        memcmp(audio_output.samples, baseline_one,
+               baseline_one_frames * 2u * sizeof(int16_t)) != 0) {
+        return audio_contract_failure("deinit/reinit leaked queued samples");
+    }
+    api->set_audio_sample(NULL);
+    api->set_audio_sample_batch(NULL);
+    if (frontend.duplicate_callbacks != 0u) {
+        return audio_contract_failure(
+            "frontend received a duplicate-frame callback instead of a complete frame");
+    }
+    printf("PASS libretro.audio frames=%zu sample_rate=32768 stereo=distinct cadence=512-cycle queue_cap=8192 callbacks=batch+single\n",
+           baseline_three_frames);
+    return true;
+}
+
 static int run_tracer(const char *module_path, const char *content_path,
                       const char *mode)
 {
@@ -503,21 +1470,64 @@ static int run_tracer(const char *module_path, const char *content_path,
         av.geometry.base_width != 240u || av.geometry.base_height != 160u ||
         av.geometry.max_width != 240u || av.geometry.max_height != 160u ||
         av.geometry.aspect_ratio != 1.5f ||
-        av.timing.fps != 16777216.0 / 280896.0) {
+        av.timing.fps != 16777216.0 / 280896.0 ||
+        av.timing.sample_rate != 32768.0) {
         fputs("libretro-test: system identity/geometry/timing mismatch\n", stderr);
         (void)dlclose(library);
         return 1;
     }
-    content = read_content(content_path, &content_size);
+    if (strcmp(mode, "audio") == 0 || strcmp(mode, "duplicate") == 0) {
+#if defined(GBL_LIBRETRO_AUDIO_EXPECTED_SHA256)
+        content = read_content_with_expected_sha256(content_path,
+            &content_size, GBL_LIBRETRO_AUDIO_EXPECTED_SHA256);
+#else
+        content = NULL;
+#endif
+    } else {
+        content = read_content(content_path, &content_size);
+    }
     if (content == NULL) {
         fprintf(stderr, "libretro-test: cannot read bounded local guest %s\n", content_path);
         (void)dlclose(library);
         return 1;
     }
+    if (strcmp(mode, "audio") == 0 || strcmp(mode, "duplicate") == 0) {
+#if defined(GBL_LIBRETRO_AUDIO_EXPECTED_SHA256)
+        if (!read_content_rejects_wrong_sha256(content_path)) {
+            fputs("libretro-test: fixture digest negative control failed\n",
+                  stderr);
+            memset(content, 0, content_size);
+            free(content);
+            (void)dlclose(library);
+            return 1;
+        }
+#endif
+    }
     game.path = content_path;
     game.data = content;
     game.size = content_size;
     api.init();
+    if (strcmp(mode, "duplicate") == 0) {
+        bool duplicate_ok;
+        frontend.allow_pixel_format = true;
+        api.set_environment(test_environment);
+        if (!api.load_game(&game)) {
+            fputs("libretro-test: duplicate mode could not load the diagnostic\n",
+                  stderr);
+            api.deinit();
+            memset(content, 0, content_size);
+            free(content);
+            (void)dlclose(library);
+            return 1;
+        }
+        duplicate_ok = run_duplicate_contract(&api, &game);
+        api.unload_game();
+        api.deinit();
+        memset(content, 0, content_size);
+        free(content);
+        (void)dlclose(library);
+        return duplicate_ok ? 0 : 1;
+    }
     frontend.poll_preceded_queries = true;
     frontend.allow_pixel_format = false;
     api.set_environment(test_environment);
@@ -570,6 +1580,15 @@ static int run_tracer(const char *module_path, const char *content_path,
     }
     if (!api.load_game(&game)) {
         fputs("libretro-test: module refused project-authored GBA content\n", stderr);
+        api.deinit();
+        free(content);
+        (void)dlclose(library);
+        return 1;
+    }
+    if (strcmp(mode, "audio") == 0 && audio_load_notices == 0u) {
+        fputs("libretro-test: successful load omitted the audio/save support notice\n",
+              stderr);
+        api.unload_game();
         api.deinit();
         free(content);
         (void)dlclose(library);
@@ -661,6 +1680,32 @@ static int run_tracer(const char *module_path, const char *content_path,
         return 1;
     }
 
+    if (strcmp(mode, "audio") == 0 && !run_audio_contract(&api, &game)) {
+        api.unload_game();
+        api.deinit();
+        free(content);
+        (void)dlclose(library);
+        return 1;
+    }
+
+    if (strcmp(mode, "audio") == 0 &&
+        !run_timed_input_contract(&api, expected_digest)) {
+        api.unload_game();
+        api.deinit();
+        free(content);
+        (void)dlclose(library);
+        return 1;
+    }
+
+    if (strcmp(mode, "audio") == 0 &&
+        !run_guest_stop_contract(&api, &game, expected_digest)) {
+        api.unload_game();
+        api.deinit();
+        free(content);
+        (void)dlclose(library);
+        return 1;
+    }
+
     if (strcmp(mode, "live") == 0) {
         uint64_t started;
         uint64_t finished;
@@ -712,14 +1757,14 @@ static int run_tracer(const char *module_path, const char *content_path,
                input_frames, (double)(input_finished - input_started) / 1000000.0);
 
         frontend.buttons = (uint16_t)((1u << 4u) | 1u);
-        if (!wait_for_marker(&api, true, UINT32_C(0x000000FF), &input_frames)) {
+        if (!wait_for_marker(&api, true, UINT32_C(0x00FF0000), &input_frames)) {
             fputs("libretro-test: A did not change marker color while RIGHT was held\n",
                   stderr);
             api.unload_game(); api.deinit(); free(content); (void)dlclose(library);
             return 1;
         }
         frontend.buttons = 1u;
-        if (!wait_for_marker(&api, false, UINT32_C(0x000000FF), &input_frames)) {
+        if (!wait_for_marker(&api, false, UINT32_C(0x00FF0000), &input_frames)) {
             fputs("libretro-test: releasing RIGHT while holding A did not move marker\n",
                   stderr);
             api.unload_game(); api.deinit(); free(content); (void)dlclose(library);
@@ -786,11 +1831,13 @@ int main(int argc, char **argv)
 {
     if (argc == 4 &&
         (strcmp(argv[1], "tracer") == 0 || strcmp(argv[1], "live") == 0 ||
+         strcmp(argv[1], "audio") == 0 ||
+         strcmp(argv[1], "duplicate") == 0 ||
          strcmp(argv[1], "negative-input") == 0 ||
          strcmp(argv[1], "negative-color") == 0)) {
         return run_tracer(argv[2], argv[3], argv[1]);
     }
-    fprintf(stderr, "usage: %s {tracer|live|negative-input|negative-color} MODULE CONTENT.gba\n",
+    fprintf(stderr, "usage: %s {tracer|live|audio|negative-input|negative-color} MODULE CONTENT.gba\n",
             argv[0]);
     return 2;
 }

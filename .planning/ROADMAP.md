@@ -50,7 +50,16 @@ authorized local BIOS file is outside v8.0 and G4 remains open.
 2. The package check passes on Ubuntu x86_64 (`.so`) and macOS arm64 (`.dylib`), including after relocating the prefix. Missing or misnamed metadata fails the check. The layout checks use no local-only content.
 3. The existing dynamic consumer loads the module from the relocated install and gets the expected guest behavior from the locally generated no-BIOS diagnostic. The check refuses missing installed artifacts and verifies the relevant content refusals, state and buffer postconditions, and clean retry through the installed module. Generated diagnostic bytes stay outside public CI.
 
-**Plans**: TBD
+**Plans**: 2/2 plans executed
+- [x] 25-01-PLAN.md
+- [x] 25-02-PLAN.md
+
+**Gate** (`blocking-human`): The content-free package test is implemented and
+passes locally, but the Ubuntu x86_64 and macOS arm64 hosted results are still
+required for PKG-01. The owner must renew hosted-run authorization and approve
+an authorized way to run this candidate while the no-stage/no-commit
+restriction remains in force. Keep Phase 25 in progress and do not
+auto-advance Phase 26 until both hosted jobs pass.
 
 ### Phase 26: Isolated RetroArch Setup and First-Use Guide
 
@@ -123,7 +132,7 @@ clear its D-06 owner decision gate.
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 25. Installable Libretro Core and Relocated Module Proof | 0/TBD | Not started | — |
+| 25. Installable Libretro Core and Relocated Module Proof | 2/2 | In Progress | — |
 | 26. Isolated RetroArch Setup and First-Use Guide | 0/TBD | Not started | — |
 | 27. Permitted-Host RetroArch First Launch | 0/TBD | Blocked pending a permitted host (`blocking-human`) | — |
 

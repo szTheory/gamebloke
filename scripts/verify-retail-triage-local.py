@@ -32,11 +32,32 @@ MAX_INPUT_LINE = 25
 MAX_INPUT_EVENTS = 256
 UINT64_MAX = (1 << 64) - 1
 PROFILE_RELATIVE = "profiles/agb.json"
+APPROVED_BINDINGS_FILENAME = "phase24-candidate-bindings.json"
 PROFILE_FIELDS = ("id", "profile_version", "boot", "bios_provider", "cart")
 APPROVED_TITLES = {
     "mario-kart-super-circuit": "Mario Kart: Super Circuit",
     "warioware-inc": "WarioWare, Inc.",
     "hamtaro-ham-ham-heartbreak": "Hamtaro: Ham-Ham Heartbreak",
+}
+# These header identities are fixed by the Phase 24 candidate-role decision.
+# The manifest digest binds the selected file bytes to each preflight and run;
+# the manifest cannot redefine which cartridge header belongs to a role.
+APPROVED_HEADERS = {
+    "mario-kart-super-circuit": {
+        "title_hex": "4d4152494f204b4152540000",
+        "game_code_hex": "414d4b45",
+        "revision": 0,
+    },
+    "warioware-inc": {
+        "title_hex": "574152494f57415245494e43",
+        "game_code_hex": "415a5745",
+        "revision": 0,
+    },
+    "hamtaro-ham-ham-heartbreak": {
+        "title_hex": "48414d555441524f33000000",
+        "game_code_hex": "41483345",
+        "revision": 0,
+    },
 }
 SAFE_REASONS = {
     "admitted": "metadata-valid",
@@ -65,6 +86,7 @@ HAMTARO_CASE_ID = "hamtaro-ham-ham-heartbreak"
 INITIAL_GUEST_BOUND = 33_707_520
 MAX_GUEST_BOUND = 252_806_400
 TRACE_RECORD_CAPACITY = 4096
+MAX_TRACE_EVIDENCE_BYTES = TRACE_RECORD_CAPACITY * 2048
 
 
 class RetailError(Exception):
@@ -470,7 +492,7 @@ def _exact_keys(value: Any, required: set[str]) -> bool:
 def _validate_source(case: dict[str, Any], *, test_mode: bool) -> None:
     source = case.get("source")
     if not isinstance(source, dict):
-        raise RetailError("permission-missing")
+        raise RetailError("manifest-invalid")
     if test_mode:
         valid = (
             source.get("kind") == "generated-for-local-test"
@@ -478,18 +500,123 @@ def _validate_source(case: dict[str, Any], *, test_mode: bool) -> None:
             and source.get("reference") == "phase24-original-control"
         )
     else:
+        # These fields preserve provenance in the private receipt. They do not grant
+        # permission: production admission is authorized separately by the fixed
+        # candidate-role and gameplay-test/*.gba path policy below.
         valid = (
-            source.get("kind") == "owner-approved"
+            isinstance(source.get("kind"), str)
+            and bool(source.get("kind").strip())
             and source.get("permitted_use") == ["local-only"]
             and isinstance(source.get("reference"), str)
-            and bool(source.get("reference"))
+            and bool(source.get("reference").strip())
         )
-    if not valid or not isinstance(source.get("revision"), (str, int)):
+    revision = source.get("revision")
+    if (
+        not valid
+        or not isinstance(revision, (str, int))
+        or isinstance(revision, bool)
+        or (isinstance(revision, str) and not revision.strip())
+    ):
+        raise RetailError("manifest-invalid")
+
+
+def _owner_gameplay_image_path(case: dict[str, Any]) -> str:
+    """Return the owner-authorized direct .gba path for one approved role."""
+    raw = case.get("image_path")
+    if case.get("id") not in APPROVED_TITLES or not isinstance(raw, str):
         raise RetailError("permission-missing")
+    relative = PurePosixPath(raw)
+    if (
+        raw != relative.as_posix()
+        or len(relative.parts) != 2
+        or relative.parts[0] != "gameplay-test"
+        or relative.suffix != ".gba"
+    ):
+        raise RetailError("permission-missing")
+    return raw
 
 
-def _validate_case_header(data: bytes, case: dict[str, Any], logo_sha256: str) -> None:
+def _local_input_schedule_path(raw: Any) -> str:
+    """Keep input reads inside the private text-schedule folder."""
+    if not isinstance(raw, str):
+        raise RetailError("permission-missing")
+    relative = PurePosixPath(raw)
+    if (
+        raw != relative.as_posix()
+        or len(relative.parts) != 2
+        or relative.parts[0] != "inputs"
+        or relative.suffix != ".txt"
+    ):
+        raise RetailError("permission-missing")
+    return raw
+
+
+def _approved_candidate_bindings(private_root: Path) -> dict[str, dict[str, Any]]:
+    """Load the private, separately enrolled identities for the approved roles."""
+    try:
+        path = _contained_path(
+            private_root,
+            APPROVED_BINDINGS_FILENAME,
+            must_exist=True,
+            kind="file",
+        )
+        record = _read_private_json(path, maximum=64 * 1024)
+    except RetailError as exc:
+        if exc.code == "candidate-missing":
+            raise RetailError("permission-missing") from exc
+        raise
+    if (
+        set(record) != {"schema", "authority", "permitted_use", "roles"}
+        or record.get("schema") != "gamebloke.phase24-candidate-bindings/1"
+        or record.get("authority") != "owner-authorized-local-gba-phase24-scope"
+        or record.get("permitted_use") != "local-only"
+    ):
+        raise RetailError("candidate-identity")
+    roles = record.get("roles")
+    if not isinstance(roles, dict) or set(roles) != set(APPROVED_HEADERS):
+        raise RetailError("candidate-identity")
+    result: dict[str, dict[str, Any]] = {}
+    for case_id, expected_header in APPROVED_HEADERS.items():
+        binding = roles.get(case_id)
+        if not isinstance(binding, dict) or set(binding) != {
+            "image_path", "image_sha256", "image_bytes", "header"
+        }:
+            raise RetailError("candidate-identity")
+        image_path = binding.get("image_path")
+        image_sha256 = binding.get("image_sha256")
+        image_bytes = binding.get("image_bytes")
+        if (
+            not isinstance(image_path, str)
+            or len(PurePosixPath(image_path).parts) != 2
+            or PurePosixPath(image_path).parts[0] != "gameplay-test"
+            or PurePosixPath(image_path).suffix != ".gba"
+            or not isinstance(image_sha256, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", image_sha256)
+            or not isinstance(image_bytes, int)
+            or isinstance(image_bytes, bool)
+            or image_bytes < MIN_ROM_BYTES
+            or image_bytes > MAX_ROM_BYTES
+            or image_bytes % 2 != 0
+            or binding.get("header") != expected_header
+        ):
+            raise RetailError("candidate-identity")
+        result[case_id] = binding
+    return result
+
+
+def _validate_case_header(
+    data: bytes,
+    case: dict[str, Any],
+    logo_sha256: str,
+    *,
+    test_mode: bool,
+) -> None:
     expected = case.get("header")
+    if not test_mode:
+        approved = APPROVED_HEADERS.get(case.get("id"))
+        if approved is None or expected != approved:
+            raise RetailError("candidate-identity")
+        expected = approved
     if not _exact_keys(expected, {"title_hex", "game_code_hex", "revision"}):
         raise RetailError("candidate-identity")
     title_hex = expected.get("title_hex")
@@ -534,18 +661,48 @@ def _candidate_and_input(
     if not isinstance(revision, int) or isinstance(revision, bool) or revision != 0:
         raise RetailError("candidate-identity")
     backup = case.get("backup_device")
-    if backup not in {"unknown", "none", "sram", "eeprom", "flash"}:
+    if not isinstance(backup, str) or backup not in {
+        "unknown", "none", "sram", "eeprom", "flash"
+    }:
         raise RetailError("candidate-identity")
+    trusted_binding: dict[str, Any] | None = None
+    if test_mode:
+        image_relative = case.get("image_path", "")
+    else:
+        image_relative = _owner_gameplay_image_path(case)
+        trusted_binding = _approved_candidate_bindings(private_root).get(case["id"])
+        if (
+            trusted_binding is None
+            or trusted_binding.get("image_path") != image_relative
+            or trusted_binding.get("image_sha256") != case.get("image_sha256")
+        ):
+            raise RetailError("candidate-identity")
     candidate_path = _contained_path(
-        private_root, case.get("image_path", ""), must_exist=True, kind="file"
+        private_root, image_relative, must_exist=True, kind="file"
     )
     image = _bounded_read(candidate_path, MAX_ROM_BYTES, minimum=MIN_ROM_BYTES)
-    if len(image) % 2 != 0 or _sha256(image) != case.get("image_sha256"):
+    image_sha256 = _sha256(image)
+    if (
+        len(image) % 2 != 0
+        or image_sha256 != case.get("image_sha256")
+        or (
+            trusted_binding is not None
+            and (
+                len(image) != trusted_binding.get("image_bytes")
+                or image_sha256 != trusted_binding.get("image_sha256")
+            )
+        )
+    ):
         raise RetailError("candidate-identity")
-    _validate_case_header(image, case, logo_sha256)
+    _validate_case_header(image, case, logo_sha256, test_mode=test_mode)
     try:
+        input_relative = (
+            case.get("input_path", "")
+            if test_mode
+            else _local_input_schedule_path(case.get("input_path"))
+        )
         input_path = _contained_path(
-            private_root, case.get("input_path", ""), must_exist=True, kind="file"
+            private_root, input_relative, must_exist=True, kind="file"
         )
     except RetailError as exc:
         if exc.code == "candidate-missing":
@@ -583,7 +740,11 @@ def _case_table(manifest: dict[str, Any], *, test_mode: bool) -> dict[str, dict[
                 raise RetailError("candidate-identity")
         else:
             expected_title = APPROVED_TITLES.get(case_id)
-            if expected_title is None or case.get("title") != expected_title:
+            if (
+                expected_title is None
+                or case.get("title") != expected_title
+                or case.get("header") != APPROVED_HEADERS.get(case_id)
+            ):
                 raise RetailError("candidate-identity")
             if case.get("revision") != 0:
                 raise RetailError("candidate-identity")
@@ -744,12 +905,30 @@ def _preflight_records(phase_dir: Path, case_id: str) -> list[dict[str, Any]]:
     if not directory.is_dir() or directory.is_symlink():
         return []
     records: list[dict[str, Any]] = []
-    for path in directory.glob(f"{case_id}-*.json"):
+    for path in sorted(directory.glob(f"{case_id}-*.json")):
         try:
             record = _read_private_json(path)
         except (OSError, RetailError):
             continue
-        if record.get("schema") == "gamebloke.retail-preflight/1" and record.get("case_id") == case_id:
+        if not isinstance(record, dict):
+            continue
+        created_epoch = record.get("created_epoch")
+        created_epoch_ns = record.get("created_epoch_ns")
+        manifest_sha256 = record.get("manifest_sha256")
+        if (
+            record.get("schema") == "gamebloke.retail-preflight/1"
+            and record.get("case_id") == case_id
+            and isinstance(created_epoch, int)
+            and not isinstance(created_epoch, bool)
+            and created_epoch >= 0
+            and isinstance(created_epoch_ns, int)
+            and not isinstance(created_epoch_ns, bool)
+            and created_epoch_ns >= 0
+            and isinstance(manifest_sha256, str)
+            and re.fullmatch(r"[0-9a-f]{64}", manifest_sha256)
+            and isinstance(record.get("state"), str)
+            and record.get("state") in {"ADMITTED", "MISSING", "REFUSED"}
+        ):
             records.append(record)
     return records
 
@@ -761,37 +940,13 @@ def _latest_preflight(phase_dir: Path, case_id: str, manifest_sha256: str) -> di
     ]
     if not matching:
         return None
-    return max(matching, key=lambda item: item.get("created_epoch", 0))
-
-
-def _stored_attempts(
-    manifest_path: Path,
-    private_root: Path,
-    manifest: dict[str, Any],
-    case_id: str,
-) -> list[dict[str, Any]]:
-    output_root = private_root / manifest.get("output_root", "")
-    if not output_root.is_dir() or output_root.is_symlink():
-        return []
-    attempts: list[dict[str, Any]] = []
-    for directory in output_root.glob("attempt-*"):
-        receipt_path = directory / "receipt.json"
-        try:
-            _contained_path(private_root, _relative(receipt_path, private_root),
-                            must_exist=True, kind="file")
-            receipt = _read_private_json(receipt_path)
-        except (OSError, RetailError):
-            continue
-        if (
-            receipt.get("schema") == "gamebloke.retail-receipt/2"
-            and (receipt.get("admission") or {}).get("case_id") == case_id
-        ):
-            attempts.append(receipt)
-    return attempts
+    return max(matching, key=lambda item: item["created_epoch_ns"])
 
 
 def _native_status_exit_consistent(native: dict[str, Any], exit_code: int) -> bool:
     status = native.get("status")
+    if not isinstance(status, str):
+        return False
     if status == "PASS":
         return exit_code == 0
     if status in {"GUEST_FAIL", "GUEST_STOP", "HARNESS_FAIL", "TIMEOUT",
@@ -824,6 +979,9 @@ def validate_native_result(
         errors.append("ran-shape")
         ran = False
     status = native.get("status")
+    if not isinstance(status, str):
+        errors.append("status-shape")
+        return errors
     guest_statuses = {"PASS", "GUEST_FAIL", "GUEST_STOP", "TIMEOUT"}
     nonrun_statuses = {"MISSING", "SKIPPED", "REFUSED"}
     if status in guest_statuses and ran is not True:
@@ -866,9 +1024,13 @@ def validate_native_result(
     if status == "REFUSED" and not isinstance(native.get("refusal"), dict):
         errors.append("refusal-shape")
     semantic = native.get("semantic")
-    if not isinstance(semantic, dict) or semantic.get("state") not in {
+    if (
+        not isinstance(semantic, dict)
+        or not isinstance(semantic.get("state"), str)
+        or semantic.get("state") not in {
         "absent", "pending", "pass", "fail", "malformed"
-    }:
+        }
+    ):
         errors.append("semantic-shape")
     # The generic mailbox never supplies title-specific evidence.
     if native.get("title_evidence") or native.get("scene_confirmed") is True:
@@ -915,9 +1077,12 @@ def replay_equivalent(first: dict[str, Any], second: dict[str, Any]) -> bool:
 def _confirmed_title_claim(value: Any, *, required_state: str) -> bool:
     if not isinstance(value, dict) or value.get("state") != required_state:
         return False
-    if value.get("kind") not in {
+    kind = value.get("kind")
+    if not isinstance(kind, str) or kind not in {
         "raw-video-review", "human-visual-review", "validated-exception-trace",
     }:
+        return False
+    if kind == "validated-exception-trace" and required_state != "first-blocker":
         return False
     if not isinstance(value.get("evidence_sha256"), str) or not re.fullmatch(
         r"[0-9a-f]{64}", value["evidence_sha256"]
@@ -972,16 +1137,25 @@ def route_disposition(primary: Any, alternate: Any = None) -> dict[str, Any]:
     if blocker.get("scope_collision") != "v7.0-primary-endpoint":
         return pending
 
+    scope_expansion = blocker.get("scope_expansion")
+    if isinstance(scope_expansion, str) and scope_expansion in {
+        "bios", "backup-device", "machine-profile", "broader-milestone"
+    }:
+        return {
+            **pending,
+            "status": "owner-decision",
+            "scope_decision_required": True,
+            "reason": "primary-blocker-requires-scope-decision",
+        }
+    if scope_expansion is not None and (
+        not isinstance(scope_expansion, str)
+        or scope_expansion not in {"in-scope", "none"}
+    ):
+        return pending
     pending.update(
         fallback_eligible=True,
         reason="primary-blocker-supports-fallback-probe",
     )
-    if blocker.get("scope_expansion") in {"bios", "backup-device", "machine-profile", "broader-milestone"}:
-        pending.update(
-            status="owner-decision",
-            scope_decision_required=True,
-            reason="primary-blocker-requires-scope-decision",
-        )
     if not isinstance(alternate, dict) or alternate.get("preflight_status") != "ADMITTED":
         return pending
     if not _confirmed_title_claim(
@@ -1063,6 +1237,11 @@ def probe_order_allowed(
     alternate_authorized: bool,
 ) -> bool:
     """Enforce the primary-first ordering while keeping Hamtaro independent."""
+    if primary_preflight_status is not None and (
+        not isinstance(primary_preflight_status, str)
+        or primary_preflight_status not in {"ADMITTED", "MISSING", "REFUSED"}
+    ):
+        return False
     if case_id == PRIMARY_CASE_ID:
         return True
     if case_id == HAMTARO_CASE_ID:
@@ -1209,7 +1388,10 @@ def validate_receipt(receipt: Any, *, expected: dict[str, Any]) -> list[str]:
         ["local-only"], ["local-test-only"]
     ):
         errors.append("permission-binding")
-    if admission.get("backup_device") not in {"unknown", "none", "sram", "eeprom", "flash"}:
+    backup_device = admission.get("backup_device")
+    if not isinstance(backup_device, str) or backup_device not in {
+        "unknown", "none", "sram", "eeprom", "flash"
+    }:
         errors.append("backup-device-binding")
     process_exit = host.get("process_exit")
     watchdog = host.get("watchdog_expired")
@@ -1266,6 +1448,7 @@ def _run_admitted(
     watchdog_seconds: float = 90.0,
     trace_mask: int | None = None,
     capture_video: bool = False,
+    capture_swi_context: bool = False,
     test_spawn_sentinel: Path | None = None,
 ) -> dict[str, Any]:
     case = admission.selected_case
@@ -1276,6 +1459,12 @@ def _run_admitted(
     except OSError as exc:
         raise RetailError("manifest-invalid") from exc
     if current_manifest_sha256 != admission.manifest_sha256:
+        raise RetailError("manifest-invalid")
+    if capture_swi_context and (
+        admission.selected_case_id != PRIMARY_CASE_ID
+        or trace_mask != 4
+        or capture_video
+    ):
         raise RetailError("manifest-invalid")
     output_path = _contained_path(
         admission.private_root,
@@ -1314,6 +1503,8 @@ def _run_admitted(
             "--trace-capacity", str(TRACE_RECORD_CAPACITY),
             "--trace-output", str(trace_path),
         ))
+    if capture_swi_context:
+        command.append("--capture-swi-context")
     if capture_video:
         command.extend(("--video-output", str(video_path)))
     process = subprocess.Popen(
@@ -1389,6 +1580,7 @@ def _run_admitted(
             "kind": "capture-replay" if trace_mask is not None or capture_video else "baseline",
             "trace_mask": trace_mask,
             "video_requested": capture_video,
+            "swi_context_requested": capture_swi_context,
         },
         "capture_artifacts": artifacts,
         "wrapper": {"status": wrapper_status, "reason": wrapper_reason,
@@ -1472,11 +1664,13 @@ def _save_preflight(
         )
     except OSError:
         manifest_sha256 = None
+    created_epoch_ns = time.time_ns()
     record: dict[str, Any] = {
         "schema": "gamebloke.retail-preflight/1",
         "case_id": case_id,
         "manifest_sha256": manifest_sha256,
-        "created_epoch": int(time.time()),
+        "created_epoch": created_epoch_ns // 1_000_000_000,
+        "created_epoch_ns": created_epoch_ns,
         "state": "ADMITTED" if admission is not None else (
             "MISSING" if error in {"candidate-missing", "manifest-missing"} else "REFUSED"
         ),
@@ -1543,6 +1737,7 @@ def _claim_artifacts_match(
     *,
     phase_dir: Path,
     private_root: Path,
+    receipts: list[dict[str, Any]] | None = None,
 ) -> bool:
     if not isinstance(claim, dict):
         return False
@@ -1553,7 +1748,19 @@ def _claim_artifacts_match(
             path.relative_to(phase_dir.resolve(strict=True))
         except (OSError, ValueError, RetailError):
             return False
-        if _file_sha256(path) != claim.get("evidence_sha256"):
+        if claim.get("kind") == "validated-exception-trace":
+            try:
+                evidence = _bounded_read(path, MAX_TRACE_EVIDENCE_BYTES, minimum=1)
+            except RetailError:
+                return False
+            if _sha256(evidence) != claim.get("evidence_sha256"):
+                return False
+            attempt_ids = claim.get("attempt_ids")
+            if not isinstance(attempt_ids, list) or not _captured_trace_matches(
+                evidence, attempt_ids, receipts or []
+            ):
+                return False
+        elif _file_sha256(path) != claim.get("evidence_sha256"):
             return False
     pair = claim.get("frame_pair")
     if pair is not None:
@@ -1572,6 +1779,71 @@ def _claim_artifacts_match(
             if _file_sha256(frame) != pair.get(digest_key):
                 return False
     return isinstance(evidence_path, str) or isinstance(pair, dict)
+
+
+def _captured_trace_matches(
+    data: bytes,
+    attempt_ids: list[Any],
+    receipts: list[dict[str, Any]],
+) -> bool:
+    """Require exception evidence to be byte-bound to a cited captured attempt."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    if not text.endswith("\n"):
+        return False
+    lines = text.splitlines()
+    if not lines or len(lines) > TRACE_RECORD_CAPACITY:
+        return False
+    records: list[dict[str, Any]] = []
+    try:
+        for line in lines:
+            record = _json_load(line.encode("utf-8"))
+            if not isinstance(record, dict):
+                return False
+            records.append(record)
+    except RetailError:
+        return False
+    if not all(record.get("category") == 4 for record in records):
+        return False
+    if not any(
+        record.get("exception_kind") == 3
+        and isinstance(record.get("opcode"), str)
+        and re.fullmatch(r"0x[0-9a-fA-F]{8}", record["opcode"])
+        for record in records
+    ):
+        return False
+
+    digest = _sha256(data)
+    cited = set(item for item in attempt_ids if isinstance(item, str))
+    for receipt in receipts:
+        if not isinstance(receipt, dict) or receipt.get("attempt_id") not in cited:
+            continue
+        invocation = receipt.get("invocation")
+        captures = receipt.get("capture_artifacts")
+        capture = captures.get("trace") if isinstance(captures, dict) else None
+        native = receipt.get("runner")
+        trace = native.get("trace") if isinstance(native, dict) else None
+        if (
+            not isinstance(invocation, dict)
+            or invocation.get("trace_mask") != 4
+            or not isinstance(capture, dict)
+            or capture.get("sha256") != digest
+            or capture.get("bytes") != len(data)
+            or not isinstance(native, dict)
+            or native.get("status") != "GUEST_STOP"
+            or native.get("reason") != "no-bios-swi"
+            or native.get("termination") != "no-bios-swi"
+            or not isinstance(trace, dict)
+            or trace.get("mask") != "4"
+            or trace.get("complete") is not True
+            or trace.get("emitted") is not True
+            or trace.get("count") != str(len(records))
+        ):
+            continue
+        return True
+    return False
 
 
 def _verify_attempt_directory(
@@ -1690,7 +1962,11 @@ def _verified_preflight(
 ) -> tuple[dict[str, Any] | None, Admission | None, bool]:
     manifest_sha256 = _file_sha256(manifest_path)
     record = _latest_preflight(manifest_path.parent, case_id, manifest_sha256)
-    if record is None or record.get("state") not in {"ADMITTED", "MISSING", "REFUSED"}:
+    if (
+        record is None
+        or not isinstance(record.get("state"), str)
+        or record.get("state") not in {"ADMITTED", "MISSING", "REFUSED"}
+    ):
         return None, None, False
     if record.get("state") == "ADMITTED":
         try:
@@ -1820,7 +2096,9 @@ def _verify_claim(
         claim, receipts, expected_case=case_id, required_state=required_state
     ):
         return False
-    return _claim_artifacts_match(claim, phase_dir=phase_dir, private_root=private_root)
+    return _claim_artifacts_match(
+        claim, phase_dir=phase_dir, private_root=private_root, receipts=receipts
+    )
 
 
 def _verify_scope_decision(
@@ -1834,7 +2112,9 @@ def _verify_scope_decision(
     if scope is None:
         return False
     trigger = scope.get("trigger")
-    if trigger not in {"bios", "backup-device", "machine-profile", "broader-milestone"}:
+    if not isinstance(trigger, str) or trigger not in {
+        "bios", "backup-device", "machine-profile", "broader-milestone"
+    }:
         raise RetailError("manifest-invalid")
     for field in ("observation", "nearest_checkpoint", "covered_behavior",
                   "uncovered_behavior", "owner_decision"):
@@ -2156,17 +2436,20 @@ def _alternate_gate(
     )
     if not attempts_valid:
         return False
-    if not _claim_matches_attempts(
+    if not _verify_claim(
         primary.get("blocker"),
         attempts,
-        expected_case=PRIMARY_CASE_ID,
+        required_state="first-blocker",
+        case_id=PRIMARY_CASE_ID,
+        phase_dir=manifest_path.parent,
+        private_root=private_root,
     ):
         return False
     case = current.selected_case
     if case is None or case.get("title") != APPROVED_TITLES[PRIMARY_CASE_ID]:
         return False
     result = route_disposition(primary)
-    return bool(result.get("fallback_eligible"))
+    return bool(result.get("fallback_eligible") and not result.get("scope_decision_required"))
 
 
 def _probe_order_allowed(
@@ -2178,8 +2461,13 @@ def _probe_order_allowed(
     manifest_sha256 = _file_sha256(manifest_path)
     primary_preflight = _latest_preflight(manifest_path.parent, PRIMARY_CASE_ID, manifest_sha256)
     primary_state = primary_preflight.get("state") if primary_preflight else None
+    if primary_state is not None and (
+        not isinstance(primary_state, str)
+        or primary_state not in {"ADMITTED", "MISSING", "REFUSED"}
+    ):
+        return False
     primary_attempt_present = False
-    if primary_state == "ADMITTED":
+    if primary_state in {"ADMITTED", "MISSING", "REFUSED"}:
         try:
             _preflight_record, current, preflight_valid = _verified_preflight(
                 manifest_path,
@@ -2188,7 +2476,9 @@ def _probe_order_allowed(
                 manifest=manifest,
                 case_id=PRIMARY_CASE_ID,
             )
-            if preflight_valid and current is not None:
+            if primary_state in {"MISSING", "REFUSED"} and not preflight_valid:
+                return False
+            if primary_state == "ADMITTED" and preflight_valid and current is not None:
                 attempts, attempts_valid = _verified_attempts(
                     manifest_path,
                     repo_root=_repo_root(),
@@ -2198,8 +2488,8 @@ def _probe_order_allowed(
                     expected_admission=current,
                 )
                 primary_attempt_present = attempts_valid and bool(attempts)
-        except (OSError, RetailError):
-            primary_attempt_present = False
+        except (OSError, RetailError, KeyError, TypeError, ValueError):
+            return False
     alternate_authorized = (
         _alternate_gate(manifest_path, private_root, manifest)
         if case_id == ALTERNATE_CASE_ID
@@ -2232,6 +2522,7 @@ def run_cli(argv: list[str], *, env: dict[str, str] | None = None) -> int:
     probe_parser.add_argument("--case", required=True)
     probe_parser.add_argument("--trace-mask", type=int)
     probe_parser.add_argument("--capture-video", action="store_true")
+    probe_parser.add_argument("--capture-swi-context", action="store_true")
     verify_parser = subparsers.add_parser("verify", add_help=False)
     verify_parser.add_argument("--manifest", required=True)
     verify_parser.add_argument("--case", required=True, choices=("primary", "hamtaro", "handoff"))
@@ -2284,6 +2575,12 @@ def run_cli(argv: list[str], *, env: dict[str, str] | None = None) -> int:
         manifest = _manifest_object(manifest_path)
         if args.trace_mask not in (None, 4):
             raise RetailError("manifest-invalid")
+        if args.capture_swi_context and (
+            args.case != PRIMARY_CASE_ID
+            or args.trace_mask != 4
+            or args.capture_video
+        ):
+            raise RetailError("manifest-invalid")
         if args.case not in {PRIMARY_CASE_ID, ALTERNATE_CASE_ID, HAMTARO_CASE_ID}:
             raise RetailError("candidate-identity")
         if not _probe_order_allowed(manifest_path, private_root, manifest, args.case):
@@ -2308,6 +2605,7 @@ def run_cli(argv: list[str], *, env: dict[str, str] | None = None) -> int:
             watchdog_seconds=90.0,
             trace_mask=args.trace_mask,
             capture_video=args.capture_video,
+            capture_swi_context=args.capture_swi_context,
         )
         result_status = receipt["wrapper"]["status"]
         reason = "cycle-budget" if (

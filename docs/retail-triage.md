@@ -16,6 +16,17 @@ digests, exact paths, per-attempt inputs, captures, traces, and logs in ignored
 local storage. Never copy them into source control, shared build logs, public CI,
 issues, or release artifacts.
 
+The helper enforces this permission with a fixed role list, fixed title/game
+code/revision headers, and a direct `gameplay-test/<name>.gba` path check. A
+separate ignored file, `private/owner-roms/phase24-candidate-bindings.json`,
+binds each approved role to its exact local path and digest. The helper refuses
+to run if that binding is missing or the manifest points elsewhere. The receipt
+records only the owner's local-use scope; it does not establish external source
+provenance, license, or redistribution rights. Input schedules are read only
+from `inputs/<name>.txt`. Manifest source fields are retained as provenance;
+their labels do not grant permission. Path and role checks happen before the
+helper reads a candidate or input file.
+
 Set `GAMEBLOKE_PHASE24_MANIFEST` in the current shell to the private manifest.
 Do not print the value. The CLI refuses execution when `CI` is present.
 Enrollment binds the approved source and revision, checked header, exact build,
@@ -29,7 +40,7 @@ If the bound Release runner is absent, configure and build only the runner
 target:
 
 ```sh
-cmake --preset phase24-retail
+cmake -S . -B build/phase24-retail -DCMAKE_BUILD_TYPE=Release
 cmake --build build/phase24-retail --target gamebloke-run
 ```
 
@@ -55,10 +66,12 @@ Each receipt binds the exact manifest digest and case input. Editing the
 manifest invalidates older attempts for route or scene decisions; repeat the
 same bounded tuple under the new manifest before relying on its receipts.
 Only if that evidence documents a reproducible blocker that collides with the
-approved endpoint may the conditional alternate run. Its own admitted attempt
-and target evidence are required before it can be selected. Run the independent
-scene case after the primary’s first attempt or preflight refusal regardless
-of the commercial route disposition.
+approved endpoint may the conditional alternate run. If using it requires BIOS,
+backup-device, machine-profile, or broader milestone work, stop for the owner’s
+scope decision; the helper will not authorize the alternate in that case. Its
+own admitted attempt and target evidence are required before it can be selected.
+Run the independent scene case after the primary’s first attempt or preflight
+refusal regardless of the commercial route disposition.
 
 ```sh
 python3 scripts/verify-retail-triage-local.py probe \
@@ -71,6 +84,19 @@ capture replay with the smallest useful observation, such as
 specific visual question. A capture replay is a separate attempt. If it fails,
 preserve that failure alongside the unchanged baseline. Do not infer cause
 from a timeout, a host failure, or a matching output digest.
+
+The narrowly scoped `--capture-swi-context` option is gated by the retail
+helper to the primary case and `--trace-mask 4`. It attaches pre-exception
+R0-R2 only to a matching Thumb SWI `0x0B` record. The trace reports candidate
+source/destination extents under the secondary `CpuSet` interpretation; these
+are address arithmetic only, and the runner reads no guest memory. Keep the
+identifying trace and receipt in ignored private storage. This option does not
+qualify the service name or authorize a handler/provider.
+
+A `validated-exception-trace` claim is accepted only when its JSON Lines file
+matches the digest and size of an exception trace recorded by one of the claim’s
+own current attempt receipts, and that attempt records a complete no-BIOS SWI
+stop. A matching hash by itself is not enough.
 
 The initial bound limits observation, not effort or suitability. Expand only
 when the prior attempt shows useful continuing progress, and record the next

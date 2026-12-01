@@ -1,4 +1,5 @@
 #include "gamebloke/gamebloke.h"
+#include "audio_internal.h"
 #include "libretro.h"
 
 #include <inttypes.h>
@@ -9,9 +10,12 @@
 
 #define GBL_RETRO_ROM_MAX ((size_t)UINT32_C(0x02000000))
 #define GBL_RETRO_FRAME_PIXELS ((size_t)GBL_PPU_WIDTH * GBL_PPU_VISIBLE_LINES)
+#define GBL_RETRO_AUDIO_QUEUE_FRAMES 8192u
 
 static retro_environment_t gbl_retro_environment;
 static retro_video_refresh_t gbl_retro_video;
+static retro_audio_sample_t gbl_retro_audio_sample;
+static retro_audio_sample_batch_t gbl_retro_audio_batch;
 static retro_input_poll_t gbl_retro_input_poll;
 static retro_input_state_t gbl_retro_input_state;
 static retro_log_printf_t gbl_retro_log;
@@ -19,9 +23,20 @@ static gbl_machine *gbl_retro_machine;
 static uint32_t gbl_retro_pixels[GBL_RETRO_FRAME_PIXELS];
 static uint64_t gbl_retro_next_deadline;
 static bool gbl_retro_pixel_format_ready;
+static bool gbl_retro_can_dupe;
 static bool gbl_retro_loaded;
 static bool gbl_retro_have_frame;
 static bool gbl_retro_terminal_reported;
+static int16_t gbl_retro_audio_queue[GBL_RETRO_AUDIO_QUEUE_FRAMES * 2u];
+static int16_t gbl_retro_audio_batch_buffer[
+    GBL_RETRO_AUDIO_QUEUE_FRAMES * 2u];
+static uint8_t gbl_retro_audio_capture_bytes[GBL_AUDIO_MAX_CAPTURE_BYTES];
+static uint8_t gbl_retro_audio_staging[GBL_AUDIO_MAX_CAPTURE_BYTES];
+static size_t gbl_retro_audio_queue_read;
+static size_t gbl_retro_audio_queue_count;
+static bool gbl_retro_audio_overflow_reported;
+static bool gbl_retro_audio_invalid_batch_reported;
+static bool gbl_retro_audio_capture_failure_reported;
 
 static void *gbl_retro_allocate(void *context, size_t size)
 {
@@ -66,6 +81,120 @@ static void gbl_retro_message(enum retro_log_level level, const char *format,
     }
 }
 
+static void gbl_retro_audio_clear(bool new_session)
+{
+    gbl_retro_audio_queue_read = 0u;
+    gbl_retro_audio_queue_count = 0u;
+    memset(gbl_retro_audio_queue, 0, sizeof(gbl_retro_audio_queue));
+    memset(gbl_retro_audio_batch_buffer, 0,
+           sizeof(gbl_retro_audio_batch_buffer));
+    memset(gbl_retro_audio_capture_bytes, 0,
+           sizeof(gbl_retro_audio_capture_bytes));
+    memset(gbl_retro_audio_staging, 0, sizeof(gbl_retro_audio_staging));
+    if (new_session) {
+        gbl_retro_audio_overflow_reported = false;
+        gbl_retro_audio_invalid_batch_reported = false;
+        gbl_retro_audio_capture_failure_reported = false;
+    }
+}
+
+static int16_t gbl_retro_decode_s16le(const uint8_t *bytes)
+{
+    const uint16_t encoded = (uint16_t)((uint16_t)bytes[0] |
+        ((uint16_t)bytes[1] << 8u));
+    const int32_t signed_value = encoded <= (uint16_t)INT16_MAX
+        ? (int32_t)encoded : (int32_t)encoded - INT32_C(65536);
+
+    return (int16_t)signed_value;
+}
+
+static void gbl_retro_audio_queue_push(int16_t left, int16_t right)
+{
+    size_t write_index;
+    if (gbl_retro_audio_queue_count >= GBL_RETRO_AUDIO_QUEUE_FRAMES) {
+        gbl_retro_audio_queue_read =
+            (gbl_retro_audio_queue_read + 1u) %
+            (size_t)GBL_RETRO_AUDIO_QUEUE_FRAMES;
+        --gbl_retro_audio_queue_count;
+        if (!gbl_retro_audio_overflow_reported) {
+            gbl_retro_message(RETRO_LOG_WARN,
+                "Gamebloke audio queue full; dropping oldest samples.");
+            gbl_retro_audio_overflow_reported = true;
+        }
+    }
+    write_index = (gbl_retro_audio_queue_read +
+                   gbl_retro_audio_queue_count) %
+                  (size_t)GBL_RETRO_AUDIO_QUEUE_FRAMES;
+    gbl_retro_audio_queue[write_index * 2u] = left;
+    gbl_retro_audio_queue[write_index * 2u + 1u] = right;
+    ++gbl_retro_audio_queue_count;
+}
+
+static void gbl_retro_audio_queue_capture(const gbl_audio_capture *capture)
+{
+    size_t offset;
+    if (capture == NULL) return;
+    for (offset = 0u; offset + GBL_AUDIO_FRAME_BYTES <= capture->bytes_written;
+         offset += GBL_AUDIO_FRAME_BYTES) {
+        const uint8_t *sample = gbl_retro_audio_capture_bytes + offset;
+        gbl_retro_audio_queue_push(gbl_retro_decode_s16le(sample),
+                                   gbl_retro_decode_s16le(sample + 2u));
+    }
+}
+
+static void gbl_retro_audio_queue_consume(size_t frames)
+{
+    if (frames > gbl_retro_audio_queue_count) return;
+    gbl_retro_audio_queue_read =
+        (gbl_retro_audio_queue_read + frames) %
+        (size_t)GBL_RETRO_AUDIO_QUEUE_FRAMES;
+    gbl_retro_audio_queue_count -= frames;
+    if (gbl_retro_audio_queue_count == 0u) gbl_retro_audio_queue_read = 0u;
+}
+
+static void gbl_retro_audio_deliver(void)
+{
+    size_t index;
+
+    if (gbl_retro_audio_batch != NULL) {
+        size_t accepted;
+        for (index = 0u; index < gbl_retro_audio_queue_count; ++index) {
+            const size_t queue_index =
+                (gbl_retro_audio_queue_read + index) %
+                (size_t)GBL_RETRO_AUDIO_QUEUE_FRAMES;
+            gbl_retro_audio_batch_buffer[index * 2u] =
+                gbl_retro_audio_queue[queue_index * 2u];
+            gbl_retro_audio_batch_buffer[index * 2u + 1u] =
+                gbl_retro_audio_queue[queue_index * 2u + 1u];
+        }
+        if (gbl_retro_audio_queue_count == 0u) return;
+        accepted = gbl_retro_audio_batch(gbl_retro_audio_batch_buffer,
+                                         gbl_retro_audio_queue_count);
+        if (accepted > gbl_retro_audio_queue_count) {
+            if (!gbl_retro_audio_invalid_batch_reported) {
+                gbl_retro_message(RETRO_LOG_WARN,
+                    "Gamebloke ignored an audio batch callback that over-consumed its input.");
+                gbl_retro_audio_invalid_batch_reported = true;
+            }
+            return;
+        }
+        gbl_retro_audio_queue_consume(accepted);
+        return;
+    }
+    if (gbl_retro_audio_sample != NULL) {
+        while (gbl_retro_audio_queue_count != 0u) {
+            const size_t read_index = gbl_retro_audio_queue_read;
+            const int16_t left = gbl_retro_audio_queue[read_index * 2u];
+            const int16_t right = gbl_retro_audio_queue[read_index * 2u + 1u];
+            gbl_retro_audio_sample(left, right);
+            gbl_retro_audio_queue_consume(1u);
+        }
+        return;
+    }
+    gbl_retro_audio_queue_read = 0u;
+    gbl_retro_audio_queue_count = 0u;
+}
+
 static bool gbl_retro_machine_create(void)
 {
     const gbl_allocator allocator = {
@@ -95,6 +224,7 @@ static void gbl_retro_machine_destroy(void)
     gbl_retro_have_frame = false;
     gbl_retro_terminal_reported = false;
     memset(gbl_retro_pixels, 0, sizeof(gbl_retro_pixels));
+    gbl_retro_audio_clear(true);
 }
 
 static uint8_t gbl_retro_expand_5(uint16_t component)
@@ -153,12 +283,17 @@ RETRO_API void retro_set_environment(retro_environment_t callback)
 {
     struct retro_log_callback log_callback = { 0 };
     enum retro_pixel_format pixel_format = RETRO_PIXEL_FORMAT_XRGB8888;
+    bool can_dupe = false;
+
+    gbl_retro_can_dupe = false;
     gbl_retro_environment = callback;
     gbl_retro_log = NULL;
     if (callback == NULL) {
         gbl_retro_pixel_format_ready = false;
         return;
     }
+    gbl_retro_can_dupe =
+        callback(RETRO_ENVIRONMENT_GET_CAN_DUPE, &can_dupe) && can_dupe;
     if (callback(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log_callback)) {
         gbl_retro_log = log_callback.log;
     }
@@ -179,12 +314,12 @@ RETRO_API void retro_set_video_refresh(retro_video_refresh_t callback)
 
 RETRO_API void retro_set_audio_sample(retro_audio_sample_t callback)
 {
-    (void)callback;
+    gbl_retro_audio_sample = callback;
 }
 
 RETRO_API void retro_set_audio_sample_batch(retro_audio_sample_batch_t callback)
 {
-    (void)callback;
+    gbl_retro_audio_batch = callback;
 }
 
 RETRO_API void retro_set_input_poll(retro_input_poll_t callback)
@@ -243,16 +378,20 @@ RETRO_API void retro_deinit(void)
     gbl_retro_machine_destroy();
     gbl_retro_environment = NULL;
     gbl_retro_video = NULL;
+    gbl_retro_audio_sample = NULL;
+    gbl_retro_audio_batch = NULL;
     gbl_retro_input_poll = NULL;
     gbl_retro_input_state = NULL;
     gbl_retro_log = NULL;
     gbl_retro_pixel_format_ready = false;
+    gbl_retro_can_dupe = false;
 }
 
 RETRO_API void retro_reset(void)
 {
     if (gbl_retro_loaded && gbl_retro_machine != NULL) {
         gbl_machine_reset(gbl_retro_machine);
+        gbl_retro_audio_clear(false);
         gbl_retro_next_deadline = (uint64_t)GBL_PPU_VISIBLE_LINES *
                                   GBL_PPU_LINE_CYCLES;
         gbl_retro_have_frame = false;
@@ -267,8 +406,11 @@ RETRO_API void retro_run(void)
     gbl_run_options options = { 0 };
     gbl_run_result result = { 0 };
     gbl_run_status run_status;
+    gbl_audio_capture audio_capture = { 0 };
     uint64_t machine_cycle;
+    uint64_t audio_capture_end_cycle = 0u;
     uint64_t budget_slack = 0u;
+    bool audio_capture_active = false;
 
     if (gbl_retro_input_poll != NULL) gbl_retro_input_poll();
     if (!gbl_retro_loaded || gbl_retro_machine == NULL) {
@@ -278,6 +420,10 @@ RETRO_API void retro_run(void)
                             (size_t)GBL_PPU_WIDTH * sizeof(uint32_t));
         }
         return;
+    }
+    if (gbl_retro_audio_sample == NULL && gbl_retro_audio_batch == NULL) {
+        gbl_retro_audio_queue_read = 0u;
+        gbl_retro_audio_queue_count = 0u;
     }
 
     machine_cycle = gbl_retro_machine->master_cycles;
@@ -301,6 +447,27 @@ RETRO_API void retro_run(void)
         }
         gbl_retro_next_deadline += GBL_PPU_FRAME_CYCLES;
     }
+    if (gbl_retro_audio_sample != NULL || gbl_retro_audio_batch != NULL) {
+        if (gbl_retro_next_deadline <= UINT64_MAX - UINT64_C(512)) {
+            audio_capture_end_cycle = gbl_retro_next_deadline + UINT64_C(512);
+            if (audio_capture_end_cycle >= machine_cycle &&
+                audio_capture_end_cycle - machine_cycle <=
+                    GBL_AUDIO_MAX_CAPTURE_CYCLES &&
+                gbl_audio_capture_begin(
+                    gbl_retro_machine, &audio_capture,
+                    gbl_retro_audio_capture_bytes,
+                    sizeof(gbl_retro_audio_capture_bytes)) ==
+                    GBL_TIME_STATUS_OK) {
+                audio_capture_active = true;
+            }
+        }
+        if (!audio_capture_active &&
+            !gbl_retro_audio_capture_failure_reported) {
+            gbl_retro_message(RETRO_LOG_WARN,
+                "Gamebloke skipped audio capture because its bounded frame buffer could not be prepared.");
+            gbl_retro_audio_capture_failure_reported = true;
+        }
+    }
     while (gbl_retro_machine->master_cycles < gbl_retro_next_deadline) {
         const uint64_t remaining = gbl_retro_next_deadline -
                                    gbl_retro_machine->master_cycles;
@@ -311,7 +478,14 @@ RETRO_API void retro_run(void)
             goto deliver;
         }
         options.cycle_budget = remaining + budget_slack;
-        run_status = gbl_cpu_run(gbl_retro_machine, &options, &result);
+        if (audio_capture_active) {
+            run_status = gbl_cpu_run_audio(
+                gbl_retro_machine, &options, &result, &audio_capture,
+                gbl_retro_audio_staging, sizeof(gbl_retro_audio_staging),
+                audio_capture_end_cycle);
+        } else {
+            run_status = gbl_cpu_run(gbl_retro_machine, &options, &result);
+        }
         if (run_status != GBL_RUN_STATUS_OK ||
             result.termination == GBL_RUN_STOPPED) {
             if (!gbl_retro_terminal_reported) {
@@ -342,8 +516,18 @@ RETRO_API void retro_run(void)
     gbl_retro_copy_completed_frame();
 
 deliver:
+    if (gbl_retro_audio_sample == NULL && gbl_retro_audio_batch == NULL) {
+        gbl_retro_audio_queue_read = 0u;
+        gbl_retro_audio_queue_count = 0u;
+    } else {
+        if (audio_capture_active) {
+            gbl_retro_audio_queue_capture(&audio_capture);
+        }
+        gbl_retro_audio_deliver();
+    }
     if (gbl_retro_video != NULL) {
-        if (gbl_retro_terminal_reported && gbl_retro_have_frame) {
+        if (gbl_retro_terminal_reported && gbl_retro_have_frame &&
+            gbl_retro_can_dupe) {
             gbl_retro_video(NULL, GBL_PPU_WIDTH, GBL_PPU_VISIBLE_LINES,
                             (size_t)GBL_PPU_WIDTH * sizeof(uint32_t));
         } else {
@@ -388,6 +572,8 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
 {
     gbl_load_result load;
 
+    gbl_retro_audio_clear(false);
+
     if (game == NULL || game->data == NULL || game->size < 0xC0u ||
         game->size > GBL_RETRO_ROM_MAX || (game->size & 1u) != 0u ||
         !gbl_retro_pixel_format_ready) {
@@ -408,9 +594,10 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
                               GBL_PPU_LINE_CYCLES;
     gbl_retro_have_frame = false;
     gbl_retro_terminal_reported = false;
+    gbl_retro_audio_clear(true);
     memset(gbl_retro_pixels, 0, sizeof(gbl_retro_pixels));
     gbl_retro_message(RETRO_LOG_INFO,
-        "Gamebloke local BIOS-free .gba content loaded (%zu bytes); audio, saves, and serialization are unsupported.",
+        "Gamebloke local BIOS-free .gba content loaded (%zu bytes); audio output is available, saves and serialization are unsupported.",
         game->size);
     return true;
 }
