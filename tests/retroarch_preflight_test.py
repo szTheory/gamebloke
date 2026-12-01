@@ -100,6 +100,9 @@ class RetroArchPreflightTests(unittest.TestCase):
         self.profile.mkdir()
         self.profile_sentinel = self.profile / "sentinel.txt"
         self.profile_sentinel.write_text("leave me alone", encoding="utf-8")
+        self.external_playlist = self.profile / "retroarch/playlists/user.lpl"
+        self.external_playlist.parent.mkdir(parents=True)
+        self.external_playlist.write_text("user playlist stays untouched", encoding="utf-8")
         self.ambient_tmp = self.temp_root / "existing ambient tmp"
         self.ambient_tmp.mkdir()
         self.ambient_tmp_sentinel = self.ambient_tmp / "sentinel.txt"
@@ -182,6 +185,7 @@ class RetroArchPreflightTests(unittest.TestCase):
             with self.subTest(host=host):
                 task_root = self._new_root("task ' ;$x" if index == 0 else f"task-{index}")
                 before_prefix = self._tree_snapshot(self.prefix)
+                before_profile = self._tree_snapshot(self.profile)
                 result = self._invoke(host, self._args(task_root), native=native)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stderr.strip(),
@@ -203,6 +207,8 @@ class RetroArchPreflightTests(unittest.TestCase):
                 self.assertTrue((task_root / "tmp").is_dir())
                 self.assertFalse((task_root / "xdg-config").is_symlink())
                 self.assertFalse((task_root / "tmp").is_symlink())
+                self.assertEqual(list((task_root / "system").iterdir()), [],
+                                 "BIOS-free system directory must stay empty")
 
                 values = {}
                 for line in config.read_text(encoding="utf-8").splitlines():
@@ -217,7 +223,10 @@ class RetroArchPreflightTests(unittest.TestCase):
                 for key in WRITABLE_KEYS:
                     self.assertTrue(values[key].startswith(str(task_root) + os.sep), key)
                 self.assertEqual(self._tree_snapshot(self.prefix), before_prefix)
+                self.assertEqual(self._tree_snapshot(self.profile), before_profile)
                 self.assertEqual(self.profile_sentinel.read_text(encoding="utf-8"), "leave me alone")
+                self.assertEqual(self.external_playlist.read_text(encoding="utf-8"),
+                                 "user playlist stays untouched")
                 self.assertEqual(self.ambient_tmp_sentinel.read_text(encoding="utf-8"),
                                  "also leave me alone")
                 self.assertFalse(self.marker.exists(), "fake RetroArch executable was launched")
