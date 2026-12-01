@@ -44,6 +44,8 @@ the first confirmed blocker.
   and RetroArch presentation as separate observations.
 - Use BIOS support only if route evidence establishes it as a prerequisite;
   retain the existing source, profile, rights, and G4 review gates.
+- Do not read or write save files; if the route requires persistent backup data
+  before its checkpoint, stop at a `blocking-human` gate for owner authorization.
 - Keep Castlevania: Aria of Sorrow and Pokémon FireRed as follow-up candidates
   after the Drill Dozer route establishes the first useful checkpoint.
 
@@ -227,8 +229,10 @@ option; v8.0 now covers the independent first-launch boundary.
 
 ### Active
 
-The v9.0 goal and primary title are approved; its testable requirements are
-being defined in `.planning/REQUIREMENTS.md`.
+- **ROUTE-01, DIAG-01, DIAG-02, BIOS-01, SAVE-01, PLAY-01, REPLAY-01:** v9.0
+  Drill Dozer route binding, layered startup evidence, conditional BIOS
+  decision, explicit no-save human gate, and replay to a named checkpoint. Full wording is in
+  [REQUIREMENTS.md](REQUIREMENTS.md).
 
 Fixture provenance remains required for every added test image; a digest proves identity, not redistribution rights.
 
