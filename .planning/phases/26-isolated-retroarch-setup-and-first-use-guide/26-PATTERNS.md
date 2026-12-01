@@ -1,7 +1,7 @@
 # Phase 26: Isolated RetroArch Setup and First-Use Guide - Pattern Map
 
-**Mapped:** 2026-12-01  
-**Files analyzed:** 5 likely files (paths inferred from CONTEXT.md)  
+**Mapped:** 2026-12-01
+**Files analyzed:** 5 likely files (paths inferred from CONTEXT.md)
 **Analogs found:** 5 / 5 role matches; no direct RetroArch analog exists
 
 ## File Classification
@@ -116,21 +116,21 @@ Use that structure for the `GameblokeLibretro` component, followed by local diag
 
 ### Refusal-first path handling
 
-**Source:** `scripts/verify-retail-triage-local.py:195-240`  
+**Source:** `scripts/verify-retail-triage-local.py:195-240`
 **Apply to:** helper validation and every config/output path.
 
 Reject `..`, absolute values where a task-root-relative path is required, and symlinks before canonical containment checks. Recheck resolved write paths under the task root before creation. Use project-specific short refusal codes; do not copy the Phase 24 private-ROM policy.
 
 ### Content-free CTest wiring
 
-**Source:** `tests/core.cmake:89-98`, `tests/inventory/ci.txt:1020`, `cmake/GblTests.cmake:13-75`  
+**Source:** `tests/core.cmake:89-98`, `tests/inventory/ci.txt:1020`, `cmake/GblTests.cmake:13-75`
 **Apply to:** preflight registration and inventory.
 
 Use `gbl_add_test` at top-level include scope, assign sorted labels, and keep the inventory row sorted. The preflight must inspect its own generated config and captured command, not launch RetroArch. Repository searches found no existing CMake Python interpreter discovery convention; avoid silently adding a new unconditional configure dependency.
 
 ### Guide scope boundaries
 
-**Source:** `docs/retail-triage.md:37-57`, `docs/core-api-v1.md:16-28`  
+**Source:** `docs/retail-triage.md:37-57`, `docs/core-api-v1.md:16-28`
 **Apply to:** the install-to-preparation walkthrough.
 
 Keep commands copyable, put the component install before use, and make claims match observed checks. Separate Phase 26 preparation evidence from Phase 27 application presentation.

@@ -23,9 +23,9 @@ status: issues_found
 
 # Phase 26: Code Review Report
 
-**Reviewed:** 2026-12-01T07:01:04Z  
-**Depth:** standard  
-**Files Reviewed:** 8  
+**Reviewed:** 2026-12-01T07:01:04Z
+**Depth:** standard
+**Files Reviewed:** 8
 **Status:** issues_found
 
 ## Summary
@@ -36,7 +36,7 @@ Reviewed the eight requested files against the Phase 26 plans, summaries, securi
 
 ### WR-01: [WARNING] Manifest rights-binding guards lack refusal tests
 
-**File:** `tests/retroarch_preflight_test.py:64-82, 377-437`  
+**File:** `tests/retroarch_preflight_test.py:64-82, 377-437`
 **Severity:** WARNING
 
 **Issue:** The synthetic manifest fixture is constructed only in its accepted form (`project-authored`, `local-only`, `bios_requirement: none`, and a source revision/path matching the generated image). The refusal matrix tests module, metadata, image path/digest, and output-path failures, but never mutates those manifest authority fields. Consequently, removing or weakening the helper’s guards in `scripts/prepare-retroarch.py:179-197` could allow an unapproved fixture or stale source binding while the required `retroarch.setup.preflight` test still passes.
@@ -45,6 +45,6 @@ Reviewed the eight requested files against the Phase 26 plans, summaries, securi
 
 ---
 
-_Reviewed: 2026-12-01T07:01:04Z_  
-_Reviewer: the agent (gsd-code-reviewer)_  
+_Reviewed: 2026-12-01T07:01:04Z_
+_Reviewer: the agent (gsd-code-reviewer)_
 _Depth: standard_

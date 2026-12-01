@@ -107,4 +107,3 @@ presentation remain Phase 27's owner-gated check.
 - [RetroArch upstream `retroarch.cfg`](https://github.com/libretro/RetroArch/blob/master/retroarch.cfg) — accessed 2026-12-01.
 - [Python `shlex` documentation](https://docs.python.org/3/library/shlex.html) — accessed 2026-12-01.
 - [Python `pathlib` documentation](https://docs.python.org/3/library/pathlib.html) — accessed 2026-12-01.
-

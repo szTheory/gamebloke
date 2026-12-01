@@ -139,4 +139,3 @@ Plan 26-02 can document the verified preparation interface and its limits. This 
 ---
 *Phase: 26-isolated-retroarch-setup-and-first-use-guide*
 *Completed: 2026-12-01*
-
