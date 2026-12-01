@@ -1,28 +1,28 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v7.0 — First Commercial Gameplay in RetroArch",
+  "milestone": "v9.0 — Drill Dozer Startup Route",
   "phases": [
     {
-      "number": "24",
-      "name": "Bounded Retail Triage",
-      "status": "in_progress"
-    },
-    {
-      "number": "25",
-      "name": "Deterministic Libretro Session and Throughput",
+      "number": "28",
+      "name": "Drill Dozer Startup Diagnosis",
       "status": "pending"
     },
     {
-      "number": "26",
-      "name": "Live RetroArch Gameplay",
+      "number": "29",
+      "name": "Confirmed Blocker and Replay",
+      "status": "pending"
+    },
+    {
+      "number": "30",
+      "name": "Drill Dozer Interactive Checkpoint",
       "status": "pending"
     }
   ],
   "next": {
-    "command": "$gsd-progress --next",
-    "label": "Advance to the next step (verify)",
-    "reason": "Phase 1 of 3 · 0% · ready to verify"
+    "command": "$gsd-progress",
+    "label": "Show progress",
+    "reason": "Unsure of state — showing progress"
   },
-  "updated_at": "2026-11-27T01:15:30.625Z"
+  "updated_at": "2026-12-01T21:46:12.520Z"
 }
