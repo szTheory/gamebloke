@@ -222,6 +222,160 @@ class RetroArchPreflightTests(unittest.TestCase):
                                  "also leave me alone")
                 self.assertFalse(self.marker.exists(), "fake RetroArch executable was launched")
 
+    def _assert_refusal(self, host: tuple[str, str], args: list[str], reason: str,
+                        task_root: Path | None = None,
+                        external_sentinel: Path | None = None) -> None:
+        prefix_before = self._tree_snapshot(self.prefix)
+        profile_before = self._tree_snapshot(self.profile)
+        tmp_before = self._tree_snapshot(self.ambient_tmp)
+        root_before = None
+        if task_root is not None and task_root.exists():
+            root_before = self._tree_snapshot(task_root)
+        external_before = (
+            external_sentinel.read_bytes()
+            if external_sentinel is not None else None
+        )
+        result = self._invoke(host, args)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout, "", "refusal must not emit a launch command")
+        self.assertIn(reason, result.stderr)
+        self.assertEqual(self._tree_snapshot(self.prefix), prefix_before)
+        self.assertEqual(self._tree_snapshot(self.profile), profile_before)
+        self.assertEqual(self._tree_snapshot(self.ambient_tmp), tmp_before)
+        self.assertFalse(self.marker.exists(), "fake RetroArch executable was launched")
+        if root_before is not None:
+            self.assertEqual(self._tree_snapshot(task_root), root_before)
+        if external_sentinel is not None:
+            self.assertEqual(external_sentinel.read_bytes(), external_before)
+
+    def _assert_recovery(self, index: int) -> None:
+        task_root = self._new_root(f"recovery-{index}")
+        result = self._invoke(("Linux", "x86_64"), self._args(task_root))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((task_root / "retroarch.cfg").is_file())
+        self.assertFalse(self.marker.exists(), "fake RetroArch executable was launched")
+
+    def test_unsupported_platform_refuses_without_config_and_recovers(self) -> None:
+        task_root = self._new_root("unsupported-host")
+        self._assert_refusal(
+            ("Linux", "aarch64"), self._args(task_root),
+            "unsupported-platform", task_root,
+        )
+        self._assert_recovery(0)
+
+    def test_refusal_controls_preserve_inputs_and_recover(self) -> None:
+        host = ("Linux", "x86_64")
+        recovery = 1
+
+        def refuse(args: list[str], reason: str, task_root: Path | None = None,
+                   external_sentinel: Path | None = None, restore=None) -> None:
+            nonlocal recovery
+            self._assert_refusal(host, args, reason, task_root, external_sentinel)
+            if restore is not None:
+                restore()
+            self._assert_recovery(recovery)
+            recovery += 1
+
+        task_root = self._new_root("wrong-core")
+        wrong_core = self.prefix / "lib/libretro/other.so"
+        wrong_core.write_bytes(b"synthetic other module")
+        refuse(self._args(task_root) + ["--core", str(wrong_core)],
+               "core-does-not-match-installed-module", task_root,
+               restore=wrong_core.unlink)
+
+        module = self.prefix / "lib/libretro/gamebloke_libretro.so"
+        module_bytes = module.read_bytes()
+        task_root = self._new_root("missing-module")
+        module.unlink()
+        refuse(self._args(task_root), "module-missing", task_root,
+               restore=lambda: module.write_bytes(module_bytes))
+
+        info = self.prefix / "share/libretro/info/gamebloke_libretro.info"
+        info_bytes = info.read_bytes()
+        task_root = self._new_root("missing-info")
+        info.unlink()
+        refuse(self._args(task_root), "metadata-missing", task_root,
+               restore=lambda: info.write_bytes(info_bytes))
+
+        task_root = self._new_root("wrong-info")
+        info.write_bytes(b"same-stem substituted metadata")
+        refuse(self._args(task_root), "metadata-mismatch", task_root,
+               restore=lambda: info.write_bytes(info_bytes))
+
+        task_root = self._new_root("wrong-location")
+        wrong_location = self.artifact_path.parent / "different-content.gba"
+        wrong_location.write_bytes(IMAGE_BYTES)
+        args = self._args(task_root)
+        args[args.index("--diagnostic") + 1] = str(wrong_location)
+        refuse(args, "diagnostic-path-or-extension", task_root,
+               restore=wrong_location.unlink)
+
+        task_root = self._new_root("wrong-extension")
+        wrong_extension = self.artifact_path.with_suffix(".agb")
+        wrong_extension.write_bytes(IMAGE_BYTES)
+        args = self._args(task_root)
+        args[args.index("--diagnostic") + 1] = str(wrong_extension)
+        refuse(args, "diagnostic-path-or-extension", task_root,
+               restore=wrong_extension.unlink)
+
+        task_root = self._new_root("wrong-digest")
+        image_bytes = self.artifact_path.read_bytes()
+        self.artifact_path.write_bytes(b"x" * len(IMAGE_BYTES))
+        refuse(self._args(task_root), "diagnostic-digest", task_root,
+               restore=lambda: self.artifact_path.write_bytes(image_bytes))
+
+        outside_root = self.temp_root / "outside-task-root"
+        outside_root.mkdir()
+        refuse(self._args(outside_root), "task-root-outside-allowed-root", outside_root)
+
+        traversal_root = self._new_root("traversal-root")
+        args = self._args(traversal_root)
+        args[args.index("--task-root") + 1] = str(
+            self.checkout / "build/../build/traversal-root"
+        )
+        refuse(args, "task-root-parent-traversal", traversal_root)
+
+        redirect_target = self.temp_root / "redirect-target"
+        redirected_root = redirect_target / "child"
+        redirected_root.mkdir(parents=True)
+        redirect_sentinel = redirect_target / "sentinel.txt"
+        redirect_sentinel.write_text("outside target unchanged", encoding="utf-8")
+        redirect_alias = self.checkout / "build/redirected"
+        redirect_alias.symlink_to(redirect_target, target_is_directory=True)
+        task_root = redirect_alias / "child"
+        refuse(self._args(task_root), "task-root-symlink", task_root,
+               redirect_sentinel, restore=redirect_alias.unlink)
+
+        task_root = self._new_root("input-alias")
+        diagnostic_alias = self.artifact_path.parent / "diagnostic-alias.gba"
+        diagnostic_alias.symlink_to(self.artifact_path)
+        args = self._args(task_root)
+        args[args.index("--diagnostic") + 1] = str(diagnostic_alias)
+        refuse(args, "diagnostic-symlink", task_root,
+               restore=diagnostic_alias.unlink)
+
+        task_root = self._new_root("output-symlink")
+        output_sentinel = self.temp_root / "external-config-sentinel.txt"
+        output_sentinel.write_text("external config target unchanged", encoding="utf-8")
+        (task_root / "retroarch.cfg").symlink_to(output_sentinel)
+        refuse(self._args(task_root), "task-root-output-symlink", task_root,
+               output_sentinel)
+
+        task_root = self._new_root("nonempty-root")
+        root_sentinel = task_root / "owner-sentinel.txt"
+        root_sentinel.write_text("existing root content", encoding="utf-8")
+        refuse(self._args(task_root), "task-root-not-empty", task_root, root_sentinel)
+
+        task_root = self._new_root('task"unsafe')
+        refuse(self._args(task_root), "config-unsafe", task_root)
+
+        for unsupported in (("Windows", "AMD64"), ("Linux", "arm64")):
+            task_root = self._new_root(f"unsupported-{unsupported[0]}-{unsupported[1]}")
+            self._assert_refusal(unsupported, self._args(task_root),
+                                 "unsupported-platform", task_root)
+            self._assert_recovery(recovery)
+            recovery += 1
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
