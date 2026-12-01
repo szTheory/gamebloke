@@ -219,6 +219,7 @@ class RetroArchPreflightTests(unittest.TestCase):
         self.assertIn('row["build"]["artifact"]["path"]', guide)
         self.assertIn('row["id"] == "libretro-audio-diagnostic"', guide)
         self.assertIn("tests/fixtures/libretro-audio-manifest.json", guide)
+        self.assertIn("../tests/fixtures/libretro-audio-NOTICE.md", guide)
         self.assertNotIn("glob(", guide)
 
         verify_link = re.search(

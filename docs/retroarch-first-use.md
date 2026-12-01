@@ -24,6 +24,8 @@ provenance target generates the existing project-authored diagnostic and
 verifies its manifest, source, image, and toolchain records. The diagnostic
 requires no BIOS and stays in the local build directory; do not copy it into
 Git, upload it, package it, or use it in public CI.
+The diagnostic's source, digest, and local-only use restrictions are listed in
+the [fixture notice](../tests/fixtures/libretro-audio-NOTICE.md).
 
 ```sh
 set -eu
