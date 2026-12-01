@@ -366,6 +366,61 @@ class RetroArchPreflightTests(unittest.TestCase):
         self.assertTrue((task_root / "retroarch.cfg").is_file())
         self.assertFalse(self.marker.exists(), "fake RetroArch executable was launched")
 
+    def test_fixture_authority_refusals_preserve_inputs_and_recover(self) -> None:
+        manifest_path = self.checkout / "tests/fixtures/libretro-audio-manifest.json"
+        original_manifest = manifest_path.read_bytes()
+
+        def change_provenance(manifest):
+            manifest["fixtures"][0]["expected"]["provenance_class"] = "third-party"
+
+        def change_permitted_use(manifest):
+            manifest["fixtures"][0]["permitted_use"] = ["public-ci"]
+
+        def require_bios(manifest):
+            manifest["fixtures"][0]["bios_requirement"] = "required"
+
+        def change_source_path(manifest):
+            manifest["fixtures"][0]["source"]["path"] = "tests/fixtures/other.c"
+
+        def change_source_revision(manifest):
+            manifest["fixtures"][0]["source"]["revision"] = "sha256:" + "0" * 64
+
+        def change_artifact_path(manifest):
+            manifest["fixtures"][0]["build"]["artifact"]["path"] = (
+                "generated/fixtures/unapproved.gba"
+            )
+
+        def change_artifact_digest(manifest):
+            manifest["fixtures"][0]["build"]["artifact"]["sha256"] = "0" * 64
+
+        def duplicate_fixture_id(manifest):
+            manifest["fixtures"].append(json.loads(json.dumps(manifest["fixtures"][0])))
+
+        cases = (
+            ("provenance", change_provenance, "fixture-not-project-authored"),
+            ("permitted-use", change_permitted_use, "fixture-not-local-only"),
+            ("bios-requirement", require_bios, "fixture-bios-requirement"),
+            ("source-path", change_source_path, "fixture-source-revision"),
+            ("source-revision", change_source_revision, "fixture-source-revision"),
+            ("artifact-path", change_artifact_path, "fixture-artifact-path"),
+            ("artifact-digest", change_artifact_digest, "diagnostic-digest"),
+            ("duplicate-id", duplicate_fixture_id, "fixture-authority-entry"),
+        )
+
+        for index, (label, mutate, reason) in enumerate(cases, start=20):
+            with self.subTest(authority_field=label):
+                manifest = json.loads(original_manifest)
+                mutate(manifest)
+                manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+                task_root = self._new_root(f"fixture-authority-{label}")
+                try:
+                    self._assert_refusal(
+                        ("Linux", "x86_64"), self._args(task_root), reason, task_root
+                    )
+                finally:
+                    manifest_path.write_bytes(original_manifest)
+                self._assert_recovery(index)
+
     def test_unsupported_platform_refuses_without_config_and_recovers(self) -> None:
         task_root = self._new_root("unsupported-host")
         self._assert_refusal(
