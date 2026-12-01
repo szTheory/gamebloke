@@ -1,8 +1,8 @@
 ---
 phase: 25-installable-libretro-core-and-relocated-module-proof
-verified: 2026-12-01T02:21:49Z
+verified: 2026-12-01T04:21:23Z
 status: human_needed
-score: 6/7 must-haves verified
+score: 7/7 must-haves verified; required workflow is red
 covered_files:
   - .planning/phases/25-installable-libretro-core-and-relocated-module-proof/25-01-PLAN.md
   - .planning/phases/25-installable-libretro-core-and-relocated-module-proof/25-01-SUMMARY.md
@@ -23,16 +23,16 @@ decision_coverage:
   total: 0
   not_honored: []
 human_verification:
-  - test: "Inspect the corrected hosted attempt after removing local absolute links from the verification report."
-    expected: "The corrected report passes hygiene.tree, and libretro.package.layout passes in hosted Ubuntu x86_64 and macOS arm64 jobs. Until both results are recorded, PKG-01 and Phase 25 remain pending, and Phase 26 cannot auto-advance."
-    why_human: "The first authorized hosted run failed hygiene before the native build jobs. The owner authorized one sanitized correction and one hosted attempt; any red result after that attempt requires a fresh decision. Local checks cannot establish native hosted results."
+  - test: "Inspect the single owner-authorized hosted retry with a 10-minute macOS ARM diagnostics budget."
+    expected: "The required workflow jobs complete green, including both package-layout checks and admitted diagnostics; if any required job is red, stop without another retry and keep Phase 25 pending."
+    why_human: "Hosted native runners and the required workflow result cannot be established by local checks. The owner authorized exactly one retry with a 10-minute diagnostics limit."
 ---
 
 # Phase 25: Installable Libretro Core and Relocated Module Proof — Verification Report
 
 **Phase Goal:** A developer can install the Gamebloke Libretro core and its matching metadata together and verify the module after moving the install.
-**Verified:** 2026-12-01T02:21:49Z
-**Status:** human_needed
+**Verified:** 2026-12-01T04:21:23Z
+**Status:** human_needed — package results pass; one authorized hosted retry pending
 
 ## Goal Achievement
 
@@ -42,13 +42,13 @@ human_verification:
 |---|---|---|---|
 | 1 | The `GameblokeLibretro` component installs the same-basename module and `.info` to the required relative destinations, while the default install omits both. | ✓ VERIFIED | [CMakeLists.txt](../../../CMakeLists.txt#L238) defines the paired, default-excluded install rules. The recorded native macOS `libretro.package.layout` run passed its default-install and package checks in `final-entrypoint.log` (0.48 s). |
 | 2 | The content-free package gate checks the exact moved layout and digests, rejects missing or misnamed artifacts, and is selected by the existing CI package workflow. | ✓ VERIFIED | [libretro_install_helpers.cmake](../../../tests/gates/libretro_install_helpers.cmake#L250) checks the exact file list, regular non-symlink files, and SHA-256 identity. [libretro_package.cmake](../../../tests/gates/libretro_package.cmake#L62) exercises default exclusion, relocation, and three distinct refusal controls. [tests/core.cmake](../../../tests/core.cmake#L88), the `ci.txt` inventory row, and the workflow's Ubuntu/macOS build matrix wire the check using only build-module and metadata inputs. The local macOS run passed; hosted outcomes are recorded separately below. |
-| 3 | The Phase 25 package candidate passes the required hosted Ubuntu x86_64 and macOS arm64 jobs. | ? PENDING — corrected hosted attempt authorized | The first PR #12 run ([46558813589](https://github.com/szTheory/gamebloke/actions/runs/46558813589)) failed `hygiene.tree` because this report used absolute local links. The build, ASan, and diagnostics jobs were skipped, and `CI required` failed. Source links are now repository-relative and local evidence paths are omitted; no corrected result is available yet. |
+| 3 | The Phase 25 package candidate passes the required hosted Ubuntu x86_64 and macOS arm64 jobs. | ✓ VERIFIED | Corrected candidate `4e21bc9` passed `libretro.package.layout` in both native build jobs: 0.09 s on Ubuntu and 0.86 s on macOS. The full workflow's `CI required` job failed separately because the macOS ARM diagnostics job was cancelled at its 8-minute limit; details and timing are recorded below. |
 | 4 | The local audio consumer loads the module from the moved install and runs the generated, BIOS-free diagnostic from an unrelated working directory. | ✓ VERIFIED | [libretro_relocated_consumer.cmake](../../../tests/gates/libretro_relocated_consumer.cmake#L28) preflights the moved package, derives its absolute module path, clears loader overrides, and invokes the consumer. The retained local `final-local.log` records the moved `.dylib` path and a passing `libretro.frontend.audio` run (44.55 s). |
 | 5 | The consumer still checks guest output, content refusals, unsupported-feature state and buffer postconditions, deterministic replay, and retry/recovery behavior through the relocated module. | ✓ VERIFIED | [libretro_frontend_test.c](../../../tests/libretro_frontend_test.c#L1490) asserts malformed-content refusals; lines 1598–1632 check unsupported serialization/save-memory behavior; the reset/replay and audio/input/guest-stop contracts run in audio mode. The retained local `final-local.log` shows the `libretro.tracer`, `libretro.audio`, `libretro.input`, and `libretro.lifecycle` PASS lines and a successful child exit. |
 | 6 | Missing module, missing metadata, and misnamed metadata stop before consumer launch, while an intact package reaches the launch probe. | ✓ VERIFIED | [libretro_relocated_consumer.cmake](../../../tests/gates/libretro_relocated_consumer.cmake#L134) checks the three mutated copies and the positive control. The retained local `final-local.log` records all three blocked launches with child status `not-run`, then the intact-package probe's expected child status `73`; the CTest control passed in 0.20 s. |
 | 7 | Generated diagnostic bytes and guest-backed checks stay in the local-only lane and outside the content-free public package test. | ✓ VERIFIED | [CMakeLists.txt](../../../CMakeLists.txt#L675) registers guest checks only for `local-libretro`; [tests/core.cmake](../../../tests/core.cmake#L88) registers the package test only for `ci` and passes no fixture. The local driver refuses any nonempty `CI` environment before scratch or diagnostic inspection; the retained local `ci-refusal.log` confirms configure refusal before fixture generation. Neither local test appears in the CI inventory. |
 
-**Score:** 6/7 truths verified (0 present, behavior-unverified). The only unresolved truth is the required hosted matrix result.
+**Score:** 7/7 observable truths verified. The separate required workflow gate remains red because the macOS ARM diagnostics job exceeded its configured time limit.
 
 ### Required Artifacts
 
@@ -100,6 +100,20 @@ These local checks do not satisfy the hosted gate described in truth 3.
 `cmake --workflow --preset hygiene` passed on the sanitized candidate: all 76
 tests passed, with one expected `signature.owner_local` skip. `hygiene.tree`
 passed. The disposable worktree was removed; its task-local log is retained.
+
+For the authorized timeout adjustment, the fresh `cmake --workflow --preset
+hygiene` run passed all 76 tests with one expected `signature.owner_local`
+skip. The direct workflow-preflight controls also passed: both the raised
+11-minute policy and the previous 8-minute budget were rejected, while the
+10-minute workflow row matched the exact 600-second job manifest.
+
+## Hosted CI Gate
+
+- Corrected head: `4e21bc9de5e59c09bdbec70480b2b8654036584e`; [PR #12](https://github.com/szTheory/gamebloke/pull/12).
+- [Run 46560821707](https://github.com/szTheory/gamebloke/actions/runs/46560821707) was cancelled when a PR body edit triggered the workflow's `edited` event and superseded the in-progress `synchronize` run. The workflow deliberately reruns every lane on `edited` events.
+- [Run 46560897794](https://github.com/szTheory/gamebloke/actions/runs/46560897794) passed `hygiene`, both native builds, ASan, Linux ARM/Thumb diagnostics, and macOS Thumb diagnostics. `libretro.package.layout` passed in both native build jobs. Linux CTest took 284.50 s (1278 registered, 552 run, 726 allowed skips); macOS CTest took 507.57 s with the same inventory result.
+- `diagnostics (darwin-arm64, arm)` reached 551/551 passing CTests and passed its one-test inventory post-check, but the job was cancelled at its configured 8-minute limit. Its CTest portion took 344.33 s; runner setup, toolchain, configure, and build consumed the remaining budget. `CI required` failed with `diagnostics=cancelled`, so the overall workflow is not green.
+- The corrected package attempt passed both platforms, while the 8-minute macOS ARM diagnostics cap prevented the required workflow from going green. The owner authorized one retry with a 10-minute cap. The workflow, exact job-budget manifest, preflight baseline, and negative controls are being synchronized; the next hosted attempt is the only authorized retry. If any required job is red, stop without another retry. The initial path leak was removed from the current head.
 
 ### Probe Execution
 

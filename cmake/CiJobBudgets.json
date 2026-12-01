@@ -12,7 +12,7 @@
     {"name":"build (macos-26, cc, AppleClang)","seconds":840},
     {"name":"diagnostics (linux-x64, arm)","seconds":360},
     {"name":"diagnostics (linux-x64, thumb)","seconds":240},
-    {"name":"diagnostics (darwin-arm64, arm)","seconds":480},
+    {"name":"diagnostics (darwin-arm64, arm)","seconds":600},
     {"name":"diagnostics (darwin-arm64, thumb)","seconds":360}
   ]
 }

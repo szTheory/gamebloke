@@ -4,12 +4,12 @@ milestone: v8.0
 milestone_name: RetroArch Core Setup and First-Launch Readiness
 current_phase: 25
 current_phase_name: Installable Libretro Core and Relocated Module Proof
-status: Phase 25 corrected candidate ready for one hosted retry
-stopped_at: Corrected report passes local hygiene; update PR 12 to trigger the single authorized hosted attempt
-last_updated: "2026-12-01T02:21:49Z"
+status: Phase 25 package checks pass on both hosts; one measured 10-minute diagnostics retry is authorized
+stopped_at: Synchronize the 10-minute diagnostics budget and controls, then run the one authorized hosted retry
+last_updated: "2026-12-01T04:21:23Z"
 last_activity: 2026-12-01
-last_activity_desc: Corrected verification report passed the local hygiene workflow; one hosted retry is authorized.
-state_head: 885da1cb1f93394bab319bdd9c16a6b4b1c1d072
+last_activity_desc: Owner authorized one hosted retry with a 10-minute macOS ARM diagnostics budget after the prior run hit the 8-minute cap.
+state_head: 4e21bc9de5e59c09bdbec70480b2b8654036584e
 progress:
   total_phases: 3
   completed_phases: 0
@@ -26,14 +26,14 @@ See: .planning/PROJECT.md (updated 2026-11-30)
 
 **Core value:** A fresh Gamebloke instance, given a named GBA profile, content, and timed logical input, produces deterministic, observable, evidence-backed machine behavior, and every result says exactly what it proves and what it does not.
 **Most recent milestone:** v7.0 Retail Route Triage and Diagnostic Libretro Foundation (completed locally; a GSD milestone label, not a software release)
-**Current focus:** Run the single authorized corrected candidate on the hosted Ubuntu/macOS matrix
+**Current focus:** Complete the owner-authorized 10-minute macOS ARM diagnostics retry for Phase 25
 
 ## Current Position
 
 Phase: 25 of 27 (Installable Libretro Core and Relocated Module Proof)
-Plan: 25-01 and 25-02 complete; corrected candidate is ready for hosted verification.
-Status: Phase 25 corrected candidate ready for one hosted retry.
-Last activity: 2026-12-01 — Corrected verification report passed the local hygiene workflow.
+Plan: 25-01 and 25-02 complete; both native package checks passed, but required CI is not green.
+Status: Phase 25 package tests pass on both platforms; one measured 10-minute hosted retry is authorized.
+Last activity: 2026-12-01 — Owner authorized one retry with a 10-minute macOS ARM diagnostics budget.
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -754,16 +754,19 @@ Preserve their scope and authority constraints if reopened.
 
 ## Session Continuity
 
-Last session: 2026-12-01T02:21:49Z
-Stopped at: The sanitized candidate passed the local hygiene workflow; one corrected hosted attempt is authorized.
-Resume file: Update PR 12 with the sanitized candidate and inspect its single corrected run. Stop on any red result.
+Last session: 2026-12-01T04:21:23Z
+Stopped at: Owner authorized one hosted retry with a 10-minute cap for macOS ARM diagnostics.
+Resume file: Synchronize the workflow, exact job budget, source preflight, and negative controls; run local checks; push once; inspect that hosted run. If any required job is red, stop and request fresh direction.
 
 ## Operator Next Steps
 
-- Hosted PR #12 run 46558813589 failed `hygiene.tree` because
-  `25-VERIFICATION.md` contained absolute local links. The required build,
-  ASan, and diagnostics jobs were skipped, and `CI required` failed. The
-  owner authorized one sanitized correction and one hosted attempt. If any
-  required job is red after that attempt, stop and request fresh direction.
-  Keep Phase 25 pending and Phase 26 stopped until both native package jobs
-  pass.
+- Hosted run 46560897794 for candidate `4e21bc9` passed
+  `libretro.package.layout` in both Ubuntu x86_64 and macOS arm64 build jobs.
+  `CI required` failed because `diagnostics (darwin-arm64, arm)` was cancelled
+  at its 8-minute limit after 551/551 tests and the post-inventory check
+  passed. The owner authorized one retry with a 10-minute macOS ARM
+  diagnostics limit. Keep the workflow, exact budget manifest, preflight
+  baseline, and mismatch controls synchronized. Push one candidate update and
+  inspect only that resulting hosted run. If any required job is red, stop
+  without retrying. Keep Phase 25 pending and Phase 26 stopped until the retry
+  resolves the required gate.

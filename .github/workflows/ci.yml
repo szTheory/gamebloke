@@ -163,7 +163,7 @@ jobs:
             group: arm
             cc: cc
             id: AppleClang
-            minutes: 8
+            minutes: 10
           - runner: ubuntu-26.04
             host: linux-x64
             group: thumb

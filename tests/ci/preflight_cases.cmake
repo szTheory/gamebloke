@@ -30,20 +30,20 @@ control(raised-macos-arm [=[host: darwin-arm64
             group: arm
             cc: cc
             id: AppleClang
-            minutes: 8]=] [=[host: darwin-arm64
+            minutes: 10]=] [=[host: darwin-arm64
             group: arm
             cc: cc
             id: AppleClang
-            minutes: 9]=] "workflow-budget-matrix-mismatch")
+            minutes: 11]=] "workflow-budget-matrix-mismatch")
 control(old-macos-arm [=[host: darwin-arm64
             group: arm
             cc: cc
             id: AppleClang
-            minutes: 8]=] [=[host: darwin-arm64
+            minutes: 10]=] [=[host: darwin-arm64
             group: arm
             cc: cc
             id: AppleClang
-            minutes: 6]=] "workflow-budget-matrix-mismatch")
+            minutes: 8]=] "workflow-budget-matrix-mismatch")
 control(raised-macos-thumb [=[host: darwin-arm64
             group: thumb
             cc: cc
