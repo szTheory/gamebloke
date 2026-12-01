@@ -66,6 +66,17 @@ whose marker proves it was never called.
    `shlex.split()`, and a fake RetroArch executable's marker remains absent.
    Keep an external user-config/playlist sentinel unchanged.
 
+## Validation Architecture
+
+| Requirement | Smallest trustworthy seam | Recurring check |
+|---|---|---|
+| SETUP-01 | Run the helper's preparation path against a synthetic component pair, synthetic manifest-bound diagnostic, isolated task root, and fake executable. Assert the generated `--config`/`-L`/content arguments and all writable config paths; exercise wrong core/content/extension, symlink, and path-escape refusals. Assert the fake executable and user-profile sentinels are unchanged. | Register `retroarch.setup.preflight` in CTest and `tests/inventory/ci.txt`; run in both current native CI jobs. The test never invokes RetroArch and contains no real diagnostic bytes. |
+| DOC-01 | Check the guide's platform matrix, install/preparation sequence, save/state limits, audio evidence boundary, and separate Phase 27 discovery/presentation gate against the approved requirement and source. | Add bounded guide assertions to the same content-free preflight test, then review prose claims and links against the phase sources. No owner UAT is needed for these objective claims. |
+
+No Phase 26 behavior requires the GUI to be launched for automated verification;
+actual core discovery, visible presentation, and RetroArch runtime writes remain
+outside this phase's evidence.
+
 ## Adversarial pass
 
 The main escape risks are a symlink in the output root, a path containing
