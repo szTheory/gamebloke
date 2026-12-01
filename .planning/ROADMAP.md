@@ -66,6 +66,14 @@ sides support that profile. No successor milestone has been selected.
   local content. Current local-content authority does not imply distribution
   rights, save-file authority, or BIOS authority.
 
+### Historical planning files retained in place
+
+The Phase 1–5 directories under `.planning/phases/` belong to v1.0. Keep them
+at their current paths while current diagnostics metadata and documentation
+reference Phase 4–5 source files there. Do not misarchive these paths under
+v7.0 or v8.0. The 999.1 and 999.2 directories are backlog records, not completed
+milestone phases.
+
 ## Backlog
 
 ### Promoted: RetroArch installation and first-launch setup
