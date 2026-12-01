@@ -40,7 +40,7 @@ created: "2026-12-01"
 | 26-01-01 | 01 | 1 | SETUP-01 | T-26-01, T-26-02, T-26-03 | Exact installed pair and fixture selection, contained config paths, safe command rendering, no application call or profile mutation | integration | Quick preflight above | Created by 26-01-01 | pending |
 | 26-01-02 | 01 | 1 | SETUP-01 | T-26-01, T-26-02, T-26-03 | Invalid selection, malformed config values, or redirected paths refuse with preserved sentinels and clean recovery | negative controls | Quick preflight above | Extended by 26-01-02 | pending |
 | 26-02-01 | 02 | 2 | DOC-01 | T-26-04 | Guide matches the platform layout, build targets and actual preparation CLI | documentation and integration | Quick preflight above | Extended by 26-02-01 | pending |
-| 26-02-02 | 02 | 2 | DOC-01 | T-26-04 | Guide link and claim boundaries remain explicit, and the local producer outputs prepare successfully | documentation and local rehearsal | Quick preflight above and the walkthrough's local preparation commands with an inert executable | Extended by 26-02-02 | pending |
+| 26-02-02 | 02 | 2 | DOC-01 | T-26-04 | Guide link and claim boundaries remain explicit, and the local producer outputs prepare successfully | documentation and local rehearsal | Quick preflight above and the second `<automated>` command of Task 2 in [26-02-PLAN.md](26-02-PLAN.md), which builds and installs the real component, generates the local diagnostic, checks the printed command, and verifies the stub never ran | Extended by 26-02-02 | pending |
 
 ---
 
