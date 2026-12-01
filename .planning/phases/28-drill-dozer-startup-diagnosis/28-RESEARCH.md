@@ -256,30 +256,29 @@ No new framework, dependency, machine profile, or persistence path is warranted 
 
 | # | Claim | Section | Risk if Wrong |
 |---|-------|---------|---------------|
-| — | None promoted to an assumption. The content-rights receipt, host attempt authorization, bounds, callback telemetry, and save boundary are documented as unresolved questions instead. | — | — |
+| — | None promoted to an assumption. No current Drill Dozer content or host authority is asserted. Missing runtime evidence is handled by explicit refusal or missing-observation states below. | — | — |
 
-## Open Questions
+## Open Questions (RESOLVED)
+
+These planning questions are closed by the fail-closed implementation decisions below. Their current external facts remain unverified; the plans do not invent permission or treat the unknowns as successful observations.
 
 1. **What exact private record proves Drill Dozer content permission and its documented rights basis before any content read?**
    - What we know: a digest establishes identity only; the authority must be exact-content and local-only.
-   - What's unclear: no Drill Dozer-specific private record was inspected in this planning-only pass.
-   - Recommendation: make the phase preflight check this authority first; if absent or mismatched, refuse without reading the file and preserve a human gate.
+   - Resolved decision: only an independently documented, exact-content record that states its source, rights basis, and permitted local use can admit a later attempt. The inspected Phase 24 manifest covers three other titles and grants no Drill Dozer scope. Phase 28 first checks authorized metadata; if no matching record exists, it records `blocked-before-launch` and performs no path metadata or byte access. This pass does not claim that such a record exists.
 2. **Which host is authorized for this commercial attempt, and how is the grant bound to the effective RetroArch app/core/config?**
    - What we know: Phase 27 documented a macOS arm64 RetroArch 1.22.2 launch of a generated diagnostic only.
-   - What's unclear: there is no Phase 28 host grant or effective commercial-route config evidence yet.
-   - Recommendation: record a fresh attempt-specific host authorization and validate the installed module and normalized config before launch.
+   - Resolved decision: Phase 27's grant is out of scope for this commercial attempt. A later route requires an exact host grant, installed app/module identity, and effective configuration binding; missing, stale, or unsupported evidence blocks launch. This pass does not claim a Phase 28 host grant exists.
 3. **What exact bounded execution policy should the first attempt use?**
    - What we know: `gamebloke-run` has a master-cycle budget; the frontend runs through repeated `retro_run` calls.
-   - What's unclear: Phase 28 does not lock a title-specific cycle budget, host watchdog duration, or a deterministic RetroArch frame cap. Do not borrow Phase 24's title-specific budget as if it were measured for Drill Dozer.
-   - Recommendation: choose and record a conservative runner cycle budget plus a separate host-process/time bound; preserve the distinction between machine cycles and host elapsed time.
+   - Resolved decision: no live Drill Dozer execution is currently authorized, so no numeric commercial bound is authorized or presented as title-specific. Synthetic tests use explicit small bounds. If an exact eligible attempt becomes possible, its runner master-cycle cap, host frame/input schedule, and independent process/wall watchdog must be written into that attempt's private contract and approved at the exact-attempt owner gate; otherwise it remains blocked. Phase 24's title-specific budget is not reused.
 4. **How will callback delivery be captured in the actual RetroArch execution without conflating it with presentation?**
    - What we know: the adapter invokes the callback when registered; the synthetic consumer counts callback shape and complete frames.
-   - What's unclear: the current route receipt/helper does not capture a callback count from an actual commercial RetroArch run.
-   - Recommendation: add minimal route-specific adapter telemetry at the callback invocation point and retain actual app presentation/input response as a separate observation.
+   - Resolved decision: add minimal identity-free telemetry only at the real adapter callback boundary and verify it with the generated installed-consumer path. In any later commercial report, keep frame validity, callback delivery, visible presentation, and input response independent. Synthetic callback telemetry cannot fill an actual app observation; an unavailable source stays explicitly missing.
 5. **Would the intended startup target cross a save boundary?**
    - What we know: the title's save flow is documented in the v9 research; `agb` is ROM-only and the route is forbidden from accessing saves.
-   - What's unclear: no Drill Dozer startup trace establishes whether it blocks a target.
-   - Recommendation: record the observed stop and stop before any save access; do not promote checkpoint completion if the gate is reached.
+   - Resolved decision: the startup trace is not yet available, and no save boundary is inferred. Enforce zero save reads/writes with synthetic refusal and host-policy controls. If evidence shows the target requires persistent backup data, stop before any save-path filesystem operation, retain a `blocking-human` gate, and leave checkpoint completion unclaimed.
+
+The question marks above identify the original planning prompts, not outstanding work. Their answers define either an implementation contract or a fail-closed owner gate. The presence of an applicable unknown runtime fact does not permit route execution.
 
 ## Environment Availability
 

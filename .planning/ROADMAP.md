@@ -34,7 +34,17 @@
   2. The startup report distinguishes loader admission or refusal, guest progress and stop reason within the bound, complete-frame validity, Libretro callback delivery, and visible RetroArch presentation and input response. It marks each unobserved layer as missing or skipped and gives the reason.
   3. The initial profile uses BIOS mode `none`. A Drill Dozer BIOS-dependent stop includes the title's own trace and identifies the source, provider, profile, and authority decisions needed before any BIOS work. The prior Mario Kart trace remains evidence for its own route.
   4. The runner and RetroArch route enforce zero save-file reads and writes. A check with synthetic inputs verifies refusal before save-file access. If persistent backup data is required before the target, the route records a `blocking-human` gate and leaves the checkpoint requirement incomplete.
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+**Wave 1**
+- [ ] 28-01-PLAN.md — Bind the private route, prove preflight refusal, and preserve generated runner observations.
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 28-02-PLAN.md — Verify actual adapter callbacks and prepare a confined host route with independent observations.
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 28-03-PLAN.md — Record the startup disposition and preserve the exact-attempt owner gate.
 
 Before any commercial launch, verify the local content permission and documented rights basis for the exact input. Verify that the selected RetroArch host is authorized for that attempt. The Phase 27 host grant applies to the generated diagnostic. Any applicable unresolved authority gate stops the affected launch.
 
