@@ -18,8 +18,8 @@ created: "2026-12-01"
 | Property | Value |
 |----------|-------|
 | **Framework** | CTest with Python 3 standard-library `unittest` |
-| **Config file** | `CMakeLists.txt` and `tests/core.cmake` |
-| **Quick run command** | `cmake -S . -B build/phase26-validation -DGBL_LANE=ci -DCMAKE_BUILD_TYPE=Release && cmake --build build/phase26-validation --target gamebloke_libretro && ctest --test-dir build/phase26-validation --output-on-failure --no-tests=error -R '^retroarch[.]setup[.]preflight$'` |
+| **Config file** | `tests/core.cmake` and `tests/inventory/ci.txt` |
+| **Quick run command** | `mkdir -p build && (phase26_test=$(mktemp -d build/gamebloke-phase26-preflight.XXXXXXXXXX) && trap 'rm -rf "$phase26_test"' EXIT && cmake -S . -B "$phase26_test" -DGBL_LANE=ci -DCMAKE_BUILD_TYPE=Release && ctest --test-dir "$phase26_test" --output-on-failure --no-tests=error -R '^retroarch[.]setup[.]preflight$')` |
 | **Full suite command** | `cmake --workflow --preset ci` |
 | **Estimated runtime** | Preflight under 5 seconds; full canonical CI lane is several minutes |
 
@@ -27,10 +27,9 @@ created: "2026-12-01"
 
 ## Sampling Rate
 
-- **After every task commit:** Run `ctest --test-dir build/phase26-validation --output-on-failure --no-tests=error -R '^retroarch[.]setup[.]preflight$'`
-- **After every plan wave:** Run `cmake --workflow --preset ci`
-- **Before phase verification:** Full canonical CI workflow must be green
-- **Max feedback latency:** 5 seconds for the targeted preflight
+- **After every task:** Run the targeted preflight command above, including configure for inventory changes.
+- **Before phase verification:** Run the local component and diagnostic preparation rehearsal, then the full canonical local CI workflow on the final changes. Use the targeted check for fast feedback between waves.
+- **Max feedback latency:** Target 5 seconds for CTest after configure. Record measured times.
 
 ---
 
@@ -38,8 +37,10 @@ created: "2026-12-01"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 26-01-01 | 01 | 1 | SETUP-01 | T-26-01 / T-26-02 | Reject unsafe roots and selection mismatches; keep all mutable config paths under the task root; never execute the supplied RetroArch path | integration | `cmake --build build/phase26-validation --target gamebloke_libretro && ctest --test-dir build/phase26-validation --output-on-failure --no-tests=error -R '^retroarch[.]setup[.]preflight$'` | ❌ W0 | ⬜ pending |
-| 26-02-01 | 02 | 1 | DOC-01 | T-26-03 | Guide claims are checked against the supported matrix and recorded evidence limits | documentation | `ctest --test-dir build/phase26-validation --output-on-failure --no-tests=error -R '^retroarch[.]setup[.]preflight$'` | ❌ W0 | ⬜ pending |
+| 26-01-01 | 01 | 1 | SETUP-01 | T-26-01, T-26-02, T-26-03 | Exact installed pair and fixture selection, contained config paths, safe command rendering, no application call or profile mutation | integration | Quick preflight above | Created by 26-01-01 | pending |
+| 26-01-02 | 01 | 1 | SETUP-01 | T-26-01, T-26-02, T-26-03 | Invalid selection, malformed config values, or redirected paths refuse with preserved sentinels and clean recovery | negative controls | Quick preflight above | Extended by 26-01-02 | pending |
+| 26-02-01 | 02 | 2 | DOC-01 | T-26-04 | Guide matches the platform layout, build targets and actual preparation CLI | documentation and integration | Quick preflight above | Extended by 26-02-01 | pending |
+| 26-02-02 | 02 | 2 | DOC-01 | T-26-04 | Guide link and claim boundaries remain explicit, and the local producer outputs prepare successfully | documentation and local rehearsal | Quick preflight above and the walkthrough's local preparation commands with an inert executable | Extended by 26-02-02 | pending |
 
 ---
 
