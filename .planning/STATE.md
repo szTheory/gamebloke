@@ -2,11 +2,16 @@
 gsd_state_version: "1.0"
 milestone: v9.0
 milestone_name: Drill Dozer Startup Route
-status: planning
-last_updated: "2026-12-01T20:20:23.217Z"
+current_phase: 28
+current_phase_name: Drill Dozer Startup Diagnosis
+status: Ready for Phase 28 discussion
+stopped_at: v9.0 roadmap approved
+last_updated: "2026-12-01T21:43:43.489Z"
 last_activity: 2026-12-01
+last_activity_desc: v9.0 roadmap drafted and requirements mapped
+state_head: 5ffaff039f9a9cb3559e9b80c6b43d417ef7f4f1
 progress:
-  total_phases: 0
+  total_phases: 3
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -21,14 +26,15 @@ See: .planning/PROJECT.md (updated 2026-12-01)
 
 **Core value:** A fresh Gamebloke instance, given a named GBA profile, content, and timed logical input, produces deterministic, observable, evidence-backed machine behavior, and every result says exactly what it proves and what it does not.
 **Most recent milestone:** v8.0 RetroArch Core Setup and First-Launch Readiness (completed locally; a GSD milestone label, not a software release)
-**Current focus:** v9.0 planning for the Drill Dozer startup route; requirements and route evidence are being defined. No software release is selected.
+**Current focus:** v9.0 roadmap approved; next, discuss Phase 28
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Phase: 28 (Drill Dozer Startup Diagnosis)
 Plan: —
-Status: Defining requirements
-Last activity: 2026-12-01 — Milestone v9.0 started
+Status: Ready for Phase 28 discussion
+Last activity: 2026-12-01 — v9.0 roadmap drafted and requirements mapped
+Progress: [░░░░░░░░░░] 0%
 
 
 ## Performance Metrics
@@ -633,6 +639,17 @@ None yet.
 
 ### Blockers/Concerns
 
+**v9.0:** The owner selected Drill Dozer and kept the save-file boundary. The
+reported black screen has no measured cause. Start under the current
+BIOS-free `agb` profile. Verify the exact local content permission, rights
+basis, and permission for the selected RetroArch host before launching.
+Record any unresolved authority as `blocking-human` at the affected
+boundary. Stop before any save-file access and leave the checkpoint
+incomplete if the route requires persistent backup data. The local BIOS
+file's runtime-use grant is file-specific. Any BIOS provider or profile
+implementation requires a separate owner decision supported by this route,
+and authored BIOS stubs still require G4 approval.
+
 The v8.0 roadmap is approved and all three phases are complete. Hosted run
 46575650653 passed the required workflow, including Ubuntu x86_64 and macOS
 arm64 package checks and the authorized macOS ARM diagnostics lane. On
@@ -640,10 +657,9 @@ arm64 package checks and the authorized macOS ARM diagnostics lane. On
 keyboard-responsive display in RetroArch on a permitted macOS arm64 host. The
 host authorization applies to this generated diagnostic only.
 
-There is no blocker to the completed v7.0 scope. If commercial gameplay is
-promoted into a future milestone, its route, rights, BIOS G4, permitted host,
-and owner playability decisions remain open gates. Do not treat those future
-gates as approval to resume retail work.
+The v7.0 commercial findings concern its selected routes. The prior Mario Kart
+BIOS stop does not establish a cause for Drill Dozer. The earlier scope,
+rights, BIOS G4, host, and playability gates continue to apply to those routes.
 
 The remaining entries are historical or conditional gates from earlier phases.
 Preserve their scope and authority constraints if reopened.
@@ -677,7 +693,8 @@ Preserve their scope and authority constraints if reopened.
 
 - Phase 24.1 inserted after Phase 24: Split out diagnostic-only Libretro session work so it can proceed while the Phase 24 commercial route remains unresolved; retail throughput and Phase 26 remain gated. (URGENT)
 - Phase 24.1 inserted after Phase 24: Added diagnostic-only Libretro session work so real-module lifecycle/input/video/audio can proceed without a selected retail route; Phase 25 retail throughput and Phase 26 remain gated. (URGENT)
-- v8.0 continues after completed Phase 24.1. The earlier proposed v7.0 phases numbered 25 and 26 referred to deferred commercial work. The active phases use the owner's approved direct-selection diagnostic scope, with package and relocated-module checks first, isolated setup and guidance second, and the permitted-host gate last. See [v8.0 roadmap](ROADMAP.md).
+- v8.0 continued after completed Phase 24.1. The earlier proposed v7.0 phases numbered 25 and 26 referred to deferred commercial work. The v8.0 phases used the owner's approved direct-selection diagnostic scope, with package and relocated-module checks first, isolated setup and guidance second, and the permitted-host gate last. See [v8.0 roadmap](milestones/v8.0-ROADMAP.md).
+- v9.0 proposes Phases 28–30 for startup diagnosis, replay after fixes to the first confirmed blocker, and a named in-game checkpoint in RetroArch. Castlevania: Aria of Sorrow and Pokémon FireRed remain follow-up candidates. See the [v9.0 roadmap](ROADMAP.md) and [research summary](research/v9.0-drill-dozer/SUMMARY.md).
 
 ## Deferred Items
 
@@ -748,11 +765,11 @@ Preserve their scope and authority constraints if reopened.
 
 ## Session Continuity
 
-Last session: 2026-12-01T04:55:46Z
-Stopped at: v8.0 milestone archived locally
-Resume file: v8.0 is archived locally, and no successor scope is approved. Start with `$gsd-new-milestone` when ready to choose the next evidence-backed scope. Keep PR #12 open and unmerged as its description directs; another hosted run requires fresh authorization.
+Last session: 2026-12-01T21:43:43.450Z
+Stopped at: v9.0 roadmap approved
+Resume file: .planning/ROADMAP.md
 
 ## Operator Next Steps
 
 
-- Start the next milestone with $gsd-new-milestone
+- Begin the approved v9.0 milestone with `$gsd-discuss-phase 28`.

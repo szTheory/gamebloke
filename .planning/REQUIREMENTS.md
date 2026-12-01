@@ -10,19 +10,19 @@ Requirements for the v9.0 milestone. Each maps to one roadmap phase.
 
 ### Route Binding
 
-- [ ] **ROUTE-01**: Each Drill Dozer attempt is bound to fresh machine state, exact local content identity in private evidence, core build, profile/version, BIOS mode, timed logical input, execution bounds, and the effective RetroArch core/configuration.
+- [ ] **DRILL-01**: Each Drill Dozer attempt is bound to fresh machine state, exact local content identity in private evidence, core build, profile/version, BIOS mode, timed logical input, execution bounds, and the effective RetroArch core/configuration.
 
 ### Startup Diagnostics
 
-- [ ] **DIAG-01**: A route result distinguishes loader admission or refusal from guest progress, machine bounds, and the guest stop reason.
-- [ ] **DIAG-02**: A route result reports complete-frame validity, Libretro callback delivery, and visible RetroArch presentation/input response as separate outcomes, with missing or skipped evidence explicit.
+- [ ] **DRILL-02**: A route result distinguishes loader admission or refusal from guest progress, machine bounds, and the guest stop reason.
+- [ ] **DRILL-03**: A route result reports complete-frame validity, Libretro callback delivery, and visible RetroArch presentation/input response as separate outcomes, with missing or skipped evidence explicit.
 
 ### Bounded Route Progress
 
-- [ ] **BIOS-01**: The Drill Dozer route begins under the existing BIOS-free profile; if its trace records a BIOS-dependent stop, the result names the route-specific evidence and the source, profile, and authority decisions required before any BIOS implementation.
-- [ ] **SAVE-01**: No existing or new save file is read or written; if crossing a save boundary is required to reach the selected checkpoint, the route stops before file access and records a `blocking-human` gate for owner authorization.
-- [ ] **PLAY-01**: The same route reaches one named, repeatable, input-responsive interactive checkpoint in RetroArch with valid-frame and presentation evidence; a title screen alone is insufficient.
-- [ ] **REPLAY-01**: After each authorized material fix, the same route is replayed from fresh state and reports the next confirmed blocker or checkpoint result before further changes; a blocking-human gate leaves PLAY-01 incomplete.
+- [ ] **DRILL-04**: The Drill Dozer route begins under the existing BIOS-free profile; if its trace records a BIOS-dependent stop, the result names the route-specific evidence and the source, profile, and authority decisions required before any BIOS implementation.
+- [ ] **DRILL-05**: No existing or new save file is read or written; if crossing a save boundary is required to reach the selected checkpoint, the route stops before file access and records a `blocking-human` gate for owner authorization.
+- [ ] **DRILL-06**: The same route reaches one named, repeatable, input-responsive interactive checkpoint in RetroArch with valid-frame and presentation evidence; a title screen alone is insufficient.
+- [ ] **DRILL-07**: After each authorized material fix, the same route is replayed from fresh state and reports the next confirmed blocker or checkpoint result before further changes; a blocking-human gate leaves DRILL-06 incomplete.
 
 ## Future Requirements
 
@@ -31,7 +31,7 @@ Acknowledged but outside the v9.0 roadmap.
 - **TITLE-01**: Probe or implement Castlevania: Aria of Sorrow after the Drill Dozer route or a later scope decision promotes it.
 - **TITLE-02**: Probe or implement Pokémon FireRed after the Drill Dozer route or a later scope decision promotes it.
 - **SAVE-02**: Add backup-device and persistent-save behavior only after a named consumer need, exact device evidence, and separate owner authority.
-- **BIOS-02**: Broader BIOS-provider/profile support only after route-specific evidence and source, profile, and authority review. Authored BIOS-stub code remains behind G4 review.
+- **BIOSX-01**: Broader BIOS-provider/profile support only after route-specific evidence and source, profile, and authority review. Authored BIOS-stub code remains behind G4 review.
 
 ## Out of Scope
 
@@ -51,19 +51,19 @@ Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| ROUTE-01 | Pending | Pending |
-| DIAG-01 | Pending | Pending |
-| DIAG-02 | Pending | Pending |
-| BIOS-01 | Pending | Pending |
-| SAVE-01 | Pending | Pending |
-| PLAY-01 | Pending | Pending |
-| REPLAY-01 | Pending | Pending |
+| DRILL-01 | Phase 28 | Pending |
+| DRILL-02 | Phase 28 | Pending |
+| DRILL-03 | Phase 28 | Pending |
+| DRILL-04 | Phase 28 | Pending |
+| DRILL-05 | Phase 28 | Pending |
+| DRILL-06 | Phase 30 | Pending |
+| DRILL-07 | Phase 29 | Pending |
 
 **Coverage:**
 - v1 requirements: 7 total
-- Mapped to phases: 0
-- Unmapped: 7 ⚠️
+- Mapped to phases: 7
+- Unmapped: 0
 
 ---
 *Requirements defined: 2026-12-01*
-*Last updated: 2026-12-01 after v9.0 requirements confirmation*
+*Last updated: 2026-12-01 after v9.0 roadmap mapping*

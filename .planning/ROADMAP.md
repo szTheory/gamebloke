@@ -10,30 +10,88 @@
 - ✅ **v6.0 Public API Host Session Readiness** — Completed locally 2026-11-25; both phases and end-to-end flows verified. See [archive](milestones/v6.0-ROADMAP.md) and [audit](milestones/v6.0-MILESTONE-AUDIT.md).
 - ✅ **v7.0 Retail Route Triage and Diagnostic Libretro Foundation** — Completed locally 2026-11-30 after an approved scope change; 6/6 active requirements passed. No commercial gameplay, retail-speed, software-release, or hardware-qualification claim is made. See [archive](milestones/v7.0-ROADMAP.md) and [audit](milestones/v7.0-MILESTONE-AUDIT.md).
 - ✅ **v8.0 RetroArch Core Setup and First-Launch Readiness** — Completed locally 2026-12-01; all 5 requirements and 3 phases passed verification and milestone audit. The owner confirmed the generated diagnostic's direct load and keyboard response on a permitted macOS arm64 host. No software release, commercial-game compatibility, host-audio quality, or hardware qualification is claimed. See [archive](milestones/v8.0-ROADMAP.md), [requirements](milestones/v8.0-REQUIREMENTS.md), and [audit](milestones/v8.0-MILESTONE-AUDIT.md).
+- 🚧 **v9.0 Drill Dozer Startup Route** — Phases 28–30 proposed for roadmap review. See [requirements](REQUIREMENTS.md) and [research](research/v9.0-drill-dozer/SUMMARY.md).
+
+## v9.0 — Drill Dozer Startup Route
+
+**Milestone goal:** Reach one named, repeatable Drill Dozer checkpoint in RetroArch that responds to player input. Start with the reported black screen and let the first confirmed blocker determine the work.
+
+## Phases
+
+- [ ] **Phase 28: Drill Dozer Startup Diagnosis** - Identify the earliest failing boundary in a bounded, BIOS-free attempt and enforce the save-file stop.
+- [ ] **Phase 29: Confirmed Blocker and Replay** - Verify the effect of each authorized fix on the same route and identify what still blocks the checkpoint.
+- [ ] **Phase 30: Drill Dozer Interactive Checkpoint** - Verify the named checkpoint through the installed Gamebloke core in RetroArch with a repeatable input response.
+
+## Phase Details
+
+### Phase 28: Drill Dozer Startup Diagnosis
+
+**Goal**: The developer can reproduce the startup failure and locate its earliest confirmed boundary, or identify exactly which observation is missing.
+**Depends on**: Phase 27's installed-core and isolated launch evidence for the generated diagnostic.
+**Requirements**: DRILL-01, DRILL-02, DRILL-03, DRILL-04, DRILL-05
+**Success Criteria** (what must be TRUE):
+  1. A private report binds each bounded attempt to the exact approved local Drill Dozer content, fresh state, core build, current `agb` profile and version, BIOS mode, timed logical input, and effective RetroArch core and configuration where applicable. Missing or mismatched route identity is refused before launch.
+  2. The startup report distinguishes loader admission or refusal, guest progress and stop reason within the bound, complete-frame validity, Libretro callback delivery, and visible RetroArch presentation and input response. It marks each unobserved layer as missing or skipped and gives the reason.
+  3. The initial profile uses BIOS mode `none`. A Drill Dozer BIOS-dependent stop includes the title's own trace and identifies the source, provider, profile, and authority decisions needed before any BIOS work. The prior Mario Kart trace remains evidence for its own route.
+  4. The runner and RetroArch route enforce zero save-file reads and writes. A check with synthetic inputs verifies refusal before save-file access. If persistent backup data is required before the target, the route records a `blocking-human` gate and leaves the checkpoint requirement incomplete.
+**Plans**: TBD
+
+Before any commercial launch, verify the local content permission and documented rights basis for the exact input. Verify that the selected RetroArch host is authorized for that attempt. The Phase 27 host grant applies to the generated diagnostic. Any applicable unresolved authority gate stops the affected launch.
+
+### Phase 29: Confirmed Blocker and Replay
+
+**Goal**: The developer can see whether each authorized fix advances the same Drill Dozer route and which confirmed boundary decides the next action.
+**Depends on**: Phase 28's confirmed blocker or evidence that the route is ready for checkpoint verification.
+**Requirements**: DRILL-07
+**Success Criteria** (what must be TRUE):
+  1. For each authorized material fix, a fresh bounded replay identifies the first confirmed stop or checkpoint and records exactly which build or approved route inputs changed. The report compares guest behavior and the affected output boundary against the previous attempt.
+  2. Missing, stale, or mismatched replay evidence leaves the fix unverified. If the baseline already reaches the selected checkpoint candidate, the disposition cites that evidence and records that a fix was unnecessary.
+  3. If the next blocker requires separate authority, the route halts at that boundary and records a `blocking-human` gate with the evidence and decision needed. The checkpoint remains incomplete until verified.
+**Plans**: TBD
+
+Limit changes to the first confirmed blocker and rerun the same route before considering further changes. If the evidence points to BIOS, authorized runtime use covers only the already identified local BIOS file under its identity and storage rules. A BIOS provider or profile implementation requires its own owner decision, and authored BIOS stub code requires G4 approval. The save-file restriction applies throughout.
+
+### Phase 30: Drill Dozer Interactive Checkpoint
+
+**Goal**: A player can reach the named Drill Dozer checkpoint in RetroArch and reproduce the game response to a specified input.
+**Depends on**: Phase 29's route disposition showing that the checkpoint is reachable within current authority.
+**Requirements**: DRILL-06
+**Success Criteria** (what must be TRUE):
+  1. Fresh, bounded attempts reach the same named interactive state with the exact installed Gamebloke core and authorized RetroArch configuration. Evidence of a complete frame and actual presentation accompanies the named state.
+  2. The prescribed logical input produces a specified, observable game response. A neutral or changed input control distinguishes the response from a frame already presented or an unattended transition.
+  3. The final disposition names the exact profile and BIOS mode and links the qualifying private evidence. A title display alone, missing presentation evidence, or an unresolved `blocking-human` gate leaves DRILL-06 incomplete.
+**Plans**: TBD
+
+Use automated evidence for distinct observations when the host permits it. Any required host action or judgment that cannot be verified automatically remains a visible `blocking-human` gate.
+
+## Progress
+
+| Phase | Plans Complete | Status | Completed |
+|-------|----------------|--------|-----------|
+| 28. Drill Dozer Startup Diagnosis | 0/TBD | Not started | - |
+| 29. Confirmed Blocker and Replay | 0/TBD | Not started | - |
+| 30. Drill Dozer Interactive Checkpoint | 0/TBD | Not started | - |
 
 ## Rolling Horizon
 
-Refreshed 2026-12-01 after v8.0 closeout. The accepted delivery order remains
+Refreshed 2026-12-01 for v9.0 kickoff. The accepted delivery order remains
 Gamebloke's Libretro core in RetroArch first, then a matching Gamebloke profile
 in LibFuturo Player, followed by evaluating Playstead reuse only when both
-sides support that profile. No successor milestone has been selected.
+sides support that profile.
 
-### Near term candidates
+### Near term
 
-- **Advance one commercial startup route.** The Mario Kart route's first
-  observed stop is Thumb SWI `0x0B` under the current BIOS-none profile. The
-  available `CpuSet` interpretation is secondary-source inference; Nintendo's
-  per-call reference was not located. Promote a bounded route only after the
-  SWI behavior is source-qualified, BIOS/profile authority is resolved, the
-  selected content has a documented rights basis and explicit local-use
-  authority, and the owner confirms the host is permitted for that exact route.
-  The Phase 27 host permission covers only the generated diagnostic. If any
-  prerequisite remains open, defer commercial implementation. Start at the
-  first confirmed blocker and stop at the next named guest checkpoint.
-- **Evaluate a LibFuturo Player route.** Promote after the installed Gamebloke
-  core and real consumer each demonstrate the same named GBA profile and
-  persistence behavior. Defer dependency adoption or contract changes until a
-  concrete consumer demonstrates the fit.
+- **Advance Drill Dozer in RetroArch.** Begin with the existing BIOS-free
+  profile once the exact local input and affected host authority are
+  verified. Promote only the first confirmed blocker into fix scope.
+  Investigate a BIOS provider if Drill Dozer's trace requires one and review
+  the applicable source, profile, and authority before implementation. Stop
+  at a save dependency if the checkpoint would require save-file access.
+- **Keep the prior Mario Kart route deferred.** Phase 24 traced Thumb SWI
+  `0x0B` under the BIOS-free profile. `CpuSet` remains a secondary-source
+  interpretation. Promote only under a separate scope selection with
+  source-qualified behavior, content rights, profile authority, and permission
+  for the exact route and host. See [Phase 24 SWI research](research/PHASE24-SWI-SCOPE.md).
 - Keep the rights-reviewed test ladder small: the original Gamebloke diagnostic
   for the core/Libretro boundary; already integrated local-only ARM/Thumb and
   memory cases; targeted timing, DMA, IRQ, I/O, or video tests only for a
@@ -43,6 +101,14 @@ sides support that profile. No successor milestone has been selected.
 
 ### Mid term
 
+- Consider Castlevania: Aria of Sorrow and Pokémon FireRed after Drill Dozer,
+  with separate route selection, rights and host confirmation, and a named
+  observable checkpoint. The reported black screens warrant diagnosis when
+  selected. A shared cause requires independent evidence for each title.
+- Evaluate a LibFuturo Player route when the installed Gamebloke core and
+  real consumer each demonstrate the same named GBA profile and applicable
+  persistence behavior. Adopt or extend the contract only after a concrete
+  consumer demonstrates the fit.
 - Evaluate Playstead reuse through LibFuturo once both sides qualify the same
   GBA profile and applicable persistence behavior. Keep managed mGBA as the
   default pending a route decision supported by Playstead evidence.
@@ -63,8 +129,9 @@ sides support that profile. No successor milestone has been selected.
 - Broader compatibility claims require exact profiles, BIOS modes, cartridge
   and save devices, optional peripherals, and independent evidence.
 - Accessory and unusual cartridge work needs a named scenario and suitable
-  local content. Current local-content authority does not imply distribution
-  rights, save-file authority, or BIOS authority.
+  local content. Separate authority applies to distribution, save files, and
+  BIOS use. The identified local BIOS runtime grant does not clear G4 or
+  approve profile changes.
 
 ### Historical planning files retained in place
 

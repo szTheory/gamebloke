@@ -229,7 +229,7 @@ option; v8.0 now covers the independent first-launch boundary.
 
 ### Active
 
-- **ROUTE-01, DIAG-01, DIAG-02, BIOS-01, SAVE-01, PLAY-01, REPLAY-01:** v9.0
+- **DRILL-01, DRILL-02, DRILL-03, DRILL-04, DRILL-05, DRILL-06, DRILL-07:** v9.0
   Drill Dozer route binding, layered startup evidence, conditional BIOS
   decision, explicit no-save human gate, and replay to a named checkpoint. Full wording is in
   [REQUIREMENTS.md](REQUIREMENTS.md).
