@@ -1,6 +1,6 @@
 ---
 phase: 25-installable-libretro-core-and-relocated-module-proof
-verified: 2026-12-01T04:41:14Z
+verified: 2026-12-01T16:03:42Z
 status: passed
 score: 7/7 must-haves verified
 covered_files:
@@ -15,7 +15,7 @@ covered_files:
   - tests/gates/libretro_relocated_consumer.cmake
   - tests/inventory/ci.txt
   - tests/inventory/local-libretro.txt
-covered_digest: "v4:sha256:1863495d24ba7dd296c76e78ad1c6b64b44c5db0353e6a7af12af92d2a5a315c"
+covered_digest: "v4:sha256:74fed29c9179ff80d0d79be86d2ed1cfd43e1ebe2bd191bda0fc95aee325a3de"
 behavior_unverified: 0
 overrides_applied: 0
 decision_coverage:
@@ -28,7 +28,7 @@ human_verification: []
 # Phase 25: Installable Libretro Core and Relocated Module Proof — Verification Report
 
 **Phase Goal:** A developer can install the Gamebloke Libretro core and its matching metadata together and verify the module after moving the install.
-**Verified:** 2026-12-01T04:41:14Z
+**Verified:** 2026-12-01T16:03:42Z
 **Status:** passed
 
 ## Goal Achievement
@@ -39,7 +39,7 @@ human_verification: []
 |---|---|---|---|
 | 1 | The `GameblokeLibretro` component installs the same-basename module and `.info` to the required relative destinations, while the default install omits both. | ✓ VERIFIED | [CMakeLists.txt](../../../CMakeLists.txt#L238) defines the paired, default-excluded install rules. The recorded native macOS `libretro.package.layout` run passed its default-install and package checks in `final-entrypoint.log` (0.48 s). |
 | 2 | The content-free package gate checks the exact moved layout and digests, rejects missing or misnamed artifacts, and is selected by the existing CI package workflow. | ✓ VERIFIED | [libretro_install_helpers.cmake](../../../tests/gates/libretro_install_helpers.cmake#L250) checks the exact file list, regular non-symlink files, and SHA-256 identity. [libretro_package.cmake](../../../tests/gates/libretro_package.cmake#L62) exercises default exclusion, relocation, and three distinct refusal controls. [tests/core.cmake](../../../tests/core.cmake#L88), the `ci.txt` inventory row, and the workflow's Ubuntu/macOS build matrix wire the check using only build-module and metadata inputs. The local macOS run passed; hosted outcomes are recorded separately below. |
-| 3 | The Phase 25 package candidate passes the required hosted Ubuntu x86_64 and macOS arm64 jobs. | ✓ VERIFIED | Candidate `7f48f13` passed `libretro.package.layout` in both native build jobs (0.13 s Ubuntu; 1.22 s macOS); all jobs, including `CI required`, passed in run 69. |
+| 3 | The Phase 25 package candidate passes the required hosted Ubuntu x86_64 and macOS arm64 jobs. | ✓ VERIFIED | Candidate `7f48f13` passed `libretro.package.layout` in both native build jobs (0.13 s Ubuntu; 1.22 s macOS); all jobs, including `CI required`, passed in [run 46575650653](https://github.com/szTheory/gamebloke/actions/runs/46575650653). |
 | 4 | The local audio consumer loads the module from the moved install and runs the generated, BIOS-free diagnostic from an unrelated working directory. | ✓ VERIFIED | [libretro_relocated_consumer.cmake](../../../tests/gates/libretro_relocated_consumer.cmake#L28) preflights the moved package, derives its absolute module path, clears loader overrides, and invokes the consumer. The retained local `final-local.log` records the moved `.dylib` path and a passing `libretro.frontend.audio` run (44.55 s). |
 | 5 | The consumer still checks guest output, content refusals, unsupported-feature state and buffer postconditions, deterministic replay, and retry/recovery behavior through the relocated module. | ✓ VERIFIED | [libretro_frontend_test.c](../../../tests/libretro_frontend_test.c#L1490) asserts malformed-content refusals; lines 1598–1632 check unsupported serialization/save-memory behavior; the reset/replay and audio/input/guest-stop contracts run in audio mode. The retained local `final-local.log` shows the `libretro.tracer`, `libretro.audio`, `libretro.input`, and `libretro.lifecycle` PASS lines and a successful child exit. |
 | 6 | Missing module, missing metadata, and misnamed metadata stop before consumer launch, while an intact package reaches the launch probe. | ✓ VERIFIED | [libretro_relocated_consumer.cmake](../../../tests/gates/libretro_relocated_consumer.cmake#L134) checks the three mutated copies and the positive control. The retained local `final-local.log` records all three blocked launches with child status `not-run`, then the intact-package probe's expected child status `73`; the CTest control passed in 0.20 s. |
@@ -137,6 +137,8 @@ Disabled tests on requirements: 0. Circular patterns detected: 0. Insufficient a
 
 No other requirement is mapped to Phase 25; no orphaned Phase 25 requirement was found.
 
+The 25-01 summary records `requirements-completed: [PKG-01]`, consistent with its plan's `requirements: [PKG-01]` and its D1/D2 coverage entries. The existing hosted evidence above verifies D2; implementation and CI were not rerun for this metadata refresh.
+
 ### Decision Coverage
 
 No trackable decisions were found in `25-CONTEXT.md` by the installed decision-coverage check (0/0). The check is non-blocking.
@@ -162,5 +164,5 @@ complete; Phase 26 can proceed.
 
 ---
 
-_Verified: 2026-12-01T04:41:14Z_
+_Verified: 2026-12-01T16:03:42Z_
 _Verifier: the agent (gsd-verifier)_

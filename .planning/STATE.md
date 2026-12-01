@@ -2,45 +2,43 @@
 gsd_state_version: "1.0"
 milestone: v8.0
 milestone_name: RetroArch Core Setup and First-Launch Readiness
-current_phase: 27
-current_phase_name: Permitted-Host RetroArch First Launch
-status: planning
-stopped_at: Phase 26 complete, ready to plan Phase 27
-last_updated: "2026-12-01T08:38:27.610Z"
+status: Awaiting next milestone
+stopped_at: Phase 27 complete — all phases complete
+last_updated: "2026-12-01T16:16:44.641Z"
 last_activity: 2026-12-01
-last_activity_desc: Phase 26 complete, transitioned to Phase 27
-state_head: 4248e08b9216df087a1d052ded9d72de3ec8e0f4
+last_activity_desc: Milestone v8.0 completed and archived
+state_head: 1285a57fe76ea8ca1978edb55fbc2d4c033ff990
 progress:
   total_phases: 3
-  completed_phases: 2
-  total_plans: 4
-  completed_plans: 4
-  percent: 67
+  completed_phases: 3
+  total_plans: 5
+  completed_plans: 5
+  percent: 100
+current_phase: 27
+current_phase_name: Permitted-Host RetroArch First Launch
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-11-30)
+See: .planning/PROJECT.md (updated 2026-12-01)
 
 **Core value:** A fresh Gamebloke instance, given a named GBA profile, content, and timed logical input, produces deterministic, observable, evidence-backed machine behavior, and every result says exactly what it proves and what it does not.
-**Most recent milestone:** v7.0 Retail Route Triage and Diagnostic Libretro Foundation (completed locally; a GSD milestone label, not a software release)
-**Current focus:** Plan and execute Phase 26, the isolated RetroArch setup and first-use guide
+**Most recent milestone:** v8.0 RetroArch Core Setup and First-Launch Readiness (completed locally; a GSD milestone label, not a software release)
+**Current focus:** v8.0 is archived locally; no successor milestone or software release is selected
 
 ## Current Position
 
-Phase: 27 of 27 (Permitted-Host RetroArch First Launch)
-Plan: Not started
-Status: Ready to plan
-Last activity: 2026-12-01 — Phase 26 complete, transitioned to Phase 27
-
-Progress: [███████░░░] 67%
+Phase: Milestone v8.0 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-12-01 — Milestone v8.0 completed and archived
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 138
+- Total plans completed: 139
 - Average duration: -
 - Total execution time: 0.0 hours
 
@@ -70,6 +68,7 @@ Progress: [███████░░░] 67%
 | 24 | 2 | - | - |
 | 25 | 2 | - | - |
 | 26 | 2 | - | - |
+| 27 | 1 | - | - |
 
 **Recent Trend:** Not enough data to calculate yet.
 
@@ -638,12 +637,12 @@ None yet.
 
 ### Blockers/Concerns
 
-The v8.0 roadmap is approved. Phase 25 is complete: hosted run 46575650653
-passed the Ubuntu x86_64 and macOS arm64 package checks, all required workflow
-jobs, and the 10-minute macOS ARM diagnostics lane. Phase 26 is ready to plan.
-In Phase 27, APP-01 remains `blocking-human` until the owner identifies a
-permitted host and confirms actual RetroArch discovery and visible first
-launch. Preserve the prior managed macOS launch denial.
+The v8.0 roadmap is approved and all three phases are complete. Hosted run
+46575650653 passed the required workflow, including Ubuntu x86_64 and macOS
+arm64 package checks and the authorized macOS ARM diagnostics lane. On
+2026-12-01 the owner confirmed the generated diagnostic's direct load and
+keyboard-responsive display in RetroArch on a permitted macOS arm64 host. The
+host authorization applies to this generated diagnostic only.
 
 There is no blocker to the completed v7.0 scope. If commercial gameplay is
 promoted into a future milestone, its route, rights, BIOS G4, permitted host,
@@ -754,15 +753,10 @@ Preserve their scope and authority constraints if reopened.
 ## Session Continuity
 
 Last session: 2026-12-01T04:55:46Z
-Stopped at: Phase 26 complete, ready to plan Phase 27
-Resume file: Phase 26 is complete. Phase 27 remains `blocking-human`: first identify a permitted host, then have the owner perform the actual RetroArch launch and presentation check. Do not launch RetroArch on the managed Mac or work around its denial.
+Stopped at: v8.0 milestone archived locally
+Resume file: v8.0 is archived locally, and no successor scope is approved. Start with `$gsd-new-milestone` when ready to choose the next evidence-backed scope. Keep PR #12 open and unmerged as its description directs; another hosted run requires fresh authorization.
 
 ## Operator Next Steps
 
-- Phase 25 is complete at `7f48f134e20d5fd0a2c08742bb65077d7cbb2b68`;
-  hosted run 46575650653 passed every required job, including all 551 macOS
-  ARM diagnostics tests in 359.86 seconds under the authorized 10-minute cap.
-- Phase 26 completed on 2026-12-01; its setup checks stayed headless.
-- Phase 27 remains `blocking-human`: the owner must identify a permitted host
-  and perform the actual RetroArch launch/presentation check there. The managed
-  macOS launch denial has not been retried or bypassed.
+
+- Start the next milestone with $gsd-new-milestone

@@ -39,7 +39,7 @@ patterns-established:
   - "Build-tree scratch directories are random direct children, registered to the current CMake process, marker-bound to their path, and removed with a checked result."
   - "Package validation checks path components, exact sorted relative files, and source SHA-256 identity before accepting a moved prefix."
 
-requirements-completed: []
+requirements-completed: [PKG-01]
 coverage:
   - id: D1
     description: "Install the Libretro module and matching metadata as an opt-in component and prove the relocated package contract."
@@ -52,9 +52,12 @@ coverage:
   - id: D2
     description: "Confirm the package check passes in hosted Ubuntu x86_64 and macOS arm64 jobs for the authorized Phase 25 candidate."
     requirement: PKG-01
-    verification: []
+    verification:
+      - kind: integration
+        ref: "Hosted run 46575650653; Ubuntu x86_64 and macOS arm64 package checks passed."
+        status: pass
     human_judgment: true
-    rationale: "The owner must renew the consumed hosted-run authorization; local execution cannot establish hosted results."
+    rationale: "The hosted matrix required owner authorization, which was granted for run 46575650653."
 
 metrics:
   duration: "about 20min; exact dispatch start was not captured"

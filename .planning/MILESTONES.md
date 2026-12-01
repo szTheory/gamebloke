@@ -1,5 +1,22 @@
 # Milestones
 
+## v8.0 RetroArch Core Setup and First-Launch Readiness (Shipped: 2026-12-01)
+
+**Phases completed:** 3 phases, 5 plans, 10 tasks
+**Verification:** 5/5 requirements satisfied; all three phase verifications passed; integration audit found no missing paths or broken flows. The Phase 25 hosted candidate passed required jobs in run 46575650653.
+**Outcome:** Local milestone complete on 2026-12-01. The owner confirmed the generated diagnostic opened through the installed core and responded to keyboard input in RetroArch on a permitted macOS arm64 host. No commercial-game, host-audio, or hardware-accuracy claim is made.
+**Closeout:** The milestone audit passed and planning artifacts were archived locally. PR #12 remains an open draft at the Phase 25 candidate and says not to merge. No follow-up push, hosted run, merge, or software release was made; the one authorized hosted run is consumed.
+**Deferred:** Commercial workload and playability requirements remain open; BIOS/profile authority, SWI interpretation, content rights, public release, and physical qualification remain separate gates. No successor milestone has been selected.
+
+**Key accomplishments:**
+- The existing Libretro module and metadata now install together through a default-excluded CMake component, with content-free checks for relocation, identity, and refusal behavior.
+- The local audio consumer now loads the installed-and-moved Libretro module, and package preflight refuses incomplete artifacts before launching a process.
+- The Python helper now validates the installed core and manifest-bound diagnostic, prepares a task-local config, and prints an isolated direct-load command without running RetroArch.
+- A platform-matched first-use guide now builds the local diagnostic, prepares an isolated direct-load command, and separates preparation evidence from live RetroArch behavior.
+- The owner opened the manifest-selected diagnostic through the installed Gamebloke core and observed the app identify the core and render keyboard-responsive output.
+
+---
+
 ## v7.0 Retail Route Triage and Diagnostic Libretro Foundation (Shipped: 2026-11-30)
 
 **Phases completed:** 2 phases, 4 plans, 9 tasks
