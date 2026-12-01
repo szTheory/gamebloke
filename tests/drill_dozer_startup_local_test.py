@@ -382,6 +382,21 @@ class DrillDozerPreflightTest(unittest.TestCase):
             with self.subTest(field=field, value=value), self.assertRaises(route.RouteError):
                 route._parse_request(malformed)
 
+    def test_requested_generated_runner_mode_refuses_missing_fixture(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="gamebloke-phase28-empty-runner-", dir="/private/tmp") as build_dir:
+            result = subprocess.run(
+                [sys.executable, str(Path(__file__).resolve()), "--runner-build-dir", build_dir],
+                cwd=ROOT,
+                text=True,
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+        self.assertEqual(
+            (result.returncode, result.stdout.strip()),
+            (1, "status=BLOCKED reason=runner-fixture-missing"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
