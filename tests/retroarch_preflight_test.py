@@ -172,6 +172,71 @@ class RetroArchPreflightTests(unittest.TestCase):
             stdout=stdout.getvalue(), stderr=stderr.getvalue(),
         )
 
+    def test_first_use_guide_matches_build_and_preparation_contract(self) -> None:
+        guide = (ROOT / "docs/retroarch-first-use.md").read_text(encoding="utf-8")
+        cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        manifest = json.loads(
+            (ROOT / "tests/fixtures/libretro-audio-manifest.json").read_text(encoding="utf-8")
+        )
+        fixture = next(
+            row for row in manifest["fixtures"]
+            if row["id"] == "libretro-audio-diagnostic"
+        )
+        artifact = fixture["build"]["artifact"]["path"]
+        artifact_relative = Path(artifact)
+        self.assertFalse(artifact_relative.is_absolute())
+        self.assertEqual(artifact_relative.parts[:2], ("generated", "fixtures"))
+        actual_source_digest = hashlib.sha256(
+            (ROOT / "tests/fixtures/libretro_audio_diagnostic.c").read_bytes()
+        ).hexdigest()
+        self.assertEqual(
+            artifact,
+            f"generated/fixtures/libretro-audio-diagnostic-{actual_source_digest}.gba",
+        )
+        self.assertEqual(
+            self.artifact_path.relative_to(self.checkout / "build/local-libretro").as_posix(),
+            f"generated/fixtures/libretro-audio-diagnostic-{self.source_sha}.gba",
+        )
+
+        rows = guide.splitlines()
+        linux_row = next(line for line in rows if line.startswith("| Linux x86_64 |"))
+        macos_row = next(line for line in rows if line.startswith("| macOS arm64 |"))
+        for row, module in (
+            (linux_row, "lib/libretro/gamebloke_libretro.so"),
+            (macos_row, "lib/libretro/gamebloke_libretro.dylib"),
+        ):
+            self.assertIn(module, row)
+            self.assertIn("share/libretro/info/gamebloke_libretro.info", row)
+
+        self.assertIn('install(TARGETS gamebloke_libretro', cmake)
+        self.assertIn("COMPONENT GameblokeLibretro", cmake)
+        self.assertIn("add_custom_target(gbl_libretro_audio_provenance", cmake)
+        self.assertIn("--component GameblokeLibretro", guide)
+        self.assertIn("--target gamebloke_libretro gbl_libretro_audio_provenance", guide)
+        self.assertIn('row["build"]["artifact"]["path"]', guide)
+        self.assertIn('row["id"] == "libretro-audio-diagnostic"', guide)
+        self.assertNotIn("glob(", guide)
+
+        documented_options = ("--prefix", "--diagnostic", "--task-root", "--retroarch")
+        for option in documented_options:
+            self.assertIn(option, guide)
+        task_root = self._new_root("guide-contract")
+        args = [
+            "--prefix", str(self.prefix), "--diagnostic", str(self.artifact_path),
+            "--task-root", str(task_root), "--retroarch", str(self.fake_executable),
+        ]
+        result = self._invoke(("Linux", "x86_64"), args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        command = shlex.split(result.stdout.strip())
+        self.assertEqual(command, [
+            "env", "XDG_CONFIG_HOME=" + str(task_root / "xdg-config"),
+            "TMPDIR=" + str(task_root / "tmp"), str(self.fake_executable),
+            "--config", str(task_root / "retroarch.cfg"), "-L",
+            str(self.prefix / "lib/libretro/gamebloke_libretro.so"),
+            str(self.artifact_path),
+        ])
+        self.assertFalse(self.marker.exists(), "fake RetroArch executable was launched")
+
     def test_supported_layouts_prepare_exact_command(self) -> None:
         native_pair = (platform.system(), platform.machine().lower())
         if native_pair == ("Linux", "x86_64"):
