@@ -26,9 +26,29 @@ The owner confirmed the generated no-BIOS diagnostic through the installed
 Gamebloke core in RetroArch on a permitted macOS arm64 host. This establishes
 the isolated direct-load and visible keyboard-responsive diagnostic route; it
 does not establish commercial-game compatibility, host-audio quality, menu
-enumeration, or hardware accuracy. The v7.0 commercial route remains deferred,
-and the SWI source, BIOS authority, and G4 gates remain open. No software
-release or hardware qualification is claimed.
+enumeration, or hardware accuracy. The owner has selected a Drill Dozer startup
+route as the focus for v9.0 planning. The SWI source, BIOS/profile authority,
+and G4 gates remain open. No software release or hardware qualification is
+claimed.
+
+## Current Milestone: v9.0 Drill Dozer Startup Route
+
+**Goal:** Advance the local Drill Dozer route through Gamebloke's Libretro core
+and RetroArch to one named, repeatable interactive checkpoint, starting from
+the first confirmed blocker.
+
+**Target features:**
+- Bind the direct local `.gba` content, exact machine profile, BIOS mode,
+  bounded logical input, and fresh machine state for each route attempt.
+- Report loader admission, guest progress or stop reason, valid-frame status,
+  and RetroArch presentation as separate observations.
+- Use BIOS support only if route evidence establishes it as a prerequisite;
+  retain the existing source, profile, rights, and G4 review gates.
+- Keep Castlevania: Aria of Sorrow and Pokémon FireRed as follow-up candidates
+  after the Drill Dozer route establishes the first useful checkpoint.
+
+This scope does not claim broad GBA compatibility, game-save support,
+redistribution rights, or hardware qualification.
 
 ## Completed Milestone: v8.0 RetroArch Core Setup and First-Launch Readiness
 
@@ -55,12 +75,10 @@ commercial compatibility, physical-controller behavior, or hardware accuracy.
 
 ## Next Milestone Goals
 
-No successor milestone is approved. Review the near-term options in
-[ROADMAP.md](ROADMAP.md): advance one commercial startup route only after its
-SWI/profile, content-rights, and local-use gates are resolved; or evaluate
-LibFuturo only after both sides demonstrate the same named GBA profile and
-persistence behavior. The v8.0 diagnostic-host permission does not authorize
-commercial-content use.
+After v9.0, review the rolling options in [ROADMAP.md](ROADMAP.md): continue
+commercial routes when their profile, rights, and local-use gates are resolved;
+or evaluate LibFuturo after both sides demonstrate the same named GBA profile
+and persistence behavior.
 
 The owner's supplied `private/owner-roms/gba_bios.bin` is authorized for local
 runtime input only. It must not be committed, uploaded, used in public CI, or
@@ -209,7 +227,8 @@ option; v8.0 now covers the independent first-launch boundary.
 
 ### Active
 
-No successor-milestone requirements have been approved.
+The v9.0 goal and primary title are approved; its testable requirements are
+being defined in `.planning/REQUIREMENTS.md`.
 
 Fixture provenance remains required for every added test image; a digest proves identity, not redistribution rights.
 
@@ -362,4 +381,4 @@ their own source, profile, rights, consumer, and owner-authority evidence.
 4. Update Context with current state
 
 ---
-*Last updated 2026-12-01 after v8.0 milestone completion; no software release or hardware qualification is claimed.*
+*Last updated 2026-12-01 after v9.0 scope approval; no software release or hardware qualification is claimed.*

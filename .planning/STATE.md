@@ -1,21 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v8.0
-milestone_name: RetroArch Core Setup and First-Launch Readiness
-status: Awaiting next milestone
-stopped_at: Phase 27 complete — all phases complete
-last_updated: "2026-12-01T16:16:44.641Z"
+milestone: v9.0
+milestone_name: Drill Dozer Startup Route
+status: planning
+last_updated: "2026-12-01T20:20:23.217Z"
 last_activity: 2026-12-01
-last_activity_desc: Milestone v8.0 completed and archived
-state_head: 1285a57fe76ea8ca1978edb55fbc2d4c033ff990
 progress:
-  total_phases: 3
-  completed_phases: 3
-  total_plans: 5
-  completed_plans: 5
-  percent: 100
-current_phase: 27
-current_phase_name: Permitted-Host RetroArch First Launch
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -26,14 +21,15 @@ See: .planning/PROJECT.md (updated 2026-12-01)
 
 **Core value:** A fresh Gamebloke instance, given a named GBA profile, content, and timed logical input, produces deterministic, observable, evidence-backed machine behavior, and every result says exactly what it proves and what it does not.
 **Most recent milestone:** v8.0 RetroArch Core Setup and First-Launch Readiness (completed locally; a GSD milestone label, not a software release)
-**Current focus:** v8.0 is archived locally; no successor milestone or software release is selected
+**Current focus:** v9.0 planning for the Drill Dozer startup route; requirements and route evidence are being defined. No software release is selected.
 
 ## Current Position
 
-Phase: Milestone v8.0 complete
+Phase: Not started (defining requirements)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-12-01 — Milestone v8.0 completed and archived
+Status: Defining requirements
+Last activity: 2026-12-01 — Milestone v9.0 started
+
 
 ## Performance Metrics
 
