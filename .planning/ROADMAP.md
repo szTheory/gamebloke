@@ -31,7 +31,7 @@ authorized local BIOS file is outside v8.0 and G4 remains open.
 ## Phases
 
 - [x] **Phase 25: Installable Libretro Core and Relocated Module Proof** - Install the paired core and metadata and verify the relocated module with the generated diagnostic. (completed 2026-11-30)
-- [ ] **Phase 26: Isolated RetroArch Setup and First-Use Guide** - Prepare and check direct core selection and document the supported setup and evidence.
+- [x] **Phase 26: Isolated RetroArch Setup and First-Use Guide** - Prepare and check direct core selection and document the supported setup and evidence. (completed 2026-12-01)
 - [ ] **Phase 27: Permitted-Host RetroArch First Launch** - Confirm actual core discovery and visible diagnostic launch on a permitted host (`blocking-human`).
 
 ## Phase Details
@@ -73,9 +73,9 @@ diagnostics lane. Phase 25 is complete; no human gate remains for this phase.
 2. Automated checks verify the selected core and content, that all writable RetroArch paths used by the flow stay under the task root, and that the normal user configuration and playlists are untouched. Wrong core or content selection, a wrong extension, and escaping writable paths fail preflight. The checks run without opening RetroArch.
 3. A developer can follow the guide from install through direct selection for the supported platform matrix. The guide states that persistent cartridge saves and save states are unsupported, describes audio evidence at the Phase 24.1 Libretro boundary, and identifies actual RetroArch discovery and presentation as a separate pending check.
 
-**Plans**: 2 plans
-- [ ] 26-01-PLAN.md — Prepare and preflight the isolated RetroArch command and config
-- [ ] 26-02-PLAN.md — Document and check the first-use workflow and evidence limits
+**Plans**: 2/2 plans complete
+- [x] 26-01-PLAN.md — Prepare and preflight the isolated RetroArch command and config
+- [x] 26-02-PLAN.md — Document and check the first-use workflow and evidence limits
 
 ### Phase 27: Permitted-Host RetroArch First Launch
 
@@ -133,7 +133,7 @@ clear its D-06 owner decision gate.
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 25. Installable Libretro Core and Relocated Module Proof | 2/2 | Complete    | 2026-11-30 |
-| 26. Isolated RetroArch Setup and First-Use Guide | 0/2 | Planned | — |
+| 26. Isolated RetroArch Setup and First-Use Guide | 2/2 | Complete    | 2026-12-01 |
 | 27. Permitted-Host RetroArch First Launch | 0/TBD | Blocked pending a permitted host (`blocking-human`) | — |
 
 ## Rolling Horizon

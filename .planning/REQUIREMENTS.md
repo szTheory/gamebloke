@@ -12,12 +12,12 @@ Make the existing Libretro module and its matching metadata installable, explici
 ### Install and direct launch
 
 - [x] **PKG-01**: A developer can install the Gamebloke Libretro module and its exact same-basename `.info` file together through an opt-in, relocatable CMake component under a caller-selected prefix. The installed layout uses relative destinations and is verified on the existing Ubuntu x86_64 and macOS arm64 CI platforms.
-- [ ] **SETUP-01**: A developer can launch the generated Gamebloke `.gba` diagnostic with the installed core explicitly selected through a dedicated RetroArch configuration. All writable RetroArch paths used by the flow remain under the isolated task root; the setup does not modify normal user configuration or create persistent playlist associations.
+- [x] **SETUP-01**: A developer can launch the generated Gamebloke `.gba` diagnostic with the installed core explicitly selected through a dedicated RetroArch configuration. All writable RetroArch paths used by the flow remain under the isolated task root; the setup does not modify normal user configuration or create persistent playlist associations.
 
 ### Installed-consumer proof and guidance
 
 - [x] **SMOKE-01**: An automated dynamic consumer can load the relocated installed module, run the generated no-BIOS diagnostic, and check its expected guest behavior plus relevant content-refusal and state/buffer postconditions without using commercial content or BIOS input.
-- [ ] **DOC-01**: A developer can follow a first-use guide that names the supported platform matrix and install/direct-launch steps, explains that persistent cartridge saves and save states are unsupported, bounds audio claims to the existing Libretro evidence, and distinguishes installed-consumer proof from live RetroArch discovery and presentation.
+- [x] **DOC-01**: A developer can follow a first-use guide that names the supported platform matrix and install/direct-launch steps, explains that persistent cartridge saves and save states are unsupported, bounds audio claims to the existing Libretro evidence, and distinguishes installed-consumer proof from live RetroArch discovery and presentation.
 
 ### Live RetroArch application gate
 
@@ -53,9 +53,9 @@ Each v1 requirement maps to one roadmap phase.
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | PKG-01 | Phase 25 | Complete |
-| SETUP-01 | Phase 26 | Pending |
+| SETUP-01 | Phase 26 | Complete |
 | SMOKE-01 | Phase 25 | Complete |
-| DOC-01 | Phase 26 | Pending |
+| DOC-01 | Phase 26 | Complete |
 | APP-01 | Phase 27 | Pending (`blocking-human`, permitted host required) |
 
 **Coverage:**

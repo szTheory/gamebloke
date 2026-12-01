@@ -2,20 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v8.0
 milestone_name: RetroArch Core Setup and First-Launch Readiness
-current_phase: 26
-current_phase_name: Isolated RetroArch Setup and First-Use Guide
+current_phase: 27
+current_phase_name: Permitted-Host RetroArch First Launch
 status: planning
-stopped_at: Phase 25 complete, ready to plan Phase 26
-last_updated: "2026-12-01T04:55:46Z"
+stopped_at: Phase 26 complete, ready to plan Phase 27
+last_updated: "2026-12-01T08:38:27.610Z"
 last_activity: 2026-12-01
-last_activity_desc: Phase 25 complete, transitioned to Phase 26
-state_head: 7f48f134e20d5fd0a2c08742bb65077d7cbb2b68
+last_activity_desc: Phase 26 complete, transitioned to Phase 27
+state_head: 4248e08b9216df087a1d052ded9d72de3ec8e0f4
 progress:
   total_phases: 3
-  completed_phases: 1
-  total_plans: 2
-  completed_plans: 2
-  percent: 33
+  completed_phases: 2
+  total_plans: 4
+  completed_plans: 4
+  percent: 67
 ---
 
 # Project State
@@ -30,17 +30,17 @@ See: .planning/PROJECT.md (updated 2026-11-30)
 
 ## Current Position
 
-Phase: 26 of 27 (Isolated RetroArch Setup and First-Use Guide)
+Phase: 27 of 27 (Permitted-Host RetroArch First Launch)
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-11-30 — Phase 25 complete, transitioned to Phase 26
+Last activity: 2026-12-01 — Phase 26 complete, transitioned to Phase 27
 
-Progress: [███░░░░░░░] 33%
+Progress: [███████░░░] 67%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 136
+- Total plans completed: 138
 - Average duration: -
 - Total execution time: 0.0 hours
 
@@ -69,6 +69,7 @@ Progress: [███░░░░░░░] 33%
 | 24.1 | 2 | - | - |
 | 24 | 2 | - | - |
 | 25 | 2 | - | - |
+| 26 | 2 | - | - |
 
 **Recent Trend:** Not enough data to calculate yet.
 
@@ -753,14 +754,15 @@ Preserve their scope and authority constraints if reopened.
 ## Session Continuity
 
 Last session: 2026-12-01T04:55:46Z
-Stopped at: Phase 25 complete; continuing the autonomous workflow with Phase 26
-Resume file: Run Phase 26 smart discuss, plan, implementation, and verification. Do not launch RetroArch; preserve Phase 27 as a blocking-human gate.
+Stopped at: Phase 26 complete, ready to plan Phase 27
+Resume file: Phase 26 is complete. Phase 27 remains `blocking-human`: first identify a permitted host, then have the owner perform the actual RetroArch launch and presentation check. Do not launch RetroArch on the managed Mac or work around its denial.
 
 ## Operator Next Steps
 
 - Phase 25 is complete at `7f48f134e20d5fd0a2c08742bb65077d7cbb2b68`;
   hosted run 46575650653 passed every required job, including all 551 macOS
   ARM diagnostics tests in 359.86 seconds under the authorized 10-minute cap.
-- Continue with Phase 26. Keep its setup checks headless and preserve Phase 27
-  as a `blocking-human` gate; the managed macOS RetroArch launch denial has
-  not been retried or bypassed.
+- Phase 26 completed on 2026-12-01; its setup checks stayed headless.
+- Phase 27 remains `blocking-human`: the owner must identify a permitted host
+  and perform the actual RetroArch launch/presentation check there. The managed
+  macOS launch denial has not been retried or bypassed.
