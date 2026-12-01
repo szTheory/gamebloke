@@ -127,8 +127,8 @@ def _platform_suffix() -> str:
         return ".so"
     if system == "Darwin" and machine in ("arm64", "aarch64"):
         return ".dylib"
-    # Task 2 tightens this boundary with an explicit unsupported-host refusal.
-    return ".so"
+    _refuse("unsupported-platform")
+    raise AssertionError("unreachable")
 
 
 def _find_fixture_entry(manifest: Any) -> dict[str, Any]:
@@ -241,7 +241,17 @@ def _write_config(root: Path, content: str) -> None:
     except OSError:
         _refuse("task-root-open")
     try:
-        if os.listdir(root_fd):
+        existing = os.listdir(root_fd)
+        if "retroarch.cfg" in existing:
+            try:
+                candidate_mode = os.stat(
+                    "retroarch.cfg", dir_fd=root_fd, follow_symlinks=False
+                ).st_mode
+            except OSError:
+                _refuse("task-root-output-unreadable")
+            if stat.S_ISLNK(candidate_mode):
+                _refuse("task-root-output-symlink")
+        if existing:
             _refuse("task-root-not-empty")
         directories = {"xdg-config", "tmp"}
         for key, relative in WRITABLE_PATHS.items():
