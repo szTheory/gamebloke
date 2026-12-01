@@ -369,6 +369,18 @@ class RetroArchPreflightTests(unittest.TestCase):
         task_root = self._new_root('task"unsafe')
         refuse(self._args(task_root), "config-unsafe", task_root)
 
+        task_root = self._new_root(r"task\unsafe")
+        refuse(self._args(task_root), "config-unsafe", task_root)
+
+        task_root = self._new_root("task\nunsafe")
+        refuse(self._args(task_root), "task-root-control-character", task_root)
+
+        task_root = self.checkout / "build" / "task\udcff"
+        self._assert_refusal(host, self._args(task_root),
+                             "task-root-undecodable", task_root)
+        self._assert_recovery(recovery)
+        recovery += 1
+
         for unsupported in (("Windows", "AMD64"), ("Linux", "arm64")):
             task_root = self._new_root(f"unsupported-{unsupported[0]}-{unsupported[1]}")
             self._assert_refusal(unsupported, self._args(task_root),

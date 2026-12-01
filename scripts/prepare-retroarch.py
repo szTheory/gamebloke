@@ -54,6 +54,8 @@ def _refuse(reason: str) -> None:
 
 
 def _check_text(value: str, label: str, *, config_value: bool = False) -> None:
+    if any(0xD800 <= ord(character) <= 0xDFFF for character in value):
+        _refuse(f"{label}-undecodable")
     try:
         encoded = os.fsencode(value)
         if os.fsdecode(encoded) != value:
