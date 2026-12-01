@@ -62,8 +62,8 @@ status: complete
 
 ## Accomplishments
 
-- Added [the first-use guide](../../../docs/retroarch-first-use.md) with Linux x86_64 `.so` and macOS arm64 `.dylib` layouts, the matching metadata path, CMake component installation, manifest-selected local diagnostic generation, helper options, executable-path discovery, and task-root cleanup.
-- Linked the guide from [developer verification](../../../docs/verify.md). The guide identifies unsupported persistent cartridge saves and save states, bounds Phase 24.1 PCM and Phase 25 installed-consumer evidence, and leaves application discovery, visible presentation, and actual profile effects for Phase 27's permitted-host `blocking-human` gate.
+- Added [the first-use guide](../../../../docs/retroarch-first-use.md) with Linux x86_64 `.so` and macOS arm64 `.dylib` layouts, the matching metadata path, CMake component installation, manifest-selected local diagnostic generation, helper options, executable-path discovery, and task-root cleanup.
+- Linked the guide from [developer verification](../../../../docs/verify.md). The guide identifies unsupported persistent cartridge saves and save states, bounds Phase 24.1 PCM and Phase 25 installed-consumer evidence, and leaves application discovery, visible presentation, and actual profile effects for Phase 27's permitted-host `blocking-human` gate.
 - Extended `retroarch.setup.preflight` with content-free checks for the platform rows, checked-in paths, real producer and helper names, documented flags, resolvable links, metadata claims, and evidence boundaries.
 - Rehearsed the real local component and diagnostic producers on macOS arm64. The installed module and metadata matched the documented layout; the helper printed the isolated `--config`, `-L`, and diagnostic paths; all 17 writable config paths stayed below the task root; the executable stub marker remained absent. Task-owned outputs were removed.
 - Fixed the synthetic Linux-lane witness to expect the `python3` package added to the CI lane by Plan 26.1. The focused witness and the canonical local workflow now pass.
