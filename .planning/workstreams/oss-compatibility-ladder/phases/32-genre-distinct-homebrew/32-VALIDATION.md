@@ -39,7 +39,7 @@ created: "2026-12-02"
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
 | 32-01-01 | 01 | 1 | HOME-02 | T-32-01 | Unadmitted source or assets are not materialized, built, or run; the record explicitly preserves zero passes | Local evidence-contract check | Decision-record validator in `32-01-PLAN.md` (`<verify>`, first automated command) | ✅ Task 32-01-01 | ✅ passed |
-| 32-01-02 | 01 | 1 | HOME-02 | T-32-01 | Workstream handoff is consistent and no candidate is promoted into recurring CI | Handoff consistency and scoped document checks | Handoff validator, protected fixture diff and `git diff --check` in `32-01-PLAN.md` | ✅ | ✅ passed |
+| 32-01-02 | 01 | 1 | HOME-02 | T-32-01 | Workstream handoff is consistent and no candidate is promoted into recurring CI | Handoff consistency and scoped document checks | Handoff validator, protected fixture diff and `git diff --check` in `32-01-PLAN.md` | ✅ | ✅ checks passed before GSD phase-progress gate |
 
 The machine-readable decision record must name Solar Guard and Microjam Ghost Capture, their exact blockers, checks excluded by the stop rule, evidence required to reopen them, `fixture_passes: 0`, and `ci_registered: false`. The command is finalized in the plan against that schema. This is a one-off local check, not a new recurring CI lane.
 
@@ -69,5 +69,7 @@ All behaviors in this phase have automated or source-record verification. No man
 - [x] `nyquist_compliant: true` set in frontmatter
 
 **Verification:** Task 32-01-01's decision-record validator passed after its commit (0.017 s); its fixture-manifest and ARM-inventory comparison passed (0.006 s). Task 32-01-02's handoff consistency check passed (0.016 s), its protected fixture-manifest and ARM-inventory comparison passed (0.006 s), and the scoped whitespace check passed (0.006 s). Each check completed under the five-second feedback target. No emulator, candidate build or guest route was run.
+
+**Phase-level status:** After these task checks, `roadmap.update-plan-progress` reported `complete: false` because no Phase 32 verification report exists and changed the roadmap row to `In Progress`. Re-running the handoff validator now fails its Phase 32 completion assertion until the independent phase verifier passes. The orchestrator must finish that gate before treating Phase 33 as unblocked.
 
 **Approval:** validated

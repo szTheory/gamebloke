@@ -59,7 +59,7 @@ Plans:
 
 **Outcome (2026-12-02):** The second route is deferred with zero fixture passes and no CI registration. Solar Guard is blocked by unresolved sample terms and unpinned build inputs; the conditional Ghost Capture fallback conflicts with the save-none profile because its framework accesses SRAM before game selection. See the [Phase 32 decision record](phases/32-genre-distinct-homebrew/32-HOMEBREW-DECISION.json) for excluded checks and reopening evidence.
 
-**Plans:** 1/1 plans complete
+**Plans:** 1/1 plans executed
 
 Plans:
 - [x] 32-01-PLAN.md — Document both admission blockers and verify the zero-pass deferral.
@@ -99,6 +99,6 @@ admission evidence.
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 31. Modern rkanoid Route | 1/1 | Complete    | 2026-12-02 |
-| 32. Genre-Distinct Homebrew | 1/1 | Complete | 2026-12-02 |
+| 32. Genre-Distinct Homebrew | 1/1 | In Progress |  |
 | 33. Targeted External Test Decision | 0/TBD | Not started | - |
 | 34. Ladder Value Assessment | 0/TBD | Not started | - |
