@@ -13,7 +13,7 @@ requires:
 provides:
   - Machine-readable Phase 32 deferral for Solar Guard and Ghost Capture
   - HOME-02 completion through the documented deferral branch
-  - Phase 33 planning handoff
+  - Phase 33 decision input pending independent Phase 32 verification
 affects: [Phase 33 Targeted External Test Decision, Phase 34 Ladder Value Assessment]
 
 # Actuals measured from the plan-scoped diff and persisted commit ledger.
@@ -47,7 +47,7 @@ key-files:
 key-decisions:
   - "Complete HOME-02 through a documented deferral because neither candidate passes its admission prerequisites."
   - "Keep fixture passes at zero and add no recurring CI registration."
-  - "Make Phase 33 the next planning step."
+  - "Keep Phase 32 current and in progress until its independent verifier passes; Phase 33 planning follows that gate."
 
 patterns-established:
   - "A source-based candidate hypothesis remains distinct from an observed guest result."
@@ -92,7 +92,7 @@ status: complete
 
 - Recorded both pinned candidates, their source-grounded behavior hypotheses, admission blockers, excluded checks and reopening evidence in [the decision record](32-HOMEBREW-DECISION.json).
 - Preserved the four Phase 32 research dispositions and linked them to the machine-readable deferral.
-- Completed HOME-02 through documented deferral, recorded zero fixture passes and no CI registration, and advanced the workstream to Phase 33 planning.
+- Completed HOME-02 through documented deferral, recorded zero fixture passes and no CI registration, and left Phase 33 planning gated on independent Phase 32 verification.
 - Passed the decision-record, handoff consistency, protected fixture inventory and scoped whitespace checks before the GSD phase-progress gate ran. No source/assets were imported, no candidate build or guest route was run, and no emulator suite was needed.
 
 ## Task Commits
@@ -106,7 +106,7 @@ Each task was committed atomically:
 
 - `32-HOMEBREW-DECISION.json` - Candidate dispositions, pinned source references, blockers, excluded checks, reopening evidence and zero-pass accounting.
 - `32-RESEARCH.md` - Links the existing research dispositions to the execution record and restates the observed boundary.
-- `REQUIREMENTS.md`, `ROADMAP.md`, `STATE.md`, and `state.json` - Record HOME-02 completion, Phase 32 completion and the Phase 33 handoff.
+- `REQUIREMENTS.md`, `ROADMAP.md`, `STATE.md`, and `state.json` - Record HOME-02 completion, Phase 32's pending verification gate, and Phase 33 as the next phase after verification.
 - `32-VALIDATION.md` - Records the local check results and measured feedback times.
 
 ## Decisions Made
@@ -133,7 +133,7 @@ None — no external service or user setup is required.
 
 ## Next Phase Readiness
 
-Phase 33 can use the deferral and current coverage inventory to decide whether one narrowly scoped external test adds evidence. The Solar Guard rights/build blockers and Ghost Capture SRAM blocker remain documented. No owner action is needed to preserve this handoff.
+After the independent Phase 32 verifier passes, Phase 33 can use the deferral and current coverage inventory to decide whether one narrowly scoped external test adds evidence. Until then, Phase 32 remains the current in-progress phase. The Solar Guard rights/build blockers and Ghost Capture SRAM blocker remain documented. No owner action is needed to preserve this handoff.
 
 ---
 *Phase: 32-genre-distinct-homebrew*

@@ -23,7 +23,7 @@ available evidence and move to the value assessment without adding fixtures.
 ## Phases
 
 - [x] **Phase 31: Modern rkanoid Route** - Finish the pinned route and establish fixture admission and evidence reporting at the level the route supports. (completed 2026-12-02)
-- [x] **Phase 32: Genre-Distinct Homebrew** - Qualify one distinct homebrew checkpoint or record why the second route is deferred. (completed 2026-12-02)
+- [ ] **Phase 32: Genre-Distinct Homebrew** - Qualify one distinct homebrew checkpoint or record why the second route is deferred.
 - [ ] **Phase 33: Targeted External Test Decision** - Promote at most one exact BIOS-free test case if a named uncovered behavior warrants it.
 - [ ] **Phase 34: Ladder Value Assessment** - Account for distinct evidence and measured cost and decide whether another fixture is justified.
 
@@ -63,6 +63,8 @@ Plans:
 
 Plans:
 - [x] 32-01-PLAN.md — Document both admission blockers and verify the zero-pass deferral.
+
+**Phase verification:** Pending the independent verifier; Phase 33 remains blocked until it passes.
 
 ### Phase 33: Targeted External Test Decision
 
