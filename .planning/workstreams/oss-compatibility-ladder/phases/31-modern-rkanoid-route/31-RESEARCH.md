@@ -44,13 +44,13 @@ BIOS boot or replacement BIOS work, save support, commercial ROM testing, RetroA
 
 ## Summary
 
-The existing gate sparse-checks out the pinned modern source subdirectory, applies the exact patch, runs upstream checks/build with the locked xPack compiler, hashes the generated image, then runs identical input twice and a no-Right control once. It checks profile/input/status fields, valid non-black raw frames, image/frame digests, replay equality, and changed-input inequality. [VERIFIED: tests/gates/homebrew_rkanoid.cmake:8-20,55-180,185-287; tests/fixtures/rkanoid-homebrew-NOTICE.md:33-52]
+At research time, the route fetched the pinned modern source subdirectory, applied the exact patch, built with the locked xPack compiler, and ran identical input twice plus a no-Right control. This was the baseline for the admission and evidence plan, not the final intake design. [VERIFIED: initial route state recorded in this phase's implementation history]
 
-The admission gap is route-specific equality and completeness. Diagnostics build validates the general manifest and generates a fixture index before CTest; the runner checks the built image digest. Neither binds all row facts to the route's separate source/patch/build constants. The manifest schema has no typed source-scope or save/peripheral fields; the route script begins source operations after local runner/toolchain/patch checks. Put a fail-closed row-to-pin check before git init/fetch, patch, make, and guest runs; a changed/missing-row negative control must prove refusal before those operations. [VERIFIED: CMakeLists.txt:332-347,606-620,710-719; cmake/CheckManifest.cmake:19-42,215-255,309-435,576-680; tests/gates/homebrew_rkanoid.cmake:24-116]
+The admission gap was route-specific equality and completeness. The implementation binds the manifest row to route pins, then uses a lock of 84 permitted source files rather than a Git checkout or pack. Each path, mode, size and Git blob ID is checked before materialization. Offline tests cover excluded/out-of-scope paths, identity/size/content errors, redirects, oversized responses, timeout and cancellation. [VERIFIED: tests/fixtures/rkanoid-modern-source.lock; tests/gates/rkanoid_import.py; tests/gates/rkanoid_source_case.py; tests/gates/rkanoid_supervise_case.py]
 
-The route expects semantic state absent. Valid frames and the Right-input hash difference establish input-to-video behavior and replay repeatability for the patched image, not title-menu-to-gameplay progress, original startup timing, audio correctness, or broad compatibility. Actual recurring cost is unmeasured; capture it in the existing ARM lane before deciding disposition. [VERIFIED: tests/gates/homebrew_rkanoid.cmake:202-258,274-292; .planning/workstreams/oss-compatibility-ladder/STATE.md:38-58]
+The title-menu-to-gameplay witness remains absent. The three fresh BIOS-none runs produce valid frames at the same PPU boundary; replay is equal and no-Right differs. This proves only patched input-to-video/replay. Original startup timing, audio correctness and broad compatibility remain unestablished. [VERIFIED: 31-RKANOID-RESULT.json]
 
-**Primary recommendation:** Keep the existing ARM diagnostics placement for evaluation, add the route-specific preflight and no-fetch negative control, retain the absent-witness ceiling unless a non-invasive source-grounded observer and control qualify, and do not add CI lanes. [CITED: .planning/workstreams/oss-compatibility-ladder/phases/31-modern-rkanoid-route/31-CONTEXT.md:16-28]
+**Disposition:** Retain only the existing ARM diagnostics registration. The final local workflow after the JSON-boolean fix passed 553 tests and the inventory post check; measured workflow wall time was 114.87 s. The source-build plus valid-frame/replay/change-input combination is distinct from project-owned diagnostic guests. The route and control tests cost 18.2752 s and 5.406 s in the full-run JUnit; these are per-test times, not marginal wall-time attribution. Hosted cost remains unmeasured. Do not add a lane or claim commercial compatibility. [VERIFIED: 31-RKANOID-RESULT.json]
 
 ## Project Constraints (from AGENTS.md)
 
@@ -78,7 +78,7 @@ The route expects semantic state absent. Valid frames and the Right-input hash d
 | CMake / CTest | Project floor 3.25; local host 4.4.3 | Manifest, build index, test registration and gate |
 | gamebloke-run | Current build | Bounded guest execution and result JSON/raw video |
 | xPack GNU Arm Embedded GCC | 15.2.1-1.1 | Source-build compiler |
-| Git, make, patch, Python 3 | Host tools | Pinned checkout and upstream build |
+| Python 3, make, patch | Host tools | Pinned raw-file import, upstream build, and patch |
 
 The manifest row literally has `"identity":"xPack GNU Arm Embedded GCC 15.2.1-1.1; host-specific archive SHA-256 pins in toolchain/arm-none-eabi.lock"` and `"sha256":null`; the lock has separate darwin-arm64 and linux-x64 archive digests. Use that existing host-specific lock as toolchain authority. [VERIFIED: CMakeLists.txt:1; tests/fixtures/manifest.json:726; toolchain/arm-none-eabi.lock:1-4]
 
@@ -92,9 +92,9 @@ No npm, PyPI, or crates package is introduced. [VERIFIED: tests/gates/homebrew_r
 flowchart LR
   CI[Existing ARM diagnostics job] --> BUILD[CMake manifest index]
   BUILD --> ADMIT[Route-specific row-to-pin check]
-  ADMIT -->|valid| FETCH[Fetch pinned source]
-  ADMIT -->|invalid| REFUSE[Named refusal; no source/build/run; zero passes]
-  FETCH --> PATCH[Verify/apply patch]
+  ADMIT -->|valid| IMPORT[Import 84 locked raw files]
+  ADMIT -->|invalid| REFUSE[Named refusal; no import/build/run; zero passes]
+  IMPORT --> PATCH[Verify/apply patch]
   PATCH --> MAKE[Checks/build with locked toolchain]
   MAKE --> HASH[Verify generated image]
   HASH --> RUN[Three fresh bounded invocations]
@@ -102,7 +102,7 @@ flowchart LR
   REPORT --> COST[Measure ARM lane and decide disposition]
 ~~~
 
-The route-specific admission node is missing; general fixture-index generation does not bind all route facts to the script's active values. [VERIFIED: CMakeLists.txt:606-620; tests/gates/homebrew_rkanoid.cmake:12-18,59-176]
+The route-specific admission check binds the selected row to the route's active pins before source import. The importer then restricts acquisition to the reviewed modern build inputs. [VERIFIED: tests/gates/homebrew_rkanoid.cmake; tests/gates/rkanoid_import.py; tests/fixtures/rkanoid-modern-source.lock]
 
 ### Recommended Structure
 
@@ -151,11 +151,11 @@ The manifest row's exact current values include `"id":"rkanoid-fast-smoke"`, `"c
 
 ## Resolved Planning Decisions and Execution Conditions
 
-These were research uncertainties, not reasons to invent evidence or block a bounded plan. The plan carries each into an explicit execution condition:
+These were research uncertainties, not reasons to invent evidence or block a bounded plan. Execution resolved them as follows:
 
-1. **Title-menu-to-gameplay witness — conditionally absent.** The runner has mailbox semantic output and a typed register-eval channel bound to a source/address/register; trace capture exists, but no source-grounded rkanoid transition signal and distinguishing control are established. The guest was not run during research. Execution may report a witness only if a source-grounded signal and control can observe the existing route without changing guest code or substantive input. Otherwise report `absent`, limit proof to patched-build input-to-video/replay, and retain original startup timing/audio correctness as unestablished. [VERIFIED: runner/run.c:623-697,755-780,1321-1345; runner/result.c:50-60; CITED: 31-CONTEXT.md:21-24]
-2. **Recurring CI cost and distinct value — defer disposition until measured.** Record direct route timing from the ARM diagnostics JUnit and full ARM workflow wall time; if measurements or a distinct source-built guest failure class are unavailable, do not claim retention is justified. Use `retain` only with completed admission/route evidence, a named distinct signal, and observed cost. Do not add another lane. [VERIFIED: CMakePresets.json:172-188; .github/workflows/ci.yml:153-199; .planning/workstreams/oss-compatibility-ladder/STATE.md:38-42]
-3. **Header/logo status — report only inspected facts.** The artifact is a raw image without a standard cartridge header. The generated logo status has not been established; inspect the source/build evidence and report it as `unverified` unless that evidence resolves it. This unknown does not block the route from being bounded or the report from stating its ceiling. [CITED: tests/fixtures/rkanoid-homebrew-NOTICE.md:48-52; VERIFIED: tests/gates/homebrew_rkanoid.cmake:169-183]
+1. **Title-menu-to-gameplay witness — absent.** The runner has mailbox semantic output and a typed register-eval channel, but this route has no source-grounded transition signal with a distinguishing control. The result reports `absent`, limits proof to patched-build input-to-video/replay, and leaves original startup timing and audio correctness unestablished. [VERIFIED: runner/run.c:623-697,755-780,1321-1345; runner/result.c:50-60; 31-RKANOID-RESULT.json]
+2. **Recurring CI cost and distinct value — retain existing ARM registration.** Admission controls, the bounded route and full local workflow passed. The result names its distinct source-built guest/input/frame/replay failure class and records 114.87 s full workflow wall time. Route/control JUnit times are 18.2752 s and 5.406 s, without treating parallel per-test values as marginal wall time. Hosted time is unmeasured. Do not add another lane. [VERIFIED: 31-RKANOID-RESULT.json]
+3. **Header/logo status — bounded.** The artifact is a raw image without a standard cartridge header; generated logo status remains `unverified` because the source/build evidence does not establish it. This does not block a bounded run or raise its claim ceiling. [VERIFIED: tests/fixtures/rkanoid-homebrew-NOTICE.md; 31-RKANOID-RESULT.json]
 
 ## Environment Availability
 
@@ -164,7 +164,7 @@ Host availability probes only; no guest route was launched. [VERIFIED: host prob
 | Dependency | Available | Version |
 |------------|-----------|---------|
 | CMake | Yes | 4.4.3 |
-| Git | Yes | 2.41.0 |
+| Git | Yes, but not invoked by the final route | 2.41.0 |
 | patch | Yes | 2.0-12u11 |
 | GNU Make | Yes | 3.81 |
 | Python 3 | Yes | 3.15.2 |
@@ -176,11 +176,11 @@ Nyquist validation and security checks are enabled. [VERIFIED: .planning/config.
 
 | Requirement | Automated evidence | Gap |
 |-------------|--------------------|-----|
-| FIX-01 | CMake admission control with positive row and changed/missing-field refusal control before fixture use | No route-specific admission control yet; generic manifest controls exist |
-| FIX-02 | Existing three-run headless integration in diagnostics ARM | Report must separate stop/witness/raw frame/replay |
-| HOME-01 | Existing source-build integration in diagnostics ARM | Report must state exact build identity and evidence ceiling |
+| FIX-01 | CMake admission control and pinned raw-file source lock with offline refusal controls | Verified in the final route and targeted tests |
+| FIX-02 | Three-run headless integration with separate stop/witness/raw-frame/replay observations | Verified at a common frame boundary in the final route |
+| HOME-01 | Source-built route in the existing diagnostics ARM workflow | Verified locally; no hosted or broad compatibility claim |
 
-Quick check: admission negative control in diagnostics ARM, with no source/build/guest work. Full existing hosted command: cmake --workflow --preset diagnostics-arm. It was not run during research.
+The admission negative control is registered in diagnostics ARM and avoids network/build/guest work. `cmake --workflow --preset diagnostics-arm` passed locally at the final phase HEAD; no hosted timing or qualification was collected.
 
 ## Security Domain
 
@@ -211,7 +211,7 @@ Relevant risks are fixture provenance/rights, manifest drift, and untrusted sour
 ## Metadata
 
 - Standard stack: HIGH; read from project build files, lock, and host probes.
-- Route wiring: HIGH; inspected in-repo registration, workflow, and gate.
+- Route wiring: HIGH; verified in-repo registration, workflow, and gate.
 - Semantic witness: MEDIUM; absent is expected, candidate observer not run on this route.
-- CI cost/disposition: LOW; actual cost is unmeasured.
+- CI cost/disposition: HIGH for local timing and disposition; hosted cost remains unknown.
 - Research date: 2026-12-02; valid until 2027-01-01 or until manifest/result-channel/toolchain/CI wiring changes.

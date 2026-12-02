@@ -23,9 +23,14 @@ key-files:
     - tests/gates/homebrew_rkanoid.cmake
     - tests/gates/rkanoid_admission_row.py
     - tests/gates/rkanoid_admission_case.cmake
+    - tests/gates/rkanoid_import.py
+    - tests/gates/rkanoid_source_case.py
+    - tests/gates/rkanoid_supervise.py
+    - tests/gates/rkanoid_supervise_case.py
     - tests/fixtures/rkanoid-homebrew-NOTICE.md
     - tests/fixtures/rkanoid-MIT-LICENSE.txt
     - tests/fixtures/rkanoid-fast-boot.patch
+    - tests/fixtures/rkanoid-modern-source.lock
     - 31-RKANOID-RESULT.json
   modified:
     - tests/fixtures/manifest.json
@@ -78,9 +83,9 @@ status: complete
 
 ## Accomplishments
 
-- The normal gate selects one fixture row with a strict JSON parser and binds its source, recipe, rights, host toolchain policy, image, and profile before fixture use. Offline controls show that a valid row reaches the Git sentinel and that mismatches reach no fixture commands. A disposable gate that bypassed admission failed on the intended sentinel assertion, and OpenGSD accepted its JUnit as red evidence.
+- The normal gate selects one fixture row with a strict JSON parser and binds its source, recipe, rights, host toolchain policy, image, and profile before fixture use. It imports only the 84 paths in the immutable source lock, verifies each blob before materializing files, rejects redirects and overlong bodies, and leaves no partial tree on refusal. Offline controls show that a valid row reaches the source-import sentinel and mismatches reach no import/build/guest commands. A deliberate admission bypass failed at the expected sentinel.
 - Three independently started BIOS-free runs reached their budget stops. Both Right runs produced matching valid, non-black raw bytes. The same sequence without Right produced a different valid frame. The title-menu-to-gameplay witness is absent. Original startup timing, audio correctness, and commercial compatibility remain unestablished.
-- The full local ARM preset and inventory post check passed. The certified fixture route took 26.73 seconds and the controls took 2.76 seconds in a 161.88-second workflow. The existing serial diagnostics setup used 73.43 seconds. The receipt distinguishes this two-job local measurement from an incremental wall time estimate or a hosted timing result. The pinned checkout/build and input-to-frame/replay evidence justify retaining the existing registration without adding a lane.
+- After adding strict JSON boolean checks and negative controls for `ON` strings, the final local ARM workflow passed 553/553 tests and its inventory post check passed 1/1. It took 114.87 seconds wall time; the route and controls took 18.2752 and 5.406 seconds in the full-run JUnit. The targeted final rerun took 20.7739 and 5.27279 seconds. The existing serial diagnostics setup took 53.72 seconds. The receipt separates per-test values from workflow wall time and records that hosted timing and marginal wall-time contribution are unmeasured. The pinned source-built input-to-frame/replay route justifies retaining the existing registration without adding a lane.
 
 See [the measured receipt](31-RKANOID-RESULT.json) for build identity, per-case frame and input details, stage timings, and the rationale for retention.
 
@@ -90,19 +95,20 @@ See [the measured receipt](31-RKANOID-RESULT.json) for build identity, per-case 
 |---|---|---|
 | 31-01-01 | `fbc8ec6` | Admission-first source build and three-case smoke route |
 | 31-01-02 | `03a01ea`, `c228509` | Sentinel control with an observed bypass failure, then ARM registration and inventory |
-| 31-01-03 | `e6adc17` | Validated local evidence and CI disposition |
+| 31-01-03 | `e6adc17` | Initial local evidence and CI disposition; subsequent review fixes and final results are recorded below |
+| Review fixes | `a746eb8`, `f74f106`, `4caba05`, `a0672e5` | Locked raw-file import, process-group cancellation/cleanup, loopback transport controls, and strict runner boolean types |
 
 ## Verification and review
 
-- The targeted fixture CTest passed in 27.31 seconds. The registered admission controls passed in 2.57 seconds on their targeted run. The fixed-revision ARM workflow passed all 553 tests and its inventory post check, and the plan receipt validator printed `rkanoid receipt OK`.
+- The final targeted CTest passed both rkanoid tests (route 20.7739 seconds, controls 5.27279 seconds), including refusal of malformed `ON` strings for both boolean fields. The full workflow at `a0672e5` passed 553/553 tests with zero failures/skips and the inventory post check passed 1/1. Workflow wall time was 114.87 seconds. The plan receipt validator printed `rkanoid receipt OK`.
 - The implementation review checked the gate's ordering against the sentinel logs, command inputs against fixed code pins, the profile and image checks against the runner's JSON contract, and the assertions against the exact bytes and two comparison results in the receipt. No separate semantic, startup timing, or audio claim is made. The outer CTest deadline remains a process-level guard and may terminate before a route-level message on a hung test.
-- The first workflow stopped on a stale reviewed HEAD because phase commits landed during existing diagnostics setup. It reached neither rkanoid test. The full rerun held HEAD fixed and passed. Keep the reviewed revision stable from configure through the post check on future local runs.
+- An earlier workflow stopped after HEAD changed during diagnostics setup and reached neither rkanoid test. The final run held HEAD fixed at `a0672e5` and passed. The worktree also contained unrelated pre-existing Libretro identity/evidence-contract edits; these are not part of the Phase 31 implementation. Keep the reviewed revision stable from configure through the post check on future local runs.
 - The fixture patch contains required single-space unified-diff context prefixes. The committed bytes match the approved patch digest. Whitespace verification treated those context prefixes as patch syntax and checked all other staged files normally.
-- CTest's JUnit separated case result and time, but truncated passing stdout at 1,024 bytes. The receipt combines fresh JUnit status/timing with the matching untruncated console observations from the same run.
+- CTest's JUnit separates case result and time, but truncates passing stdout at 1,024 bytes. The receipt combines fresh JUnit status/timing with the matching untruncated console observations from the same run.
 
 ## Cleanup
 
-The external fixture's checkout, image and captures and the offline control copies were removed. The final console log, timing record and matching JUnit remain in task scratch for independent review. The obsolete logs and bypass reports were removed after recording their results. The pre-existing ARM build tree and locked toolchain cache were preserved. The work used no owner files or GUI.
+The imported source tree, image, captures, copied control inputs, and bypass artifacts were removed. Final log/JUnit digests and measurements are retained in the receipt; task scratch is removed after the phase evidence is reconciled. The pre-existing ARM build tree and locked toolchain cache were preserved. The work used no owner files or GUI.
 
 ## Next phase readiness
 

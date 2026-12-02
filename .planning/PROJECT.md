@@ -26,12 +26,14 @@ The owner confirmed the generated no-BIOS diagnostic through the installed
 Gamebloke core in RetroArch on a permitted macOS arm64 host. This establishes
 the isolated direct-load and visible keyboard-responsive diagnostic route; it
 does not establish commercial-game compatibility, host-audio quality, menu
-enumeration, or hardware accuracy. The owner has selected a Drill Dozer startup
-route as the focus for v9.0 planning. The SWI source, BIOS/profile authority,
-and G4 gates remain open. No software release or hardware qualification is
-claimed.
+enumeration, or hardware accuracy. The v9.0 Drill Dozer startup route remains
+an independent blocked workstream. The owner also approved v10.0 as a
+source-built OSS/homebrew evidence ladder; Phase 31 is complete with a bounded
+patched rkanoid input-to-video/replay result, and Phase 32 is next. Neither
+workstream changes the separate BIOS/profile and save-access gates. No software
+release or hardware qualification is claimed.
 
-## Current Milestone: v9.0 Drill Dozer Startup Route
+## Active Workstream: v9.0 Drill Dozer Startup Route
 
 **Goal:** Advance the local Drill Dozer route through Gamebloke's Libretro core
 and RetroArch to one named, repeatable interactive checkpoint, starting from
@@ -51,6 +53,24 @@ the first confirmed blocker.
 
 This scope does not claim broad GBA compatibility, game-save support,
 redistribution rights, or hardware qualification.
+
+## Active Milestone: v10.0 OSS and Homebrew Compatibility Ladder
+
+**Goal:** Use a small, source-built set of rights-reviewed homebrew and OSS
+cases to reduce named uncertainties under the existing headless `agb`
+direct-start, BIOS-none, ROM-only profile. Add a case only when it establishes
+distinct observable behavior or a distinct recurring failure class at a
+reasonable measured cost.
+
+Phase 31 completed with the pinned modern rkanoid route retained in the
+existing ARM diagnostics lane. Its evidence is limited to the exact patched
+build's timed input-to-valid-frame response, replay, and changed-input
+comparison; the semantic menu-to-gameplay witness is absent. Phase 32 will
+audit Solar Guard first and may record a deferral if its packaged asset terms,
+build, persistence/device behavior, or semantic result cannot be established.
+Commercial ROMs, BIOS inputs or implementation, save access, RetroArch UI,
+hardware qualification, and compatibility-gap estimates remain outside this
+milestone.
 
 ## Completed Milestone: v8.0 RetroArch Core Setup and First-Launch Readiness
 
@@ -361,15 +381,17 @@ These are deferred, not abandoned. Each records what evidence would promote it.
 | Local gameplay file boundary (owner, 2026-11-26) | Permit local bounded use of regular `.gba` entries directly in `private/owner-roms/gameplay-test/`; exclude subdirectories and other extensions. Phase 24 stays limited to its three approved candidate roles. | Local use only; no BIOS/save expansion, commit, public CI, or redistribution |
 | v8.0 RetroArch setup scope (owner, 2026-11-30) | Promote core+metadata installation, isolated explicit selection of the generated diagnostic, and relocated-module proof. Do not add persistent playlist association; actual application launch remains gated on a permitted host. | ✓ Completed locally; owner confirmed the direct diagnostic launch on a permitted macOS arm64 host. No commercial-content authority, software release, or hardware qualification follows. |
 | Owner-supplied `gba_bios.bin` (owner, 2026-11-30) | The exact local file may be used as runtime input, but its bytes stay out of Git, uploads, public CI, and redistribution. Identity is not provenance; no profile or BIOS-support change follows. | Local-only file permission; G4 remains open |
+| OSS/homebrew evidence ladder (owner, 2026-12-02) | Continue with source-built OSS/homebrew routes until distinct evidence reaches diminishing returns; retain exact profile, fixture rights, no-save, and evidence-ceiling gates. | v10.0 approved; no commercial-compatibility-gap estimate follows |
+| Phase 31 rkanoid recurring test disposition | Keep the admitted source-built input-to-frame/replay route in the existing ARM lane based on measured local value and cost; do not add a lane. | Verified locally at fixed revision; semantic gameplay witness and hosted timing remain unestablished |
 | Project license | Owner authority. The repo is public with no LICENSE file yet, so default copyright applies until the owner chooses one. | — Pending (owner gate) |
 
 ## Evolution
 
 This document evolves at phase transitions and milestone boundaries. The
-project core value and product description remain accurate after v8.0. No
-successor milestone is selected. The rolling roadmap keeps a bounded commercial
-startup route and later LibFuturo evaluation as candidates, each conditional on
-their own source, profile, rights, consumer, and owner-authority evidence.
+project core value and product description remain accurate. v10.0 is active
+alongside the separately blocked v9.0 route; the rolling roadmap keeps both
+workstreams and a later LibFuturo evaluation conditional on their own source,
+profile, rights, consumer, and owner-authority evidence.
 
 **After each phase transition** (via `/gsd-transition`):
 1. Requirements invalidated? → Move to Out of Scope with reason
@@ -385,4 +407,4 @@ their own source, profile, rights, consumer, and owner-authority evidence.
 4. Update Context with current state
 
 ---
-*Last updated 2026-12-01 after v9.0 scope approval; no software release or hardware qualification is claimed.*
+*Last updated 2026-12-02 after Phase 31 verification and transition to Phase 32; no software release or hardware qualification is claimed.*

@@ -242,57 +242,61 @@
     "changed_input_differs": true
   },
   "review_retest": {
-    "head": "5f8bb20e317faec69cf4b34468eea453d8ec925e",
+    "head": "a0672e548adc47b087c2704e6456da3bb7cec1f2",
     "host": "Darwin arm64",
-    "scope": "Rebuilt gamebloke-run with the diagnostics-arm preset and reran only the two rkanoid tests. Frame timing comes from this rerun. Stops and digests match the earlier full local ARM run.",
-    "source_filter": "advertised-v2",
+    "scope": "Final targeted diagnostics-arm run after source-intake, transport, cancellation and JSON-boolean result controls. Both registered rkanoid tests ran with a fresh locked source import.",
+    "source_intake_method": "pinned-raw-files",
+    "source_lock_sha256": "0a9af9e29254d100338050d0eb5a98c597d004c88e0d7a806a10143dbb5a8403",
+    "source_files": 84,
+    "source_bytes": 349148,
     "admission_control_status": "pass",
-    "admission_control_seconds": 5.21617,
+    "admission_control_seconds": 5.27279,
     "route_status": "smoke-pass",
-    "route_seconds": 32.5447,
-    "ctest_wall_seconds": 37.77,
+    "route_seconds": 20.7739,
+    "ctest_wall_seconds": 26.06,
     "control_observations": [
-      "Earlier frame and early stop refused before frame comparison",
-      "Missing Git filter capability refused before fetch",
-      "Initial-fetch filter fallback refused before checkout",
-      "Checkout filter fallback refused before patch or build",
-      "Deadline stopped a stalled checkout and its child and removed route scratch"
+      "String ON for fixture.ran and raw_video.emitted was rejected as the wrong JSON type with route_passes=0",
+      "Earlier valid frame and early stop refused before hash comparison",
+      "Archive, prebuilt ROM, legacy art, traversal and out-of-scope paths refused before request",
+      "Wrong/missing/short/overlong blobs and identity/mode errors refused before source materialization",
+      "HTTP redirect target was not requested; oversized raw response refused",
+      "Timeout, SIGTERM, SIGINT, and leader-exited child cleanup stopped workers and removed scratch"
     ],
-    "targeted_log_sha256": "5b612614aa315ba3149c104351374b23fb5dd39e751882815be43226d5f8b4e2",
-    "targeted_junit_sha256": "8d647860af9070f6176d995ebe66afadc22437c4e18e7c2fbe6342d72d823ce4"
+    "targeted_log_sha256": "953591a8c1f518dea668d91a5ab491377abfc5ca7feef9aa2b0637b683a394f7",
+    "targeted_junit_sha256": "fb81ca677ef794747d3ac12274fb1726e36c0238b6cbef22bb75b203e0211b0a"
   },
   "ci_disposition": {
     "state": "retain",
-    "basis": "The local ARM workflow and inventory passed before review fixes. The source-built route took 26.73 seconds and the admission controls took 2.76 seconds in that 161.88-second workflow with two CTest jobs. The route finished before six other tests. The post-review selected rerun measured 32.54 seconds for the route and 5.22 seconds for the controls, with 1.5 seconds of deliberate deadline wait. These costs support retaining the existing ARM registration for the distinct source-build and input-to-frame checks. Per-test time includes overlap in the full workflow and does not measure the change in total wall time when the route is excluded. Hosted timing remains unmeasured.",
+    "basis": "After the JSON-boolean fix, the final local ARM workflow passed all 553 tests with zero failures/skips and its inventory post check passed 1/1. The source-built guest route took 18.2752 seconds and admission controls 5.406 seconds in the 114.87-second workflow with two CTest jobs. The targeted final run took 20.7739 seconds for the route and 5.27279 seconds for controls. The admission suite now refuses string ON values for both runner boolean fields with named errors and zero passes. This route uniquely combines the pinned third-party source build, fixed BIOS-none profile, timed logical input, a valid frame at the exact expected PPU boundary, replay equality, and a changed-input control. Per-test costs are not marginal workflow wall-time attribution. The worktree also contained unrelated pre-existing Libretro identity and evidence-contract edits; the phase route files were committed at the reviewed HEAD. Hosted timing remains unmeasured. Retain only this existing ARM registration with its rights-scoped source lock and evidence ceiling.",
     "distinct_failure_class": "A third-party game built from its pinned source, checked host compiler and patch can regress at source build, fresh program execution, or timed logical input to valid raw frame and replay. The ARM instruction diagnostics and determinism tests use admitted diagnostic fixtures. The project-owned playable0 input/frame probe uses a purpose-built guest in a separate local route. Neither exercises this external modern game build and changed-input/replay combination.",
     "admission_control_status": "pass",
     "arm_workflow_status": "pass",
     "timings": {
       "setup_seconds": null,
-      "configure_build_seconds": 3.065,
-      "test_post_seconds": 158.813,
-      "selected_route_seconds": 27.31,
-      "route_seconds": 26.7316,
-      "admission_control_seconds": 2.75999,
-      "arm_workflow_seconds": 161.88
+      "configure_build_seconds": 2.51,
+      "test_post_seconds": 112.36,
+      "selected_route_seconds": 18.2752,
+      "route_seconds": 18.2752,
+      "admission_control_seconds": 5.406,
+      "arm_workflow_seconds": 114.87
     },
     "timing_provenance": {
       "origin": "local",
       "host": "Darwin arm64",
       "compiler": "Apple clang version 21.0.0 (clang-2100.1.1.101); guest xPack GNU Arm Embedded GCC 15.2.1-1.1",
-      "cache_condition": "Existing host-locked toolchain and prepared local diagnostics build tree. The rkanoid checkout, build, and three guest processes were fresh. No hosted setup or artifact job ran.",
-      "reference": "Timed cmake --workflow --preset diagnostics-arm, fresh diagnostics-arm JUnit for status and elapsed time, untruncated workflow console for scenario observations, and targeted CTest output",
-      "workflow_log_sha256": "2bb87fdfbd8e80bd5bdca9d32d887986e33d3b9caf48b081e2337451a3183b4b",
-      "junit_sha256": "19a1816b8a14422d1a4579d5999cadca5e6aa19a4fea6a758a25af4d64acc7c8",
-      "head": "c228509b1de6d34fbef01b99034aa65333f632ce",
-      "finished_at": "2026-12-02T18:09:02+00:00"
+      "cache_condition": "Existing host-locked toolchain and diagnostics-arm build tree. The 84 locked source inputs were fetched fresh and the guest build and three processes ran fresh. Workflow used two CTest jobs. The worktree had unrelated pre-existing Libretro identity/evidence-contract edits; these are not attributed to Phase 31. No hosted setup or artifact job ran.",
+      "reference": "Timed cmake --workflow --preset diagnostics-arm at a0672e548adc47b087c2704e6456da3bb7cec1f2; fresh build/diagnostics-arm/junit.xml; untruncated workflow console /var/folders/f3/f0clj9rd2zb85n2c849wcsrc0000gn/T/gamebloke-phase31-final-jp5wx46i/workflow.log; final targeted CTest output /tmp/gamebloke-phase31-boolean-c1Mfvg/targeted.log. CMake emitted no configure or build duration; their combined 2.51 s is derived from wall minus test/post time.",
+      "workflow_log_sha256": "9e491d9b5fdfd4fba27002d30d3e5b427cbc647e94ef2b156ebf60927b60334c",
+      "junit_sha256": "91422d706d6242bcc3d33f7c7c40fcddcb77dea93a3b21f355c417180f4d7382",
+      "head": "a0672e548adc47b087c2704e6456da3bb7cec1f2",
+      "finished_at": "2026-12-02T20:21:41+00:00"
     },
     "timing_details": {
-      "configure_seconds": 2.653,
-      "build_seconds": 0.411,
-      "test_seconds": 158.723,
-      "post_seconds": 0.09,
-      "serial_diagnostic_setup_seconds": 73.425,
+      "configure_seconds": null,
+      "build_seconds": null,
+      "test_seconds": 112.31,
+      "post_seconds": 0.05,
+      "serial_diagnostic_setup_seconds": 53.72,
       "artifact_seconds": null,
       "hosted_seconds": null,
       "inventory_post_status": "pass",
@@ -300,13 +304,20 @@
       "prior_attempt": {
         "status": "failed",
         "elapsed_seconds": 105.95,
-        "reason": "HEAD changed during existing diagnostics.execute setup as the phase commits were recorded. The revision check stopped the workflow before either rkanoid test. The full successful rerun held HEAD fixed."
-      }
+        "reason": "An earlier workflow run had its reviewed HEAD change during diagnostics setup and stopped before the route. The later fixed-revision full run passed."
+      },
+      "configure_build_seconds": 2.51,
+      "configure_build_seconds_method": "workflow real time minus diagnostics test and post test totals; configure and build were not timed separately",
+      "source_import_seconds": 4.18,
+      "final_targeted_route_seconds": 20.7739,
+      "final_targeted_controls_seconds": 5.27279,
+      "final_targeted_wall_seconds": 26.06,
+      "full_workflow_wall_seconds": 114.87
     },
     "admission_negative_control": {
       "mutation": "source.url changed in a disposable manifest; a disposable gate copy bypassed admission",
-      "expected_detection": "source.url reached Git before admission refusal",
-      "observed": "The matched CTest target failed with the expected Git sentinel assertion. OpenGSD classified the JUnit as RED_EVIDENCE_OK."
+      "expected_detection": "source.url mismatch is refused before the source-import command; bypass reaches the source-import sentinel",
+      "observed": "The normal negative case refused before import. A disposable gate with admission bypassed failed at the expected source-import sentinel assertion."
     }
   },
   "source_lock_retest": {

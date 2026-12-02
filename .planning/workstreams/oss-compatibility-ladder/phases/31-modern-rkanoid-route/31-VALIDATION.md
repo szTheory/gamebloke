@@ -21,7 +21,7 @@ created: "2026-12-02"
 | **Config file** | `CMakePresets.json` |
 | **Quick run command** | `cmake --preset diagnostics-arm` then `ctest --test-dir build/diagnostics-arm --no-tests=error -R '^homebrew[.]rkanoid[.]admission-controls$' --output-on-failure` (planned control selection) |
 | **Full suite command** | `cmake --workflow --preset diagnostics-arm` |
-| **Estimated runtime** | Unmeasured; measure selected admission control, route, and full ARM lane separately. |
+| **Measured runtime** | Final targeted CTest: 26.06 s (controls 5.27279 s, route 20.7739 s). Fixed-revision full workflow: 114.87 s wall. |
 
 ---
 
@@ -63,4 +63,14 @@ All Phase 31 behaviors have automated verification. No subjective playability, p
 - [x] No watch-mode flags.
 - [x] `nyquist_compliant: true` set in frontmatter after all checks pass.
 
-**Verification:** Targeted CTest and the full local ARM workflow with its inventory post check passed. The receipt validator passed. The independently exercised bypass control failed at the expected Git sentinel assertion. Timings and claim limits are recorded in [the measured receipt](31-RKANOID-RESULT.json).
+**Verification:** After adding JSON boolean type checks and the `ON` negative controls, the final targeted CTest passed both rkanoid tests with zero failures or skips. At fixed HEAD `a0672e548adc47b087c2704e6456da3bb7cec1f2`, the full local diagnostics ARM workflow passed 553/553 tests and its inventory post check passed 1/1. The receipt validator passed. The deliberate admission bypass failed at the expected source-import sentinel assertion; malformed runner string booleans were refused with named errors and zero route passes. Full workflow wall time was 114.87 s; its route/control JUnit times were 18.2752 s and 5.406 s. These per-test timings are not marginal wall-time estimates. Hosted timing is unmeasured. Exact evidence hashes, timing provenance and claim limits are recorded in [the measured receipt](31-RKANOID-RESULT.json).
+
+## Validation Audit 2026-12-02
+
+| Metric | Count |
+|---|---|
+| Gaps found | 0 |
+| Resolved | 0 |
+| Escalated | 0 |
+
+**Final post-fix audit:** At reviewed HEAD `a0672e548adc47b087c2704e6456da3bb7cec1f2`, the targeted run passed the admission-controls and gameplay tests (2/2, no skips). The control output shows separate refusals for string `ON` in `fixture.ran` and `raw_video.emitted`, each at its named boolean field; gameplay reports a complete route pass with the expected valid-frame and replay/change-input observations. The targeted log SHA-256 is `953591a8c1f518dea668d91a5ab491377abfc5ca7feef9aa2b0637b683a394f7`. The final full workflow passed 553/553 tests and the inventory post check passed 1/1. This covers the final result-schema change with behavioral controls; no validation gap remains. Per-test durations and the full workflow wall time remain separate in the measured receipt.

@@ -22,7 +22,7 @@ available evidence and move to the value assessment without adding fixtures.
 
 ## Phases
 
-- [ ] **Phase 31: Modern rkanoid Route** - Finish the pinned route and establish fixture admission and evidence reporting at the level the route supports.
+- [x] **Phase 31: Modern rkanoid Route** - Finish the pinned route and establish fixture admission and evidence reporting at the level the route supports. (completed 2026-12-02)
 - [ ] **Phase 32: Genre-Distinct Homebrew** - Qualify one distinct homebrew checkpoint or record why the second route is deferred.
 - [ ] **Phase 33: Targeted External Test Decision** - Promote at most one exact BIOS-free test case if a named uncovered behavior warrants it.
 - [ ] **Phase 34: Ladder Value Assessment** - Account for distinct evidence and measured cost and decide whether another fixture is justified.
@@ -41,7 +41,7 @@ available evidence and move to the value assessment without adding fixtures.
 3. A machine-readable title-menu-to-gameplay witness is reported only if it observes the transition without changing the substantive guest route and a control can distinguish the transition from an unchanged scene. If that observation is unavailable, the report names the missing witness and limits a successful route to input-to-video and replay evidence for the patched build. It states which behavior remains unestablished, including original startup timing and audio correctness.
 4. The recurring-CI disposition records the distinct failure class and measured added cost for an eligible promotion, or records which admission, outcome, or cost condition prevents promotion. The same admission and reporting rules govern any later promoted route in this milestone.
 
-**Plans:** 1/1 plans executed
+**Plans:** 1/1 plans complete
 
 Plans:
 - [x] 31-01-PLAN.md — Enforce modern rkanoid admission, verify bounded headless evidence and decide existing ARM CI placement.
@@ -93,7 +93,7 @@ admission evidence.
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 31. Modern rkanoid Route | 1/1 | In Progress | - |
+| 31. Modern rkanoid Route | 1/1 | Complete    | 2026-12-02 |
 | 32. Genre-Distinct Homebrew | 0/TBD | Not started | - |
 | 33. Targeted External Test Decision | 0/TBD | Not started | - |
 | 34. Ladder Value Assessment | 0/TBD | Not started | - |
