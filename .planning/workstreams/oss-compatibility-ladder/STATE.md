@@ -3,7 +3,7 @@ gsd_state_version: "1.0"
 milestone: v10.0
 milestone_name: OSS and Homebrew Compatibility Ladder
 status: planning
-stopped_at: v10.0 roadmap written for owner review
+stopped_at: Owner approved v10.0 roadmap; Phase 31 discussion in progress
 last_updated: "2026-12-02"
 last_activity: 2026-12-02
 last_activity_desc: Mapped six requirements to Phases 31–34 and recorded the stopping rule
@@ -22,14 +22,14 @@ progress:
 See [Gamebloke's project record](../../PROJECT.md) and the [v10.0 milestone context](MILESTONE-CONTEXT.md).
 
 **Core value:** A fresh instance with a named GBA profile, content, and timed logical input produces deterministic, observable machine behavior with evidence for each claim.
-**Current focus:** Owner review of [Phases 31–34](ROADMAP.md), starting with the pinned modern rkanoid route.
+**Current focus:** Execute Phase 31 of [Phases 31–34](ROADMAP.md), starting with the pinned modern rkanoid route.
 
 ## Current Position
 
 Phase: 31 (Modern rkanoid Route)
 Plan: None yet
-Status: Awaiting roadmap approval
-Last activity: 2026-12-02 — Mapped six requirements to Phases 31–34 and recorded the stopping rule.
+Status: In progress — Phase 31 discussion and planning
+Last activity: 2026-12-02 — Owner approved the v10.0 roadmap; Phase 31 discussion recorded.
 
 Progress: [░░░░░░░░░░] 0%
 
