@@ -248,8 +248,29 @@ gbl_json_mutate_set("${mutation}" "\"${stub_image_sha}\"" fixtures 0 build artif
 
 executable("${bin}/git" [=[#!/bin/sh
 printf 'git %s\n' "$*" >> "$GBL_RKANOID_SENTINELS"
+if [ "$1" = -c ] && [ "$2" = protocol.version=2 ]; then
+    shift 2
+fi
 case "$1" in
-  checkout) mkdir -p '@rkanoid/current-modern' ;;
+  ls-remote)
+    printf 'packet: ls-remote< version 2\n' >&2
+    if [ "$GBL_RKANOID_CONTROL" = missing-filter ]; then
+        printf 'packet: ls-remote< fetch=shallow filterish\n' >&2
+    else
+        printf 'packet: ls-remote< fetch=shallow wait-for-done filter\n' >&2
+    fi
+    ;;
+  fetch)
+    if [ "$GBL_RKANOID_CONTROL" = fetch-fallback ]; then
+        printf 'warning: filtering not recognized by server, ignoring\n' >&2
+    fi
+    ;;
+  checkout)
+    if [ "$GBL_RKANOID_CONTROL" = checkout-fallback ]; then
+        printf 'warning: filtering not recognized by server, ignoring\n' >&2
+    fi
+    mkdir -p '@rkanoid/current-modern'
+    ;;
   rev-parse) printf '%s\n' b61cb1e8d6646789c833522a7d3d64adda27581a ;;
 esac
 ]=])
@@ -307,6 +328,30 @@ run_gate("${mutation}" matching-frame)
 if(NOT rc STREQUAL "0" OR NOT observed MATCHES "route_passes=1 stage=complete")
   message(FATAL_ERROR "rkanoid-admission-controls: matching frame control failed: ${observed}")
 endif()
+foreach(mode IN ITEMS missing-filter fetch-fallback checkout-fallback)
+  run_gate("${mutation}" "${mode}")
+  file(READ "${log}" invocations)
+  set(required_call "ls-remote --exit-code origin HEAD")
+  if(mode STREQUAL "missing-filter")
+    set(forbidden_call "fetch --filter=blob:none")
+    set(expected_refusal "pinned-source-filter-not-advertised")
+  elseif(mode STREQUAL "fetch-fallback")
+    set(required_call "fetch --filter=blob:none")
+    set(forbidden_call "checkout --quiet")
+    set(expected_refusal "pinned-source-fetch-filter-refused")
+  else()
+    set(required_call "checkout --quiet")
+    set(forbidden_call "rev-parse HEAD")
+    set(expected_refusal "pinned-source-checkout-filter-refused")
+  endif()
+  if(NOT rc STREQUAL "1" OR NOT invocations MATCHES "${required_call}" OR
+     invocations MATCHES "${forbidden_call}|patch |make |runner " OR
+     NOT observed MATCHES "route_passes=0 stage=source" OR
+     NOT observed MATCHES "${expected_refusal}" OR observed MATCHES "route_passes=1")
+    message(FATAL_ERROR "rkanoid-admission-controls: ${mode} was not refused: ${observed}${invocations}")
+  endif()
+  message(STATUS "rkanoid-admission-controls: ${mode} refused in source intake")
+endforeach()
 foreach(mode IN ITEMS earlier-frame early-stop)
   run_gate("${mutation}" "${mode}")
   file(READ "${log}" invocations)

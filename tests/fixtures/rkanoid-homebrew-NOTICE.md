@@ -35,8 +35,10 @@ level-data consistency check before this fixture was built.
 `GBL_TEST_FAST_BOOT` skips the long splash and fade delays and the startup
 `WaitVBlanks` delays. The patch leaves the title menu, game loop, VCOUNT polling,
 and input, sprite, physics and audio logic in the source. The route checks the
-fixture manifest and both notices before fetching the pinned Git commit and
-checking out only `@rkanoid/current-modern`. It checks the patch and the host
+fixture manifest and both notices before checking whether the origin advertises
+Git protocol v2 filtering. It requires that capability for the blobless fetch
+and refuses Git's fallback warning before patching or building. Only
+`@rkanoid/current-modern` is used by the build. It checks the patch and the host
 toolchain receipt, runs the upstream host checks, and verifies the resulting
 image digest. The generated image is removed after the route.
 

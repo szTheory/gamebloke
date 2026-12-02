@@ -249,20 +249,47 @@ execute_process(
 if(NOT "${result}" STREQUAL "0")
   homebrew_fail("git-askpass-disable-failed: ${error}${output}")
 endif()
+
+# ls-remote only requests ref metadata. Git otherwise warns and silently
+# downloads an unfiltered pack when the server does not advertise filtering.
 execute_process(
-  COMMAND "${GIT_EXECUTABLE}" fetch --filter=blob:none --depth 1 origin
+  COMMAND "${CMAKE_COMMAND}" -E env GIT_TRACE_PACKET=1 LC_ALL=C
+    "${GIT_EXECUTABLE}" -c protocol.version=2 ls-remote --exit-code origin HEAD
+  WORKING_DIRECTORY "${scratch}/source"
+  RESULT_VARIABLE result ERROR_VARIABLE advertisement OUTPUT_QUIET
+  TIMEOUT 20)
+if(NOT "${result}" STREQUAL "0")
+  homebrew_fail("pinned-source-capability-probe-failed: ${result}")
+endif()
+if(NOT advertisement MATCHES "packet:[ \t]+ls-remote< version 2[\r\n]" OR
+   NOT advertisement MATCHES "packet:[ \t]+ls-remote< fetch=([^ \r\n]+ )*filter( |\r|\n)")
+  homebrew_fail("pinned-source-filter-not-advertised")
+endif()
+message(STATUS "homebrew-rkanoid: source_filter=advertised-v2")
+
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" -E env LC_ALL=C
+    "${GIT_EXECUTABLE}" -c protocol.version=2 fetch --filter=blob:none --depth 1 origin
     "${source_commit}"
   WORKING_DIRECTORY "${scratch}/source"
   RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE output
   TIMEOUT 90
   COMMAND_ECHO STDOUT)
+if(error MATCHES "filtering not recognized by server, ignoring")
+  homebrew_fail("pinned-source-fetch-filter-refused")
+endif()
 if(NOT "${result}" STREQUAL "0")
   homebrew_fail("pinned-source-fetch-failed: ${error}${output}")
 endif()
 execute_process(
-  COMMAND "${GIT_EXECUTABLE}" checkout --quiet --detach FETCH_HEAD
+  COMMAND "${CMAKE_COMMAND}" -E env LC_ALL=C
+    "${GIT_EXECUTABLE}" -c protocol.version=2 checkout --quiet --detach FETCH_HEAD
   WORKING_DIRECTORY "${scratch}/source"
-  RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE output)
+  RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE output
+  TIMEOUT 60)
+if(error MATCHES "filtering not recognized by server, ignoring")
+  homebrew_fail("pinned-source-checkout-filter-refused")
+endif()
 if(NOT "${result}" STREQUAL "0")
   homebrew_fail("pinned-source-checkout-failed: ${error}${output}")
 endif()
