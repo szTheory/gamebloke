@@ -367,4 +367,6 @@ if(NOT child_state STREQUAL "" AND NOT child_state MATCHES "^[ \t]*Z")
   message(FATAL_ERROR "rkanoid-admission-controls: source timeout left a live child: ${child_state}")
 endif()
 message(STATUS "rkanoid-admission-controls: worker timeout stopped source import and removed scratch")
+execute_process(COMMAND "${PYTHON_EXECUTABLE}" -B -I "${SRC}/tests/gates/rkanoid_supervise_case.py"
+  "${SRC}/tests/gates/rkanoid_supervise.py" "${WORK}" COMMAND_ERROR_IS_FATAL ANY TIMEOUT 20)
 message(STATUS "rkanoid-admission-controls: pass")

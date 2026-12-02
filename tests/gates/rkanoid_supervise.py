@@ -5,27 +5,47 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 
 def run_worker(bin_dir, timeout, cmake, worker_args):
+    cancelled = 0
+
+    def cancel(signum, _frame):
+        nonlocal cancelled
+        cancelled = signum
+
+    signal.signal(signal.SIGINT, cancel)
+    signal.signal(signal.SIGTERM, cancel)
     with tempfile.TemporaryDirectory(prefix="homebrew-rkanoid-", dir=bin_dir) as scratch:
         worker = subprocess.Popen(
             [cmake, f"-D_GBL_RKANOID_WORKER_DIR={scratch}", *worker_args],
             start_new_session=True,
         )
-        try:
-            return worker.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
+        deadline = time.monotonic() + timeout
+        while not cancelled:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                status = worker.wait(timeout=min(remaining, 0.1))
+            except subprocess.TimeoutExpired:
+                continue
+            if not cancelled:
+                return status
+            break
+        if worker.returncode is None:
             try:
                 os.killpg(worker.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             worker.wait()
     # Report only after workers can no longer write and scratch was removed.
-    print("homebrew-rkanoid: route_passes=0 stage=worker "
-          "checks_not_run=unknown-after-worker-timeout", file=sys.stderr)
-    print("homebrew-rkanoid: worker: worker-timeout", file=sys.stderr)
-    return 124
+    reason = "worker-cancelled" if cancelled else "worker-timeout"
+    print(f"homebrew-rkanoid: route_passes=0 stage=worker checks_not_run=unknown-after-{reason}",
+          file=sys.stderr)
+    print(f"homebrew-rkanoid: worker: {reason}", file=sys.stderr)
+    return 128 + cancelled if cancelled else 124
 
 
 if __name__ == "__main__":
