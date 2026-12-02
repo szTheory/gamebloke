@@ -41,10 +41,10 @@ available evidence and move to the value assessment without adding fixtures.
 3. A machine-readable title-menu-to-gameplay witness is reported only if it observes the transition without changing the substantive guest route and a control can distinguish the transition from an unchanged scene. If that observation is unavailable, the report names the missing witness and limits a successful route to input-to-video and replay evidence for the patched build. It states which behavior remains unestablished, including original startup timing and audio correctness.
 4. The recurring-CI disposition records the distinct failure class and measured added cost for an eligible promotion, or records which admission, outcome, or cost condition prevents promotion. The same admission and reporting rules govern any later promoted route in this milestone.
 
-**Plans:** 1 plan
+**Plans:** 1/1 plans executed
 
 Plans:
-- [ ] 31-01-PLAN.md — Enforce modern rkanoid admission, verify bounded headless evidence and decide existing ARM CI placement.
+- [x] 31-01-PLAN.md — Enforce modern rkanoid admission, verify bounded headless evidence and decide existing ARM CI placement.
 
 ### Phase 32: Genre-Distinct Homebrew
 
@@ -93,7 +93,7 @@ admission evidence.
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 31. Modern rkanoid Route | 0/1 | Planned | - |
+| 31. Modern rkanoid Route | 1/1 | In Progress | - |
 | 32. Genre-Distinct Homebrew | 0/TBD | Not started | - |
 | 33. Targeted External Test Decision | 0/TBD | Not started | - |
 | 34. Ladder Value Assessment | 0/TBD | Not started | - |

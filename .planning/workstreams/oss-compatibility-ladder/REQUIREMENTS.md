@@ -13,11 +13,11 @@ Requirements for this milestone. Each maps to exactly one roadmap phase.
 
 ### Fixture Admission
 
-- [ ] **FIX-01**: Each fixture used in recurring CI is bound to an immutable
+- [x] **FIX-01**: Each fixture used in recurring CI is bound to an immutable
   source revision, exact source scope, build recipe and toolchain, generated
   artifact digest, license and notices, permitted use, BIOS mode, and save or
   peripheral behavior; missing or mismatched admission evidence refuses use.
-- [ ] **FIX-02**: Every admitted homebrew or test-ROM route runs under an exact
+- [x] **FIX-02**: Every admitted homebrew or test-ROM route runs under an exact
   named profile with fresh state, bounded deterministic input, explicit guest
   progress or stop reason, and byte-level outputs where applicable. The result
   distinguishes repeatability from semantic correctness and states its
@@ -25,7 +25,7 @@ Requirements for this milestone. Each maps to exactly one roadmap phase.
 
 ### Homebrew Gameplay
 
-- [ ] **HOME-01**: The existing pinned modern rkanoid route is source-built and
+- [x] **HOME-01**: The existing pinned modern rkanoid route is source-built and
   remains a BIOS-none, direct-start, ROM-only test. Its report records input,
   guest progress or the absence of a progress witness, valid-frame status,
   deterministic replay, and the exact build identity.
@@ -79,9 +79,9 @@ Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| FIX-01 | Phase 31 | Pending |
-| FIX-02 | Phase 31 | Pending |
-| HOME-01 | Phase 31 | Pending |
+| FIX-01 | Phase 31 | Complete |
+| FIX-02 | Phase 31 | Complete |
+| HOME-01 | Phase 31 | Complete |
 | HOME-02 | Phase 32 | Pending |
 | OSS-01 | Phase 33 | Pending |
 | EVID-01 | Phase 34 | Pending |
