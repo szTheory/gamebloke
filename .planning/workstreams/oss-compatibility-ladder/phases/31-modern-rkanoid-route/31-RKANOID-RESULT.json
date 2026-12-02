@@ -1,0 +1,275 @@
+{
+  "schema": "gamebloke.phase31-rkanoid/1",
+  "route_status": "smoke-pass",
+  "route_passes": 1,
+  "admission_status": "passed",
+  "blocker": null,
+  "fixture": {
+    "manifest_row": {
+      "id": "rkanoid-fast-smoke",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/benoror/gbadev",
+        "commit": "b61cb1e8d6646789c833522a7d3d64adda27581a"
+      },
+      "license": {
+        "spdx": "MIT",
+        "notices": [
+          "tests/fixtures/rkanoid-homebrew-NOTICE.md",
+          "tests/fixtures/rkanoid-MIT-LICENSE.txt"
+        ],
+        "redistributable": "yes"
+      },
+      "build": {
+        "recipe": "@rkanoid/current-modern at source commit; apply tests/fixtures/rkanoid-fast-boot.patch SHA-256=dab456eb1e2c3e781c183ed5481dc21db53aebc3197abdab208fa9b99a4bc701; make clean; make check; make DEVKITARM=<locked-host-toolchain-root> CPPFLAGS=\"-I. -DGBL_TEST_FAST_BOOT=1\"; raw direct-start image; profile=agb/direct-start/none/rom-only; save=none; peripherals=none",
+        "toolchain": {
+          "identity": "xPack GNU Arm Embedded GCC 15.2.1-1.1; host-specific archive SHA-256 pins in toolchain/arm-none-eabi.lock",
+          "sha256": null
+        },
+        "artifact": {
+          "path": "generated/fixtures/rkanoid-fast-smoke.bin",
+          "sha256": "b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48"
+        }
+      },
+      "bios_requirement": "none",
+      "expected": {
+        "provenance_class": "third-party-homebrew",
+        "dispute": null
+      },
+      "permitted_use": [
+        "public-ci",
+        "local-only"
+      ]
+    },
+    "source_commit": "b61cb1e8d6646789c833522a7d3d64adda27581a",
+    "patch_sha256": "dab456eb1e2c3e781c183ed5481dc21db53aebc3197abdab208fa9b99a4bc701",
+    "image_sha256": "b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48",
+    "toolchain_host": "darwin-arm64",
+    "toolchain_release": "15.2.1-1.1",
+    "toolchain_archive_sha256": "574082d35e49a2bcbdc355836b2a3ae5e5bb3b9456c9f5e37177db2ab4aad870",
+    "header": "raw-no-standard-cartridge-header",
+    "logo": {
+      "status": "unverified",
+      "reason": "The modern build uses a raw image without a standard cartridge header. The admitted digest binds the output, while no independent logo-byte check was made.",
+      "evidence": null
+    }
+  },
+  "profile": {
+    "machine": "agb",
+    "boot": "direct-start",
+    "bios": "none",
+    "cart": "rom-only",
+    "version": 16,
+    "save": "none",
+    "peripherals": "none"
+  },
+  "witness": {
+    "name": "title-menu-to-gameplay",
+    "status": "absent",
+    "reason": "The runner reported no semantic mailbox witness, and the route has no source-grounded transition signal with a distinguishing control."
+  },
+  "evidence_ceiling": "patched-input-to-video-replay",
+  "original_startup_timing": "unestablished",
+  "audio_correctness": "unestablished",
+  "checks_not_run": [],
+  "observations": {
+    "right": {
+      "image_sha256": "b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48",
+      "input_timeline_sha256": "94722ab4d5bbddda0b8a87cd4998a686bb34cba4281d35f4e4b07f0556026a08",
+      "status": "TIMEOUT",
+      "reason": "cycle-budget",
+      "semantic": "absent",
+      "profile_version": 16,
+      "budget_cycles": 6096200,
+      "cycles": 6096199,
+      "exit_code": 1,
+      "applied_events": 7,
+      "pending_events": 0,
+      "keyinput": 1023,
+      "input_events": [
+        [
+          0,
+          0
+        ],
+        [
+          2500000,
+          8
+        ],
+        [
+          2750000,
+          0
+        ],
+        [
+          3100000,
+          1
+        ],
+        [
+          3350000,
+          0
+        ],
+        [
+          4000000,
+          16
+        ],
+        [
+          4500000,
+          0
+        ]
+      ],
+      "fresh_process": true,
+      "frame": {
+        "sha256": "57f39cdf42ca3556287375a868b26dd058fa4e89c146ae655c5bd32e6336cd12",
+        "reported_sha256": "57f39cdf42ca3556287375a868b26dd058fa4e89c146ae655c5bd32e6336cd12",
+        "state": "valid",
+        "emitted": true,
+        "byte_length": 76800
+      }
+    },
+    "right-repeat": {
+      "image_sha256": "b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48",
+      "input_timeline_sha256": "94722ab4d5bbddda0b8a87cd4998a686bb34cba4281d35f4e4b07f0556026a08",
+      "status": "TIMEOUT",
+      "reason": "cycle-budget",
+      "semantic": "absent",
+      "profile_version": 16,
+      "budget_cycles": 6096200,
+      "cycles": 6096199,
+      "exit_code": 1,
+      "applied_events": 7,
+      "pending_events": 0,
+      "keyinput": 1023,
+      "input_events": [
+        [
+          0,
+          0
+        ],
+        [
+          2500000,
+          8
+        ],
+        [
+          2750000,
+          0
+        ],
+        [
+          3100000,
+          1
+        ],
+        [
+          3350000,
+          0
+        ],
+        [
+          4000000,
+          16
+        ],
+        [
+          4500000,
+          0
+        ]
+      ],
+      "fresh_process": true,
+      "frame": {
+        "sha256": "57f39cdf42ca3556287375a868b26dd058fa4e89c146ae655c5bd32e6336cd12",
+        "reported_sha256": "57f39cdf42ca3556287375a868b26dd058fa4e89c146ae655c5bd32e6336cd12",
+        "state": "valid",
+        "emitted": true,
+        "byte_length": 76800
+      }
+    },
+    "no-right": {
+      "image_sha256": "b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48",
+      "input_timeline_sha256": "8971d49e3fe89cd1014434f9e7e8a4d564bccc63f16887e3c161631d52ee5f15",
+      "status": "TIMEOUT",
+      "reason": "cycle-budget",
+      "semantic": "absent",
+      "profile_version": 16,
+      "budget_cycles": 6096200,
+      "cycles": 6096200,
+      "exit_code": 1,
+      "applied_events": 5,
+      "pending_events": 0,
+      "keyinput": 1023,
+      "input_events": [
+        [
+          0,
+          0
+        ],
+        [
+          2500000,
+          8
+        ],
+        [
+          2750000,
+          0
+        ],
+        [
+          3100000,
+          1
+        ],
+        [
+          3350000,
+          0
+        ]
+      ],
+      "fresh_process": true,
+      "frame": {
+        "sha256": "0560cfed94fa10f5eb7f4d53800a63fc6469666ec98a6420f8fb12fff91fdcac",
+        "reported_sha256": "0560cfed94fa10f5eb7f4d53800a63fc6469666ec98a6420f8fb12fff91fdcac",
+        "state": "valid",
+        "emitted": true,
+        "byte_length": 76800
+      }
+    },
+    "replay_equal": true,
+    "changed_input_differs": true
+  },
+  "ci_disposition": {
+    "state": "retain",
+    "basis": "The local ARM workflow and inventory passed. The source-built route took 26.73 seconds and the admission controls took 2.76 seconds in a 161.88-second workflow with two CTest jobs. That cost supports retaining the existing ARM registration for the distinct source-build and input-to-frame checks. The route finished before six other tests. Per-test time includes overlap and does not measure the change in total wall time when the route is excluded. Hosted timing remains unmeasured.",
+    "distinct_failure_class": "A third-party game built from its pinned source, checked host compiler and patch can regress at source build, fresh program execution, or timed logical input to valid raw frame and replay. The ARM instruction diagnostics and determinism tests use admitted diagnostic fixtures. The project-owned playable0 input/frame probe uses a purpose-built guest in a separate local route. Neither exercises this external modern game build and changed-input/replay combination.",
+    "admission_control_status": "pass",
+    "arm_workflow_status": "pass",
+    "timings": {
+      "setup_seconds": null,
+      "configure_build_seconds": 3.065,
+      "test_post_seconds": 158.813,
+      "selected_route_seconds": 27.31,
+      "route_seconds": 26.7316,
+      "admission_control_seconds": 2.75999,
+      "arm_workflow_seconds": 161.88
+    },
+    "timing_provenance": {
+      "origin": "local",
+      "host": "Darwin arm64",
+      "compiler": "Apple clang version 21.0.0 (clang-2100.1.1.101); guest xPack GNU Arm Embedded GCC 15.2.1-1.1",
+      "cache_condition": "Existing host-locked toolchain and prepared local diagnostics build tree. The rkanoid checkout, build, and three guest processes were fresh. No hosted setup or artifact job ran.",
+      "reference": "Timed cmake --workflow --preset diagnostics-arm, fresh diagnostics-arm JUnit for status and elapsed time, untruncated workflow console for scenario observations, and targeted CTest output",
+      "workflow_log_sha256": "2bb87fdfbd8e80bd5bdca9d32d887986e33d3b9caf48b081e2337451a3183b4b",
+      "junit_sha256": "19a1816b8a14422d1a4579d5999cadca5e6aa19a4fea6a758a25af4d64acc7c8",
+      "head": "c228509b1de6d34fbef01b99034aa65333f632ce",
+      "finished_at": "2026-12-02T18:09:02+00:00"
+    },
+    "timing_details": {
+      "configure_seconds": 2.653,
+      "build_seconds": 0.411,
+      "test_seconds": 158.723,
+      "post_seconds": 0.09,
+      "serial_diagnostic_setup_seconds": 73.425,
+      "artifact_seconds": null,
+      "hosted_seconds": null,
+      "inventory_post_status": "pass",
+      "test_jobs": 2,
+      "prior_attempt": {
+        "status": "failed",
+        "elapsed_seconds": 105.95,
+        "reason": "HEAD changed during existing diagnostics.execute setup as the phase commits were recorded. The revision check stopped the workflow before either rkanoid test. The full successful rerun held HEAD fixed."
+      }
+    },
+    "admission_negative_control": {
+      "mutation": "source.url changed in a disposable manifest; a disposable gate copy bypassed admission",
+      "expected_detection": "source.url reached Git before admission refusal",
+      "observed": "The matched CTest target failed with the expected Git sentinel assertion. OpenGSD classified the JUnit as RED_EVIDENCE_OK."
+    }
+  }
+}
