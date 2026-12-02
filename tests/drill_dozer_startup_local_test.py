@@ -43,6 +43,13 @@ def write_json(path: Path, value: Any) -> None:
 
 
 class DrillDozerPreflightTest(unittest.TestCase):
+    def test_host_activation_gate_is_available_for_independent_authority_checks(self) -> None:
+        gate = getattr(route, "_validate_host_activation", None)
+        self.assertTrue(
+            callable(gate),
+            "host activation gate must independently verify attempt, host and save denial",
+        )
+
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory(prefix="gamebloke-phase28-280101-", dir="/private/tmp")
         self.root = Path(self.temp.name)
