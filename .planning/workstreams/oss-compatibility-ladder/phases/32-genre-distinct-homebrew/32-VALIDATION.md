@@ -1,9 +1,9 @@
 ---
 phase: "32"
 slug: "genre-distinct-homebrew"
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: validated
+nyquist_compliant: true
+wave_0_complete: true
 created: "2026-12-02"
 ---
 
@@ -38,8 +38,8 @@ created: "2026-12-02"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 32-01-01 | 01 | 1 | HOME-02 | T-32-01 | Unadmitted source or assets are not materialized, built, or run; the record explicitly preserves zero passes | Local evidence-contract check | `python3 -I -c '<assert exact candidate IDs, deferred dispositions, non-empty blockers/excluded checks/reopen evidence, fixture_passes == 0, and ci_registered is false in 32-HOMEBREW-DECISION.json>'` | ❌ Wave 0 | ⬜ pending |
-| 32-01-02 | 01 | 1 | HOME-02 | T-32-01 | No candidate is silently promoted into recurring CI | Manifest and ARM inventory diff check | `git diff --exit-code -- tests/fixtures/manifest.json tests/inventory/diagnostics-arm.txt` | ✅ | ⬜ pending |
+| 32-01-01 | 01 | 1 | HOME-02 | T-32-01 | Unadmitted source or assets are not materialized, built, or run; the record explicitly preserves zero passes | Local evidence-contract check | Decision-record validator in `32-01-PLAN.md` (`<verify>`, first automated command) | ✅ Task 32-01-01 | ✅ passed |
+| 32-01-02 | 01 | 1 | HOME-02 | T-32-01 | Workstream handoff is consistent and no candidate is promoted into recurring CI | Handoff consistency and scoped document checks | Handoff validator, protected fixture diff and `git diff --check` in `32-01-PLAN.md` | ✅ | ✅ passed |
 
 The machine-readable decision record must name Solar Guard and Microjam Ghost Capture, their exact blockers, checks excluded by the stop rule, evidence required to reopen them, `fixture_passes: 0`, and `ci_registered: false`. The command is finalized in the plan against that schema. This is a one-off local check, not a new recurring CI lane.
 
@@ -47,7 +47,7 @@ The machine-readable decision record must name Solar Guard and Microjam Ghost Ca
 
 ## Wave 0 Requirements
 
-- [ ] `32-HOMEBREW-DECISION.json` — phase outcome with exact candidate dispositions, blockers, excluded checks, reopen evidence, zero passes, and no CI registration.
+- [x] `32-HOMEBREW-DECISION.json` — Task 32-01-01 verified exact candidate dispositions, blockers, excluded checks, reopening evidence, zero passes, and no CI registration.
 
 No new runner, framework, dependency, source import, fixture, or CI target is required. Existing infrastructure covers implementation regressions if the scope later changes to include code.
 
@@ -61,11 +61,13 @@ All behaviors in this phase have automated or source-record verification. No man
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 5 seconds for scoped checks
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references
+- [x] No watch-mode flags
+- [x] Feedback latency < 5 seconds for scoped checks
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending
+**Verification:** Task 32-01-01's decision-record validator passed after its commit (0.017 s); its fixture-manifest and ARM-inventory comparison passed (0.006 s). Task 32-01-02's handoff consistency check passed (0.016 s), its protected fixture-manifest and ARM-inventory comparison passed (0.006 s), and the scoped whitespace check passed (0.006 s). Each check completed under the five-second feedback target. No emulator, candidate build or guest route was run.
+
+**Approval:** validated

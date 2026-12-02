@@ -23,7 +23,7 @@ available evidence and move to the value assessment without adding fixtures.
 ## Phases
 
 - [x] **Phase 31: Modern rkanoid Route** - Finish the pinned route and establish fixture admission and evidence reporting at the level the route supports. (completed 2026-12-02)
-- [ ] **Phase 32: Genre-Distinct Homebrew** - Qualify one distinct homebrew checkpoint or record why the second route is deferred.
+- [x] **Phase 32: Genre-Distinct Homebrew** - Qualify one distinct homebrew checkpoint or record why the second route is deferred. (completed 2026-12-02)
 - [ ] **Phase 33: Targeted External Test Decision** - Promote at most one exact BIOS-free test case if a named uncovered behavior warrants it.
 - [ ] **Phase 34: Ladder Value Assessment** - Account for distinct evidence and measured cost and decide whether another fixture is justified.
 
@@ -57,10 +57,12 @@ Plans:
 2. For an eligible candidate, a developer can replay one fixed, bounded scenario from fresh headless state and see a source-confirmed semantic input/result checkpoint, applicable byte-level outputs, and a negative control that distinguishes the expected action from an unchanged state. A failed or stopped run records the observed boundary and leaves the checkpoint unverified.
 3. If neither eligible route can add meaningful evidence or satisfy its prerequisites, the decision records the failed condition for each candidate assessed, any check excluded by the stopping rule, and the evidence that could reopen the choice. The second route remains deferred with zero fixture passes.
 
-**Plans:** 1 plan
+**Outcome (2026-12-02):** The second route is deferred with zero fixture passes and no CI registration. Solar Guard is blocked by unresolved sample terms and unpinned build inputs; the conditional Ghost Capture fallback conflicts with the save-none profile because its framework accesses SRAM before game selection. See the [Phase 32 decision record](phases/32-genre-distinct-homebrew/32-HOMEBREW-DECISION.json) for excluded checks and reopening evidence.
+
+**Plans:** 1/1 plans complete
 
 Plans:
-- [ ] 32-01-PLAN.md — Document both admission blockers and verify the zero-pass deferral.
+- [x] 32-01-PLAN.md — Document both admission blockers and verify the zero-pass deferral.
 
 ### Phase 33: Targeted External Test Decision
 
@@ -97,6 +99,6 @@ admission evidence.
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 31. Modern rkanoid Route | 1/1 | Complete    | 2026-12-02 |
-| 32. Genre-Distinct Homebrew | 0/TBD | Not started | - |
+| 32. Genre-Distinct Homebrew | 1/1 | Complete | 2026-12-02 |
 | 33. Targeted External Test Decision | 0/TBD | Not started | - |
 | 34. Ladder Value Assessment | 0/TBD | Not started | - |

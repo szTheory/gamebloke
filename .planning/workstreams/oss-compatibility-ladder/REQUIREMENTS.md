@@ -29,7 +29,7 @@ Requirements for this milestone. Each maps to exactly one roadmap phase.
   remains a BIOS-none, direct-start, ROM-only test. Its report records input,
   guest progress or the absence of a progress witness, valid-frame status,
   deterministic replay, and the exact build identity.
-- [ ] **HOME-02**: A second, genre-distinct homebrew route is admitted only if
+- [x] **HOME-02**: A second, genre-distinct homebrew route is admitted only if
   its exact packaged assets and source terms, reproducible build, no-save and
   device behavior, and observable result are reviewed. If no candidate passes
   those gates, the route records the concrete blocker and remains deferred.
@@ -82,7 +82,7 @@ Updated during roadmap creation.
 | FIX-01 | Phase 31 | Complete |
 | FIX-02 | Phase 31 | Complete |
 | HOME-01 | Phase 31 | Complete |
-| HOME-02 | Phase 32 | Pending |
+| HOME-02 | Phase 32 | Complete (documented deferral) |
 | OSS-01 | Phase 33 | Pending |
 | EVID-01 | Phase 34 | Pending |
 
