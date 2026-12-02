@@ -3,19 +3,19 @@ gsd_state_version: "1.0"
 milestone: v9.0
 milestone_name: Drill Dozer Startup Route
 current_phase: 28
-current_phase_name: Drill Dozer Startup Diagnosis
+current_phase_name: BLOCKED BEFORE LAUNCH
 current_plan: 3
-status: In Progress — Phase 28 Plan 02
-stopped_at: Completed 28-02 plan; continuing with 28-03 metadata-only disposition
-last_updated: "2026-12-02T00:48:45.670Z"
+status: Blocked — Phase 28 content authority and host save-denial gate
+stopped_at: Phase 28 metadata-only disposition recorded; stopped before launch at missing content and host authority
+last_updated: "2026-12-02T01:03:31.753Z"
 last_activity: 2026-12-01
-last_activity_desc: v9.0 roadmap drafted and requirements mapped
-state_head: 3af7413957d830c17d34c565a75d822dec161c66
+last_activity_desc: completed Phase 28 Plan 03 metadata-only disposition; route remains blocked before launch
+state_head: cbcd3b4236909b6f770abd1f62369b6b425af935
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 3
-  completed_plans: 2
+  completed_plans: 3
   percent: 0
 ---
 
@@ -27,15 +27,15 @@ See: .planning/PROJECT.md (updated 2026-12-01)
 
 **Core value:** A fresh Gamebloke instance, given a named GBA profile, content, and timed logical input, produces deterministic, observable, evidence-backed machine behavior, and every result says exactly what it proves and what it does not.
 **Most recent milestone:** v8.0 RetroArch Core Setup and First-Launch Readiness (completed locally; a GSD milestone label, not a software release)
-**Current focus:** executing Phase 28 Plan 02; commercial execution remains gated by exact content, rights, and host authority
+**Current focus:** Phase 28 metadata-only disposition is recorded; commercial route is blocked before launch by missing exact content and host authority plus unproven save denial
 
 ## Current Position
 
-Phase: 28 (Drill Dozer Startup Diagnosis) — READY TO EXECUTE
+Phase: 28 (Drill Dozer Startup Diagnosis) — BLOCKED BEFORE LAUNCH
 Current Plan: 3
 Total Plans in Phase: 3
-Status: In Progress — Phase 28 Plan 02
-Last activity: 2026-12-01 — completed Plan 28-01; continuing with synthetic-only Plan 28-02
+Status: Blocked — Phase 28 content authority and host save-denial gate
+Last activity: 2026-12-01 — completed Phase 28 Plan 03 metadata-only disposition; route remains blocked before launch
 Progress: [░░░░░░░░░░] 0%
 
 
@@ -695,6 +695,7 @@ Preserve their scope and authority constraints if reopened.
 - macOS managed LaunchServices denied the installed RetroArch smoke with kLSNoLaunchPermissionErr; that result remains historical and was not retried. The owner ran the dependency-free terminal Libretro host and accepted the visible original demo; G6 is recorded as accepted for this scope. The terminal preview is downsampled and sub-real-time, and does not establish hardware qualification or broad compatibility.
 - Phase 24 D-06 owner decision was received on 2026-11-27: the owner authorizes a separately scoped, rights-reviewed investigation of the exact primary-route SWI/BIOS blocker and the next evidence-based gap. This authorizes research and scope definition only. It does not authorize BIOS bytes or use, BIOS-stub implementation (G4 remains open), new title probes outside the three approved roles, public CI, or redistribution. The sanitized private handoff remains non-ready; this decision is not gameplay qualification or approval to implement a broader profile.
 - Phase 28 host confinement remains blocked: macOS sandbox-exec refused policy application (sandbox-apply-denied), so default-deny save access has not been proven.
+- Phase 28 remains blocked before launch: exact Drill Dozer content permission, rights-use authority, and attempt-specific RetroArch host grant are absent or invalid; OS-enforced save denial is unproven because the macOS sandbox policy could not be applied. No guest boundary exists for Phases 29 or 30.
 
 ### Roadmap Evolution
 
@@ -772,9 +773,9 @@ Preserve their scope and authority constraints if reopened.
 
 ## Session Continuity
 
-Last session: 2026-12-02T00:48:45.647Z
-Stopped at: Completed 28-02 plan; continuing with 28-03 metadata-only disposition
-Resume file: Next: execute Phase 28 Plan 03
+Last session: 2026-12-02T01:00:42.435Z
+Stopped at: Phase 28 metadata-only disposition recorded; stopped before launch at missing content and host authority
+Resume file: Next: owner supplies exact content and rights authority plus an eligible save-denied host; a later one-attempt decision is required
 
 ## Operator Next Steps
 

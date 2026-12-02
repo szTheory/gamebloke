@@ -6,7 +6,7 @@
     {
       "number": "28",
       "name": "Drill Dozer Startup Diagnosis",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "29",
@@ -20,9 +20,9 @@
     }
   ],
   "next": {
-    "command": "$gsd-progress",
-    "label": "Show progress",
-    "reason": "Unsure of state — showing progress"
+    "command": "$gsd-progress --next",
+    "label": "Advance to the next step",
+    "reason": "Phase 1 of 3 · 0% · executing"
   },
-  "updated_at": "2026-12-01T23:18:36.192Z"
+  "updated_at": "2026-12-02T00:48:15.735Z"
 }

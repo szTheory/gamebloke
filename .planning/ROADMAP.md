@@ -34,7 +34,7 @@
   2. The startup report distinguishes loader admission or refusal, guest progress and stop reason within the bound, complete-frame validity, Libretro callback delivery, and visible RetroArch presentation and input response. It marks each unobserved layer as missing or skipped and gives the reason.
   3. The initial profile uses BIOS mode `none`. A Drill Dozer BIOS-dependent stop includes the title's own trace and identifies the source, provider, profile, and authority decisions needed before any BIOS work. The prior Mario Kart trace remains evidence for its own route.
   4. The runner and RetroArch route enforce zero save-file reads and writes. A check with synthetic inputs verifies refusal before save-file access. If persistent backup data is required before the target, the route records a `blocking-human` gate and leaves the checkpoint requirement incomplete.
-**Plans**: 2/3 plans executed
+**Plans**: 3/3 plans executed
 
 Plans:
 **Wave 1**
@@ -44,9 +44,11 @@ Plans:
 - [x] 28-02-PLAN.md — Verify actual adapter callbacks and prepare a confined host route with independent observations.
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 28-03-PLAN.md — Record the startup disposition and preserve the exact-attempt owner gate.
+- [x] 28-03-PLAN.md — Record the startup disposition and preserve the exact-attempt owner gate.
 
 Before any commercial launch, verify the local content permission and documented rights basis for the exact input. Verify that the selected RetroArch host is authorized for that attempt. The Phase 27 host grant applies to the generated diagnostic. Any applicable unresolved authority gate stops the affected launch.
+
+**Current disposition (2026-12-01):** The metadata-only branch stopped before launch because exact Drill Dozer content permission, rights-use authority, and the attempt-specific host grant are absent or invalid. The macOS default-deny sandbox policy could not be applied, so save denial is not proven. All six startup observations remain missing; there is no confirmed guest boundary for Phase 29 to replay. See [startup disposition](phases/28-drill-dozer-startup-diagnosis/28-STARTUP-DISPOSITION.md). Continue only after the exact content/rights and host authority are documented and save denial can be demonstrated; a separate one-attempt owner decision is still required.
 
 ### Phase 29: Confirmed Blocker and Replay
 
@@ -78,7 +80,7 @@ Use automated evidence for distinct observations when the host permits it. Any r
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 28. Drill Dozer Startup Diagnosis | 2/3 | In Progress | - |
+| 28. Drill Dozer Startup Diagnosis | 3/3 | In Progress | - |
 | 29. Confirmed Blocker and Replay | 0/TBD | Not started | - |
 | 30. Drill Dozer Interactive Checkpoint | 0/TBD | Not started | - |
 
