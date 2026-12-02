@@ -122,7 +122,10 @@
         "reported_sha256": "57f39cdf42ca3556287375a868b26dd058fa4e89c146ae655c5bd32e6336cd12",
         "state": "valid",
         "emitted": true,
-        "byte_length": 76800
+        "byte_length": 76800,
+        "epoch": 21,
+        "sample_cycle": 5898816,
+        "completion_cycle": 6095936
       }
     },
     "right-repeat": {
@@ -174,7 +177,10 @@
         "reported_sha256": "57f39cdf42ca3556287375a868b26dd058fa4e89c146ae655c5bd32e6336cd12",
         "state": "valid",
         "emitted": true,
-        "byte_length": 76800
+        "byte_length": 76800,
+        "epoch": 21,
+        "sample_cycle": 5898816,
+        "completion_cycle": 6095936
       }
     },
     "no-right": {
@@ -218,15 +224,38 @@
         "reported_sha256": "0560cfed94fa10f5eb7f4d53800a63fc6469666ec98a6420f8fb12fff91fdcac",
         "state": "valid",
         "emitted": true,
-        "byte_length": 76800
+        "byte_length": 76800,
+        "epoch": 21,
+        "sample_cycle": 5898816,
+        "completion_cycle": 6095936
       }
     },
     "replay_equal": true,
     "changed_input_differs": true
   },
+  "review_retest": {
+    "head": "5f8bb20e317faec69cf4b34468eea453d8ec925e",
+    "host": "Darwin arm64",
+    "scope": "Rebuilt gamebloke-run with the diagnostics-arm preset and reran only the two rkanoid tests. Frame timing comes from this rerun. Stops and digests match the earlier full local ARM run.",
+    "source_filter": "advertised-v2",
+    "admission_control_status": "pass",
+    "admission_control_seconds": 5.21617,
+    "route_status": "smoke-pass",
+    "route_seconds": 32.5447,
+    "ctest_wall_seconds": 37.77,
+    "control_observations": [
+      "Earlier frame and early stop refused before frame comparison",
+      "Missing Git filter capability refused before fetch",
+      "Initial-fetch filter fallback refused before checkout",
+      "Checkout filter fallback refused before patch or build",
+      "Deadline stopped a stalled checkout and its child and removed route scratch"
+    ],
+    "targeted_log_sha256": "5b612614aa315ba3149c104351374b23fb5dd39e751882815be43226d5f8b4e2",
+    "targeted_junit_sha256": "8d647860af9070f6176d995ebe66afadc22437c4e18e7c2fbe6342d72d823ce4"
+  },
   "ci_disposition": {
     "state": "retain",
-    "basis": "The local ARM workflow and inventory passed. The source-built route took 26.73 seconds and the admission controls took 2.76 seconds in a 161.88-second workflow with two CTest jobs. That cost supports retaining the existing ARM registration for the distinct source-build and input-to-frame checks. The route finished before six other tests. Per-test time includes overlap and does not measure the change in total wall time when the route is excluded. Hosted timing remains unmeasured.",
+    "basis": "The local ARM workflow and inventory passed before review fixes. The source-built route took 26.73 seconds and the admission controls took 2.76 seconds in that 161.88-second workflow with two CTest jobs. The route finished before six other tests. The post-review selected rerun measured 32.54 seconds for the route and 5.22 seconds for the controls, with 1.5 seconds of deliberate deadline wait. These costs support retaining the existing ARM registration for the distinct source-build and input-to-frame checks. Per-test time includes overlap in the full workflow and does not measure the change in total wall time when the route is excluded. Hosted timing remains unmeasured.",
     "distinct_failure_class": "A third-party game built from its pinned source, checked host compiler and patch can regress at source build, fresh program execution, or timed logical input to valid raw frame and replay. The ARM instruction diagnostics and determinism tests use admitted diagnostic fixtures. The project-owned playable0 input/frame probe uses a purpose-built guest in a separate local route. Neither exercises this external modern game build and changed-input/replay combination.",
     "admission_control_status": "pass",
     "arm_workflow_status": "pass",
