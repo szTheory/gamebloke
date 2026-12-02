@@ -1,10 +1,14 @@
 """Offline controls for the real rkanoid importer."""
 
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
+import os
 from pathlib import Path
 import stat
 import sys
+from threading import Event, Thread
+from unittest.mock import patch
 
 
 spec = importlib.util.spec_from_file_location(
@@ -41,7 +45,7 @@ entries = [entry(url.removeprefix(prefix), data) for url, data in contents.items
 
 
 def run_case(label, *, rows=entries, identity=headers, expected_error=None,
-             request_expected=False, damaged=None, digest_override=None):
+             request_expected=False, damaged=None, digest_override=None, read=None):
     data = ("\n".join([*identity, *rows]) + "\n").encode("ascii")
     lock.write_bytes(data)
     digest = digest_override or hashlib.sha256(data).hexdigest()
@@ -53,6 +57,8 @@ def run_case(label, *, rows=entries, identity=headers, expected_error=None,
         assert url in contents
         body = contents[url]
         assert size == len(body)
+        if read is not None:
+            return read(size)
         if url == prefix + "Makefile":
             if damaged == "wrong":
                 return b"x" + body[1:]
@@ -107,3 +113,57 @@ run_case("wrong-blob", damaged="wrong", expected_error="blob-id-mismatch", reque
 run_case("missing-blob", damaged="missing", expected_error="raw-http-404", request_expected=True)
 run_case("short-blob", damaged="short", expected_error="blob-size-mismatch", request_expected=True)
 run_case("long-blob", damaged="long", expected_error="blob-size-mismatch", request_expected=True)
+
+
+def test_transport():
+    requests = []
+    release_body = Event()
+    makefile = contents[prefix + "Makefile"]
+
+    class ResponseHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            if self.path == "/redirect":
+                self.send_response(302)
+                self.send_header("Location", "/redirect-target")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            elif self.path == "/overlong":
+                self.send_response(200)
+                self.send_header("Content-Length", "4096")
+                self.end_headers()
+                self.wfile.write(makefile + b"x")
+                self.wfile.flush()
+                # A reader waiting for the rest of the declared response
+                # would miss the bounded size refusal.
+                release_body.wait(timeout=2)
+            else:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(makefile)))
+                self.end_headers()
+                self.wfile.write(makefile)
+
+        def log_message(self, *_args):
+            pass
+
+    with patch.dict(os.environ, {"no_proxy": "127.0.0.1", "NO_PROXY": "127.0.0.1"}):
+        with ThreadingHTTPServer(("127.0.0.1", 0), ResponseHandler) as server:
+            address = f"http://127.0.0.1:{server.server_port}"
+            thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+            thread.start()
+            try:
+                run_case("http-redirect", rows=entries[:1], expected_error="raw-http-302",
+                         request_expected=True,
+                         read=lambda size: source.read_blob(address + "/redirect", size))
+                assert requests == ["/redirect"], requests
+                run_case("http-overlong", rows=entries[:1], expected_error="blob-size-mismatch",
+                         request_expected=True,
+                         read=lambda size: source.read_blob(address + "/overlong", size))
+                assert requests == ["/redirect", "/overlong"], requests
+            finally:
+                release_body.set()
+                server.shutdown()
+                thread.join()
+
+
+test_transport()

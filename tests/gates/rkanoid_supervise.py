@@ -8,6 +8,23 @@ import tempfile
 import time
 
 
+def signal_group(pgid, signum):
+    try:
+        os.killpg(pgid, signum)
+    except ProcessLookupError:
+        return False
+    except OSError as exc:
+        raise OSError(f"worker group signal {signum}: {exc}") from exc
+    return True
+
+
+def stop_group(pgid, worker):
+    if signal_group(pgid, signal.SIGTERM):
+        time.sleep(0.2)
+        worker.poll()
+        signal_group(pgid, signal.SIGKILL)
+
+
 def run_worker(bin_dir, timeout, cmake, worker_args):
     cancelled = 0
 
@@ -22,6 +39,7 @@ def run_worker(bin_dir, timeout, cmake, worker_args):
             [cmake, f"-D_GBL_RKANOID_WORKER_DIR={scratch}", *worker_args],
             start_new_session=True,
         )
+        pgid = worker.pid
         deadline = time.monotonic() + timeout
         while not cancelled:
             remaining = deadline - time.monotonic()
@@ -31,15 +49,15 @@ def run_worker(bin_dir, timeout, cmake, worker_args):
                 status = worker.wait(timeout=min(remaining, 0.1))
             except subprocess.TimeoutExpired:
                 continue
-            if not cancelled:
+            if cancelled:
+                break
+            # A CMake worker can exit after its command fails while a
+            # descendant still holds a pipe or can write to scratch.
+            if not signal_group(pgid, 0):
                 return status
-            break
-        if worker.returncode is None:
-            try:
-                os.killpg(worker.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            worker.wait()
+            time.sleep(min(remaining, 0.05))
+        stop_group(pgid, worker)
+        worker.wait()
     # Report only after workers can no longer write and scratch was removed.
     reason = "worker-cancelled" if cancelled else "worker-timeout"
     print(f"homebrew-rkanoid: route_passes=0 stage=worker checks_not_run=unknown-after-{reason}",
