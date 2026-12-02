@@ -77,6 +77,7 @@ typedef struct core_api {
 typedef struct frontend_state {
     retro_log_printf_t log;
     bool allow_pixel_format;
+    bool offer_log_interface;
     unsigned format_negotiations;
     uint16_t buttons;
     unsigned polls;
@@ -99,6 +100,13 @@ typedef struct frontend_state {
     bool callback_shape_ok;
     bool poll_preceded_queries;
     bool input_descriptors_ok;
+    bool inside_video_callback;
+    bool marker_inside_video_callback;
+    unsigned delivery_markers;
+    unsigned fresh_delivery_markers;
+    unsigned duplicate_delivery_markers;
+    unsigned incomplete_delivery_markers;
+    unsigned complete_frame_markers;
 } frontend_state;
 
 typedef enum can_dupe_reply {
@@ -143,6 +151,25 @@ static void test_log(enum retro_log_level level, const char *format, ...)
     va_start(arguments, format);
     (void)vsnprintf(message, sizeof(message), format, arguments);
     va_end(arguments);
+    if (strstr(message, "Gamebloke marker video-delivery") != NULL) {
+        ++frontend.delivery_markers;
+        if (frontend.inside_video_callback) {
+            frontend.marker_inside_video_callback = true;
+        }
+        if (strstr(message, "type=fresh") != NULL) {
+            ++frontend.fresh_delivery_markers;
+        } else if (strstr(message, "type=duplicate") != NULL) {
+            ++frontend.duplicate_delivery_markers;
+        } else if (strstr(message, "type=incomplete") != NULL) {
+            ++frontend.incomplete_delivery_markers;
+        }
+    }
+    if (strstr(message, "Gamebloke marker complete-frame type=fresh") != NULL) {
+        ++frontend.complete_frame_markers;
+        if (frontend.inside_video_callback) {
+            frontend.marker_inside_video_callback = true;
+        }
+    }
     if (level == RETRO_LOG_WARN &&
         strstr(message, "audio queue full") != NULL) {
         ++audio_overflow_notices;
@@ -287,7 +314,7 @@ static bool test_environment(unsigned command, void *data)
     }
     if (command == RETRO_ENVIRONMENT_GET_LOG_INTERFACE) {
         struct retro_log_callback *callback = data;
-        if (callback == NULL) return false;
+        if (callback == NULL || !frontend.offer_log_interface) return false;
         callback->log = test_log;
         return true;
     }
@@ -334,9 +361,14 @@ static void test_video_refresh(const void *data, unsigned width,
     frontend.last_video_pitch = pitch;
     frontend.last_video_was_null = data == NULL;
     ++frontend.frames;
-    if (!frontend.callback_shape_ok) return;
+    frontend.inside_video_callback = true;
+    if (!frontend.callback_shape_ok) {
+        frontend.inside_video_callback = false;
+        return;
+    }
     if (data == NULL) {
         ++frontend.duplicate_callbacks;
+        frontend.inside_video_callback = false;
         return;
     }
     ++frontend.complete_callbacks;
@@ -352,6 +384,7 @@ static void test_video_refresh(const void *data, unsigned width,
     frontend.background_pixel = pixels[0];
     frontend.neutral_marker_pixel = frontend.sampled_pixel;
     frontend.right_marker_pixel = pixels[(size_t)80u * width + 128u];
+    frontend.inside_video_callback = false;
 }
 
 static void test_input_poll(void);
@@ -421,6 +454,9 @@ static bool run_duplicate_case(core_api *api,
     unsigned frame_count_before;
     unsigned complete_count_before;
     unsigned frame;
+    unsigned delivery_markers_before;
+    unsigned fresh_markers_before;
+    unsigned complete_markers_before;
 
     api->unload_game();
     if (reinitialize) {
@@ -441,6 +477,9 @@ static bool run_duplicate_case(core_api *api,
     guest_stop_reason_observed = false;
     frame_count_before = frontend.frames;
     complete_count_before = frontend.complete_callbacks;
+    delivery_markers_before = frontend.delivery_markers;
+    fresh_markers_before = frontend.fresh_delivery_markers;
+    complete_markers_before = frontend.complete_frame_markers;
     if (!api->load_game(&stopped_game)) {
         return duplicate_case_failure(name,
                                       "post-frame control was refused at load");
@@ -462,6 +501,13 @@ static bool run_duplicate_case(core_api *api,
         frontend.last_video_was_null || !frontend.callback_shape_ok) {
         return duplicate_case_failure(name,
                                       "neutral precursor frame was not complete and expected");
+    }
+    if (frontend.delivery_markers != delivery_markers_before + 1u ||
+        frontend.fresh_delivery_markers != fresh_markers_before + 1u ||
+        frontend.complete_frame_markers != complete_markers_before + 1u ||
+        frontend.marker_inside_video_callback) {
+        return duplicate_case_failure(name,
+            "fresh frame markers did not follow the callback exactly once");
     }
 
     frontend.buttons = (uint16_t)(1u << 4u);
@@ -521,10 +567,56 @@ static bool run_duplicate_contract(core_api *api,
     unsigned complete_before;
     unsigned duplicate_before;
     unsigned query_count_before;
+    unsigned delivery_before;
+    unsigned complete_marker_before;
 
     if (game == NULL || game->data == NULL || game->size != 0x400u) {
         return duplicate_case_failure("setup", "fixture is not the verified 1 KiB diagnostic");
     }
+
+    /* A missing callback produces no marker; installing one mid-session does. */
+    api->unload_game();
+    frontend.offer_log_interface = true;
+    api->set_environment(test_environment);
+    api->set_video_refresh(NULL);
+    if (!api->load_game(game)) {
+        return duplicate_case_failure("no-callback", "valid content was refused");
+    }
+    delivery_before = frontend.delivery_markers;
+    complete_marker_before = frontend.complete_frame_markers;
+    api->run();
+    if (frontend.delivery_markers != delivery_before ||
+        frontend.complete_frame_markers != complete_marker_before) {
+        return duplicate_case_failure("no-callback", "marker emitted without video callback");
+    }
+    api->set_video_refresh(test_video_refresh);
+    api->run();
+    if (frontend.delivery_markers != delivery_before + 1u ||
+        frontend.marker_inside_video_callback) {
+        return duplicate_case_failure("callback-order", "delivery marker did not follow callback return");
+    }
+
+    /* A missing logger does not create markers or claim later observations. */
+    api->unload_game();
+    frontend.offer_log_interface = false;
+    api->set_environment(test_environment);
+    if (!api->load_game(game)) {
+        return duplicate_case_failure("no-logger", "valid content was refused");
+    }
+    delivery_before = frontend.delivery_markers;
+    complete_marker_before = frontend.complete_frame_markers;
+    api->run();
+    if (frontend.delivery_markers != delivery_before ||
+        frontend.complete_frame_markers != complete_marker_before) {
+        return duplicate_case_failure("no-logger", "marker emitted without logger interface");
+    }
+    api->unload_game();
+    frontend.offer_log_interface = true;
+    api->set_environment(test_environment);
+    if (!api->load_game(game)) {
+        return duplicate_case_failure("logger-reload", "valid content was refused");
+    }
+
     frontend.buttons = 0u;
     callbacks_before = frontend.frames;
     complete_before = frontend.complete_callbacks;
@@ -1456,6 +1548,7 @@ static int run_tracer(const char *module_path, const char *content_path,
         return 1;
     }
     frontend.allow_pixel_format = true;
+    frontend.offer_log_interface = true;
     api.set_environment(test_environment);
     api.set_video_refresh(test_video_refresh);
     api.set_audio_sample(NULL);

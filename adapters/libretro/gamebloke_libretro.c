@@ -27,6 +27,8 @@ static bool gbl_retro_can_dupe;
 static bool gbl_retro_loaded;
 static bool gbl_retro_have_frame;
 static bool gbl_retro_terminal_reported;
+static bool gbl_retro_delivery_marker_reported;
+static bool gbl_retro_complete_marker_reported;
 static int16_t gbl_retro_audio_queue[GBL_RETRO_AUDIO_QUEUE_FRAMES * 2u];
 static int16_t gbl_retro_audio_batch_buffer[
     GBL_RETRO_AUDIO_QUEUE_FRAMES * 2u];
@@ -232,7 +234,7 @@ static uint8_t gbl_retro_expand_5(uint16_t component)
     return (uint8_t)((component << 3u) | (component >> 2u));
 }
 
-static void gbl_retro_copy_completed_frame(void)
+static bool gbl_retro_copy_completed_frame(void)
 {
     size_t index;
     const uint8_t *source;
@@ -240,7 +242,7 @@ static void gbl_retro_copy_completed_frame(void)
     if (gbl_retro_machine == NULL ||
         gbl_retro_machine->ppu.capture_state != GBL_VIDEO_CAPTURE_VALID ||
         gbl_retro_machine->ppu.captured_rows != GBL_PPU_VISIBLE_LINES) {
-        return;
+        return false;
     }
     source = gbl_retro_machine->video_frame;
     for (index = 0u; index < GBL_RETRO_FRAME_PIXELS; ++index) {
@@ -256,6 +258,25 @@ static void gbl_retro_copy_completed_frame(void)
                                   ((uint32_t)green << 8u) | blue;
     }
     gbl_retro_have_frame = true;
+    return true;
+}
+
+static void gbl_retro_record_video_delivery(bool copied_complete_frame,
+                                           bool duplicate)
+{
+    if (gbl_retro_log == NULL || !gbl_retro_loaded) return;
+    if (!gbl_retro_delivery_marker_reported) {
+        gbl_retro_log(RETRO_LOG_DEBUG,
+            "Gamebloke marker video-delivery type=%s\n",
+            copied_complete_frame ? "fresh" :
+            (duplicate ? "duplicate" : "incomplete"));
+        gbl_retro_delivery_marker_reported = true;
+    }
+    if (copied_complete_frame && !gbl_retro_complete_marker_reported) {
+        gbl_retro_log(RETRO_LOG_DEBUG,
+            "Gamebloke marker complete-frame type=fresh\n");
+        gbl_retro_complete_marker_reported = true;
+    }
 }
 
 static uint16_t gbl_retro_sample_buttons(void)
@@ -411,6 +432,7 @@ RETRO_API void retro_run(void)
     uint64_t audio_capture_end_cycle = 0u;
     uint64_t budget_slack = 0u;
     bool audio_capture_active = false;
+    bool copied_complete_frame = false;
 
     if (gbl_retro_input_poll != NULL) gbl_retro_input_poll();
     if (!gbl_retro_loaded || gbl_retro_machine == NULL) {
@@ -513,7 +535,7 @@ RETRO_API void retro_run(void)
         gbl_retro_message(RETRO_LOG_ERROR, "Gamebloke frame deadline exhausted.");
         gbl_retro_terminal_reported = true;
     }
-    gbl_retro_copy_completed_frame();
+    copied_complete_frame = gbl_retro_copy_completed_frame();
 
 deliver:
     if (gbl_retro_audio_sample == NULL && gbl_retro_audio_batch == NULL) {
@@ -530,10 +552,12 @@ deliver:
             gbl_retro_can_dupe) {
             gbl_retro_video(NULL, GBL_PPU_WIDTH, GBL_PPU_VISIBLE_LINES,
                             (size_t)GBL_PPU_WIDTH * sizeof(uint32_t));
+            gbl_retro_record_video_delivery(false, true);
         } else {
             gbl_retro_video(gbl_retro_pixels, GBL_PPU_WIDTH,
                             GBL_PPU_VISIBLE_LINES,
                             (size_t)GBL_PPU_WIDTH * sizeof(uint32_t));
+            gbl_retro_record_video_delivery(copied_complete_frame, false);
         }
     }
 }
@@ -572,6 +596,8 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
 {
     gbl_load_result load;
 
+    gbl_retro_delivery_marker_reported = false;
+    gbl_retro_complete_marker_reported = false;
     gbl_retro_audio_clear(false);
 
     if (game == NULL || game->data == NULL || game->size < 0xC0u ||
@@ -615,6 +641,8 @@ RETRO_API bool retro_load_game_special(unsigned game_type,
 RETRO_API void retro_unload_game(void)
 {
     gbl_retro_machine_destroy();
+    gbl_retro_delivery_marker_reported = false;
+    gbl_retro_complete_marker_reported = false;
 }
 
 RETRO_API unsigned retro_get_region(void)
