@@ -5,6 +5,8 @@ set(fixture_id "rkanoid-fast-smoke")
 set(source_commit "b61cb1e8d6646789c833522a7d3d64adda27581a")
 set(source_url "https://github.com/benoror/gbadev")
 set(source_scope "@rkanoid/current-modern")
+set(source_lock "tests/fixtures/rkanoid-modern-source.lock")
+set(source_lock_sha "0a9af9e29254d100338050d0eb5a98c597d004c88e0d7a806a10143dbb5a8403")
 set(patch_path "tests/fixtures/rkanoid-fast-boot.patch")
 set(patch_sha "dab456eb1e2c3e781c183ed5481dc21db53aebc3197abdab208fa9b99a4bc701")
 set(artifact_path "generated/fixtures/${fixture_id}.bin")
@@ -28,7 +30,8 @@ set(clean_target "clean")
 set(check_target "check")
 set(cppflags "-I. -DGBL_TEST_FAST_BOOT=1")
 string(CONCAT recipe
-  "${source_scope} at source commit; apply ${patch_path} SHA-256=${patch_sha}; "
+  "${source_scope} at source commit; import only files in ${source_lock} SHA-256=${source_lock_sha}; "
+  "apply ${patch_path} SHA-256=${patch_sha}; "
   "make ${clean_target}; make ${check_target}; "
   "make DEVKITARM=<locked-host-toolchain-root> CPPFLAGS=\"${cppflags}\"; raw direct-start image; "
   "profile=${profile_machine}/${profile_boot}/${profile_bios}/${profile_cart}; "
@@ -129,6 +132,17 @@ function(admit_manifest)
   if(NOT actual_license_sha STREQUAL license_sha)
     homebrew_fail("license-digest-mismatch")
   endif()
+  if(NOT EXISTS "${repo}/${source_lock}" OR IS_DIRECTORY "${repo}/${source_lock}")
+    homebrew_fail("source-lock-missing")
+  endif()
+  file(SIZE "${repo}/${source_lock}" source_lock_size)
+  if(source_lock_size GREATER 16384)
+    homebrew_fail("source-lock-too-large")
+  endif()
+  file(SHA256 "${repo}/${source_lock}" actual_source_lock_sha)
+  if(NOT actual_source_lock_sha STREQUAL source_lock_sha)
+    homebrew_fail("source-lock-digest-mismatch")
+  endif()
 endfunction()
 
 find_program(PYTHON_EXECUTABLE python3)
@@ -140,7 +154,7 @@ if(NOT DEFINED _GBL_RKANOID_WORKER_DIR)
   # Leave time for admission and cleanup before the 180-second CTest limit.
   set(worker_timeout 150)
   set(worker_tools "")
-  foreach(tool IN ITEMS GIT_EXECUTABLE PATCH_EXECUTABLE MAKE_EXECUTABLE)
+  foreach(tool IN ITEMS PATCH_EXECUTABLE MAKE_EXECUTABLE)
     if(DEFINED ${tool})
       list(APPEND worker_tools "-D${tool}=${${tool}}")
     endif()
@@ -194,10 +208,9 @@ endif()
 set(archive_sha "${CMAKE_MATCH_1}")
 message(STATUS "homebrew-rkanoid: toolchain_host=${toolchain_host} toolchain_release=${toolchain_release} toolchain_archive_sha256=${archive_sha}")
 
-find_program(GIT_EXECUTABLE git)
 find_program(PATCH_EXECUTABLE patch)
 find_program(MAKE_EXECUTABLE make)
-foreach(program IN ITEMS GIT_EXECUTABLE PATCH_EXECUTABLE MAKE_EXECUTABLE)
+foreach(program IN ITEMS PATCH_EXECUTABLE MAKE_EXECUTABLE)
   if("${${program}}" STREQUAL "" OR "${${program}}" MATCHES "-NOTFOUND$")
     homebrew_fail("required-build-tool-missing: ${program}")
   endif()
@@ -217,111 +230,16 @@ set(stage source)
 set(scratch "${_GBL_RKANOID_WORKER_DIR}")
 set(source_dir "${scratch}/source/${source_scope}")
 set(rom "${scratch}/${artifact_path}")
-file(MAKE_DIRECTORY "${scratch}/source")
-set(ENV{GIT_TERMINAL_PROMPT} "0")
-
 execute_process(
-  COMMAND "${GIT_EXECUTABLE}" init --quiet
-  WORKING_DIRECTORY "${scratch}/source"
-  RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE output)
-if(NOT "${result}" STREQUAL "0")
-  homebrew_fail("git-init-failed: ${error}${output}")
+  COMMAND "${PYTHON_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/rkanoid_import.py"
+    "${repo}/${source_lock}" "${source_lock_sha}" "${source_url}" "${source_commit}"
+    "${source_scope}" "${scratch}/source"
+  RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE source_receipt
+  OUTPUT_STRIP_TRAILING_WHITESPACE TIMEOUT 60)
+if(NOT "${result}" STREQUAL "0" OR NOT IS_DIRECTORY "${source_dir}")
+  homebrew_fail("pinned-source-import-failed: ${result} ${error}")
 endif()
-execute_process(
-  COMMAND "${GIT_EXECUTABLE}" remote add origin "${source_url}"
-  WORKING_DIRECTORY "${scratch}/source"
-  RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE output)
-if(NOT "${result}" STREQUAL "0")
-  homebrew_fail("git-remote-failed: ${error}${output}")
-endif()
-execute_process(
-  COMMAND "${GIT_EXECUTABLE}" sparse-checkout init --cone
-  WORKING_DIRECTORY "${scratch}/source"
-  RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE output)
-if(NOT "${result}" STREQUAL "0")
-  homebrew_fail("git-sparse-init-failed: ${error}${output}")
-endif()
-execute_process(
-  COMMAND "${GIT_EXECUTABLE}" sparse-checkout set "${source_scope}"
-  WORKING_DIRECTORY "${scratch}/source"
-  RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE output)
-if(NOT "${result}" STREQUAL "0")
-  homebrew_fail("git-sparse-set-failed: ${error}${output}")
-endif()
-execute_process(
-  COMMAND "${GIT_EXECUTABLE}" config --local credential.helper ""
-  WORKING_DIRECTORY "${scratch}/source"
-  RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE output)
-if(NOT "${result}" STREQUAL "0")
-  homebrew_fail("git-credential-isolation-failed: ${error}${output}")
-endif()
-execute_process(
-  COMMAND "${GIT_EXECUTABLE}" config --local credential.interactive never
-  WORKING_DIRECTORY "${scratch}/source"
-  RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE output)
-if(NOT "${result}" STREQUAL "0")
-  homebrew_fail("git-credential-prompt-disable-failed: ${error}${output}")
-endif()
-execute_process(
-  COMMAND "${GIT_EXECUTABLE}" config --local core.askPass ""
-  WORKING_DIRECTORY "${scratch}/source"
-  RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE output)
-if(NOT "${result}" STREQUAL "0")
-  homebrew_fail("git-askpass-disable-failed: ${error}${output}")
-endif()
-
-# ls-remote only requests ref metadata. Git otherwise warns and silently
-# downloads an unfiltered pack when the server does not advertise filtering.
-execute_process(
-  COMMAND "${CMAKE_COMMAND}" -E env GIT_TRACE_PACKET=1 LC_ALL=C
-    "${GIT_EXECUTABLE}" -c protocol.version=2 ls-remote --exit-code origin HEAD
-  WORKING_DIRECTORY "${scratch}/source"
-  RESULT_VARIABLE result ERROR_VARIABLE advertisement OUTPUT_QUIET
-  TIMEOUT 20)
-if(NOT "${result}" STREQUAL "0")
-  homebrew_fail("pinned-source-capability-probe-failed: ${result}")
-endif()
-if(NOT advertisement MATCHES "packet:[ \t]+ls-remote< version 2[\r\n]" OR
-   NOT advertisement MATCHES "packet:[ \t]+ls-remote< fetch=([^ \r\n]+ )*filter( |\r|\n)")
-  homebrew_fail("pinned-source-filter-not-advertised")
-endif()
-message(STATUS "homebrew-rkanoid: source_filter=advertised-v2")
-
-execute_process(
-  COMMAND "${CMAKE_COMMAND}" -E env LC_ALL=C
-    "${GIT_EXECUTABLE}" -c protocol.version=2 fetch --filter=blob:none --depth 1 origin
-    "${source_commit}"
-  WORKING_DIRECTORY "${scratch}/source"
-  RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE output
-  TIMEOUT 90
-  COMMAND_ECHO STDOUT)
-if(error MATCHES "filtering not recognized by server, ignoring")
-  homebrew_fail("pinned-source-fetch-filter-refused")
-endif()
-if(NOT "${result}" STREQUAL "0")
-  homebrew_fail("pinned-source-fetch-failed: ${error}${output}")
-endif()
-execute_process(
-  COMMAND "${CMAKE_COMMAND}" -E env LC_ALL=C
-    "${GIT_EXECUTABLE}" -c protocol.version=2 checkout --quiet --detach FETCH_HEAD
-  WORKING_DIRECTORY "${scratch}/source"
-  RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE output
-  TIMEOUT 60)
-if(error MATCHES "filtering not recognized by server, ignoring")
-  homebrew_fail("pinned-source-checkout-filter-refused")
-endif()
-if(NOT "${result}" STREQUAL "0")
-  homebrew_fail("pinned-source-checkout-failed: ${error}${output}")
-endif()
-execute_process(
-  COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
-  WORKING_DIRECTORY "${scratch}/source"
-  RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE checked_commit
-  OUTPUT_STRIP_TRAILING_WHITESPACE)
-if(NOT "${result}" STREQUAL "0" OR NOT checked_commit STREQUAL source_commit)
-  homebrew_fail("source-commit-mismatch: ${checked_commit} ${error}")
-endif()
-message(STATUS "homebrew-rkanoid: source_commit=${checked_commit}")
+message(STATUS "homebrew-rkanoid: ${source_receipt}")
 list(REMOVE_ITEM checks_remaining source)
 set(stage patch)
 

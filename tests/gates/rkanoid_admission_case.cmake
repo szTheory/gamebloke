@@ -31,11 +31,12 @@ set(manifest "${SRC}/tests/fixtures/manifest.json")
 set(mutation "${WORK}/modified.json")
 set(notice "tests/fixtures/rkanoid-homebrew-NOTICE.md")
 set(license "tests/fixtures/rkanoid-MIT-LICENSE.txt")
+set(source_lock "tests/fixtures/rkanoid-modern-source.lock")
 file(MAKE_DIRECTORY "${bin}" "${repo}/tests/gates" "${repo}/tests/fixtures"
   "${repo}/scripts" "${repo}/toolchain")
 foreach(path IN ITEMS tests/gates/homebrew_rkanoid.cmake tests/gates/rkanoid_admission_row.py
     tests/gates/rkanoid_supervise.py
-    tests/fixtures/rkanoid-fast-boot.patch "${notice}" "${license}"
+    tests/fixtures/rkanoid-fast-boot.patch "${notice}" "${license}" "${source_lock}"
     scripts/fetch-toolchain.sh toolchain/arm-none-eabi.lock)
   file(COPY_FILE "${SRC}/${path}" "${repo}/${path}")
 endforeach()
@@ -44,9 +45,29 @@ function(executable path content)
   file(WRITE "${path}" "${content}")
   file(CHMOD "${path}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 endfunction()
-foreach(tool IN ITEMS git patch make gamebloke-run)
+foreach(tool IN ITEMS patch make gamebloke-run)
   executable("${bin}/${tool}" "#!/bin/sh\nprintf '%s %s\\n' '${tool}' \"$*\" >> \"$GBL_RKANOID_SENTINELS\"\nexit 73\n")
 endforeach()
+file(WRITE "${repo}/tests/gates/rkanoid_import.py" [=[import os
+from pathlib import Path
+import subprocess
+import sys
+
+log = Path(os.environ["GBL_RKANOID_SENTINELS"])
+mode = os.environ["GBL_RKANOID_CONTROL"]
+with log.open("a") as calls:
+    calls.write("source-import\n")
+if not mode:
+    sys.exit(73)
+if mode == "worker-timeout":
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"])
+    with log.open("a") as calls:
+        calls.write(f"source-stalled child={child.pid}\n")
+    child.wait()
+scope, dest = sys.argv[-2:]
+(Path(dest) / scope).mkdir(parents=True)
+print(f"source_commit={sys.argv[-3]}")
+]=])
 
 execute_process(COMMAND uname -m OUTPUT_VARIABLE arch OUTPUT_STRIP_TRAILING_WHITESPACE
   COMMAND_ERROR_IS_FATAL ANY)
@@ -78,7 +99,7 @@ function(run_gate manifest_path)
   execute_process(COMMAND "${CMAKE_COMMAND}" -E env "GBL_RKANOID_SENTINELS=${log}"
     "GBL_RKANOID_CONTROL=${ARGN}"
     "${CMAKE_COMMAND}" "-DBIN=${bin}" "-DMANIFEST=${manifest_path}"
-    "-DTOOLCHAIN_ROOT=${toolchain}" "-DGIT_EXECUTABLE=${bin}/git"
+    "-DTOOLCHAIN_ROOT=${toolchain}"
     "-DPATCH_EXECUTABLE=${bin}/patch" "-DMAKE_EXECUTABLE=${bin}/make" -P "${gate}"
     RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 10)
   set(rc "${status}" PARENT_SCOPE)
@@ -89,9 +110,8 @@ function(expect_refusal label path reason)
   run_gate("${path}")
   if(EXISTS "${log}")
     file(READ "${log}" invocations)
-    string(FIND "${invocations}" "git init --quiet" git_invoked)
-    if(git_invoked GREATER_EQUAL 0)
-      message(FATAL_ERROR "rkanoid-admission-controls: ${label} reached Git before admission refusal")
+    if(invocations MATCHES "(^|\n)source-import\n")
+      message(FATAL_ERROR "rkanoid-admission-controls: ${label} reached source import before admission refusal")
     endif()
     message(FATAL_ERROR "rkanoid-admission-controls: ${label} started a fixture command: ${invocations}")
   endif()
@@ -136,17 +156,17 @@ if(BYPASS_ADMISSION)
 endif()
 
 run_gate("${manifest}")
-set(expected_calls "as --version\nreadelf --version\ngcc --version\ngit init --quiet\n")
+set(expected_calls "as --version\nreadelf --version\ngcc --version\nsource-import\n")
 set(actual_calls "")
 if(EXISTS "${log}")
   file(READ "${log}" actual_calls)
 endif()
 if(NOT "${rc}" STREQUAL "1" OR NOT actual_calls STREQUAL expected_calls OR
-   NOT observed MATCHES "admission=passed" OR NOT observed MATCHES "source: git-init-failed" OR
+   NOT observed MATCHES "admission=passed" OR NOT observed MATCHES "source: pinned-source-import-failed: 73" OR
    NOT observed MATCHES "route_passes=0 stage=source")
-  message(FATAL_ERROR "rkanoid-admission-controls: canonical fixture did not reach the Git sentinel: ${observed}${actual_calls}")
+  message(FATAL_ERROR "rkanoid-admission-controls: canonical fixture did not reach the source importer sentinel: ${observed}${actual_calls}")
 endif()
-message(STATUS "rkanoid-admission-controls: canonical manifest reached the offline Git sentinel")
+message(STATUS "rkanoid-admission-controls: canonical manifest reached the offline source importer sentinel")
 
 expect_refusal(missing-manifest "${WORK}/missing.json" manifest-missing)
 foreach(case IN ITEMS fixture-id-missing fixture-id-duplicate manifest-malformed
@@ -213,6 +233,9 @@ function(recipe_mismatch label before after)
   set_row("recipe-${label}" "\"${escaped}\"" "field-mismatch: build.recipe" build recipe)
 endfunction()
 recipe_mismatch(scope "@rkanoid/current-modern" "@rkanoid/archival")
+recipe_mismatch(source-lock-path "rkanoid-modern-source.lock" "different-source.lock")
+recipe_mismatch(source-lock-sha "0a9af9e29254d100338050d0eb5a98c597d004c88e0d7a806a10143dbb5a8403"
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123")
 recipe_mismatch(patch-path "rkanoid-fast-boot.patch" "different.patch")
 recipe_mismatch(patch-sha "dab456eb1e2c3e781c183ed5481dc21db53aebc3197abdab208fa9b99a4bc701"
   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123")
@@ -237,6 +260,14 @@ endforeach()
 file(APPEND "${repo}/${license}" "\ncontrol changes the bundled license bytes\n")
 expect_refusal(altered-license "${manifest}" license-digest-mismatch)
 file(COPY_FILE "${SRC}/${license}" "${repo}/${license}")
+file(REMOVE "${repo}/${source_lock}")
+expect_refusal(missing-source-lock "${manifest}" source-lock-missing)
+file(COPY_FILE "${SRC}/${source_lock}" "${repo}/${source_lock}")
+file(APPEND "${repo}/${source_lock}" "\n")
+expect_refusal(altered-source-lock "${manifest}" source-lock-digest-mismatch)
+file(COPY_FILE "${SRC}/${source_lock}" "${repo}/${source_lock}")
+execute_process(COMMAND "${PYTHON_EXECUTABLE}" -B -I "${SRC}/tests/gates/rkanoid_source_case.py"
+  "${WORK}" COMMAND_ERROR_IS_FATAL ANY TIMEOUT 10)
 
 # Exercise the real route assertions with a synthetic fixture and runner.
 # Replace only the image pin in the disposable gate and its manifest.
@@ -247,40 +278,6 @@ gbl_text_mutate("${gate}" "${image_sha}" "${stub_image_sha}")
 file(WRITE "${mutation}" "${one_row}")
 gbl_json_mutate_set("${mutation}" "\"${stub_image_sha}\"" fixtures 0 build artifact sha256)
 
-executable("${bin}/git" [=[#!/bin/sh
-printf 'git %s\n' "$*" >> "$GBL_RKANOID_SENTINELS"
-if [ "$1" = -c ] && [ "$2" = protocol.version=2 ]; then
-    shift 2
-fi
-case "$1" in
-  ls-remote)
-    printf 'packet: ls-remote< version 2\n' >&2
-    if [ "$GBL_RKANOID_CONTROL" = missing-filter ]; then
-        printf 'packet: ls-remote< fetch=shallow filterish\n' >&2
-    else
-        printf 'packet: ls-remote< fetch=shallow wait-for-done filter\n' >&2
-    fi
-    ;;
-  fetch)
-    if [ "$GBL_RKANOID_CONTROL" = fetch-fallback ]; then
-        printf 'warning: filtering not recognized by server, ignoring\n' >&2
-    fi
-    ;;
-  checkout)
-    if [ "$GBL_RKANOID_CONTROL" = checkout-fallback ]; then
-        printf 'warning: filtering not recognized by server, ignoring\n' >&2
-    fi
-    mkdir -p '@rkanoid/current-modern'
-    if [ "$GBL_RKANOID_CONTROL" = worker-timeout ]; then
-        sleep 10 &
-        child=$!
-        printf 'checkout-stalled child=%s\n' "$child" >> "$GBL_RKANOID_SENTINELS"
-        wait "$child"
-    fi
-    ;;
-  rev-parse) printf '%s\n' b61cb1e8d6646789c833522a7d3d64adda27581a ;;
-esac
-]=])
 executable("${bin}/patch" [=[#!/bin/sh
 printf 'patch %s\n' "$*" >> "$GBL_RKANOID_SENTINELS"
 ]=])
@@ -335,30 +332,6 @@ run_gate("${mutation}" matching-frame)
 if(NOT rc STREQUAL "0" OR NOT observed MATCHES "route_passes=1 stage=complete")
   message(FATAL_ERROR "rkanoid-admission-controls: matching frame control failed: ${observed}")
 endif()
-foreach(mode IN ITEMS missing-filter fetch-fallback checkout-fallback)
-  run_gate("${mutation}" "${mode}")
-  file(READ "${log}" invocations)
-  set(required_call "ls-remote --exit-code origin HEAD")
-  if(mode STREQUAL "missing-filter")
-    set(forbidden_call "fetch --filter=blob:none")
-    set(expected_refusal "pinned-source-filter-not-advertised")
-  elseif(mode STREQUAL "fetch-fallback")
-    set(required_call "fetch --filter=blob:none")
-    set(forbidden_call "checkout --quiet")
-    set(expected_refusal "pinned-source-fetch-filter-refused")
-  else()
-    set(required_call "checkout --quiet")
-    set(forbidden_call "rev-parse HEAD")
-    set(expected_refusal "pinned-source-checkout-filter-refused")
-  endif()
-  if(NOT rc STREQUAL "1" OR NOT invocations MATCHES "${required_call}" OR
-     invocations MATCHES "${forbidden_call}|patch |make |runner " OR
-     NOT observed MATCHES "route_passes=0 stage=source" OR
-     NOT observed MATCHES "${expected_refusal}" OR observed MATCHES "route_passes=1")
-    message(FATAL_ERROR "rkanoid-admission-controls: ${mode} was not refused: ${observed}${invocations}")
-  endif()
-  message(STATUS "rkanoid-admission-controls: ${mode} refused in source intake")
-endforeach()
 foreach(mode IN ITEMS earlier-frame early-stop)
   run_gate("${mutation}" "${mode}")
   file(READ "${log}" invocations)
@@ -381,17 +354,17 @@ gbl_text_mutate("${gate}" "set(worker_timeout 150)" "set(worker_timeout 1.5)")
 run_gate("${mutation}" worker-timeout)
 file(READ "${log}" invocations)
 file(GLOB leftovers "${bin}/homebrew-rkanoid-*")
-if(NOT rc STREQUAL "1" OR NOT invocations MATCHES "checkout-stalled child=([0-9]+)" OR
+if(NOT rc STREQUAL "1" OR NOT invocations MATCHES "source-stalled child=([0-9]+)" OR
    invocations MATCHES "patch |make |runner " OR leftovers OR
    NOT observed MATCHES "route_passes=0 stage=worker checks_not_run=unknown-after-worker-timeout" OR
    NOT observed MATCHES "worker: worker-timeout" OR observed MATCHES "route_passes=1")
   message(FATAL_ERROR "rkanoid-admission-controls: worker timeout did not stop and clean up: ${observed}${invocations}${leftovers}")
 endif()
-string(REGEX MATCH "checkout-stalled child=([0-9]+)" ignored "${invocations}")
+string(REGEX MATCH "source-stalled child=([0-9]+)" ignored "${invocations}")
 execute_process(COMMAND ps -o stat= -p "${CMAKE_MATCH_1}"
   OUTPUT_VARIABLE child_state ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
 if(NOT child_state STREQUAL "" AND NOT child_state MATCHES "^[ \t]*Z")
-  message(FATAL_ERROR "rkanoid-admission-controls: checkout timeout left a live child: ${child_state}")
+  message(FATAL_ERROR "rkanoid-admission-controls: source timeout left a live child: ${child_state}")
 endif()
-message(STATUS "rkanoid-admission-controls: worker timeout stopped checkout and removed scratch")
+message(STATUS "rkanoid-admission-controls: worker timeout stopped source import and removed scratch")
 message(STATUS "rkanoid-admission-controls: pass")
