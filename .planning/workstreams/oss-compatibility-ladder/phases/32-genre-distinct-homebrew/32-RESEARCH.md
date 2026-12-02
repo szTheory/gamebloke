@@ -284,25 +284,27 @@ The Gamebloke mailbox already provides the runner's semantic-result channel. [VE
 
 ## Open Questions
 
+Phase 32 resolves each admission decision by deferring the route. The underlying source, licensing, build, and exact-profile questions remain open pending the evidence listed below.
+
 1. **What are redistribution terms for the samples embedded in mission music and sound effects?**
    - What we know: The source README declares GPL-3.0 for source/original assets and points to per-source art attribution files. The soundtrack docs name OpenMPT example samples and/or Windows GM.DLS; no terms for each embedded sample were found in reviewed files. [CITED: [Solar Guard README](https://github.com/Deft-Spade/Solar-Guard/blob/7418bdbeccbc62366e1abd57526402990973d9a8/README.md), [soundtrack README](https://github.com/Deft-Spade/Solar-Guard/blob/7418bdbeccbc62366e1abd57526402990973d9a8/Original%20Soundtrack/README.md)]
    - What's unclear: Whether actual embedded samples permit the intended fixture distribution and notices.
-   - **Phase 32 disposition:** Solar Guard is blocked at rights admission. Sample rights remain unresolved. Reopen this gate only after mapping the exact packaged samples to their terms and attribution obligations, or documenting a reviewed removal of unresolved audio that preserves the route's semantic behavior.
+   - **Phase 32 disposition — RESOLVED FOR THIS PHASE:** Solar Guard is blocked at rights admission. Sample rights remain unresolved. Reopen this gate only after mapping the exact packaged samples to their terms and attribution obligations, or documenting a reviewed removal of unresolved audio that preserves the route's semantic behavior.
 
 2. **Which Butano and build-tool revisions reproduce the app source?**
    - What we know: The Makefile points to an external Butano directory, names generic Python, and includes Butano make rules. Current official docs describe supported toolchain families, not the versions used by the pinned game revision. [CITED: [Solar Guard Makefile](https://github.com/Deft-Spade/Solar-Guard/blob/7418bdbeccbc62366e1abd57526402990973d9a8/Solar_Guard/Makefile), [Butano getting started](https://gvaliente.github.io/butano/getting_started.html)]
    - What's unclear: Engine commit, compiler archive/version, Python and converter versions, and reproducible output.
-   - **Phase 32 disposition:** Solar Guard is blocked at build admission. Reproducibility is unverified. After rights admission, pin the Butano revision, compiler/toolchain, Python and converters in the documented build recipe and require two clean builds with matching output digests.
+   - **Phase 32 disposition — RESOLVED FOR THIS PHASE:** Solar Guard is blocked at build admission. Reproducibility is unverified. After rights admission, pin the Butano revision, compiler/toolchain, Python and converters in the documented build recipe and require two clean builds with matching output digests.
 
 3. **Does Solar Guard fit the exact BIOS-none, save-none, peripheral-none profile?**
    - What we know: Source inspection across 52 project C++ headers/implementations found no explicit SRAM/save API or named nonstandard peripheral calls in Solar Guard's own code. [CITED: [pinned source tree](https://github.com/Deft-Spade/Solar-Guard/tree/7418bdbeccbc62366e1abd57526402990973d9a8/Solar_Guard)]
    - What's unclear: Unpinned Butano/Maxmod startup calls and direct-start behavior under the exact Gamebloke runner.
-   - **Phase 32 disposition:** Exact-profile fit remains unknown and Solar Guard stays blocked. After the earlier admission gates, review the pinned Butano/Maxmod startup, no-save and device call paths and verify direct-start behavior under the exact BIOS-none, save-none, peripheral-none profile.
+   - **Phase 32 disposition — RESOLVED FOR THIS PHASE:** Exact-profile fit remains unknown and Solar Guard stays blocked. After the earlier admission gates, review the pinned Butano/Maxmod startup, no-save and device call paths and verify direct-start behavior under the exact BIOS-none, save-none, peripheral-none profile.
 
 4. **Can Ghost Capture be deterministic and no-SRAM without changing its intended route?**
    - What we know: Ghost Capture uses framework random state for initial ghost placement and sound timing. The core initializes SRAM and may clear/write it before the game is selected. [CITED: [Ghost Capture source](https://github.com/gbadev-org/microjam23/blob/26a0067d5117828f89503644740a616d9f4e73f1/src/ghost_capture_game.cpp), [Microjam core](https://github.com/gbadev-org/microjam23/blob/26a0067d5117828f89503644740a616d9f4e73f1/src/mj/mj_core.cpp), [SRAM source](https://github.com/gbadev-org/microjam23/blob/26a0067d5117828f89503644740a616d9f4e73f1/src/mj/mj_sram_data.cpp)]
    - What's unclear: Whether one-game build can bypass every persistence call, fix random state, and omit unrelated assets while retaining source semantics.
-   - **Phase 32 disposition:** Ghost Capture stays blocked because the framework reads and may clear/write SRAM before selection and the route depends on randomness. Reopen only if Solar Guard is unsuitable, a reviewed single-game path proves no SRAM access, deterministic setup preserves grab semantics, and the exact source, assets and build inputs pass admission with reviewed terms and notices.
+   - **Phase 32 disposition — RESOLVED FOR THIS PHASE:** Ghost Capture stays blocked because the framework reads and may clear/write SRAM before selection and the route depends on randomness. Reopen only if Solar Guard is unsuitable, a reviewed single-game path proves no SRAM access, deterministic setup preserves grab semantics, and the exact source, assets and build inputs pass admission with reviewed terms and notices.
 
 ## Environment Availability
 
