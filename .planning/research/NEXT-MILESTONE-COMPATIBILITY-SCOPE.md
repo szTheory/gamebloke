@@ -132,11 +132,11 @@ gates.
 
 ## Evidence references
 
-- [Phase 24 public result](../STATE.md#phase-24-local-evidence-and-efficiency)
-- [Phase 24 D-06 stop](../STATE.md#session-continuity)
+- [Phase 24 public result](../workstreams/drill-dozer-startup-route/STATE.md#phase-24-local-evidence-and-efficiency)
+- [Phase 24 D-06 stop](../workstreams/drill-dozer-startup-route/STATE.md#session-continuity)
 - [Current profile](../../profiles/agb.json)
 - [Libretro loader and callback behavior](../../adapters/libretro/gamebloke_libretro.c)
-- [v7.0 requirements](../REQUIREMENTS.md)
+- [v7.0 requirements](../milestones/v7.0-REQUIREMENTS.md)
 
 ## Owner clarification — 2026-11-30
 
