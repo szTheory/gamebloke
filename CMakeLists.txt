@@ -275,7 +275,6 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
     set(GBL_MANIFEST_INPUT "${CMAKE_SOURCE_DIR}/tests/fixtures/manifest.json")
     set(GBL_FIXTURE_INDEX_EXTRA_DEPENDS "")
     list(APPEND GBL_FIXTURE_INDEX_EXTRA_DEPENDS
-      "${CMAKE_SOURCE_DIR}/tests/fixtures/rkanoid-fast-boot.patch"
       "${CMAKE_SOURCE_DIR}/tests/fixtures/rkanoid-homebrew-NOTICE.md"
       "${CMAKE_SOURCE_DIR}/tests/fixtures/rkanoid-MIT-LICENSE.txt")
     if(GBL_LANE STREQUAL "local-audio")
