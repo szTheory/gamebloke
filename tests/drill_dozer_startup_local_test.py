@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import argparse
 import contextlib
+import copy
 import hashlib
 import importlib.util
 import io
@@ -383,20 +385,177 @@ class DrillDozerPreflightTest(unittest.TestCase):
                 route._parse_request(malformed)
 
     def test_requested_generated_runner_mode_refuses_missing_fixture(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="gamebloke-phase28-empty-runner-", dir="/private/tmp") as build_dir:
-            result = subprocess.run(
-                [sys.executable, str(Path(__file__).resolve()), "--runner-build-dir", build_dir],
-                cwd=ROOT,
-                text=True,
-                capture_output=True,
-                timeout=5,
-                check=False,
-            )
+        build_root = ROOT / "build"
+        made_build_root = not build_root.exists()
+        build_root.mkdir(exist_ok=True)
+        try:
+            with tempfile.TemporaryDirectory(prefix="gamebloke-phase28-empty-runner-", dir=build_root) as build_dir:
+                result = subprocess.run(
+                    [sys.executable, str(Path(__file__).resolve()), "--runner-build-dir", build_dir],
+                    cwd=ROOT,
+                    text=True,
+                    capture_output=True,
+                    timeout=5,
+                    check=False,
+                )
+        finally:
+            if made_build_root:
+                try:
+                    build_root.rmdir()
+                except OSError:
+                    pass
         self.assertEqual(
             (result.returncode, result.stdout.strip()),
             (1, "status=BLOCKED reason=runner-fixture-missing"),
         )
 
 
+def run_generated_runner_mode(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--runner-build-dir", required=True)
+    args = parser.parse_args(argv)
+    try:
+        results = route.run_generated_runner_integration(args.runner_build_dir)
+        pass_runs = [item for item in results if item["fixture"]["id"] == "owned-arm-pass"]
+        loop_runs = [item for item in results if item["fixture"]["id"] == "owned-arm-loop"]
+        if len(pass_runs) != 2 or len(loop_runs) != 1:
+            raise AssertionError("generated runner fixture set is incomplete")
+        first, second = pass_runs
+        if first["execution_id"] == second["execution_id"]:
+            raise AssertionError("fresh pass executions reused an execution id")
+        for field in ("fixture", "build", "profile", "input", "cycle_budget"):
+            if first[field] != second[field]:
+                raise AssertionError(f"fresh pass executions changed bound input: {field}")
+        expected_identity = {
+            field: first[field] for field in ("fixture", "build", "profile", "input", "cycle_budget")
+        }
+        substituted_identity = copy.deepcopy(first)
+        substituted_identity["fixture"]["sha256"] = "0" * 64
+        try:
+            route._validate_generated_runner_record(substituted_identity, expected_identity)
+        except route.RouteError:
+            pass
+        else:
+            raise AssertionError("receipt accepted a substituted generated-input identity")
+        substituted_native = copy.deepcopy(first)
+        substituted_native["native_result"]["status"] = "TIMEOUT"
+        try:
+            route._validate_generated_runner_record(substituted_native, expected_identity)
+        except route.RouteError:
+            pass
+        else:
+            raise AssertionError("receipt accepted an altered native result")
+        for item in results:
+            native = item["native_result"]
+            if not isinstance(native, dict) or native["schema"] != "gamebloke.result/1":
+                raise AssertionError("native runner result was not preserved")
+            if item["observations"]["complete_frame"] != native["phase10"]["frame"]:
+                raise AssertionError("frame validity was normalized away")
+            if item["observations"]["raw_video_artifact"]["present"] != native["raw_video"]["emitted"]:
+                raise AssertionError("raw video artifact status was conflated")
+            for name in ("libretro_callback", "retroarch_presentation", "input_response"):
+                if item["observations"][name] != {"status": "unobserved", "reason": "runner-only"}:
+                    raise AssertionError(f"runner result filled host-only observation: {name}")
+        for item in pass_runs:
+            native = item["native_result"]
+            if native["fixture"]["ran"] is not True or native["status"] not in {"GUEST_STOP", "PASS"}:
+                raise AssertionError("owned-arm-pass did not produce a guest outcome")
+            if int(native["time"]["cycles"]) <= 0:
+                raise AssertionError("owned-arm-pass made no guest progress")
+        loop = loop_runs[0]["native_result"]
+        if (loop["fixture"]["ran"] is not True or loop["status"] != "TIMEOUT"
+                or loop["reason"] != "cycle-budget" or int(loop["time"]["cycles"]) <= 0):
+            raise AssertionError("owned-arm-loop did not preserve budget exhaustion")
+        if (loop["raw_video"]["requested"] is not True
+                or not isinstance(loop["phase10"]["frame"].get("state"), str)
+                or loop["raw_video"]["status"] == loop["phase10"]["frame"]["state"]):
+            raise AssertionError("frame validity and raw artifact status were conflated")
+
+        build_dir = Path(args.runner_build_dir).resolve(strict=True)
+        runner = build_dir / "gamebloke-run"
+        pass_fixture = build_dir / "generated" / "fixtures" / "owned-arm-pass.gba"
+        loop_fixture = build_dir / "generated" / "fixtures" / "owned-arm-loop.gba"
+        failure_controls = run_native_failure_controls(runner, pass_fixture, loop_fixture)
+        loader_refusal = failure_controls["loader_refusal"]
+        if (loader_refusal["status"] != "REFUSED" or loader_refusal["reason"] != "rom-too-short"
+                or loader_refusal["fixture"]["ran"] is not False
+                or loader_refusal["refusal"].get("postcondition") != "guest-not-executed"):
+            raise AssertionError("native loader refusal was not preserved")
+        pre_run_error = failure_controls["pre_run_error"]
+        if (pre_run_error["status"] != "MISSING" or pre_run_error["fixture"]["ran"] is not False
+                or pre_run_error["fixture"]["rom_sha256"] is not None):
+            raise AssertionError("native pre-run error was not preserved")
+        if failure_controls["watchdog_expired"] is not True:
+            raise AssertionError("native process watchdog did not terminate the loop")
+    except route.RouteError as exc:
+        print(f"status=BLOCKED reason={route._safe_public_reason(exc.code)}")
+        return 1
+    except AssertionError as exc:
+        reason = str(exc).replace("\n", " ").replace("=", "-")[:120] or "runner-check-failed"
+        print(f"status=FAILED reason={reason}")
+        return 1
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"status=FAILED reason={type(exc).__name__}")
+        return 1
+    print("status=PASS reason=generated-runner-integration")
+    return 0
+
+
+def run_native_failure_controls(runner: Path, pass_fixture: Path, loop_fixture: Path) -> dict[str, Any]:
+    def invoke(args: list[str], timeout: float, stage: str) -> tuple[dict[str, Any] | None, bool]:
+        process = subprocess.Popen(
+            [str(runner), *args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=(os.name == "posix"),
+        )
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            route._terminate_process_group(process)
+            stdout, stderr = process.communicate()
+            if process.poll() is None:
+                raise AssertionError("watchdog left a runner process alive")
+            return None, True
+        if process.returncode not in (0, 1) or len(stderr) > 64 * 1024:
+            raise AssertionError("native failure control did not return a bounded result")
+        try:
+            return route._strict_native_result(stdout), False
+        except route.RouteError as exc:
+            raise AssertionError(f"{stage} native result was malformed ({exc.code})") from exc
+
+    with tempfile.TemporaryDirectory(prefix="gamebloke-phase28-runner-failures-", dir="/private/tmp") as temp_name:
+        temp = Path(temp_name)
+        os.chmod(temp, 0o700)
+        neutral_input = temp / "neutral-input.txt"
+        neutral_input.write_bytes(b"0 0\n")
+        os.chmod(neutral_input, 0o600)
+        short_rom = temp / "generated-short-rom.gba"
+        short_rom.write_bytes(bytes(0xBF))
+        os.chmod(short_rom, 0o600)
+        missing_input = temp / "not-created-input.txt"
+        refusal, timed_out = invoke([
+            "--rom", str(short_rom), "--cycles", "500000", "--input-script", str(neutral_input),
+        ], 10, "loader-refusal")
+        if timed_out or refusal is None:
+            raise AssertionError("loader refusal control timed out")
+        missing, timed_out = invoke([
+            "--rom", str(pass_fixture), "--cycles", "500000", "--input-script", str(missing_input),
+        ], 10, "pre-run-error")
+        if timed_out or missing is None:
+            raise AssertionError("pre-run error control timed out")
+        _, watchdog_expired = invoke([
+            "--rom", str(loop_fixture), "--cycles", "50000000", "--input-script", str(neutral_input),
+        ], 0.05, "watchdog")
+    return {
+        "loader_refusal": refusal,
+        "pre_run_error": missing,
+        "watchdog_expired": watchdog_expired,
+    }
+
+
 if __name__ == "__main__":
+    if "--runner-build-dir" in sys.argv[1:]:
+        raise SystemExit(run_generated_runner_mode(sys.argv[1:]))
     unittest.main(verbosity=2)

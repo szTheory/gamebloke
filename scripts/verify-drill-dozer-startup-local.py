@@ -15,9 +15,12 @@ import json
 import os
 import re
 import secrets
+import signal
 import stat
+import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
@@ -28,6 +31,7 @@ RIGHTS_SCHEMA = "gamebloke.drill-dozer-rights-use/1"
 HOST_SCHEMA = "gamebloke.drill-dozer-host-grant/1"
 REPORT_SCHEMA = "gamebloke.drill-dozer-startup-report/1"
 MAX_METADATA_BYTES = 1024 * 1024
+MAX_RUNNER_JSON_BYTES = 4 * 1024 * 1024
 MAX_RUNNER_CYCLES = 50_000_000
 MAX_HOST_FRAMES = 180
 MAX_WATCHDOG_SECONDS = 30
@@ -61,7 +65,23 @@ PUBLIC_REASONS = {
     "metadata-only-ready": "metadata-only-ready",
     "private-storage-invalid": "private-storage-invalid",
     "report-invalid": "report-invalid",
+    "runner-fixture-missing": "runner-fixture-missing",
+    "runner-build-invalid": "runner-build-invalid",
+    "runner-result-invalid": "runner-result-invalid",
+    "runner-native-json-invalid": "runner-native-json-invalid",
+    "runner-native-content-mismatch": "runner-native-content-mismatch",
+    "runner-native-input-mismatch": "runner-native-input-mismatch",
+    "runner-native-video-mismatch": "runner-native-video-mismatch",
+    "runner-native-budget-mismatch": "runner-native-budget-mismatch",
+    "runner-receipt-invalid": "runner-receipt-invalid",
 }
+GENERATED_RUNNER_FIXTURES = {
+    "owned-arm-pass": "owned-arm-pass.gba",
+    "owned-arm-loop": "owned-arm-loop.gba",
+}
+GENERATED_RUNNER_CYCLES = 500_000
+GENERATED_RUNNER_WATCHDOG_SECONDS = 10
+GENERATED_INPUT_SCRIPT = b"0 0\n"
 
 
 class RouteError(Exception):
@@ -628,6 +648,438 @@ def _write_private_new(path: Path, value: dict[str, Any], private_root: Path) ->
 
 def _safe_public_reason(code: str) -> str:
     return PUBLIC_REASONS.get(code, "preflight-refused")
+
+
+def _strict_native_result(data: bytes) -> dict[str, Any]:
+    if not data or len(data) > MAX_RUNNER_JSON_BYTES or data.startswith(b"\xef\xbb\xbf"):
+        raise RouteError("runner-result-invalid")
+    try:
+        value = json.loads(data.decode("utf-8", errors="strict"), object_pairs_hook=_strict_object)
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, RouteError) as exc:
+        raise RouteError("runner-result-invalid") from exc
+    if not isinstance(value, dict) or value.get("schema") != "gamebloke.result/1":
+        raise RouteError("runner-result-invalid")
+    required = {"fixture", "status", "reason", "refusal", "claim", "semantic", "time", "phase10", "raw_video", "termination"}
+    if not required.issubset(value):
+        raise RouteError("runner-result-invalid")
+    fixture = value["fixture"]
+    claim = value["claim"]
+    time_value = value["time"]
+    phase10 = value["phase10"]
+    if (not isinstance(fixture, dict) or type(fixture.get("ran")) is not bool
+            or not isinstance(value["status"], str) or not isinstance(value["termination"], str)
+            or not isinstance(claim, dict) or not isinstance(value["semantic"], dict)
+            or not isinstance(time_value, dict) or not isinstance(phase10, dict)
+            or type(phase10.get("observed")) is not bool
+            or not isinstance(value["raw_video"], dict)):
+        raise RouteError("runner-result-invalid")
+    cart = claim.get("cart")
+    input_timeline = claim.get("input_timeline")
+    if (claim.get("machine") != "agb" or claim.get("boot") != "direct-start"
+            or claim.get("bios_provider") != "none" or not isinstance(cart, dict)
+            or cart.get("kind") != "rom-only"
+            or (cart.get("rom_sha256") is not None and not _sha256_text(cart.get("rom_sha256")))
+            or not isinstance(input_timeline, dict)
+            or (input_timeline.get("kind") == "script" and not _sha256_text(input_timeline.get("sha256")))
+            or input_timeline.get("kind") not in {"script", "none"}):
+        raise RouteError("runner-result-invalid")
+    for field in ("cycles", "instructions", "budget_cycles"):
+        number = time_value.get(field)
+        if not isinstance(number, str) or re.fullmatch(r"0|[1-9][0-9]*", number) is None:
+            raise RouteError("runner-result-invalid")
+    frame = phase10.get("frame")
+    if (phase10.get("observed") is True
+            and (not isinstance(frame, dict) or not isinstance(frame.get("state"), str))):
+        raise RouteError("runner-result-invalid")
+    if frame is not None and (not isinstance(frame, dict) or not isinstance(frame.get("state"), str)):
+        raise RouteError("runner-result-invalid")
+    raw_video = value["raw_video"]
+    if (type(raw_video.get("requested")) is not bool or type(raw_video.get("emitted")) is not bool
+            or not isinstance(raw_video.get("status"), str)):
+        raise RouteError("runner-result-invalid")
+    if value["status"] not in {"PASS", "GUEST_FAIL", "GUEST_STOP", "HARNESS_FAIL", "TIMEOUT", "CANCELLED", "MISSING", "SKIPPED", "REFUSED"}:
+        raise RouteError("runner-result-invalid")
+    return value
+
+
+def _regular_generated_file(path: Path, *, executable: bool = False) -> os.stat_result:
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        raise RouteError("runner-fixture-missing") from exc
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size <= 0
+            or (executable and not os.access(path, os.X_OK))):
+        raise RouteError("runner-build-invalid")
+    return info
+
+
+def _read_generated_file(path: Path, *, maximum: int) -> bytes:
+    if not hasattr(os, "O_NOFOLLOW"):
+        raise RouteError("runner-build-invalid")
+    fd = -1
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_size <= 0 or info.st_size > maximum):
+            raise RouteError("runner-build-invalid")
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, min(1024 * 1024, maximum + 1 - total))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > maximum:
+                raise RouteError("runner-build-invalid")
+            chunks.append(chunk)
+        if total != info.st_size:
+            raise RouteError("runner-build-invalid")
+        return b"".join(chunks)
+    except RouteError:
+        raise
+    except OSError as exc:
+        raise RouteError("runner-build-invalid") from exc
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _runner_binding_digest(events: list[list[int]]) -> str:
+    canonical = bytearray(b"gamebloke-input-timeline-1")
+    for cycle, mask in events:
+        canonical.extend(struct.pack("<QH", cycle, mask))
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
+    if process.poll() is not None:
+        return
+    try:
+        if os.name == "posix":
+            os.killpg(process.pid, signal.SIGTERM)
+        else:
+            process.terminate()
+        process.communicate(timeout=0.25)
+    except (OSError, subprocess.TimeoutExpired):
+        try:
+            if os.name == "posix":
+                os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
+        except OSError:
+            pass
+        try:
+            process.communicate(timeout=1)
+        except subprocess.SubprocessError:
+            pass
+
+
+def _run_generated_runner_case(
+    runner: Path,
+    fixture_path: Path,
+    fixture_id: str,
+    *,
+    cycle_budget: int,
+    input_path: Path,
+    video_path: Path | None,
+    build_binding: dict[str, str],
+    profile_binding: dict[str, Any],
+) -> dict[str, Any]:
+    fixture_bytes = _read_generated_file(fixture_path, maximum=32 * 1024 * 1024)
+    fixture_digest = hashlib.sha256(fixture_bytes).hexdigest()
+    execution_id = secrets.token_hex(16)
+    staged_fixture = input_path.parent / f"{fixture_id}-{execution_id}.gba"
+    fd = -1
+    try:
+        fd = os.open(staged_fixture, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        remaining = memoryview(fixture_bytes)
+        while remaining:
+            count = os.write(fd, remaining)
+            if count <= 0:
+                raise OSError("short-write")
+            remaining = remaining[count:]
+        os.fsync(fd)
+    except OSError as exc:
+        if fd >= 0:
+            os.close(fd)
+        raise RouteError("runner-build-invalid") from exc
+    else:
+        os.close(fd)
+    command = [str(runner), "--rom", str(staged_fixture), "--cycles", str(cycle_budget),
+               "--input-script", str(input_path)]
+    if video_path is not None:
+        command.extend(["--video-output", str(video_path)])
+    process: subprocess.Popen[bytes] | None = None
+    timed_out = False
+    try:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=(os.name == "posix"),
+        )
+        try:
+            stdout, stderr = process.communicate(timeout=GENERATED_RUNNER_WATCHDOG_SECONDS)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            _terminate_process_group(process)
+            stdout, stderr = process.communicate()
+    except OSError as exc:
+        raise RouteError("runner-build-invalid") from exc
+    if process is None:
+        raise RouteError("runner-build-invalid")
+    if len(stdout) > MAX_RUNNER_JSON_BYTES or len(stderr) > 64 * 1024:
+        raise RouteError("runner-result-invalid")
+
+    video_info: dict[str, Any] = {"present": False, "sha256": None, "byte_count": None}
+    if video_path is not None and video_path.exists():
+        video_stat = _regular_generated_file(video_path)
+        video_data = _read_generated_file(video_path, maximum=76800)
+        video_info = {
+            "present": True,
+            "sha256": hashlib.sha256(video_data).hexdigest(),
+            "byte_count": video_stat.st_size,
+        }
+    if timed_out:
+        native_result = None
+        native_stdout_sha256 = hashlib.sha256(stdout).hexdigest()
+        normalized = {
+            "runner_process": {"status": "watchdog-expired", "exit_code": process.returncode,
+                               "watchdog_seconds": GENERATED_RUNNER_WATCHDOG_SECONDS},
+            "loader_admission": {"status": "unobserved", "reason": "process-watchdog-expired"},
+            "guest_progress": {"status": "unobserved", "reason": "process-watchdog-expired"},
+            "complete_frame": {"status": "unobserved", "reason": "process-watchdog-expired"},
+            "raw_video_artifact": video_info,
+        }
+    else:
+        if process.returncode not in (0, 1):
+            raise RouteError("runner-result-invalid")
+        try:
+            native_result = _strict_native_result(stdout)
+        except RouteError as exc:
+            raise RouteError("runner-native-json-invalid") from exc
+        native_stdout_sha256 = hashlib.sha256(stdout).hexdigest()
+        if (native_result["fixture"].get("rom_sha256") != fixture_digest
+                or native_result["claim"]["cart"].get("rom_sha256") != fixture_digest):
+            raise RouteError("runner-native-content-mismatch")
+        expected_input_digest = _runner_binding_digest([[0, 0]])
+        timeline = native_result["claim"].get("input_timeline")
+        if not isinstance(timeline, dict) or timeline.get("sha256") != expected_input_digest:
+            raise RouteError("runner-native-input-mismatch")
+        native_video = native_result["raw_video"]
+        if (native_video["requested"] != (video_path is not None)
+                or native_video["emitted"] != video_info["present"]):
+            raise RouteError("runner-native-video-mismatch")
+        if native_video["emitted"] and (
+            native_video.get("byte_length") != video_info["byte_count"]
+            or native_video.get("sha256") != video_info["sha256"]
+        ):
+            raise RouteError("runner-native-video-mismatch")
+        time_value = native_result["time"]
+        if (time_value["budget_cycles"] != str(cycle_budget)
+                or int(time_value["cycles"]) > cycle_budget):
+            raise RouteError("runner-native-budget-mismatch")
+        normalized = {
+            "runner_process": {"status": "completed", "exit_code": process.returncode,
+                               "watchdog_seconds": GENERATED_RUNNER_WATCHDOG_SECONDS},
+            "loader_admission": {
+                "status": "loaded" if native_result["fixture"]["ran"] else "not-admitted",
+                "reason": native_result["reason"],
+                "refusal": native_result["refusal"],
+            },
+            "guest_progress": {
+                "ran": native_result["fixture"]["ran"],
+                "status": native_result["status"],
+                "reason": native_result["reason"],
+                "termination": native_result["termination"],
+                "cycles": time_value["cycles"],
+                "instructions": time_value["instructions"],
+                "budget_cycles": time_value["budget_cycles"],
+            },
+            "complete_frame": native_result["phase10"]["frame"],
+            "raw_video_artifact": video_info,
+        }
+
+    record = {
+        "schema": "gamebloke.generated-runner-integration/1",
+        "execution_id": execution_id,
+        "fixture": {"id": fixture_id, "byte_count": len(fixture_bytes), "sha256": fixture_digest},
+        "build": build_binding,
+        "profile": profile_binding,
+        "input": {"events": [[0, 0]], "sha256": _runner_binding_digest([[0, 0]])},
+        "cycle_budget": cycle_budget,
+        "native_stdout_sha256": native_stdout_sha256,
+        "native_json": stdout.decode("utf-8", errors="strict") if not timed_out else None,
+        "native_result": native_result,
+        "observations": {
+            **normalized,
+            "libretro_callback": {"status": "unobserved", "reason": "runner-only"},
+            "retroarch_presentation": {"status": "unobserved", "reason": "runner-only"},
+            "input_response": {"status": "unobserved", "reason": "runner-only"},
+        },
+    }
+    try:
+        _validate_generated_runner_record(record, {
+            "fixture": {"id": fixture_id, "byte_count": len(fixture_bytes), "sha256": fixture_digest},
+            "build": build_binding,
+            "profile": profile_binding,
+            "input": {"events": [[0, 0]], "sha256": _runner_binding_digest([[0, 0]])},
+            "cycle_budget": cycle_budget,
+        })
+    except RouteError as exc:
+        raise RouteError("runner-receipt-invalid") from exc
+    return record
+
+
+def _validate_generated_runner_record(record: Any, expected_identity: dict[str, Any]) -> None:
+    """Compare runner evidence with a separately retained generated-input tuple."""
+    if not isinstance(record, dict) or record.get("schema") != "gamebloke.generated-runner-integration/1":
+        raise RouteError("runner-result-invalid")
+    for field in ("fixture", "build", "profile", "input", "cycle_budget"):
+        if record.get(field) != expected_identity.get(field):
+            raise RouteError("runner-result-invalid")
+    observations = record.get("observations")
+    if not isinstance(observations, dict):
+        raise RouteError("runner-result-invalid")
+    for name in ("libretro_callback", "retroarch_presentation", "input_response"):
+        if observations.get(name) != {"status": "unobserved", "reason": "runner-only"}:
+            raise RouteError("runner-result-invalid")
+    native_result = record.get("native_result")
+    if native_result is None:
+        if (record.get("native_json") is not None
+                or observations.get("runner_process", {}).get("status") != "watchdog-expired"):
+            raise RouteError("runner-result-invalid")
+        return
+    native_json = record.get("native_json")
+    if not isinstance(native_json, str):
+        raise RouteError("runner-result-invalid")
+    native_bytes = native_json.encode("utf-8", errors="strict")
+    if hashlib.sha256(native_bytes).hexdigest() != record.get("native_stdout_sha256"):
+        raise RouteError("runner-result-invalid")
+    parsed = _strict_native_result(native_bytes)
+    if parsed != native_result:
+        raise RouteError("runner-result-invalid")
+    fixture_digest = expected_identity["fixture"].get("sha256")
+    timeline_digest = expected_identity["input"].get("sha256")
+    if (native_result["fixture"].get("rom_sha256") != fixture_digest
+            or native_result["claim"]["cart"].get("rom_sha256") != fixture_digest
+            or native_result["claim"]["input_timeline"].get("sha256") != timeline_digest
+            or native_result["time"].get("budget_cycles") != str(expected_identity["cycle_budget"])):
+        raise RouteError("runner-result-invalid")
+    if observations.get("complete_frame") != native_result["phase10"].get("frame"):
+        raise RouteError("runner-result-invalid")
+    if observations.get("guest_progress", {}).get("status") != native_result.get("status"):
+        raise RouteError("runner-result-invalid")
+    raw_observation = observations.get("raw_video_artifact")
+    if not isinstance(raw_observation, dict) or raw_observation.get("present") != native_result["raw_video"].get("emitted"):
+        raise RouteError("runner-result-invalid")
+
+
+def run_generated_runner_integration(build_dir: str | os.PathLike[str]) -> list[dict[str, Any]]:
+    """Test-only route to the real runner, restricted to the two owned fixtures."""
+    repo_root = _repo_root().resolve(strict=True)
+    build_root = repo_root / "build"
+    requested = Path(build_dir)
+    if not requested.is_absolute():
+        requested = repo_root / requested
+    try:
+        _assert_no_symlink_components(requested, repo_root, allow_missing_tail=False)
+        resolved_build = requested.resolve(strict=True)
+        resolved_build.relative_to(build_root.resolve(strict=True))
+    except (OSError, ValueError, RouteError) as exc:
+        raise RouteError("runner-build-invalid") from exc
+    if not resolved_build.is_dir():
+        raise RouteError("runner-build-invalid")
+
+    runner = resolved_build / "gamebloke-run"
+    fixture_paths: dict[str, Path] = {}
+    for fixture_id, filename in GENERATED_RUNNER_FIXTURES.items():
+        path = resolved_build / "generated" / "fixtures" / filename
+        _regular_generated_file(path)
+        _assert_no_symlink_components(path, resolved_build, allow_missing_tail=False)
+        fixture_paths[fixture_id] = path
+    try:
+        _regular_generated_file(runner, executable=True)
+    except RouteError as exc:
+        raise RouteError("runner-fixture-missing") from exc
+    _assert_no_symlink_components(runner, resolved_build, allow_missing_tail=False)
+    cache_path = resolved_build / "CMakeCache.txt"
+    _assert_no_symlink_components(cache_path, resolved_build, allow_missing_tail=False)
+    try:
+        cache = _read_generated_file(cache_path, maximum=4 * 1024 * 1024)
+    except OSError as exc:
+        raise RouteError("runner-build-invalid") from exc
+    cache_text = cache.decode("utf-8", errors="replace")
+    source_lines = [line.split("=", 1)[1] for line in cache_text.splitlines()
+                    if line.startswith("CMAKE_HOME_DIRECTORY:INTERNAL=")]
+    if source_lines != [str(repo_root)]:
+        raise RouteError("runner-build-invalid")
+
+    profile_path = repo_root / "profiles" / "agb.json"
+    _assert_no_symlink_components(profile_path, repo_root, allow_missing_tail=False)
+    profile_bytes = _read_generated_file(profile_path, maximum=MAX_METADATA_BYTES)
+    profile = _read_json_bytes(profile_bytes)
+    if (profile.get("schema") != "gamebloke.profile/1" or profile.get("profile_version") != 16
+            or profile.get("id") != "agb" or profile.get("machine") != "agb"
+            or profile.get("boot") != "direct-start" or profile.get("bios_provider") != "none"
+            or profile.get("cart") != {"kind": "rom-only"}):
+        raise RouteError("runner-build-invalid")
+    profile_binding = {
+        "path": "profiles/agb.json",
+        "sha256": hashlib.sha256(profile_bytes).hexdigest(),
+        "values": {"id": "agb", "version": 16, "boot": "direct-start", "bios": "none", "cart": "rom-only"},
+    }
+    try:
+        revision_result = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, check=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RouteError("runner-build-invalid") from exc
+    build_binding = {
+        "source_revision": revision_result.stdout.strip(),
+        "runner_sha256": hashlib.sha256(_read_generated_file(runner, maximum=128 * 1024 * 1024)).hexdigest(),
+        "cmake_cache_sha256": hashlib.sha256(cache).hexdigest(),
+    }
+    core_library = resolved_build / "libgamebloke_core.a"
+    _assert_no_symlink_components(core_library, resolved_build, allow_missing_tail=False)
+    _regular_generated_file(core_library)
+    build_binding["core_sha256"] = hashlib.sha256(
+        _read_generated_file(core_library, maximum=128 * 1024 * 1024)
+    ).hexdigest()
+
+    results: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory(prefix="gamebloke-phase28-generated-runner-", dir="/private/tmp") as temp_name:
+        temp = Path(temp_name)
+        os.chmod(temp, 0o700)
+        input_path = temp / "neutral-input.txt"
+        input_path.write_bytes(GENERATED_INPUT_SCRIPT)
+        os.chmod(input_path, 0o600)
+        for index, (fixture_id, fixture_path) in enumerate(fixture_paths.items()):
+            video_path = temp / f"{fixture_id}-{index}.bgr555"
+            results.append(_run_generated_runner_case(
+                runner, fixture_path, fixture_id,
+                cycle_budget=GENERATED_RUNNER_CYCLES,
+                input_path=input_path,
+                video_path=(video_path if fixture_id == "owned-arm-loop" else None),
+                build_binding=build_binding,
+                profile_binding=profile_binding,
+            ))
+            # A second fresh pass fixture run proves that stable inputs retain
+            # their identity while the process/execution identity changes.
+            if fixture_id == "owned-arm-pass":
+                results.append(_run_generated_runner_case(
+                    runner, fixture_path, fixture_id,
+                    cycle_budget=GENERATED_RUNNER_CYCLES,
+                    input_path=input_path,
+                    video_path=None,
+                    build_binding=build_binding,
+                    profile_binding=profile_binding,
+                ))
+    return results
 
 
 def _load_inputs(args: argparse.Namespace, repo_root: Path, private_root: Path) -> tuple[Path, Path, Path, dict[str, Any]]:
