@@ -653,6 +653,12 @@ elseif(GBL_LANE STREQUAL "diagnostics")
   include(tests/determinism.cmake)
   if(GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
     gbl_add_test(
+      NAME homebrew.rkanoid.admission-controls
+      LABELS control homebrew
+      COMMAND "${CMAKE_COMMAND}"
+        "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+        -P "${CMAKE_SOURCE_DIR}/tests/gates/rkanoid_admission_case.cmake")
+    gbl_add_test(
       NAME homebrew.rkanoid.gameplay
       LABELS core game guest homebrew integration
       COMMAND "${CMAKE_COMMAND}"
