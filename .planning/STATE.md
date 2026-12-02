@@ -5,16 +5,16 @@ milestone_name: Drill Dozer Startup Route
 current_phase: 28
 current_phase_name: Drill Dozer Startup Diagnosis
 status: Ready for Phase 28 discussion
-stopped_at: v9.0 roadmap approved
-last_updated: "2026-12-01T23:18:36.173Z"
+stopped_at: Completed 28-01 plan; continuing to 28-02
+last_updated: "2026-12-02T00:16:54.396Z"
 last_activity: 2026-12-01
 last_activity_desc: v9.0 roadmap drafted and requirements mapped
-state_head: 75d18d52eab97eb17c772bedc5137c3fcfdf16b9
+state_head: ead1c44647fa3a1b4f4df2b2e9e932ab9a8f2010
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 3
-  completed_plans: 0
+  completed_plans: 1
   percent: 0
 ---
 
@@ -226,6 +226,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 24 P01 | 17m 10s | 2 tasks | 2 files |
 | Phase 24 P02 | 1h 59m | 3 tasks | 3 files |
 | Phase 24.1 P02 | not measured | 2 tasks | 7 files |
+| Phase 28 P01 | 56 min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -632,6 +633,7 @@ Recent decisions affecting current work:
 - [Phase 24.1]: Dynamic Libretro consumer now verifies lifecycle, timed input, complete-frame fallback, capability-aware duplication, and bounded stereo PCM through the real module. — Keep the generated diagnostic and integration checks local-only under their recorded rights limits; Phase 24 retail qualification and BIOS G4 remain separate gates.
 - [Phase 24]: Owner decision (2026-11-29): Keep the existing Phase 24 commercial-route stop; do not start Phase 25 or further route investigation unless the owner reopens scope. — The primary route stops at a BIOS-dependent SWI, the alternate has no verified endpoint, D-06 authorizes research and scope definition only, and BIOS G4 remains open. This preserves existing authority and scope limits.
 - [Phase 24]: Owner decision (2026-11-29): Reopen a narrow, research-only review of the existing commercial route candidates to clarify the observed SWI blocker; no BIOS files/use, implementation, or new titles are authorized. — The review found no accessible first-party per-call reference. v7.0 was rescoped and closed at route triage plus the diagnostic Libretro foundation; future retail work remains gated.
+- [Phase 28]: Keep public route preflight metadata-only; confine real runner execution to fixed generated fixtures. — The exact Drill Dozer permission, rights-use record, and attempt-specific host grant are absent. Generated-fixture integration verifies the runner contract without crossing the commercial-content or host-authorization boundary.
 
 ### Pending Todos
 
@@ -765,9 +767,9 @@ Preserve their scope and authority constraints if reopened.
 
 ## Session Continuity
 
-Last session: 2026-12-01T21:43:43.450Z
-Stopped at: v9.0 roadmap approved
-Resume file: .planning/ROADMAP.md
+Last session: 2026-12-02T00:16:54.369Z
+Stopped at: Completed 28-01 plan; continuing to 28-02
+Resume file: Next: execute Phase 28 Plan 02
 
 ## Operator Next Steps
 
