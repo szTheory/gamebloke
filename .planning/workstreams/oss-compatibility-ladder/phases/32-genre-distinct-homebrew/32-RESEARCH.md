@@ -48,11 +48,13 @@ BIOS boot or replacement BIOS work, authored BIOS code, save support, commercial
 |----|-------------|------------------|
 | HOME-02 | A second, genre-distinct homebrew route is admitted only if its exact packaged assets and source terms, reproducible build, no-save and device behavior, and observable result are reviewed. If no candidate passes those gates, the route records the concrete blocker and remains deferred. | Solar Guard has a source-confirmed shooter event but unresolved packaged audio terms and unpinned build inputs. [CITED: [Makefile](https://github.com/Deft-Spade/Solar-Guard/blob/7418bdbeccbc62366e1abd57526402990973d9a8/Solar_Guard/Makefile), [soundtrack README](https://github.com/Deft-Spade/Solar-Guard/blob/7418bdbeccbc62366e1abd57526402990973d9a8/Original%20Soundtrack/README.md)] Ghost Capture has distinct interaction and framework SRAM access. [CITED: [game source](https://github.com/gbadev-org/microjam23/blob/26a0067d5117828f89503644740a616d9f4e73f1/src/ghost_capture_game.cpp), [SRAM implementation](https://github.com/gbadev-org/microjam23/blob/26a0067d5117828f89503644740a616d9f4e73f1/src/mj/mj_sram_data.cpp)] Neither route is admitted; a deferral records blockers and zero passes. |
 
-[VERIFIED: .planning/workstreams/oss-compatibility-ladder/REQUIREMENTS.md:32-35] The requirement says:
+**Planning-time snapshot** — at the time this research was written, before the documented deferral was completed, HOME-02 was unchecked in `.planning/workstreams/oss-compatibility-ladder/REQUIREMENTS.md:32-35`:
 > - [ ] **HOME-02**: A second, genre-distinct homebrew route is admitted only if
 >   its exact packaged assets and source terms, reproducible build, no-save and
 >   device behavior, and observable result are reviewed. If no candidate passes
 >   those gates, the route records the concrete blocker and remains deferred.
+
+The current requirements file marks HOME-02 complete through the documented deferral; this excerpt preserves its planning-time status.
 </phase_requirements>
 
 ## Summary
