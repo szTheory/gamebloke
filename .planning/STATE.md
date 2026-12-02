@@ -4,18 +4,18 @@ milestone: v9.0
 milestone_name: Drill Dozer Startup Route
 current_phase: 28
 current_phase_name: Drill Dozer Startup Diagnosis
-current_plan: 2
+current_plan: 3
 status: In Progress — Phase 28 Plan 02
-stopped_at: Completed 28-01 plan; continuing to 28-02
-last_updated: "2026-12-02T00:18:09.903Z"
+stopped_at: Completed 28-02 plan; continuing with 28-03 metadata-only disposition
+last_updated: "2026-12-02T00:48:45.670Z"
 last_activity: 2026-12-01
 last_activity_desc: v9.0 roadmap drafted and requirements mapped
-state_head: 26218cd9350aac21e2170d81faff24cfdd52a90c
+state_head: 3af7413957d830c17d34c565a75d822dec161c66
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 3
-  completed_plans: 1
+  completed_plans: 2
   percent: 0
 ---
 
@@ -32,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-12-01)
 ## Current Position
 
 Phase: 28 (Drill Dozer Startup Diagnosis) — READY TO EXECUTE
-Current Plan: 2
+Current Plan: 3
 Total Plans in Phase: 3
 Status: In Progress — Phase 28 Plan 02
 Last activity: 2026-12-01 — completed Plan 28-01; continuing with synthetic-only Plan 28-02
@@ -636,6 +636,8 @@ Recent decisions affecting current work:
 - [Phase 24]: Owner decision (2026-11-29): Keep the existing Phase 24 commercial-route stop; do not start Phase 25 or further route investigation unless the owner reopens scope. — The primary route stops at a BIOS-dependent SWI, the alternate has no verified endpoint, D-06 authorizes research and scope definition only, and BIOS G4 remains open. This preserves existing authority and scope limits.
 - [Phase 24]: Owner decision (2026-11-29): Reopen a narrow, research-only review of the existing commercial route candidates to clarify the observed SWI blocker; no BIOS files/use, implementation, or new titles are authorized. — The review found no accessible first-party per-call reference. v7.0 was rescoped and closed at route triage plus the diagnostic Libretro foundation; future retail work remains gated.
 - [Phase 28]: Keep public route preflight metadata-only; confine real runner execution to fixed generated fixtures. — The exact Drill Dozer permission, rights-use record, and attempt-specific host grant are absent. Generated-fixture integration verifies the runner contract without crossing the commercial-content or host-authorization boundary.
+- [Phase 28]: Libretro callback delivery uses fixed identity-free markers after callback return. — The generated installed-consumer test proves event ordering and fresh valid-frame distinction without changing guest data or application presentation claims.
+- [Phase 28]: RetroArch host readiness requires exact attempt-bound configuration and demonstrated OS save denial. — A redirected save directory or unsupported export alone does not prove the host boundary.
 
 ### Pending Todos
 
@@ -692,6 +694,7 @@ Preserve their scope and authority constraints if reopened.
 - Phase 7 plan-path hygiene was resolved on 2026-11-16 by replacing local absolute paths with `$HOME` references. The canonical local workflow passed after the correction; see the Phase 7 Plan 01 deferred-items record.
 - macOS managed LaunchServices denied the installed RetroArch smoke with kLSNoLaunchPermissionErr; that result remains historical and was not retried. The owner ran the dependency-free terminal Libretro host and accepted the visible original demo; G6 is recorded as accepted for this scope. The terminal preview is downsampled and sub-real-time, and does not establish hardware qualification or broad compatibility.
 - Phase 24 D-06 owner decision was received on 2026-11-27: the owner authorizes a separately scoped, rights-reviewed investigation of the exact primary-route SWI/BIOS blocker and the next evidence-based gap. This authorizes research and scope definition only. It does not authorize BIOS bytes or use, BIOS-stub implementation (G4 remains open), new title probes outside the three approved roles, public CI, or redistribution. The sanitized private handoff remains non-ready; this decision is not gameplay qualification or approval to implement a broader profile.
+- Phase 28 host confinement remains blocked: macOS sandbox-exec refused policy application (sandbox-apply-denied), so default-deny save access has not been proven.
 
 ### Roadmap Evolution
 
@@ -769,9 +772,9 @@ Preserve their scope and authority constraints if reopened.
 
 ## Session Continuity
 
-Last session: 2026-12-02T00:16:54.369Z
-Stopped at: Completed 28-01 plan; continuing to 28-02
-Resume file: Next: execute Phase 28 Plan 02
+Last session: 2026-12-02T00:48:45.647Z
+Stopped at: Completed 28-02 plan; continuing with 28-03 metadata-only disposition
+Resume file: Next: execute Phase 28 Plan 03
 
 ## Operator Next Steps
 
