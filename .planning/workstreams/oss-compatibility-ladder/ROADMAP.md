@@ -57,7 +57,10 @@ Plans:
 2. For an eligible candidate, a developer can replay one fixed, bounded scenario from fresh headless state and see a source-confirmed semantic input/result checkpoint, applicable byte-level outputs, and a negative control that distinguishes the expected action from an unchanged state. A failed or stopped run records the observed boundary and leaves the checkpoint unverified.
 3. If neither eligible route can add meaningful evidence or satisfy its prerequisites, the decision records the failed condition for each candidate assessed, any check excluded by the stopping rule, and the evidence that could reopen the choice. The second route remains deferred with zero fixture passes.
 
-**Plans**: TBD
+**Plans:** 1 plan
+
+Plans:
+- [ ] 32-01-PLAN.md — Document both admission blockers and verify the zero-pass deferral.
 
 ### Phase 33: Targeted External Test Decision
 
