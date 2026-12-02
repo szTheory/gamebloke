@@ -266,6 +266,7 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
     set(GBL_GENERATED_ROOT "${CMAKE_BINARY_DIR}/generated")
     file(MAKE_DIRECTORY "${GBL_GENERATED_ROOT}")
     set(GBL_FIXTURE_DIR "${GBL_GENERATED_ROOT}/fixtures")
+    file(MAKE_DIRECTORY "${GBL_FIXTURE_DIR}")
     set(GBL_PRODUCTION_INDEX_DIR "${GBL_GENERATED_ROOT}/production")
     set(GBL_CONTROL_INDEX_DIR "${GBL_GENERATED_ROOT}/control")
     set(GBL_PRODUCTION_INDEX "${GBL_PRODUCTION_INDEX_DIR}/fixture_index.h")
@@ -273,6 +274,10 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
     set(GBL_CONTROL_MANIFEST "${GBL_CONTROL_INDEX_DIR}/manifest.json")
     set(GBL_MANIFEST_INPUT "${CMAKE_SOURCE_DIR}/tests/fixtures/manifest.json")
     set(GBL_FIXTURE_INDEX_EXTRA_DEPENDS "")
+    list(APPEND GBL_FIXTURE_INDEX_EXTRA_DEPENDS
+      "${CMAKE_SOURCE_DIR}/tests/fixtures/rkanoid-fast-boot.patch"
+      "${CMAKE_SOURCE_DIR}/tests/fixtures/rkanoid-homebrew-NOTICE.md"
+      "${CMAKE_SOURCE_DIR}/tests/fixtures/rkanoid-MIT-LICENSE.txt")
     if(GBL_LANE STREQUAL "local-audio")
       set(GBL_AUDIO_MANIFEST
         "${CMAKE_SOURCE_DIR}/tests/fixtures/audio-manifest.json")
@@ -646,6 +651,17 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan")
   include(tests/determinism.cmake)
 elseif(GBL_LANE STREQUAL "diagnostics")
   include(tests/determinism.cmake)
+  if(GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
+    gbl_add_test(
+      NAME homebrew.rkanoid.gameplay
+      LABELS core game guest homebrew integration
+      COMMAND "${CMAKE_COMMAND}"
+        "-DBIN=${CMAKE_BINARY_DIR}"
+        "-DMANIFEST=${CMAKE_SOURCE_DIR}/tests/fixtures/manifest.json"
+        "-DTOOLCHAIN_ROOT=${GBL_TOOLCHAIN_ROOT_ABSOLUTE}/arm-none-eabi/${GBL_DIAGNOSTIC_HOST}-15.2.1-1.1"
+        -P "${CMAKE_SOURCE_DIR}/tests/gates/homebrew_rkanoid.cmake")
+    set_tests_properties(homebrew.rkanoid.gameplay PROPERTIES TIMEOUT 180)
+  endif()
 elseif(GBL_LANE STREQUAL "local-timer0")
   include(tests/determinism.cmake)
   gbl_add_test(
