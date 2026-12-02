@@ -75,6 +75,7 @@ endforeach()
 function(run_gate manifest_path)
   file(REMOVE "${log}")
   execute_process(COMMAND "${CMAKE_COMMAND}" -E env "GBL_RKANOID_SENTINELS=${log}"
+    "GBL_RKANOID_CONTROL=${ARGN}"
     "${CMAKE_COMMAND}" "-DBIN=${bin}" "-DMANIFEST=${manifest_path}"
     "-DTOOLCHAIN_ROOT=${toolchain}" "-DGIT_EXECUTABLE=${bin}/git"
     "-DPATCH_EXECUTABLE=${bin}/patch" "-DMAKE_EXECUTABLE=${bin}/make" -P "${gate}"
@@ -234,4 +235,93 @@ foreach(path IN ITEMS "${notice}" "${license}")
 endforeach()
 file(APPEND "${repo}/${license}" "\ncontrol changes the bundled license bytes\n")
 expect_refusal(altered-license "${manifest}" license-digest-mismatch)
+file(COPY_FILE "${SRC}/${license}" "${repo}/${license}")
+
+# Exercise the real route assertions with a synthetic fixture and runner.
+# Replace only the image pin in the disposable gate and its manifest.
+file(WRITE "${bin}/stub-image" "rkanoid control image")
+file(SHA256 "${bin}/stub-image" stub_image_sha)
+string(JSON image_sha GET "${row}" build artifact sha256)
+gbl_text_mutate("${gate}" "${image_sha}" "${stub_image_sha}")
+file(WRITE "${mutation}" "${one_row}")
+gbl_json_mutate_set("${mutation}" "\"${stub_image_sha}\"" fixtures 0 build artifact sha256)
+
+executable("${bin}/git" [=[#!/bin/sh
+printf 'git %s\n' "$*" >> "$GBL_RKANOID_SENTINELS"
+case "$1" in
+  checkout) mkdir -p '@rkanoid/current-modern' ;;
+  rev-parse) printf '%s\n' b61cb1e8d6646789c833522a7d3d64adda27581a ;;
+esac
+]=])
+executable("${bin}/patch" [=[#!/bin/sh
+printf 'patch %s\n' "$*" >> "$GBL_RKANOID_SENTINELS"
+]=])
+executable("${bin}/make" [=[#!/bin/sh
+printf 'make %s\n' "$*" >> "$GBL_RKANOID_SENTINELS"
+cp "$(dirname "$0")/stub-image" rkanoid-modern.bin
+]=])
+executable("${bin}/gamebloke-run" [=[#!/usr/bin/env python3
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+
+args = dict(zip(sys.argv[1::2], sys.argv[2::2]))
+input_text = Path(args["--input-script"]).read_text()
+right = "4000000 16\n" in input_text
+frame = bytes([1 if right else 2, 0]) * 38400
+Path(args["--video-output"]).write_bytes(frame)
+sha = hashlib.sha256(frame).hexdigest()
+rom_sha = hashlib.sha256(Path(args["--rom"]).read_bytes()).hexdigest()
+mode = os.environ["GBL_RKANOID_CONTROL"]
+epoch = 20 if mode == "earlier-frame" and not right else 21
+sample_cycle = epoch * 280896
+cycles = 5996200 if mode == "early-stop" and not right else (6096199 if right else 6096200)
+with open(os.environ["GBL_RKANOID_SENTINELS"], "a") as calls:
+    calls.write(f"runner {Path(args['--video-output']).stem} epoch={epoch} cycles={cycles}\n")
+print(json.dumps({
+    "status": "TIMEOUT", "reason": "cycle-budget", "semantic": {"state": "absent"},
+    "fixture": {"id": args["--fixture"], "ran": True, "rom_sha256": rom_sha},
+    "claim": {
+        "machine": "agb", "boot": "direct-start", "bios_provider": "none",
+        "cart": {"kind": "rom-only", "rom_sha256": rom_sha},
+        "input_timeline": {
+            "kind": "script",
+            "sha256": ("94722ab4d5bbddda0b8a87cd4998a686bb34cba4281d35f4e4b07f0556026a08"
+                       if right else "8971d49e3fe89cd1014434f9e7e8a4d564bccc63f16887e3c161631d52ee5f15"),
+        },
+    },
+    "time": {"cycles": str(cycles), "budget_cycles": args["--cycles"]},
+    "phase8": {"keypad": {"applied_events": 7 if right else 5, "pending_events": 0, "keyinput": 1023}},
+    "phase10": {"profile_version": 16, "frame": {
+        "state": "valid", "byte_length": len(frame), "epoch": str(epoch),
+        "sample_cycle": str(sample_cycle), "completion_cycle": str(sample_cycle + 197120),
+    }},
+    "raw_video": {"emitted": True, "byte_length": len(frame), "sha256": sha},
+}))
+sys.exit(1)
+]=])
+
+run_gate("${mutation}" matching-frame)
+if(NOT rc STREQUAL "0" OR NOT observed MATCHES "route_passes=1 stage=complete")
+  message(FATAL_ERROR "rkanoid-admission-controls: matching frame control failed: ${observed}")
+endif()
+foreach(mode IN ITEMS earlier-frame early-stop)
+  run_gate("${mutation}" "${mode}")
+  file(READ "${log}" invocations)
+  if(mode STREQUAL "earlier-frame")
+    set(expected_call "runner no-right epoch=20 cycles=6096200")
+    set(expected_refusal "no-right frame-boundary-mismatch")
+  else()
+    set(expected_call "runner no-right epoch=21 cycles=5996200")
+    set(expected_refusal "no-right stop-boundary-mismatch")
+  endif()
+  if(NOT rc STREQUAL "1" OR NOT invocations MATCHES "${expected_call}" OR
+     NOT observed MATCHES "route_passes=0 stage=no-right checks_not_run=replay-comparison,changed-input-comparison" OR
+     NOT observed MATCHES "${expected_refusal}" OR observed MATCHES "route_passes=1")
+    message(FATAL_ERROR "rkanoid-admission-controls: ${mode} was not refused: ${observed}")
+  endif()
+  message(STATUS "rkanoid-admission-controls: ${mode} refused before frame comparison")
+endforeach()
 message(STATUS "rkanoid-admission-controls: pass")

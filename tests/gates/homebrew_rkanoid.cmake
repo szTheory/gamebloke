@@ -34,6 +34,11 @@ string(CONCAT recipe
   "profile=${profile_machine}/${profile_boot}/${profile_bios}/${profile_cart}; "
   "save=${profile_save}; peripherals=${profile_peripherals}")
 set(frame_budget 6096200)
+# The last CPU unit can be refused when one cycle remains in this route.
+math(EXPR minimum_stop "${frame_budget} - 1")
+set(expected_frame_epoch 21)
+set(expected_sample_cycle 5898816)
+set(expected_completion_cycle 6095936)
 set(all_black_sha
   "e2cc2a1fa6131cf4d86faa3baf78851f35a36853e2467c257b3df9d89e85cce5")
 
@@ -381,6 +386,12 @@ function(homebrew_run case_name input_text expected_events output_sha)
     "${run_output}" phase10 frame state)
   string(JSON frame_bytes ERROR_VARIABLE frame_bytes_error GET
     "${run_output}" phase10 frame byte_length)
+  string(JSON frame_epoch ERROR_VARIABLE frame_epoch_error GET
+    "${run_output}" phase10 frame epoch)
+  string(JSON sample_cycle ERROR_VARIABLE sample_cycle_error GET
+    "${run_output}" phase10 frame sample_cycle)
+  string(JSON completion_cycle ERROR_VARIABLE completion_cycle_error GET
+    "${run_output}" phase10 frame completion_cycle)
   string(JSON video_emitted ERROR_VARIABLE video_error GET
     "${run_output}" raw_video emitted)
   string(JSON video_bytes ERROR_VARIABLE video_bytes_error GET
@@ -392,7 +403,8 @@ function(homebrew_run case_name input_text expected_events output_sha)
       fixture_ran_error fixture_sha_error machine_error boot_error bios_error
       cart_error cart_sha_error profile_error cycles_error budget_error timeline_kind_error
       timeline_sha_error semantic_error events_error pending_error keyinput_error
-      frame_error frame_bytes_error video_error video_bytes_error sha_error)
+      frame_error frame_bytes_error frame_epoch_error sample_cycle_error
+      completion_cycle_error video_error video_bytes_error sha_error)
     if(NOT "${${error_name}}" STREQUAL "NOTFOUND")
       homebrew_fail(
         "${case_name} malformed-run-result: ${${error_name}}")
@@ -401,10 +413,8 @@ function(homebrew_run case_name input_text expected_events output_sha)
 
   if(expected_events EQUAL 7)
     set(expected_timeline_sha "94722ab4d5bbddda0b8a87cd4998a686bb34cba4281d35f4e4b07f0556026a08")
-    set(last_event 4500000)
   else()
     set(expected_timeline_sha "8971d49e3fe89cd1014434f9e7e8a4d564bccc63f16887e3c161631d52ee5f15")
-    set(last_event 3350000)
   endif()
   if(NOT status STREQUAL "TIMEOUT" OR NOT reason STREQUAL "cycle-budget" OR
       NOT actual_fixture_id STREQUAL fixture_id OR NOT fixture_ran OR
@@ -412,7 +422,6 @@ function(homebrew_run case_name input_text expected_events output_sha)
       NOT machine STREQUAL profile_machine OR NOT boot STREQUAL profile_boot OR
       NOT bios STREQUAL profile_bios OR NOT cart STREQUAL profile_cart OR
       NOT actual_profile STREQUAL profile_version OR NOT budget STREQUAL frame_budget OR
-      NOT cycles MATCHES "^[0-9]+$" OR cycles LESS last_event OR cycles GREATER budget OR
       NOT timeline_kind STREQUAL "script" OR NOT timeline_sha STREQUAL expected_timeline_sha OR
       NOT semantic STREQUAL "absent" OR
       NOT applied_events STREQUAL "${expected_events}" OR
@@ -434,13 +443,21 @@ function(homebrew_run case_name input_text expected_events output_sha)
     homebrew_fail(
       "${case_name} frame-integrity-failed (${actual_bytes}/${actual_sha}/${reported_sha})")
   endif()
+  if(NOT frame_epoch STREQUAL expected_frame_epoch OR
+     NOT sample_cycle STREQUAL expected_sample_cycle OR
+     NOT completion_cycle STREQUAL expected_completion_cycle)
+    homebrew_fail("${case_name} frame-boundary-mismatch: epoch=${frame_epoch} sample_cycle=${sample_cycle} completion_cycle=${completion_cycle}")
+  endif()
+  if(NOT cycles STREQUAL minimum_stop AND NOT cycles STREQUAL frame_budget)
+    homebrew_fail("${case_name} stop-boundary-mismatch: cycles=${cycles}/${budget}")
+  endif()
   string(STRIP "${input_text}" input_display)
   string(REPLACE " " "/" input_display "${input_display}")
   string(REPLACE "\n" "," input_display "${input_display}")
   message(STATUS "homebrew-rkanoid: scenario=${case_name} fresh_process=true profile=${machine}/${boot}/${bios}/${cart} profile_version=${actual_profile} image_sha256=${fixture_sha}")
   message(STATUS "homebrew-rkanoid: scenario=${case_name} input_events=${input_display} input_timeline_sha256=${timeline_sha} applied_events=${applied_events} pending_events=${pending_events} keyinput=${keyinput}")
   message(STATUS "homebrew-rkanoid: scenario=${case_name} exit_code=${run_result} status=${status} reason=${reason} cycles=${cycles} budget_cycles=${budget}")
-  message(STATUS "homebrew-rkanoid: scenario=${case_name} semantic=${semantic} frame=${frame_state} emitted=true byte_length=${actual_bytes} sha256=${actual_sha} reported_sha256=${reported_sha}")
+  message(STATUS "homebrew-rkanoid: scenario=${case_name} semantic=${semantic} frame=${frame_state} emitted=true byte_length=${actual_bytes} sha256=${actual_sha} reported_sha256=${reported_sha} epoch=${frame_epoch} sample_cycle=${sample_cycle} completion_cycle=${completion_cycle}")
   set(${output_sha} "${actual_sha}" PARENT_SCOPE)
 endfunction()
 

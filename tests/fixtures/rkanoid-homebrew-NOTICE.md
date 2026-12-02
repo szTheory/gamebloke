@@ -42,7 +42,9 @@ image digest. The generated image is removed after the route.
 
 Three fresh headless runs use the `agb` direct-start, BIOS-none, ROM-only
 profile with no save device or optional peripherals. All use a fixed Start/A
-sequence and a 6,096,200-cycle budget. Two cases include the same Right input and
+sequence and a 6,096,200-cycle budget. The route accepts a stop at the budget
+or one cycle earlier and compares frames at epoch 21, from sample cycle
+5,898,816 through completion cycle 6,095,936. Two cases include the same Right input and
 must produce the same valid, non-black raw frame. The control omits Right and
 must produce a different valid, non-black frame. There is no independent
 title-menu-to-gameplay witness, so the evidence is input-to-video response and
