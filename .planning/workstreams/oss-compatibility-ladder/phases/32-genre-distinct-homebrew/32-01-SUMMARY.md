@@ -13,7 +13,7 @@ requires:
 provides:
   - Machine-readable Phase 32 deferral for Solar Guard and Ghost Capture
   - HOME-02 completion through the documented deferral branch
-  - Phase 33 decision input pending independent Phase 32 verification
+  - Verified Phase 33 handoff after independent Phase 32 verification
 affects: [Phase 33 Targeted External Test Decision, Phase 34 Ladder Value Assessment]
 
 # Actuals measured from the plan-scoped diff and persisted commit ledger.
@@ -47,7 +47,7 @@ key-files:
 key-decisions:
   - "Complete HOME-02 through a documented deferral because neither candidate passes its admission prerequisites."
   - "Keep fixture passes at zero and add no recurring CI registration."
-  - "Keep Phase 32 current and in progress until its independent verifier passes; Phase 33 planning follows that gate."
+  - "Hold Phase 32 in progress until its independent verifier passes; mark it complete and advance to Phase 33 only after the gate passes."
 
 patterns-established:
   - "A source-based candidate hypothesis remains distinct from an observed guest result."
@@ -92,8 +92,8 @@ status: complete
 
 - Recorded both pinned candidates, their source-grounded behavior hypotheses, admission blockers, excluded checks and reopening evidence in [the decision record](32-HOMEBREW-DECISION.json).
 - Preserved the four Phase 32 research dispositions and linked them to the machine-readable deferral.
-- Completed HOME-02 through documented deferral, recorded zero fixture passes and no CI registration, and left Phase 33 planning gated on independent Phase 32 verification.
-- Passed the decision-record, handoff consistency, protected fixture inventory and scoped whitespace checks before the GSD phase-progress gate ran. No source/assets were imported, no candidate build or guest route was run, and no emulator suite was needed.
+- Completed HOME-02 through documented deferral, recorded zero fixture passes and no CI registration, and advanced to Phase 33 after independent Phase 32 verification passed.
+- Passed the decision-record, handoff consistency, protected fixture inventory and scoped whitespace checks. No candidate source/assets were imported, built, or run. The required prior-phase regression gate passed the configured Phase 7–12 fast selectors: 37/37 CTests, with no skipped or unrun tests.
 
 ## Task Commits
 
@@ -106,7 +106,7 @@ Each task was committed atomically:
 
 - `32-HOMEBREW-DECISION.json` - Candidate dispositions, pinned source references, blockers, excluded checks, reopening evidence and zero-pass accounting.
 - `32-RESEARCH.md` - Links the existing research dispositions to the execution record and restates the observed boundary.
-- `REQUIREMENTS.md`, `ROADMAP.md`, `STATE.md`, and `state.json` - Record HOME-02 completion, Phase 32's pending verification gate, and Phase 33 as the next phase after verification.
+- `REQUIREMENTS.md`, `ROADMAP.md`, `STATE.md`, and `state.json` - Record HOME-02 completion, Phase 32 verification, and Phase 33 as the next phase.
 - `32-VALIDATION.md` - Records the local check results and measured feedback times.
 
 ## Decisions Made
@@ -123,9 +123,9 @@ None — plan executed as written.
 
 The decision-record validator required several evidence descriptions to follow its ordered assertions. The record was corrected before its task commit, and the complete contract passed afterward.
 
-## Phase-Level Verification Handoff
+## Phase-Level Verification
 
-After the summary was written, the required `roadmap.update-plan-progress` command found 1/1 plans summarized but no phase verification report. It correctly returned `complete: false`, changed the roadmap progress row to `In Progress`, and labeled the plan count `1/1 plans executed`. The plan's handoff validator then failed its completion assertion. The independent Phase 32 verifier must create a passed `32-VERIFICATION.md`; the orchestrator can then rerun the roadmap update and finish the phase-level handoff. The plan tasks and their local checks are complete, but Phase 32 remains in progress until that verification gate passes.
+After the plan summary was written, `roadmap.update-plan-progress` correctly kept Phase 32 in progress until an independent verifier report existed. The verifier passed 4/4 must-haves at 2026-12-02T23:17:33Z; the [verification report](32-VERIFICATION.md) records the deferral evidence and fingerprint. The normal GSD `phase.complete` update then marked Phase 32 complete and advanced the workstream to Phase 33.
 
 ## User Setup Required
 
@@ -133,7 +133,7 @@ None — no external service or user setup is required.
 
 ## Next Phase Readiness
 
-After the independent Phase 32 verifier passes, Phase 33 can use the deferral and current coverage inventory to decide whether one narrowly scoped external test adds evidence. Until then, Phase 32 remains the current in-progress phase. The Solar Guard rights/build blockers and Ghost Capture SRAM blocker remain documented. No owner action is needed to preserve this handoff.
+Phase 33 is now current and ready to plan. It can use the deferral and current coverage inventory to decide whether one narrowly scoped external test adds evidence. The Solar Guard rights/build blockers and Ghost Capture SRAM blocker remain documented. No owner action is needed to preserve this handoff.
 
 ---
 *Phase: 32-genre-distinct-homebrew*

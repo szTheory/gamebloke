@@ -45,3 +45,11 @@ created: "2026-12-02"
 - [x] `status: verified` set in frontmatter
 
 **Approval:** verified 2026-12-02
+
+## Security Audit 2026-12-02
+
+| Metric | Count |
+|---|---|
+| Threats found | 2 |
+| Closed | 2 |
+| Open | 0 |

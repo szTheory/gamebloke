@@ -2,21 +2,21 @@
 gsd_state_version: "1.0"
 milestone: v10.0
 milestone_name: OSS and Homebrew Compatibility Ladder
-current_phase: 32
-current_phase_name: Genre-Distinct Homebrew
-current_plan: 01 executed; independent phase verification pending
-status: executing
-stopped_at: Phase 32 plan executed; independent phase verification is next
-last_updated: "2026-12-02T22:57:44Z"
+current_phase: 33
+current_phase_name: Targeted External Test Decision
+current_plan: Not started
+status: planning
+stopped_at: Phase 32 verified and complete; ready to plan Phase 33
+last_updated: "2026-12-02T23:52:24.674Z"
 last_activity: 2026-12-02
-last_activity_desc: Phase 32 plan executed; independent verification pending
-state_head: 9809df13dd7b4787e217dd8b8ce7c8b66eb5a303
+last_activity_desc: Phase 32 recovery gates passed; Phase 33 is ready to plan.
+state_head: 8377ea53f6dae97f291769b0ee92b3defb5c21e4
 progress:
   total_phases: 4
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 2
   completed_plans: 2
-  percent: 25
+  percent: 50
 ---
 
 # Project State
@@ -26,29 +26,29 @@ progress:
 See [Gamebloke's project record](../../PROJECT.md) (updated 2026-12-02) and the [v10.0 milestone context](MILESTONE-CONTEXT.md).
 
 **Core value:** A fresh instance with a named GBA profile, content, and timed logical input produces deterministic, observable machine behavior with evidence for each claim.
-**Current focus:** Phase 32 — Genre-Distinct Homebrew; independent phase verification pending
+**Current focus:** Plan Phase 33 — Targeted External Test Decision
 
 ## Current Position
 
-Phase: 32 — Genre-Distinct Homebrew
-Current Plan: 01 executed; independent phase verification pending
-Total Plans in Phase: 1
-Status: In progress — independent phase verification pending
-Last activity: 2026-12-02 — Phase 32 plan executed; independent verification pending
+Phase: 33 — Targeted External Test Decision
+Current Plan: Not started
+Total Plans in Phase: TBD
+Status: Ready to plan
+Last activity: 2026-12-02 — Phase 32 recovery gates passed; Phase 33 is ready to plan.
 
-Progress: [██▌░░░░░░░] 25%
+Progress: [█████░░░░░] 50%
 
 ## Performance Metrics
 
 Plans completed: 2
-Execution time: 26 minutes
+Execution time: 29 minutes
 Per-phase timings: [Phase 31 measured receipt](phases/31-modern-rkanoid-route/31-RKANOID-RESULT.json)
 **Per-Plan Metrics:**
 
 | Plan | Duration | Tasks | Files |
 |------|----------|-------|-------|
 | Phase 31 P01 | 13min | 3 tasks | 10 files |
-| Phase 32 P01 | 13min | 2 tasks | 8 files |
+| Phase 32 P01 | 16min | 2 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -68,7 +68,7 @@ None recorded.
 ### Blockers/Concerns
 
 - rkanoid's title-menu-to-gameplay witness is absent. Phase 32 records the second homebrew route as deferred; Phase 33 remains conditional on a named uncovered behavior and useful evidence.
-- Phase 33 remains blocked until the independent Phase 32 verifier passes. The [v9.0 Drill Dozer route](../drill-dozer-startup-route/ROADMAP.md) is independently blocked before launch. BIOS-stub authoring and replacement-BIOS use remain behind their separate owner gates.
+- Phase 32 verification passed (4/4 must-haves); Phase 33 is ready to plan. The [v9.0 Drill Dozer route](../drill-dozer-startup-route/ROADMAP.md) is independently blocked before launch. BIOS-stub authoring and replacement-BIOS use remain behind their separate owner gates.
 
 ## Deferred Items
 
@@ -76,7 +76,7 @@ See the [v2 requirements and scope boundaries](REQUIREMENTS.md).
 
 ## Session Continuity
 
-Last session: 2026-12-02T22:57:44Z
-Stopped at: Phase 32 plan executed; independent phase verification is next
+Last session: 2026-12-02T23:24:12.973Z
+Stopped at: Phase 32 verified and complete; ready to plan Phase 33
 Resume file: None
-Next: Run the independent Phase 32 verifier. After it passes, update phase progress and then plan Phase 33 within the `oss-compatibility-ladder` workstream.
+Next: Plan Phase 33 within the `oss-compatibility-ladder` workstream.
