@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -44,11 +45,169 @@ def write_json(path: Path, value: Any) -> None:
 
 class DrillDozerPreflightTest(unittest.TestCase):
     def test_host_activation_gate_is_available_for_independent_authority_checks(self) -> None:
-        gate = getattr(route, "_validate_host_activation", None)
-        self.assertTrue(
-            callable(gate),
-            "host activation gate must independently verify attempt, host and save denial",
+        attempt_report = {
+            "disposition": {
+                "status": "blocked-before-launch",
+                "reason": "content-permission-missing",
+            }
+        }
+        self.assertEqual(
+            route._validate_host_activation(self.make_request(), attempt_report, None),
+            "content-permission-missing",
         )
+
+    def test_host_evidence_needs_matching_config_effective_state_and_save_controls(self) -> None:
+        support = route._HOST_SUPPORT
+        sandbox = {
+            "schema": support.SANDBOX_PROBE_SCHEMA,
+            "status": "pass",
+            "reason": "sandbox-controls-proved",
+            "policy_sha256": "e" * 64,
+            "controls": {
+                "evidence_write": "allowed",
+                "unrelated_read": "denied",
+                "save_read": "denied",
+                "save_create": "denied",
+            },
+        }
+        evidence = support.make_host_evidence(
+            self.make_request(), sandbox, source="live-host",
+            effective_config_sha256="f" * 64,
+        )
+        evidence["video"] = {"status": "observed", "reason": "", "driver": "synthetic-gl"}
+        self.assertIsNone(support.validate_host_evidence(self.make_request(), evidence))
+
+        missing_video = copy.deepcopy(evidence)
+        missing_video["video"] = {"status": "missing", "reason": "not-measured", "driver": None}
+        self.assertEqual(
+            support.validate_host_evidence(self.make_request(), missing_video),
+            "video-driver-unobserved",
+        )
+
+        synthetic = support.make_host_evidence(
+            self.make_request(), sandbox, source="synthetic",
+            effective_config_sha256="f" * 64,
+        )
+        self.assertEqual(
+            support.validate_host_evidence(self.make_request(), synthetic),
+            "synthetic-host-evidence",
+        )
+
+        missing_effective = support.make_host_evidence(
+            self.make_request(), sandbox, source="live-host",
+        )
+        self.assertEqual(
+            support.validate_host_evidence(self.make_request(), missing_effective),
+            "effective-config-unobserved",
+        )
+
+        changed_config = copy.deepcopy(evidence)
+        changed_config["config"]["canonical_sha256"] = "0" * 64
+        self.assertEqual(
+            support.validate_host_evidence(self.make_request(), changed_config),
+            "host-config-mismatch",
+        )
+
+        changed_core = copy.deepcopy(evidence)
+        changed_core["host"]["core_sha256"] = "0" * 64
+        self.assertEqual(
+            support.validate_host_evidence(self.make_request(), changed_core),
+            "host-identity-mismatch",
+        )
+        changed_info = copy.deepcopy(evidence)
+        changed_info["host"]["info_sha256"] = "0" * 64
+        self.assertEqual(
+            support.validate_host_evidence(self.make_request(), changed_info),
+            "host-identity-mismatch",
+        )
+        changed_mapping = copy.deepcopy(evidence)
+        changed_mapping["input_mapping"] = "different-port-map"
+        self.assertEqual(
+            support.validate_host_evidence(self.make_request(), changed_mapping),
+            "host-input-mapping-mismatch",
+        )
+
+        callback_only = copy.deepcopy(evidence)
+        callback_only["observations"]["retroarch_presentation"] = {
+            "status": "observed", "reason": "", "source": "libretro-callback-marker",
+        }
+        self.assertEqual(
+            support.validate_host_evidence(self.make_request(), callback_only),
+            "callback-not-host-observation",
+        )
+
+        failed_save_control = copy.deepcopy(evidence)
+        failed_save_control["sandbox"]["controls"]["save_create"] = "allowed"
+        self.assertEqual(
+            support.validate_host_evidence(self.make_request(), failed_save_control),
+            "save-denial-unproven",
+        )
+
+    def test_isolated_host_config_is_explicit_and_never_launches(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="gamebloke-phase28-host-prep-", dir="/private/tmp") as directory:
+            root = Path(directory)
+            task_root = root / "task"
+            task_root.mkdir(mode=0o700)
+            module = root / "gamebloke_libretro.synthetic"
+            info = root / "gamebloke_libretro.info"
+            retroarch = root / "RetroArch.app" / "Contents" / "MacOS" / "RetroArch"
+            retroarch.parent.mkdir(mode=0o700, parents=True)
+            module.write_bytes(b"synthetic module identity")
+            info.write_bytes((ROOT / "adapters" / "libretro" / "gamebloke_libretro.info").read_bytes())
+            retroarch.write_bytes(b"synthetic executable identity")
+            os.chmod(retroarch, 0o700)
+            (retroarch.parent.parent / "Info.plist").write_bytes(plistlib.dumps({
+                "CFBundleIdentifier": "org.libretro.RetroArch.synthetic",
+                "CFBundleShortVersionString": "1.22.test",
+                "CFBundleVersion": "1",
+                "CFBundleExecutable": "RetroArch",
+            }))
+            prepared = route._HOST_SUPPORT.prepare_isolated_config(
+                task_root, module, info, retroarch,
+            )
+            config = prepared["config_bytes"].decode("utf-8")
+            self.assertEqual(prepared["status"], "prepared-only")
+            self.assertIn('config_save_on_exit = "false"', config)
+            self.assertIn('savestate_auto_load = "false"', config)
+            self.assertIn('savestate_auto_save = "false"', config)
+            self.assertIn('auto_overrides_enable = "false"', config)
+            self.assertIn('auto_remaps_enable = "false"', config)
+            self.assertIn(f'savefile_directory = "{task_root / "save-deny"}"', config)
+            self.assertNotIn(str(self.candidate_path), " ".join(prepared["command"]))
+            self.assertEqual(prepared["effective_config"]["status"], "missing")
+            self.assertEqual(prepared["environment"]["HOME"], str(task_root / "home"))
+
+    def test_run_gated_missing_authority_does_not_read_host_report_or_spawn(self) -> None:
+        self.write_request()
+        host_path = self.private_root / "host" / "synthetic.json"
+        calls: list[str] = []
+        real_read_json = route._read_private_json
+
+        def capture_read(path: Path, repo_root: Path, private_root: Path) -> dict[str, Any]:
+            if path == host_path:
+                calls.append("host-report-read")
+            return real_read_json(path, repo_root, private_root)
+
+        def sentinel(*_args: Any, **_kwargs: Any) -> None:
+            calls.append("protected-or-spawn")
+            raise AssertionError("protected route operation occurred")
+
+        output = io.StringIO()
+        with patch.object(route, "_repo_root", return_value=self.root), \
+             patch.object(route, "_candidate_metadata", side_effect=sentinel), \
+             patch.object(route, "_protected_read", side_effect=sentinel), \
+             patch.object(route, "_spawn_route", side_effect=sentinel), \
+             patch.object(route, "_read_private_json", side_effect=capture_read), \
+             contextlib.redirect_stdout(output):
+            code = route.run_cli([
+                "run-gated", "--request", str(self.request_path),
+                "--authority-dir", str(self.authority_dir),
+                "--host-report", str(host_path),
+            ], env={})
+        self.assertEqual(code, 1)
+        self.assertEqual(output.getvalue().strip(),
+                         "status=BLOCKED_BEFORE_LAUNCH reason=content-permission-missing")
+        self.assertEqual(calls, [])
 
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory(prefix="gamebloke-phase28-280101-", dir="/private/tmp")
@@ -83,6 +242,8 @@ class DrillDozerPreflightTest(unittest.TestCase):
             "core_sha256": "b" * 64,
             "info_sha256": "c" * 64,
             "config_sha256": "d" * 64,
+            "video_driver": "synthetic-gl",
+            "input_mapping": "synthetic-port-1-joypad",
         }
         return {
             "schema": route.REQUEST_SCHEMA,

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Fail-closed, metadata-only admission for a local Drill Dozer route.
+"""Fail-closed admission for a local Drill Dozer route.
 
-The CLI never starts an emulator. A later exact-attempt gate owns any route
-execution. All request, authority, and report files must live under the
+Preflight and the gated command never start an emulator. The gated command
+validates attempt and host evidence before it can reach the blocking-human
+launch decision. All request, authority, and report files must live under the
 ignored ``private/owner-roms`` tree; stdout contains only privacy-safe status
 codes.
 """
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -50,6 +52,14 @@ OBSERVATION_NAMES = (
 )
 ATTEMPT_RE = re.compile(r"[a-z0-9][a-z0-9-]{7,63}\Z")
 SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
+_HOST_SUPPORT_SPEC = importlib.util.spec_from_file_location(
+    "drill_dozer_retroarch", Path(__file__).with_name("drill_dozer_retroarch.py")
+)
+if _HOST_SUPPORT_SPEC is None or _HOST_SUPPORT_SPEC.loader is None:
+    raise RuntimeError("drill-dozer host support module is unavailable")
+_HOST_SUPPORT = importlib.util.module_from_spec(_HOST_SUPPORT_SPEC)
+sys.modules[_HOST_SUPPORT_SPEC.name] = _HOST_SUPPORT
+_HOST_SUPPORT_SPEC.loader.exec_module(_HOST_SUPPORT)
 PUBLIC_REASONS = {
     "request-invalid": "request-invalid",
     "content-permission-missing": "content-permission-missing",
@@ -74,6 +84,27 @@ PUBLIC_REASONS = {
     "runner-native-video-mismatch": "runner-native-video-mismatch",
     "runner-native-budget-mismatch": "runner-native-budget-mismatch",
     "runner-receipt-invalid": "runner-receipt-invalid",
+    "attempt-authority-missing": "attempt-authority-missing",
+    "host-report-missing": "host-report-missing",
+    "host-report-invalid": "host-report-invalid",
+    "host-identity-mismatch": "host-identity-mismatch",
+    "host-config-mismatch": "host-config-mismatch",
+    "effective-config-unobserved": "effective-config-unobserved",
+    "sandbox-apply-denied": "sandbox-apply-denied",
+    "sandbox-exec-unavailable": "sandbox-exec-unavailable",
+    "sandbox-policy-unbound": "sandbox-policy-unbound",
+    "sandbox-readiness-unproven": "sandbox-readiness-unproven",
+    "sandbox-negative-control-failed": "sandbox-negative-control-failed",
+    "sandbox-platform-unsupported": "sandbox-platform-unsupported",
+    "save-denial-unproven": "save-denial-unproven",
+    "synthetic-host-evidence": "synthetic-host-evidence",
+    "callback-not-host-observation": "callback-not-host-observation",
+    "blocking-human-run-decision-required": "blocking-human-run-decision-required",
+    "host-observation-invalid": "host-observation-invalid",
+    "host-observation-source-missing": "host-observation-source-missing",
+    "video-driver-unobserved": "video-driver-unobserved",
+    "host-video-driver-mismatch": "host-video-driver-mismatch",
+    "host-input-mapping-mismatch": "host-input-mapping-mismatch",
 }
 GENERATED_RUNNER_FIXTURES = {
     "owned-arm-pass": "owned-arm-pass.gba",
@@ -163,8 +194,10 @@ def _parse_request(value: Any) -> dict[str, Any]:
     host = _object(request["host"], {
         "os", "architecture", "app_id", "app_version", "executable_sha256",
         "core_id", "core_sha256", "info_sha256", "config_sha256",
+        "video_driver", "input_mapping",
     })
-    for key in ("os", "architecture", "app_id", "app_version", "core_id"):
+    for key in ("os", "architecture", "app_id", "app_version", "core_id",
+                "video_driver", "input_mapping"):
         if not isinstance(host[key], str) or not host[key] or len(host[key]) > 160:
             raise RouteError("request-invalid")
     for key in ("executable_sha256", "core_sha256", "info_sha256", "config_sha256"):
@@ -481,6 +514,26 @@ def _save_path_probe(*_args: Any, **_kwargs: Any) -> None:
 def _spawn_route(*_args: Any, **_kwargs: Any) -> None:
     """The preflight command is deliberately metadata-only."""
     raise RouteError("route-spawn-disabled-in-preflight")
+
+
+def _validate_host_activation(request: dict[str, Any], attempt_report: Any,
+                              host_evidence: Any | None) -> str | None:
+    """Require the validated attempt first, then exact host/save evidence."""
+    if not isinstance(attempt_report, dict):
+        return "attempt-authority-missing"
+    disposition = attempt_report.get("disposition")
+    if not isinstance(disposition, dict):
+        return "attempt-authority-missing"
+    if disposition.get("status") != "metadata-only-ready":
+        reason = disposition.get("reason")
+        return reason if isinstance(reason, str) else "attempt-authority-missing"
+    save_policy = request.get("save_policy")
+    if (not isinstance(save_policy, dict) or save_policy.get("access") != "deny"
+            or save_policy.get("requested") is not False or save_policy.get("path") is not None):
+        return "save-access-prohibited"
+    if host_evidence is None:
+        return "host-report-missing"
+    return _HOST_SUPPORT.validate_host_evidence(request, host_evidence)
 
 
 def _layer_report(reason: str) -> dict[str, dict[str, str]]:
@@ -1102,9 +1155,32 @@ def run_cli(argv: list[str], *, env: dict[str, str] | None = None) -> int:
         child.add_argument("--request", required=True)
         child.add_argument("--report", required=True)
         child.add_argument("--authority-dir")
+    gated = subparsers.add_parser("run-gated", add_help=False)
+    gated.add_argument("--request", required=True)
+    gated.add_argument("--authority-dir", required=True)
+    gated.add_argument("--host-report", required=True)
     try:
         args = parser.parse_args(argv)
         repo_root, private_root = _private_roots(_repo_root())
+        if args.command == "run-gated":
+            request_path = _existing_private_file(args.request, repo_root, private_root)
+            authority_dir = _private_authority_dir(args.authority_dir, repo_root, private_root)
+            request_value = _parse_request(_read_private_json(request_path, repo_root, private_root))
+            attempt_report = _build_report(request_value, authority_dir, repo_root, private_root)
+            reason = _validate_host_activation(request_value, attempt_report, None)
+            if reason == "host-report-missing":
+                host_path = _lexical_private_path(args.host_report, repo_root, private_root)
+                _assert_no_symlink_components(host_path, private_root, allow_missing_tail=True)
+                if not host_path.exists():
+                    reason = "host-report-missing"
+                else:
+                    host_evidence = _read_private_json(host_path, repo_root, private_root)
+                    reason = _validate_host_activation(request_value, attempt_report, host_evidence)
+            if reason is None:
+                reason = "blocking-human-run-decision-required"
+            print(f"status=BLOCKED_BEFORE_LAUNCH reason={_safe_public_reason(reason)}")
+            return 1
+
         request_path, report_path, authority_dir, request_value = _load_inputs(args, repo_root, private_root)
         if args.command == "preflight":
             try:
