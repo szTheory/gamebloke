@@ -21,7 +21,7 @@
         "redistributable": "yes"
       },
       "build": {
-        "recipe": "@rkanoid/current-modern at source commit; apply tests/fixtures/rkanoid-fast-boot.patch SHA-256=dab456eb1e2c3e781c183ed5481dc21db53aebc3197abdab208fa9b99a4bc701; make clean; make check; make DEVKITARM=<locked-host-toolchain-root> CPPFLAGS=\"-I. -DGBL_TEST_FAST_BOOT=1\"; raw direct-start image; profile=agb/direct-start/none/rom-only; save=none; peripherals=none",
+        "recipe": "@rkanoid/current-modern at source commit; import only files in tests/fixtures/rkanoid-modern-source.lock SHA-256=0a9af9e29254d100338050d0eb5a98c597d004c88e0d7a806a10143dbb5a8403; apply tests/fixtures/rkanoid-fast-boot.patch SHA-256=dab456eb1e2c3e781c183ed5481dc21db53aebc3197abdab208fa9b99a4bc701; make clean; make check; make DEVKITARM=<locked-host-toolchain-root> CPPFLAGS=\"-I. -DGBL_TEST_FAST_BOOT=1\"; raw direct-start image; profile=agb/direct-start/none/rom-only; save=none; peripherals=none",
         "toolchain": {
           "identity": "xPack GNU Arm Embedded GCC 15.2.1-1.1; host-specific archive SHA-256 pins in toolchain/arm-none-eabi.lock",
           "sha256": null
@@ -52,6 +52,14 @@
       "status": "unverified",
       "reason": "The modern build uses a raw image without a standard cartridge header. The admitted digest binds the output, while no independent logo-byte check was made.",
       "evidence": null
+    },
+    "source_import": {
+      "method": "pinned-raw-files",
+      "lock_path": "tests/fixtures/rkanoid-modern-source.lock",
+      "lock_sha256": "0a9af9e29254d100338050d0eb5a98c597d004c88e0d7a806a10143dbb5a8403",
+      "tree_id": "8fc54fe184e973394384883e1f69dfb143569b84",
+      "files": 84,
+      "bytes": 349148
     }
   },
   "profile": {
@@ -300,5 +308,25 @@
       "expected_detection": "source.url reached Git before admission refusal",
       "observed": "The matched CTest target failed with the expected Git sentinel assertion. OpenGSD classified the JUnit as RED_EVIDENCE_OK."
     }
+  },
+  "source_lock_retest": {
+    "head": "f74f106e340ae632e577929ff39a13e70f4ca723",
+    "host": "Darwin arm64",
+    "scope": "Reconfigured diagnostics-arm, rebuilt gamebloke-run, and reran the two registered rkanoid tests after the source lock and signal fixes. Full workflow timing below predates those fixes.",
+    "admission_control_status": "pass",
+    "admission_control_seconds": 4.04099,
+    "route_status": "smoke-pass",
+    "route_seconds": 20.9204,
+    "ctest_wall_seconds": 24.97,
+    "isolated_source_import_seconds": 4.18,
+    "source_timing_scope": "Separate timed execution of the identical importer and lock with a new scratch destination. The registered test duration includes acquisition, build and all three guest runs.",
+    "control_observations": [
+      "Archive, prebuilt ROM, other-scope, inside-scope excluded, traversal, wrong-mode and wrong-identity inputs refused before a request",
+      "Wrong, missing, short and long bytes refused before materialization",
+      "SIGTERM and SIGINT each stopped the worker and child and cleaned scratch",
+      "A deliberate disposable admission bypass reached the source importer sentinel and failed"
+    ],
+    "targeted_log_sha256": "f3670fc7cb38bd66b1115168be2f2ee8a9066586f5e5abccf980c4bff24e6c94",
+    "targeted_junit_sha256": "8e5bad7319203f808cc82b7b7f388525b88395901383ee70add9d04a255c8a3a"
   }
 }
