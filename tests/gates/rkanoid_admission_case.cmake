@@ -34,6 +34,7 @@ set(license "tests/fixtures/rkanoid-MIT-LICENSE.txt")
 file(MAKE_DIRECTORY "${bin}" "${repo}/tests/gates" "${repo}/tests/fixtures"
   "${repo}/scripts" "${repo}/toolchain")
 foreach(path IN ITEMS tests/gates/homebrew_rkanoid.cmake tests/gates/rkanoid_admission_row.py
+    tests/gates/rkanoid_supervise.py
     tests/fixtures/rkanoid-fast-boot.patch "${notice}" "${license}"
     scripts/fetch-toolchain.sh toolchain/arm-none-eabi.lock)
   file(COPY_FILE "${SRC}/${path}" "${repo}/${path}")
@@ -270,6 +271,12 @@ case "$1" in
         printf 'warning: filtering not recognized by server, ignoring\n' >&2
     fi
     mkdir -p '@rkanoid/current-modern'
+    if [ "$GBL_RKANOID_CONTROL" = worker-timeout ]; then
+        sleep 10 &
+        child=$!
+        printf 'checkout-stalled child=%s\n' "$child" >> "$GBL_RKANOID_SENTINELS"
+        wait "$child"
+    fi
     ;;
   rev-parse) printf '%s\n' b61cb1e8d6646789c833522a7d3d64adda27581a ;;
 esac
@@ -369,4 +376,22 @@ foreach(mode IN ITEMS earlier-frame early-stop)
   endif()
   message(STATUS "rkanoid-admission-controls: ${mode} refused before frame comparison")
 endforeach()
+
+gbl_text_mutate("${gate}" "set(worker_timeout 150)" "set(worker_timeout 1.5)")
+run_gate("${mutation}" worker-timeout)
+file(READ "${log}" invocations)
+file(GLOB leftovers "${bin}/homebrew-rkanoid-*")
+if(NOT rc STREQUAL "1" OR NOT invocations MATCHES "checkout-stalled child=([0-9]+)" OR
+   invocations MATCHES "patch |make |runner " OR leftovers OR
+   NOT observed MATCHES "route_passes=0 stage=worker checks_not_run=unknown-after-worker-timeout" OR
+   NOT observed MATCHES "worker: worker-timeout" OR observed MATCHES "route_passes=1")
+  message(FATAL_ERROR "rkanoid-admission-controls: worker timeout did not stop and clean up: ${observed}${invocations}${leftovers}")
+endif()
+string(REGEX MATCH "checkout-stalled child=([0-9]+)" ignored "${invocations}")
+execute_process(COMMAND ps -o stat= -p "${CMAKE_MATCH_1}"
+  OUTPUT_VARIABLE child_state ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(NOT child_state STREQUAL "" AND NOT child_state MATCHES "^[ \t]*Z")
+  message(FATAL_ERROR "rkanoid-admission-controls: checkout timeout left a live child: ${child_state}")
+endif()
+message(STATUS "rkanoid-admission-controls: worker timeout stopped checkout and removed scratch")
 message(STATUS "rkanoid-admission-controls: pass")
