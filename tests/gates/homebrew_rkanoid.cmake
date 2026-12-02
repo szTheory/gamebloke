@@ -359,6 +359,10 @@ function(homebrew_run case_name input_text expected_events output_sha)
     "${run_output}" phase10 frame completion_cycle)
   string(JSON video_emitted ERROR_VARIABLE video_error GET
     "${run_output}" raw_video emitted)
+  string(JSON fixture_ran_type ERROR_VARIABLE fixture_ran_type_error TYPE
+    "${run_output}" fixture ran)
+  string(JSON video_emitted_type ERROR_VARIABLE video_emitted_type_error TYPE
+    "${run_output}" raw_video emitted)
   string(JSON video_bytes ERROR_VARIABLE video_bytes_error GET
     "${run_output}" raw_video byte_length)
   string(JSON reported_sha ERROR_VARIABLE sha_error GET
@@ -369,12 +373,22 @@ function(homebrew_run case_name input_text expected_events output_sha)
       cart_error cart_sha_error profile_error cycles_error budget_error timeline_kind_error
       timeline_sha_error semantic_error events_error pending_error keyinput_error
       frame_error frame_bytes_error frame_epoch_error sample_cycle_error
-      completion_cycle_error video_error video_bytes_error sha_error)
+      completion_cycle_error video_error fixture_ran_type_error
+      video_emitted_type_error video_bytes_error sha_error)
     if(NOT "${${error_name}}" STREQUAL "NOTFOUND")
       homebrew_fail(
         "${case_name} malformed-run-result: ${${error_name}}")
     endif()
   endforeach()
+
+  if(NOT fixture_ran_type STREQUAL "BOOLEAN")
+    homebrew_fail(
+      "malformed-run-result: fixture.ran must be BOOLEAN, got ${fixture_ran_type}")
+  endif()
+  if(NOT video_emitted_type STREQUAL "BOOLEAN")
+    homebrew_fail(
+      "malformed-run-result: raw_video.emitted must be BOOLEAN, got ${video_emitted_type}")
+  endif()
 
   if(expected_events EQUAL 7)
     set(expected_timeline_sha "94722ab4d5bbddda0b8a87cd4998a686bb34cba4281d35f4e4b07f0556026a08")

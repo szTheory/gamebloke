@@ -300,6 +300,8 @@ Path(args["--video-output"]).write_bytes(frame)
 sha = hashlib.sha256(frame).hexdigest()
 rom_sha = hashlib.sha256(Path(args["--rom"]).read_bytes()).hexdigest()
 mode = os.environ["GBL_RKANOID_CONTROL"]
+fixture_ran = "ON" if mode == "fixture-ran-string" else True
+video_emitted = "ON" if mode == "video-emitted-string" else True
 epoch = 20 if mode == "earlier-frame" and not right else 21
 sample_cycle = epoch * 280896
 cycles = 5996200 if mode == "early-stop" and not right else (6096199 if right else 6096200)
@@ -307,7 +309,7 @@ with open(os.environ["GBL_RKANOID_SENTINELS"], "a") as calls:
     calls.write(f"runner {Path(args['--video-output']).stem} epoch={epoch} cycles={cycles}\n")
 print(json.dumps({
     "status": "TIMEOUT", "reason": "cycle-budget", "semantic": {"state": "absent"},
-    "fixture": {"id": args["--fixture"], "ran": True, "rom_sha256": rom_sha},
+    "fixture": {"id": args["--fixture"], "ran": fixture_ran, "rom_sha256": rom_sha},
     "claim": {
         "machine": "agb", "boot": "direct-start", "bios_provider": "none",
         "cart": {"kind": "rom-only", "rom_sha256": rom_sha},
@@ -323,7 +325,7 @@ print(json.dumps({
         "state": "valid", "byte_length": len(frame), "epoch": str(epoch),
         "sample_cycle": str(sample_cycle), "completion_cycle": str(sample_cycle + 197120),
     }},
-    "raw_video": {"emitted": True, "byte_length": len(frame), "sha256": sha},
+    "raw_video": {"emitted": video_emitted, "byte_length": len(frame), "sha256": sha},
 }))
 sys.exit(1)
 ]=])
@@ -332,6 +334,27 @@ run_gate("${mutation}" matching-frame)
 if(NOT rc STREQUAL "0" OR NOT observed MATCHES "route_passes=1 stage=complete")
   message(FATAL_ERROR "rkanoid-admission-controls: matching frame control failed: ${observed}")
 endif()
+foreach(mode IN ITEMS fixture-ran-string video-emitted-string)
+  run_gate("${mutation}" "${mode}")
+  if(mode STREQUAL "fixture-ran-string")
+    set(expected_refusal "fixture.ran")
+  else()
+    set(expected_refusal "raw_video.emitted")
+  endif()
+  string(FIND "${observed}" "${expected_refusal}" named_refusal)
+  string(FIND "${observed}" "got STRING" wrong_type)
+  string(FIND "${observed}"
+    "route_passes=0 stage=right checks_not_run=right-repeat,no-right,replay-comparison,changed-input-comparison"
+    route_refusal)
+  string(FIND "${observed}" "route_passes=1" route_pass)
+  if(NOT rc STREQUAL "1" OR
+     named_refusal LESS 0 OR wrong_type LESS 0 OR
+     route_refusal LESS 0 OR route_pass GREATER_EQUAL 0)
+    message(FATAL_ERROR "rkanoid-admission-controls: ${mode} was not refused (rc=${rc}, named=${named_refusal}, type=${wrong_type}, route=${route_refusal}, pass=${route_pass}): ${observed}")
+  endif()
+  message(STATUS "rkanoid-admission-controls: ${mode} refused at the named boolean field")
+endforeach()
+
 foreach(mode IN ITEMS earlier-frame early-stop)
   run_gate("${mutation}" "${mode}")
   file(READ "${log}" invocations)
