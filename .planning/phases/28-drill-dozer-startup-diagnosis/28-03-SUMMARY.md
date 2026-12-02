@@ -73,7 +73,7 @@ status: complete
 
 ## Task Commits
 
-Task 28-03-01 and its sanitized disposition are included in the plan close-out commit; no separate code commit was needed.
+1. **28-03-01: Record the blocked startup disposition** — `fe4a08a` (`docs(28-03)`)
 
 ## Files Created/Modified
 
