@@ -306,6 +306,10 @@ Phase 32 resolves each admission decision by deferring the route. The underlying
    - What's unclear: Whether one-game build can bypass every persistence call, fix random state, and omit unrelated assets while retaining source semantics.
    - **Phase 32 disposition — RESOLVED FOR THIS PHASE:** Ghost Capture stays blocked because the framework reads and may clear/write SRAM before selection and the route depends on randomness. Reopen only if Solar Guard is unsuitable, a reviewed single-game path proves no SRAM access, deterministic setup preserves grab semantics, and the exact source, assets and build inputs pass admission with reviewed terms and notices.
 
+### Phase 32 execution record
+
+The phase outcome is a documented deferral, recorded in [the machine-readable decision](32-HOMEBREW-DECISION.json). Pinned source review is the last observed boundary: neither candidate was materialized, built, converted, or run. The guest checkpoint, input response, raw video/audio, and candidate setup/build/route/workflow costs remain unverified or unmeasured. The positive scenario, semantic marker, no-trigger control, separate byte assertions, source/build work, and CI registration were excluded by the admission stop rule. This record does not estimate Solar Guard or Ghost Capture cost from Phase 31 measurements.
+
 ## Environment Availability
 
 | Dependency | Required by | Available | Version | Fallback |
