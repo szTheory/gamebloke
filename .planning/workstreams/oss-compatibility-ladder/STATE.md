@@ -3,10 +3,10 @@ gsd_state_version: "1.0"
 milestone: v10.0
 status: Awaiting next milestone
 stopped_at: Milestone v10.0 complete; no next milestone selected
-last_updated: "2026-12-03T04:16:22.246Z"
+last_updated: "2026-12-03T04:23:17.647Z"
 last_activity: 2026-12-02
-last_activity_desc: Milestone v10.0 completed and archived
-state_head: fb67321b0c46fc1f600b5eff70ca0c1f0a263fd3
+last_activity_desc: v10.0 archived; archived Markdown links verified
+state_head: b82cd2cded74c4df3f3411f1dc287207d6190004
 progress:
   total_phases: 4
   completed_phases: 4
@@ -31,7 +31,7 @@ See [Gamebloke's project record](../../PROJECT.md) (updated 2026-12-02) and the 
 Phase: Milestone v10.0 complete
 Plan: —
 Status: Awaiting next milestone
-Last activity: 2026-12-02 — Milestone v10.0 completed and archived
+Last activity: 2026-12-02 — v10.0 archived; archived Markdown links verified
 
 ## Performance Metrics
 
