@@ -1,4 +1,106 @@
-# Technology Stack
+# Technology Stack: v11 Runtime Performance Diagnosis
+
+**Project:** Gamebloke
+**Researched:** 2026-12-03
+**Scope:** Native profiling and repeatable throughput measurement for the active GBA runtime-performance workstream.
+**Overall confidence:** MEDIUM. The recommendation is grounded in current project files, official tool documentation, and a read-only probe of the installed macOS tools. Hosted-runner performance variance is not measured here.
+
+## Recommended Stack
+
+### Build and profiling tools
+
+| Technology | Version | Purpose | Why |
+|---|---|---|---|
+| CMake + Ninja | Keep the existing CMake 3.25.3 floor and preset schema 6 | Separate normal Release and symbolized profiling builds | The project already uses these presets. CMake 3.25 supports the current schema and workflow presets; Ninja is a single-configuration generator, so `CMAKE_BUILD_TYPE` selects `Release` or `RelWithDebInfo`. No CMake upgrade is needed. |
+| Apple Instruments / `xctrace` | Use the Xcode installation on the owner macOS host; this host reports xctrace 16.0 | Sample the optimized Libretro workload and inspect CPU hot paths | Instruments is the lowest-friction first profiler on the available macOS host. Apple documents Time Profiler and CPU Counters, and the installed CLI can record a bounded launched process to a `.trace` file and export trace tables. It adds no project dependency. |
+| Linux `perf` | Use the host's matching `perf` tool when present | Optional Linux hotspot and counter cross-check | `perf record` and `perf report` give sampled call paths; `perf stat` measures event counts. Kernel permission policy can restrict them, so this is an opt-in diagnosis tool, not a required CI dependency. |
+| Existing C17 Libretro test host | In-tree; no benchmark library | Run the pinned guest through the real core adapter and collect monotonic elapsed time | The project already has a dynamic Libretro consumer, semantic frame checks, and a `release_cadence` metric. Extend that harness only enough to distinguish the two measured callback modes and repeat bounded samples. |
+
+### Public workload
+
+Reuse the ARM diagnostics lane's `rkanoid-fast-smoke` fixture. Its manifest records MIT notices, source revision `b61cb1e8d6646789c833522a7d3d64adda27581a`, source-lock digest `0a9af9e29254d100338050d0eb5a98c597d004c88e0d7a806a10143dbb5a8403`, fast-start patch digest `dab456eb1e2c3e781c183ed5481dc21db53aebc3197abdab208fa9b99a4bc701`, and fixture output digest `b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48`. The build recipe pins xPack GNU Arm Embedded 15.2.1-1.1 with host archive hashes. Its machine tuple is `agb` v16, direct-start, BIOS-none, ROM-only, no save device, and no peripherals. The source gate and manifest already make this a reproducible, rights-reviewed public CI fixture; do not introduce a second performance-only ROM.
+
+## Recommendation
+
+Use the owner's macOS host for initial CPU attribution, and use unprofiled Release runs on that same host for throughput comparisons. Keep Linux hosted CI responsible for the existing fixture, guest semantics, and platform-build coverage. Do not gate on an absolute FPS number from hosted CI.
+
+The supplied Release baseline is severe: 120 frames averaged 212.829 ms/frame (4.70 FPS) with audio callbacks disabled and 267.013 ms/frame (3.75 FPS) with audio/capture enabled. The supplied measurements say every frame exceeded the 16.74 ms budget. These results justify profiling now; they do not identify the hot function or establish frontend audio quality.
+
+The existing `libretro.release_cadence` path in `tests/libretro_frontend_test.c` runs a 60-frame warm-up and times one 60-frame window. It registers both audio callbacks as `NULL`, so that metric is a core/video callback baseline only. CMake does not register the `live` mode as a CI test today. The separately registered local audio contract uses another source-addressed diagnostic, so it must not be substituted for a same-fixture audio-on comparison.
+
+## Concrete Workflow
+
+1. **Build the Release workload and validate the fixture.** Use the existing `diagnostics-arm` preset. For a focused local run, configure and build that preset, then run `ctest --test-dir build/diagnostics-arm --output-on-failure -R '^homebrew[.]rkanoid[.]gameplay$'`. This produces and validates `build/diagnostics-arm/generated/fixtures/rkanoid-fast-smoke.bin` through the current manifest-bound gate. Keep its output in ignored build storage.
+
+2. **Measure the same module and fixture.** Run the `libretro_frontend_test live` mode from the same Release build with its matching `gamebloke_libretro` module and the generated fixture. The existing mode is a useful quick smoke, but extend the measurement path to accept a fixed measurement-frame count (recommend 120) and an explicit audio setting. Measure callback-off and callback-on with the same guest, module, host, and frame range. In callback-on mode, use a bounded sink/capture buffer and report callback/sample counts and overflow status; do not open a host audio device. Keep semantic guest progress, valid-frame status, and output digests beside timing so a faster stopped or incorrect guest cannot pass as an improvement.
+
+3. **Repeat cleanly.** For each callback setting, run at least five independent processes. Each process should start a fresh machine, perform the same warm-up, and time the same fixed frame count. Report median FPS and median milliseconds per frame plus the sample range or interquartile range. Increase repetitions when the observed spread is close to the size of the claimed improvement. Keep the harness single-process and out of parallel CTest execution while timing.
+
+4. **Profile a separate optimized-symbol build.** Add one opt-in local preset derived from `diagnostics-arm` with a separate build directory and `CMAKE_BUILD_TYPE=RelWithDebInfo`. It should keep the same compiler, warnings, fixture, and diagnostic group. This retains useful optimized code and debug information without changing the existing Release preset. Use it for attribution, then verify each change using the unchanged Release measurement path because `RelWithDebInfo` may generate different code.
+
+   On macOS, capture the bounded consumer run with the installed Xcode tool:
+
+   ```sh
+   mkdir -p /private/tmp/gamebloke-v11-performance
+   xcrun xctrace record \
+     --template 'Time Profiler' \
+     --output /private/tmp/gamebloke-v11-performance/time-profiler.trace \
+     --target-stdout - \
+     --launch -- build/perf-profile/libretro_frontend_test live build/perf-profile/gamebloke_libretro.dylib build/diagnostics-arm/generated/fixtures/rkanoid-fast-smoke.bin
+   xcrun xctrace export \
+     --input /private/tmp/gamebloke-v11-performance/time-profiler.trace --toc
+   ```
+
+   Inspect the trace's thread/call tree in Instruments. Apple specifically recommends correlating Time Profiler samples with application threads and validating improvements against repeatable performance tests. Keep the `.trace` and exported profile in a per-task temporary directory; do not commit them.
+
+5. **Use Linux profiling only when it answers a specific cross-host question.** On a Linux host with `perf` access, the analogous sampled run is `perf record --call-graph dwarf -- <consumer> live <module> <fixture>`, followed by `perf report`. A permission refusal is an environment limit; do not widen runner capabilities or change `perf_event_paranoid` to make CI profiling pass. Use the internal monotonic metric for elapsed throughput, not process/job wall-clock time from a profiler or workflow.
+
+6. **Keep claims bounded.** The headless consumer measures the machine and Libretro callback path. It does not measure RetroArch scheduling, physical audio output, controller behavior, or user-perceived playability. If evidence later localizes the problem to host audio presentation, qualify that boundary separately.
+
+## Alternatives Considered
+
+| Category | Recommended | Alternative | Why not |
+|---|---|---|---|
+| First CPU profiler | Apple Instruments Time Profiler on the owner's macOS host | Linux `perf` in public GitHub Actions | The macOS profiling tools are installed and available locally, offer direct source/thread attribution, and avoid hosted-runner counters/permission uncertainty. `perf` remains a useful opt-in Linux cross-check. |
+| Throughput reference | Repeated Release samples on one identified physical host | Absolute FPS from Linux CI | GitHub-hosted jobs use fresh runner VMs; runner images update weekly, and eligible Linux jobs can be scheduled across AWS or Azure. Current public labels describe resource classes, not one fixed CPU identity. Use CI for semantic evidence, not a tight cross-run timing gate. |
+| Measurement harness | Existing C17 Libretro consumer with a small bounded benchmark mode | Google Benchmark or another benchmark package | The workload is a complete emulator frame through a dynamic module, not a library microbenchmark. Existing monotonic timing and semantic checks cover the needed boundary without adding a package or a second runner. |
+
+## Cost and Maintenance
+
+- **Instruments:** No package or runtime dependency; Xcode is already present on the inspected macOS host. A separate symbolized build costs one extra build tree and compile. Profiling has sampling overhead, so use it to find hot paths, not to publish the FPS number.
+- **Linux `perf`:** No Gamebloke dependency; tool version and available events follow the Linux host. `perf_event_paranoid`/capabilities may prevent sampling. Treat inability to sample as a visible skip for that optional investigation.
+- **Repeated benchmark mode:** Small in-tree C change using the existing clock and fixture. Maintenance stays low if outputs include build/profile identity, fixture digest, callback mode, measured frames, guest/frame result, sample count, median, spread, and per-frame average.
+- **Hosted CI:** No new job is justified yet. A benchmark job would add runtime and threshold maintenance before the current noisy baseline has a measured distribution. The required CI and ARM diagnostics workflows already supply semantic and fixture-regeneration evidence.
+
+## What Not to Add
+
+- Do not add Google Benchmark, Tracy, Remotery, gperftools, or another third-party profiler now. Native platform profilers and the current consumer are enough to identify CPU hotspots.
+- Do not compile the release baseline with sanitizers, `-pg`, broad function instrumentation, or frame-pointer changes. Those change runtime behavior or code generation and contaminate the throughput comparison.
+- Do not change global optimization flags or enable LTO before the profile identifies a target. Historical Gamebloke evidence says LTO did not materially improve a different Playable 0 workload; that measurement is not a baseline for this rkanoid route.
+- Do not use GitHub job duration as emulator throughput, combine audio callback cost with host playback, or claim broad game compatibility from this single homebrew workload.
+- Do not add an FPS pass/fail threshold to required CI until repeated runs on a controlled host establish natural spread and a threshold that catches a meaningful regression without flaky failures.
+
+## Sources
+
+### Official documentation (web-search confidence: MEDIUM per the research source-classification tool)
+
+- [Apple: Addressing CPU bottlenecks](https://developer.apple.com/documentation/xcode/addressing-cpu-bottlenecks) — Instruments, Time Profiler, baseline performance tests, and hotspot interpretation.
+- [Apple: Xcode command-line tool reference](https://developer.apple.com/documentation/xcode/xcode-command-line-tool-reference) — `xctrace` manages, exports, and symbolicates Instruments traces. Local read-only probe: installed `xctrace 16.0`; `xctrace help record` documents bounded `--launch`, `--template`, `.trace` output, and target stdout.
+- [Linux kernel: Perf events and tool security](https://www.kernel.org/doc/html/latest/admin-guide/perf-security.html) — event access and `perf_event_paranoid`/`CAP_PERFMON` constraints.
+- Linux manual pages for [perf record](https://man7.org/linux/man-pages/man1/perf-record.1.html) and [perf stat](https://man7.org/linux/man-pages/man1/perf-stat.1.html) — sampled command capture, call graph options, and event-count statistics.
+- [GitHub: Choosing the runner for a job](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job) and [GitHub-hosted runners](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners) — fresh VM instances, published public runner resource classes, weekly image updates, and Linux cloud pool.
+- [CMake 3.25.3: `CMAKE_BUILD_TYPE`](https://cmake.org/cmake/help/v3.25/variable/CMAKE_BUILD_TYPE.html) and [CMake 3.25 release notes](https://cmake.org/cmake/help/v3.25/release/3.25.html) — `Release`/`RelWithDebInfo`, preset schema 6, and workflow presets at the existing project floor.
+
+### Project evidence
+
+- [`CMakePresets.json`](../../CMakePresets.json), [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml), and [`CMakeLists.txt`](../../CMakeLists.txt) — current build types, presets, lane topology, and local-only benchmark/test registration.
+- [`tests/libretro_frontend_test.c`](../../tests/libretro_frontend_test.c) — `live` mode's 60-frame warm-up, 60-frame `release_cadence` interval, and null audio callbacks.
+- [`tests/gates/homebrew_rkanoid.cmake`](../../tests/gates/homebrew_rkanoid.cmake), [`tests/fixtures/manifest.json`](../../tests/fixtures/manifest.json), and [`tests/fixtures/rkanoid-homebrew-NOTICE.md`](../../tests/fixtures/rkanoid-homebrew-NOTICE.md) — source-bound public fixture and recipe.
+- [`docs/verification.md`](../../docs/verification.md) — historical throughput notes for a different guest; its LTO observation is not comparable to this benchmark.
+
+---
+
+## Prior project-wide technology research (2026-11-09; retained)
 
 **Project:** Gamebloke (deterministic, accuracy-focused GBA emulator; greenfield, no repo yet)
 **Researched:** 2026-11-09
