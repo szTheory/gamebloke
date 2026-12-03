@@ -10,7 +10,7 @@ The current ladder has one bounded third-party homebrew smoke route with a delib
 | 32 | deferred | 0 | [Phase 32 receipt](../32-genre-distinct-homebrew/32-HOMEBREW-DECISION.json); [independent verification](../32-genre-distinct-homebrew/32-VERIFICATION.md) |
 | 33 | no-case | 0 | [Phase 33 receipt](../33-targeted-external-test-decision/33-EXTERNAL-TEST-DECISION.json); [independent verification](../33-targeted-external-test-decision/33-VERIFICATION.md) |
 
-All three phases record the same intended or observed profile: **agb v16, direct-start, BIOS-none, ROM-only, save-none, peripheral-none**. The canonical [agb profile](../../../../../profiles/agb.json) is the profile source. Phase 31 observed it; Phases 32 and 33 did not execute candidates, so their profile rows are intended constraints rather than guest observations.
+All three phases record the same intended or observed profile: **agb v16, direct-start, BIOS-none, ROM-only, save-none, peripheral-none**. The canonical [agb profile](../../../../../../profiles/agb.json) is the profile source. Phase 31 observed it; Phases 32 and 33 did not execute candidates, so their profile rows are intended constraints rather than guest observations.
 
 ## Recorded behavior and evidence ceiling
 

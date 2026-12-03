@@ -108,7 +108,7 @@ The soundtrack README says the `.it` tracker files are used by the game and name
 
 | Capability | Primary Tier | Secondary Tier | Rationale |
 |------------|-------------|----------------|-----------|
-| Candidate source, asset, and license admission | Build/CI admission gate | Fixture evidence record | Reject incomplete scope before import/build; Phase 31 provides an admission-first pattern. [CITED: [Phase 31 fixture notice](../../../../../tests/fixtures/rkanoid-homebrew-NOTICE.md)] |
+| Candidate source, asset, and license admission | Build/CI admission gate | Fixture evidence record | Reject incomplete scope before import/build; Phase 31 provides an admission-first pattern. [CITED: [Phase 31 fixture notice](../../../../../../tests/fixtures/rkanoid-homebrew-NOTICE.md)] |
 | Reproducible source build | Build/CI toolchain | Source lock | Solar Guard delegates to an external Butano checkout and asset conversion; those inputs must be fixed before output comparison. [CITED: [Solar Guard Makefile](https://github.com/Deft-Spade/Solar-Guard/blob/7418bdbeccbc62366e1abd57526402990973d9a8/Solar_Guard/Makefile)] |
 | Shooter/microgame action and result | Emulated guest | Test-only guest witness | The guest source owns asteroid destruction or ghost capture; a changed frame alone does not assert either event. [CITED: [Solar Guard mission](https://github.com/Deft-Spade/Solar-Guard/blob/7418bdbeccbc62366e1abd57526402990973d9a8/Solar_Guard/src/missions.cpp), [Ghost Capture](https://github.com/gbadev-org/microjam23/blob/26a0067d5117828f89503644740a616d9f4e73f1/src/ghost_capture_game.cpp)] |
 | Fresh-state input and result observation | Headless runner | CTest/ARM diagnostics lane | Keep timed input, guest/mailbox, stop reason, and raw outputs separate. [VERIFIED: include/gamebloke/gamebloke.h:972-997; runner/run.h:200-247] |
@@ -119,7 +119,7 @@ The soundtrack README says the `.it` tracker files are used by the game and name
 
 | Library / component | Version | Purpose | Why Standard |
 |---------------------|---------|---------|--------------|
-| Existing fixture manifest, source lock, and CMake/CTest gate | Current project implementation | Bind source scope, notices, recipe, artifact identity, and fail-closed admission | Reuse the Phase 31 importer and evidence contract rather than adding another one. [CITED: [Phase 31 notice](../../../../../tests/fixtures/rkanoid-homebrew-NOTICE.md), [Phase 31 summary](../31-modern-rkanoid-route/31-01-SUMMARY.md)] |
+| Existing fixture manifest, source lock, and CMake/CTest gate | Current project implementation | Bind source scope, notices, recipe, artifact identity, and fail-closed admission | Reuse the Phase 31 importer and evidence contract rather than adding another one. [CITED: [Phase 31 notice](../../../../../../tests/fixtures/rkanoid-homebrew-NOTICE.md), [Phase 31 summary](../31-modern-rkanoid-route/31-01-SUMMARY.md)] |
 | Gamebloke headless runner | Current project implementation | Replay bounded logical input and report semantic result, stop, raw video, and raw audio | Current profile and observations already exist. [VERIFIED: include/gamebloke/gamebloke.h:972-997; runner/run.h:200-247] |
 | Solar Guard source | Commit recorded verbatim below | Conditional shooter candidate | Previously selected exact revision; its current asset/build scope is not admitted. |
 
@@ -173,7 +173,7 @@ flowchart LR
 
 ### Recommended Project Structure
 
-Keep the Phase 32 disposition in existing workstream evidence and planning files. If a candidate is later re-opened and admitted, mirror Phase 31 under the existing fixture directory: candidate notice, immutable source-file lock, manifest row, admission gate, route test, result receipt, and inventory entry. Do not create fixture files or CI registration for this deferral. [CITED: [Phase 31 notice](../../../../../tests/fixtures/rkanoid-homebrew-NOTICE.md), [Phase 31 summary](../31-modern-rkanoid-route/31-01-SUMMARY.md)]
+Keep the Phase 32 disposition in existing workstream evidence and planning files. If a candidate is later re-opened and admitted, mirror Phase 31 under the existing fixture directory: candidate notice, immutable source-file lock, manifest row, admission gate, route test, result receipt, and inventory entry. Do not create fixture files or CI registration for this deferral. [CITED: [Phase 31 notice](../../../../../../tests/fixtures/rkanoid-homebrew-NOTICE.md), [Phase 31 summary](../31-modern-rkanoid-route/31-01-SUMMARY.md)]
 
 ### Pattern 1: Gate before source build
 
@@ -181,7 +181,7 @@ Keep the Phase 32 disposition in existing workstream evidence and planning files
 
 **When to use:** Every public or recurring homebrew fixture. A source commit alone does not pin an external engine or asset tools.
 
-**Example:** Phase 31 uses a regular-file source lock and checks identities before materialization. Reuse that narrow-file pattern only after the permitted candidate package set is clear. [CITED: [Phase 31 fixture notice](../../../../../tests/fixtures/rkanoid-homebrew-NOTICE.md)]
+**Example:** Phase 31 uses a regular-file source lock and checks identities before materialization. Reuse that narrow-file pattern only after the permitted candidate package set is clear. [CITED: [Phase 31 fixture notice](../../../../../../tests/fixtures/rkanoid-homebrew-NOTICE.md)]
 
 ### Pattern 2: Semantic checkpoint plus separate bytes
 
@@ -202,7 +202,7 @@ Keep the Phase 32 disposition in existing workstream evidence and planning files
 
 | Problem | Don't Build | Use Instead | Why |
 |---------|-------------|-------------|-----|
-| Fixture source admission | A second downloader or archive extractor | Existing Phase 31 source-lock/import and fail-closed CMake gate | It binds a narrow file set and refuses mismatches before materialization. [CITED: [Phase 31 notice](../../../../../tests/fixtures/rkanoid-homebrew-NOTICE.md)] |
+| Fixture source admission | A second downloader or archive extractor | Existing Phase 31 source-lock/import and fail-closed CMake gate | It binds a narrow file set and refuses mismatches before materialization. [CITED: [Phase 31 notice](../../../../../../tests/fixtures/rkanoid-homebrew-NOTICE.md)] |
 | Semantic/output reporting | Screenshot classifier or custom host result format | Existing Gamebloke mailbox and headless runner, if a guest-side marker can preserve the route | The project separates guest result from byte outputs and stop behavior. [VERIFIED: include/gamebloke/gamebloke.h:972-997; runner/run.h:200-247] |
 | Rights inventory | A summary from the root README alone | A file-to-credit/license map for the exact built route | Solar Guard includes third-party art READMEs and separate audio sample sources. [CITED: [Art Acknowledgments](https://github.com/Deft-Spade/Solar-Guard/tree/7418bdbeccbc62366e1abd57526402990973d9a8/Art%20Acknowledgments), [soundtrack README](https://github.com/Deft-Spade/Solar-Guard/blob/7418bdbeccbc62366e1abd57526402990973d9a8/Original%20Soundtrack/README.md)] |
 | Another workflow lane | A new CI lane for one more visual example | Existing ARM diagnostics lane, only if a distinct failure class and measured cost justify it | Phase 31 already records one homebrew route and separates its timing. [CITED: [Phase 31 summary](../31-modern-rkanoid-route/31-01-SUMMARY.md)] |
@@ -364,7 +364,7 @@ The phase outcome is a documented deferral, recorded in [the machine-readable de
 
 ## Security Domain
 
-This phase has no web authentication, session, or user access-control surface. ASVS 5.0.0 describes security requirements for modern web applications and services; V2 authentication, V3 session management, and V4 access control do not apply to this local fixture route. V5 input validation applies to fixture/source admission. V6 cryptography is not a phase feature. Digests establish byte identity, not rights or provenance. [CITED: [OWASP ASVS overview](https://asvs.owasp.org/), [AGENTS.md](../../../../../AGENTS.md)]
+This phase has no web authentication, session, or user access-control surface. ASVS 5.0.0 describes security requirements for modern web applications and services; V2 authentication, V3 session management, and V4 access control do not apply to this local fixture route. V5 input validation applies to fixture/source admission. V6 cryptography is not a phase feature. Digests establish byte identity, not rights or provenance. [CITED: [OWASP ASVS overview](https://asvs.owasp.org/), [AGENTS.md](../../../../../../AGENTS.md)]
 
 ### Applicable ASVS Categories
 
@@ -388,12 +388,12 @@ This phase has no web authentication, session, or user access-control surface. A
 ## Sources
 
 ### Primary local sources (HIGH confidence for project-owned contracts)
-- [AGENTS.md](../../../../../AGENTS.md) — project constraints and rights boundary.
-- [profiles/agb.json](../../../../../profiles/agb.json) — profile values quoted above.
-- [include/gamebloke/gamebloke.h](../../../../../include/gamebloke/gamebloke.h) — mailbox format/status values quoted above.
-- [Phase 31 fixture notice](../../../../../tests/fixtures/rkanoid-homebrew-NOTICE.md) — source-lock, admission, and run pattern.
+- [AGENTS.md](../../../../../../AGENTS.md) — project constraints and rights boundary.
+- [profiles/agb.json](../../../../../../profiles/agb.json) — profile values quoted above.
+- [include/gamebloke/gamebloke.h](../../../../../../include/gamebloke/gamebloke.h) — mailbox format/status values quoted above.
+- [Phase 31 fixture notice](../../../../../../tests/fixtures/rkanoid-homebrew-NOTICE.md) — source-lock, admission, and run pattern.
 - [Phase 31 result](../31-modern-rkanoid-route/31-RKANOID-RESULT.json) — measured route and evidence ceiling.
-- [HOMEBREW-CANDIDATES.md](../../../../research/v10-open-gba-compatibility/HOMEBREW-CANDIDATES.md) — previously recorded candidate revisions.
+- [HOMEBREW-CANDIDATES.md](../../../../../research/v10-open-gba-compatibility/HOMEBREW-CANDIDATES.md) — previously recorded candidate revisions.
 
 ### Primary external sources (LOW confidence tier from GSD GitHub provider; author declarations, not legal clearance)
 - [Solar Guard pinned README](https://github.com/Deft-Spade/Solar-Guard/blob/7418bdbeccbc62366e1abd57526402990973d9a8/README.md) — genre, GPL-3.0 declaration, third-party art pointers.

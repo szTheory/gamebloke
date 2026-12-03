@@ -61,7 +61,7 @@ Decide whether one exact, BIOS-free external test case adds a named behavior not
 <specifics>
 ## Specific Ideas
 
-Start with the existing [GBA source-built test-suite review](../../../../research/v10-open-gba-compatibility/TEST-SUITES.md), especially its case-level NBA hardware probes, and compare each candidate against Gamebloke's current bus, PPU, CPU, and guest-route evidence. Confirm whether a BIOS-free case offers distinct value before selecting it.
+Start with the existing [GBA source-built test-suite review](../../../../../research/v10-open-gba-compatibility/TEST-SUITES.md), especially its case-level NBA hardware probes, and compare each candidate against Gamebloke's current bus, PPU, CPU, and guest-route evidence. Confirm whether a BIOS-free case offers distinct value before selecting it.
 
 </specifics>
 

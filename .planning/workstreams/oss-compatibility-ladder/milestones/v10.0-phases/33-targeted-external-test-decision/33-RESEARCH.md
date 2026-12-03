@@ -56,10 +56,10 @@ The other direct NBA probe, `ppu/dispcnt-latch`, explicitly calls `VBlankIntrWai
 
 | Capability | Primary Tier | Secondary Tier | Rationale |
 |------------|-------------|----------------|-----------|
-| Candidate source/build admission | Test harness and CI | Fixture manifest | A candidate must be refused before build or use when source, build, rights, profile, or output identity is not admitted; Phase 31 provides the existing admission-first pattern. [VERIFIED: .planning/workstreams/oss-compatibility-ladder/phases/31-modern-rkanoid-route/31-VERIFICATION.md:64-69] |
-| Guest behavior execution | Core / machine | Headless runner | The machine executes one exact guest under `agb`; the runner reports guest state separately from raw frame/audio bytes. [CITED: docs/evidence-contract.md](../../../../../docs/evidence-contract.md) |
-| Semantic and byte observation | Headless runner | CTest gate | A candidate needs a source-grounded guest result plus applicable raw output and a distinguishing control; hashes alone establish repeatability. [CITED: docs/evidence-contract.md](../../../../../docs/evidence-contract.md) |
-| Recurring-case selection | CMake/CTest lane | Requirement decision record | Register at most one case only after distinct recurring failure signal and measured cost are known; this phase recommends no registration. [CITED: .planning/workstreams/oss-compatibility-ladder/REQUIREMENTS.md:39-43] |
+| Candidate source/build admission | Test harness and CI | Fixture manifest | A candidate must be refused before build or use when source, build, rights, profile, or output identity is not admitted; Phase 31 provides the existing admission-first pattern. [VERIFIED: .planning/workstreams/oss-compatibility-ladder/milestones/v10.0-phases/31-modern-rkanoid-route/31-VERIFICATION.md:64-69] |
+| Guest behavior execution | Core / machine | Headless runner | The machine executes one exact guest under `agb`; the runner reports guest state separately from raw frame/audio bytes. [CITED: docs/evidence-contract.md](../../../../../../docs/evidence-contract.md) |
+| Semantic and byte observation | Headless runner | CTest gate | A candidate needs a source-grounded guest result plus applicable raw output and a distinguishing control; hashes alone establish repeatability. [CITED: docs/evidence-contract.md](../../../../../../docs/evidence-contract.md) |
+| Recurring-case selection | CMake/CTest lane | Requirement decision record | Register at most one case only after distinct recurring failure signal and measured cost are known; this phase recommends no registration. [CITED: .planning/workstreams/oss-compatibility-ladder/milestones/v10.0-REQUIREMENTS.md:39-43] |
 
 ## Project Constraints (from AGENTS.md)
 
@@ -78,7 +78,7 @@ The other direct NBA probe, `ppu/dispcnt-latch`, explicitly calls `VBlankIntrWai
 
 The profile source contains the exact values `"profile_version": 16`, `"id": "agb"`, `"machine": "agb"`, `"boot": "direct-start"`, `"bios_provider": "none"`, and `"kind": "rom-only"`. The Phase 31 receipt additionally records `"save": "none"` and `"peripherals": "none"`. [VERIFIED: profiles/agb.json:3-10; .planning/workstreams/oss-compatibility-ladder/phases/31-modern-rkanoid-route/31-RKANOID-RESULT.json:65-72]
 
-Phase 31 passed its exact patched modern-rkanoid source-built route and retained the claim ceiling `"patched-input-to-video-replay"`; its receipt records `"semantic": "absent"` for each observed run. This establishes one BIOS-none guest input-to-frame replay route, not a specific cartridge-boundary or scanline-latch result. [VERIFIED: .planning/workstreams/oss-compatibility-ladder/phases/31-modern-rkanoid-route/31-RKANOID-RESULT.json:74-90; .planning/workstreams/oss-compatibility-ladder/phases/31-modern-rkanoid-route/31-VERIFICATION.md:64-67]
+Phase 31 passed its exact patched modern-rkanoid source-built route and retained the claim ceiling `"patched-input-to-video-replay"`; its receipt records `"semantic": "absent"` for each observed run. This establishes one BIOS-none guest input-to-frame replay route, not a specific cartridge-boundary or scanline-latch result. [VERIFIED: .planning/workstreams/oss-compatibility-ladder/phases/31-modern-rkanoid-route/31-RKANOID-RESULT.json:74-90; .planning/workstreams/oss-compatibility-ladder/milestones/v10.0-phases/31-modern-rkanoid-route/31-VERIFICATION.md:64-67]
 
 `bus.waitcnt.boundary` is already in the literal CI inventory, whose exact row is `"bus.waitcnt.boundary bus,core,unit"`. Its implementation checks reads immediately before, at, and after 128-KiB thresholds in each of the three Game Pak windows and widths of 1, 2 and 4 bytes. The source quotes the current model values as `nonsequential_cycles[3] = { UINT64_C(5), UINT64_C(5), UINT64_C(5) }` and `sequential_cycles[3] = { UINT64_C(3), UINT64_C(5), UINT64_C(9) }`; the profile explicitly labels the 128-KiB mapping secondary/community and hardware qualification `UNKNOWN`. [VERIFIED: tests/inventory/ci.txt:42; tests/bus_test.c:10970-11050; docs/profile-agb.md:586-599]
 
@@ -110,8 +110,8 @@ The existing deterministic DMA integration also crosses that source boundary and
 | Existing component | Purpose | Why use it |
 |--------------------|---------|------------|
 | CMake + CTest | Register and run the existing project test inventory and conditional gates. | The current inventory is a literal snapshot of CTest registrations; if a future case qualifies, reuse the existing ARM diagnostics lane rather than creating another lane. [VERIFIED: CMakeLists.txt:998-1074; tests/inventory/ci.txt:42, 935, 1124] |
-| Existing headless runner and result contract | Execute a bounded guest route and separate semantic mailbox, raw output, and run status. | Phase 31 already uses this route and admission pattern; do not add a new frontend or screen OCR path. [VERIFIED: .planning/workstreams/oss-compatibility-ladder/phases/31-modern-rkanoid-route/31-VERIFICATION.md:86-102; docs/evidence-contract.md:90-110] |
-| Existing fixture manifest and source-lock pattern | Bind exact source/build/rights/profile policy before import or execution. | The Phase 31 gate refuses identity or policy mismatches before source import. [VERIFIED: .planning/workstreams/oss-compatibility-ladder/phases/31-modern-rkanoid-route/31-VERIFICATION.md:64, 86-92] |
+| Existing headless runner and result contract | Execute a bounded guest route and separate semantic mailbox, raw output, and run status. | Phase 31 already uses this route and admission pattern; do not add a new frontend or screen OCR path. [VERIFIED: .planning/workstreams/oss-compatibility-ladder/milestones/v10.0-phases/31-modern-rkanoid-route/31-VERIFICATION.md:86-102; docs/evidence-contract.md:90-110] |
+| Existing fixture manifest and source-lock pattern | Bind exact source/build/rights/profile policy before import or execution. | The Phase 31 gate refuses identity or policy mismatches before source import. [VERIFIED: .planning/workstreams/oss-compatibility-ladder/milestones/v10.0-phases/31-modern-rkanoid-route/31-VERIFICATION.md:64, 86-92] |
 
 ### Supporting
 
@@ -140,7 +140,7 @@ This is the phase's recommended decision order, not evidence that any candidate 
 
 ### Recommended project structure
 
-Keep this phase's artifact in its existing Phase 33 planning directory. If the no-case path is selected, add only the decision record and verification evidence; leave `tests/fixtures/manifest.json`, CMake registration, workflows and the literal inventory unchanged. If a future phase qualifies a case, mirror the Phase 31 separation among manifest row, source lock, notice, admission gate, result receipt and CI selection. [VERIFIED: .planning/workstreams/oss-compatibility-ladder/phases/31-modern-rkanoid-route/31-VERIFICATION.md:82-102; OWNER CONSTRAINT: 33-CONTEXT.md]
+Keep this phase's artifact in its existing Phase 33 planning directory. If the no-case path is selected, add only the decision record and verification evidence; leave `tests/fixtures/manifest.json`, CMake registration, workflows and the literal inventory unchanged. If a future phase qualifies a case, mirror the Phase 31 separation among manifest row, source lock, notice, admission gate, result receipt and CI selection. [VERIFIED: .planning/workstreams/oss-compatibility-ladder/milestones/v10.0-phases/31-modern-rkanoid-route/31-VERIFICATION.md:82-102; OWNER CONSTRAINT: 33-CONTEXT.md]
 
 ### Pattern: case-level decision record
 
@@ -158,7 +158,7 @@ Record each considered exact case with its immutable revision and file scope, na
 | Problem | Don't build | Use instead | Why |
 |---------|------------|-------------|-----|
 | Semantic guest outcome | OCR or a screenshot classifier for `PASS` text | Existing result/mailbox contract; if the selected source cannot expose a reliable source-grounded signal, defer it. | The evidence contract has a machine-readable semantic observation; raw frame hashes alone prove repeatability, not meaning. [VERIFIED: docs/evidence-contract.md:90-110] |
-| Fixture admission | A one-off unchecked shell download/build | Phase 31 admission-first manifest/source-lock gate and bounded supervisor | It binds exact source and policy before materialization and has refusal/cleanup controls. [VERIFIED: .planning/workstreams/oss-compatibility-ladder/phases/31-modern-rkanoid-route/31-VERIFICATION.md:64, 86-102] |
+| Fixture admission | A one-off unchecked shell download/build | Phase 31 admission-first manifest/source-lock gate and bounded supervisor | It binds exact source and policy before materialization and has refusal/cleanup controls. [VERIFIED: .planning/workstreams/oss-compatibility-ladder/milestones/v10.0-phases/31-modern-rkanoid-route/31-VERIFICATION.md:64, 86-102] |
 | Broad suite conversion | Importing all of mGBA, NBA or GBA Eval | One exact case after a named gap and admission review | Candidate-level profile, startup, rights and result conditions differ, and broad adoption is explicitly out of scope. [OWNER CONSTRAINT: 33-CONTEXT.md; CITED: .planning/research/v10-open-gba-compatibility/TEST-SUITES.md] |
 
 **Key insight:** The 128-KiB probe could add a CPU LDM guest/timer check that Gamebloke has not named directly, but the current source does not deliver the evidence contract or build identity needed to make that a trustworthy recurring check. Record the lead and exact reopen conditions instead of converting an unresolved candidate into a fixture pass. [VERIFIED: tests/bus_test.c:10970-11050; tests/determinism_test.c:1517-1570, 4417-4447; CITED: NBA pinned case source]
@@ -201,13 +201,13 @@ Record each considered exact case with its immutable revision and file scope, na
 
 ## Code Examples
 
-No new implementation code or package APIs are recommended for the no-case outcome. If a future exact case is admitted, the planner should reference the existing Phase 31 admission and result patterns rather than create a second observer or runner. [VERIFIED: .planning/workstreams/oss-compatibility-ladder/phases/31-modern-rkanoid-route/31-VERIFICATION.md:86-102]
+No new implementation code or package APIs are recommended for the no-case outcome. If a future exact case is admitted, the planner should reference the existing Phase 31 admission and result patterns rather than create a second observer or runner. [VERIFIED: .planning/workstreams/oss-compatibility-ladder/milestones/v10.0-phases/31-modern-rkanoid-route/31-VERIFICATION.md:86-102]
 
 ## State of the Art
 
 | Earlier approach | Current approach | Impact |
 |-----------------|------------------|--------|
-| Adopt a whole test suite or compare aggregate counts. | Admit at most one exact case tied to a named uncovered behavior and measured recurring cost. | Prevents overlapping tests and broad compatibility claims; this is the locked v10 scope. [CITED: .planning/workstreams/oss-compatibility-ladder/REQUIREMENTS.md:39-48; ROADMAP.md Phase 33-34] |
+| Adopt a whole test suite or compare aggregate counts. | Admit at most one exact case tied to a named uncovered behavior and measured recurring cost. | Prevents overlapping tests and broad compatibility claims; this is the locked v10 scope. [CITED: .planning/workstreams/oss-compatibility-ladder/milestones/v10.0-REQUIREMENTS.md:39-48; ROADMAP.md Phase 33-34] |
 | Treat matching output hashes as proof of correctness. | Keep semantic guest result, raw bytes and replay equality separate. | Phase 31 proves patched input-to-video replay only and reports no semantic witness. [VERIFIED: docs/evidence-contract.md:90-110; 31-RKANOID-RESULT.json:74-80] |
 
 ## Assumptions Log
@@ -257,9 +257,9 @@ Candidate build dependencies were checked without building or materializing a ca
 | Property | Value |
 |----------|-------|
 | Framework | Existing CMake/CTest project suite; no new framework or test-ROM case recommended. [VERIFIED: CMakeLists.txt:998-1074] |
-| Config file | `CMakePresets.json` and existing CMake test registrations. [VERIFIED: .planning/workstreams/oss-compatibility-ladder/phases/31-modern-rkanoid-route/31-VERIFICATION.md:14-19] |
+| Config file | `CMakePresets.json` and existing CMake test registrations. [VERIFIED: .planning/workstreams/oss-compatibility-ladder/milestones/v10.0-phases/31-modern-rkanoid-route/31-VERIFICATION.md:14-19] |
 | Quick check | `git diff --check` for the decision artifact and confirmation that no fixture, CMake, workflow or inventory registration changed. |
-| Full suite | `cmake --workflow --preset ci` is the existing full workflow; it is not required to validate a documentation-only no-case record. Phase 31's diagnostics ARM workflow measured 114.87 seconds, so it is not a sub-30-second Nyquist command. [VERIFIED: .planning/workstreams/oss-compatibility-ladder/phases/31-modern-rkanoid-route/31-VERIFICATION.md:67, 80] |
+| Full suite | `cmake --workflow --preset ci` is the existing full workflow; it is not required to validate a documentation-only no-case record. Phase 31's diagnostics ARM workflow measured 114.87 seconds, so it is not a sub-30-second Nyquist command. [VERIFIED: .planning/workstreams/oss-compatibility-ladder/milestones/v10.0-phases/31-modern-rkanoid-route/31-VERIFICATION.md:67, 80] |
 
 ### Phase Requirement → Validation Map
 
@@ -308,7 +308,7 @@ None for the recommended no-case path. Do not create candidate source locks, ROM
 
 ### Existing reviewed candidate research
 
-- [GBA Source-Built Test Suite Review](../../../research/v10-open-gba-compatibility/TEST-SUITES.md) — pinned candidate pool and previously audited build/profile/rights constraints for jsmolka, mGBA, NBA and GBA Eval.
+- [GBA Source-Built Test Suite Review](../../../../../research/v10-open-gba-compatibility/TEST-SUITES.md) — pinned candidate pool and previously audited build/profile/rights constraints for jsmolka, mGBA, NBA and GBA Eval.
 - [Phase 32 decision record](../32-genre-distinct-homebrew/32-HOMEBREW-DECISION.json) — existing explicit blocker/zero-pass/reopening pattern.
 - [GBA Eval pinned repository](https://github.com/mechanize-work/gba-eval/tree/e39dc39598968a972ccd173e5c216c3bd6ca6da8) — broad wasm-candidate evaluation; used only to check whether the reviewed pool includes a more direct case-level alternative.
 
