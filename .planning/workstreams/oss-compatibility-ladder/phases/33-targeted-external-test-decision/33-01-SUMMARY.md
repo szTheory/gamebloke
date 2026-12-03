@@ -15,6 +15,7 @@ key-files:
     - .planning/workstreams/oss-compatibility-ladder/phases/33-targeted-external-test-decision/33-EXTERNAL-TEST-DECISION.json
     - .planning/workstreams/oss-compatibility-ladder/phases/33-targeted-external-test-decision/33-VALIDATION.md
     - .planning/workstreams/oss-compatibility-ladder/phases/33-targeted-external-test-decision/33-01-SUMMARY.md
+    - .planning/workstreams/oss-compatibility-ladder/phases/33-targeted-external-test-decision/33-VERIFICATION.md
   modified: []
 key-decisions:
   - "No exact external test case clears the current agb v16 BIOS-none, save-none, peripheral-none evidence and admission gates."
@@ -34,7 +35,7 @@ coverage:
         status: pass
       - kind: other
         ref: "Independent Phase 33 source and evidence review"
-        status: unknown
+        status: pass
     human_judgment: false
 # Metrics
 duration: 11min
@@ -66,12 +67,13 @@ plan_head_after: 5b1e180f2b53db8001cc7aad4841f83d9105c640
 - Preserved `agb` / direct-start / BIOS-none / ROM-only v16 with save and peripherals disabled. Candidate guest/input/video/audio/presentation observations and setup/build/route/workflow timings are null; fixture passes and new recurring cases are both zero.
 - Compared the possible ARM LDM plus Timer0 signal with the existing bus component, synthetic DMA boundary, and CPU block-transfer evidence. The source expectation is not treated as independent hardware evidence.
 - Linked the Phase 31 evidence ceiling and local ARM timing provenance, summarized the jsmolka, mGBA, and GBA Eval alternatives, and carried Phase 32's Solar Guard and Ghost Capture deferrals forward without retesting.
-- Added a validation record for the receipt negative control and protected-scope checks. No candidate was materialized, built, or run; no emulator build/test, CI job, ROM/BIOS/save access, or GUI interaction occurred.
+- Added a validation record for the receipt negative control and protected-scope checks; the independent verification passed the no-case decision and evidence review. No candidate was materialized, built, or run; no emulator build/test, CI job, ROM/BIOS/save access, or GUI interaction occurred.
 
 ## Files Created
 
 - `33-EXTERNAL-TEST-DECISION.json` — Source-pinned no-case result, exact profile, zero-pass accounting, candidate evidence and reopening conditions.
-- `33-VALIDATION.md` — Documentary checks, scope fingerprints, negative-control meaning, and pending independent review.
+- `33-VALIDATION.md` — Documentary checks, scope fingerprints, and negative-control meaning.
+- [33-VERIFICATION.md](33-VERIFICATION.md) — Independent review of the no-case decision, evidence and Phase 34 handoff.
 - `33-01-SUMMARY.md` — This plan summary.
 
 ## Decisions Made
@@ -90,11 +92,11 @@ plan_head_after: 5b1e180f2b53db8001cc7aad4841f83d9105c640
 
 ## Task Commits
 
-No task commits were made by this executor. The orchestrator owns the scoped GSD documentation commit after independent verification.
+No task commits were made by this executor. After the independent verifier passed, the orchestrator committed the Phase 33 closeout as `eb8a9cc` (`docs(33): close external test decision`).
 
 ## Deviations from Plan
 
-None in the decision content or verification scope. The orchestrator's handoff explicitly defers staging and commits until after independent verification.
+None in the decision content or verification scope. The executor left staging and phase closeout to the orchestrator after independent verification.
 
 ## Issues Encountered
 
@@ -102,11 +104,11 @@ The first receipt check required each comparator identifier as an exact list ent
 
 ## Next Phase Readiness
 
-Independent source and evidence verification is pending. The verifier should write `33-VERIFICATION.md` and report whether the no-case evidence satisfies OSS-01. Keep Phase 33 open and leave the requirements checkbox unchanged until that verdict passes; Phase 34 planning follows the verified handoff.
+The independent [Phase 33 verification](33-VERIFICATION.md) passed, and the orchestrator completed the OSS-01 and Phase 33 roadmap/state handoff. Phase 34 consumed the receipts and deferrals in its [ladder assessment](../34-ladder-value-assessment/34-LADDER-ASSESSMENT.md), which was independently passed; the v10.0 workstream now has all four phases complete. No candidate execution is implied by this documentation update.
 
 ## Self-Check: PASSED
 
-The decision receipt, validation record, and summary exist. The receipt and fabricated-pass checks, protected fixture/inventory comparison, scoped planning whitespace check, task-artifact check, and final protected-scope fingerprint all passed. Task commits are intentionally deferred to the orchestrator after independent verification.
+The decision receipt, validation record, summary and passed independent verification exist and are linked. The receipt and fabricated-pass checks, protected fixture/inventory comparison, scoped planning whitespace check, task-artifact check, and final protected-scope fingerprint all passed. The orchestrator committed the closeout after the independent verdict.
 
 ---
 *Phase: 33-targeted-external-test-decision*

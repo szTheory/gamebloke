@@ -1,8 +1,8 @@
 ---
 phase: 33-targeted-external-test-decision
-verified: 2026-12-03T01:45:57Z
+verified: 2026-12-03T03:52:16Z
 status: passed
-score: "3/3 roadmap success criteria; decision-bearing plan truths verified"
+score: "4/4 plan truths; 3/3 roadmap success criteria verified"
 covered_files:
   - .planning/research/v10-open-gba-compatibility/TEST-SUITES.md
   - .planning/workstreams/oss-compatibility-ladder/phases/31-modern-rkanoid-route/31-RKANOID-RESULT.json
@@ -20,21 +20,21 @@ covered_files:
   - tests/determinism_test.c
   - tests/fixtures/jsmolka-NOTICE.md
   - tests/inventory/ci.txt
-covered_digest: "v4:sha256:bb74b3c5f30db0aeb5840f853dda64c40df2d2545c88b1826e0b9fb6ab831fd9"
+covered_digest: "v4:sha256:6a180d79e8e6661249d8558d734c1c80f85ad336c28c8b7cb56ee2d2ca5b2541"
 overrides_applied: 0
 behavior_unverified: 0
 decision_coverage:
   honored: 0
   total: 0
   not_honored: []
-post_verification_closeout: pending_orchestrator_checkpoint
+post_verification_closeout: complete
 ---
 
 # Phase 33: Targeted External Test Decision Verification
 
 **Phase goal:** A developer can trace one narrowly selected external regression check to a named gap in existing evidence, or see why the ladder adds no external case.
 
-**Status:** Passed for the OSS-01 decision and its evidence. The Phase 34 handoff and lifecycle bookkeeping remain at the plan's post-verification orchestrator checkpoint; they were not changed in this verifier task.
+**Status:** Passed. The no-case decision and all three roadmap criteria are verified, and the post-verification handoff is complete: orchestrator closeout commit `eb8a9cc` updated the tracking records, and Phase 34 consumed the Phase 33 evidence.
 
 ## Goal Achievement
 
@@ -43,9 +43,9 @@ post_verification_closeout: pending_orchestrator_checkpoint
 | 1 | The decision identifies a distinct behavior worth reconsidering, compares it with current evidence, and shows why no case currently qualifies. | VERIFIED | The receipt describes the possible ARM LDM/Timer0 cartridge-boundary signal, then records the admission and result blockers. Local CPU block-transfer tests, WAITCNT boundary quotes, and synthetic DMA boundary integration are named with their distinct limits. |
 | 2 | Each considered case has source-pinned evidence, a disposition, blockers, and reopening evidence under the locked profile. | VERIFIED | All three NBA cases are bound to `fbc99140e06f083c0a47612467cfbb02470e56dc`; the three secondary candidates carry pinned revisions. The fields and source references are present and the cited source claims were checked. |
 | 3 | The no-case result records zero new fixture passes and CI cases, with candidate runtime observations and costs unmeasured. | VERIFIED | The receipt has no selected case, `fixture_passes: 0`, `new_recurring_cases: 0`, `ci_registered: false`, null observations and null candidate timings. Phase 31 comparison timings are copied from its receipt and kept separate from unmeasured marginal and hosted costs. |
-| 4 | The verified decision is linked from ROADMAP/STATE and Phase 34 is ready to plan. | PENDING POST-VERIFICATION ORCHESTRATOR CHECKPOINT | The plan assigns these lifecycle updates to the orchestrator after this report passes. ROADMAP currently shows Phase 33 at 0/1 plans executed, OSS-01 remains pending, and Phase 34 is not yet marked ready. Per the verification assignment, no lifecycle state was changed. This is a closeout action, not a content defect in the no-case decision. |
+| 4 | The verified decision is linked from ROADMAP/STATE and handed off for Phase 34. | VERIFIED | ROADMAP links the no-case decision and independent verification in the completed Phase 33 outcome; STATE links both as well. REQUIREMENTS marks OSS-01 complete. The final summary records orchestrator closeout commit `eb8a9cc` and says Phase 34 consumed the receipt and deferrals. `state.json` and STATE show all four phases complete, with the v10.0 milestone audit next. |
 
-**Score:** 3/3 roadmap success criteria verified. Plan truth 4 is an explicit post-verification handoff and remains pending with the orchestrator.
+**Score:** 4/4 plan truths and 3/3 roadmap success criteria verified.
 
 ### Roadmap Success Criteria
 
@@ -95,7 +95,7 @@ Phase 32's `32-HOMEBREW-DECISION.json` still records Solar Guard and Ghost Captu
 | `33-VERIFICATION.md` | VERIFIED | This independent report. |
 | Decision → local inventory and current bus/CPU/DMA evidence | WIRED | Candidate receipt names `bus.waitcnt.boundary`, `ppu.latch`, `dma.latch`, and CPU block-transfer tests; all named comparators exist at the cited local anchors. |
 | Decision → Phase 31 route evidence | WIRED | Profile, `patched-input-to-video-replay` ceiling, absent semantic witness, and local timing fields match `31-RKANOID-RESULT.json`. |
-| ROADMAP/STATE → verified decision | PENDING CLOSEOUT | Explicit post-verification orchestrator checkpoint; no lifecycle state was edited during this report. |
+| ROADMAP/STATE → verified decision | WIRED | Current ROADMAP outcome links the decision and verification; STATE links both. OSS-01 is Complete, Phase 33 is complete, and Phase 34 consumed this handoff. |
 
 Data-flow tracing is not applicable: these are static decision and validation documents, not rendered runtime data. No implementation artifact was changed, no candidate was admitted, and no behavioral route exists to spot-check.
 
@@ -107,7 +107,7 @@ Data-flow tracing is not applicable: these are static decision and validation do
 | Fabricated-pass negative control | PASS | A copied receipt mutated in memory to `fixture_passes: 1` is rejected by the no-case accounting assertions. This verifies documentary accounting only; it is not a guest negative control. |
 | Decision-coverage gate | SKIPPED | OpenGSD returned `skipped: true`, `reason: no trackable decisions`, `total: 0`, `honored: 0`, with message “No trackable decisions in CONTEXT.md.” |
 | Scoped planning `git diff --check` | PASS | No whitespace errors were emitted for the workstream planning files and Phase 33 directory. |
-| Protected-scope fingerprint | PASS | Independent pre-report and post-report calculations both returned `d55f38e3d80397f8eff0202087063bf7cae5940c`, matching the orchestrator baseline recorded in `33-VALIDATION.md`. It excludes `.planning/` and ignored `private/`; existing user edits in the protected tree remain unchanged relative to that baseline. |
+| Protected-scope fingerprint | PASS | Independent pre-report and post-report calculations and the current final recheck all returned `d55f38e3d80397f8eff0202087063bf7cae5940c`, matching the orchestrator baseline recorded in `33-VALIDATION.md`. It excludes `.planning/` and ignored `private/`; existing user edits in the protected tree remain unchanged relative to that baseline. |
 | Emulator tests, candidate build/run, CI, GUI, owner ROM/BIOS/save access | NOT RUN | These are explicitly outside this documentary verification assignment. No owner files were inspected. |
 
 The test-quality audit has no requirement-linked code test to assess. The one-off Python validator is a documentary assertion check; its negative control must not be described as a candidate guest control. No probe is declared for this documentation-only no-case phase. No debt markers or stub implementations were found in the Phase 33 decision, validation, and summary artifacts.
@@ -116,7 +116,7 @@ The test-quality audit has no requirement-linked code test to assess. The one-of
 
 | Requirement | Status | Evidence |
 |---|---|---|
-| OSS-01 | SATISFIED (decision content) | The no-case branch records a possible named gap, its current evidence overlap and limits, explicit blockers, reopening evidence, and zero passes/registrations. The requirement lifecycle checkbox remains pending until the orchestrator's post-verification closeout. |
+| OSS-01 | SATISFIED | The no-case branch records a possible named gap, its current evidence overlap and limits, explicit blockers, reopening evidence, and zero passes/registrations. REQUIREMENTS marks OSS-01 complete and its traceability row says Complete; summary frontmatter records `coverage.verification.status: pass` and the final closeout commit. |
 
 ## Human Verification
 
@@ -126,9 +126,9 @@ None required for the documentary no-case outcome. Rights, output identity, full
 
 The Phase 33 decision meets OSS-01's no-case branch. No candidate currently clears the locked `agb` v16 direct-start / BIOS-none / ROM-only / save-none / peripheral-none admission and result gates. The potential LDM/Timer0 boundary combination remains an explicit future lead, not a measured failure or hardware result. Fixture passes and new recurring cases remain zero, and candidate observations and costs remain null/unmeasured.
 
-The orchestrator owns the remaining post-verification bookkeeping: link this decision and verification from the workstream roadmap/state, mark OSS-01 complete if appropriate, and make Phase 34 ready to plan. Those lifecycle files remain untouched in this verification task.
+The post-verification bookkeeping is complete. Commit `eb8a9cc` links this decision and verification from ROADMAP/STATE, marks OSS-01 and Phase 33 complete, and advances the workstream. Phase 34 consumed the evidence in its ladder assessment; current state records all four phases complete and the milestone audit next. No candidate execution or new runtime evidence is implied by that handoff.
 
 ---
 
-_Verified: 2026-12-03T01:45:57Z_
+_Verified: 2026-12-03T03:52:16Z_
 _Verifier: gsd-verifier_
