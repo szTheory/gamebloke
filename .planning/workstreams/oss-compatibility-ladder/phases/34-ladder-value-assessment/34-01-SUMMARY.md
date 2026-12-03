@@ -21,16 +21,18 @@ key-files:
   created:
     - .planning/workstreams/oss-compatibility-ladder/phases/34-ladder-value-assessment/34-LADDER-ASSESSMENT.md
     - .planning/workstreams/oss-compatibility-ladder/phases/34-ladder-value-assessment/34-01-SUMMARY.md
+    - .planning/workstreams/oss-compatibility-ladder/phases/34-ladder-value-assessment/34-VERIFICATION.md
+    - .planning/workstreams/oss-compatibility-ladder/phases/34-ladder-value-assessment/34-SECURITY.md
   modified:
     - .planning/workstreams/oss-compatibility-ladder/phases/34-ladder-value-assessment/34-VALIDATION.md
 key-decisions:
   - Keep the existing Phase 31 ARM route as the only recorded admitted homebrew route; do not add a fixture or CI case from the reviewed candidates.
   - Keep NBA LDM/Timer0 boundary as a conditional hypothesis until all five exact-source, profile, rights/oracle, semantic-control, and bounded-cost gates pass.
-  - Leave EVID-01, the Phase 34 roadmap item, and independent verification open for the orchestrator.
+  - Complete EVID-01 and Phase 34 only after the independent 9/9 verification passed; the v10.0 milestone audit and archive boundary follows.
 patterns-established:
   - Facts, measurements, derived values, inferences, recommendations, and unknowns remain separately labeled and receipt-linked.
   - Route passes, guest process stops, candidate results, marginal CI cost, and external authority are not interchangeable.
-requirements-completed: []
+requirements-completed: [EVID-01]
 actuals:
   tokens: 7222.50
   tasks: 2
@@ -60,7 +62,9 @@ status: complete
 - Preserved Phase 31's single smoke-route pass and its three separate cycle-budget-stopped guest invocations; documented valid/replay-different frames and the absent title-to-gameplay semantic witness without claiming interactive playability or hardware accuracy.
 - Accounted for Solar Guard and Ghost Capture as unrun, pre-admission deferrals, and Phase 33 as zero-case with no new CI. Retained the LDM/Timer0 boundary only as a conditional future hypothesis with all five reopening gates.
 - Recorded why current candidates do not justify more fixtures/CI, the local-vs-hosted and measured-vs-unmeasured cost distinctions, the unchanged protected-scope digest, and separate BIOS, commercial-title, publication, and physical-hardware owner gates.
-- Updated [Phase 34 validation](34-VALIDATION.md) with the documentary checks, in-memory accounting controls, scope fingerprints, and evidence limits. Independent Phase 34 verification remains pending.
+- Updated [Phase 34 validation](34-VALIDATION.md) with the documentary checks, in-memory accounting controls, scope fingerprints, and evidence limits.
+- The independent [Phase 34 verification report](34-VERIFICATION.md) verified all 9 roadmap and plan truths, resolved all report-relative links, and confirmed the protected-scope digest and prior ledger entries.
+- Recorded five closed security-register entries, including one accepted low-severity scope risk; the configured blocking threat count is zero.
 
 ## Task Commits
 
@@ -69,17 +73,22 @@ status: complete
 
 **Plan summary commit:** reported separately by GSD; it is not counted among the two task commits above.
 
+**Post-task workflow commits:** the plan summary (`4bbe87a`), validation cross-reference repair (`9df7705`), and security register (`9e087b4`) were committed separately from the two plan tasks.
+
 ## Files Created or Modified
 
-- `34-LADDER-ASSESSMENT.md` — Receipt-linked outcome, cost, stopping-rule, unknown, and authority assessment.
-- `34-VALIDATION.md` — Actual documentary check results, protected-scope record, and pending external gates.
-- `34-01-SUMMARY.md` — This task summary and independent-verification handoff.
+- [34-LADDER-ASSESSMENT.md](34-LADDER-ASSESSMENT.md) — Receipt-linked outcome, cost, stopping-rule, unknown, and authority assessment.
+- [34-VALIDATION.md](34-VALIDATION.md) — Actual documentary check results, protected-scope record, and remaining external gates.
+- [34-VERIFICATION.md](34-VERIFICATION.md) — Independent 9/9 review of the assessment and EVID-01.
+- [34-SECURITY.md](34-SECURITY.md) — Closed threat register and documented accepted risk.
+- [34-01-SUMMARY.md](34-01-SUMMARY.md) — This final task summary and milestone-audit handoff.
 
 ## Validation
 
 - Task 1's receipt/report contract passed twice. Both in-memory controls rejected the fabricated Phase 32 pass and the incorrect `Measured` classification for the derived 2.51-second configure/build value.
 - Task 2's scoped `git diff --check` and artifact/lifecycle assertions passed. All output documents end with a newline and contain no trailing whitespace.
-- The protected-scope fingerprint matched the preflight digest before Task 1, after Task 1, and after Task 2. The preflight verification ledger entries for Phases 31–33 remain `passed`; no Phase 34 verdict was added.
+- The protected-scope fingerprint matched the preflight digest before Task 1, after Task 1, after Task 2, and during independent verification. The verification ledger continues to record Phases 31–33 as `passed`; Phase 34's final verdict is recorded in [its verification report](34-VERIFICATION.md).
+- Independent verification passed 9/9 roadmap/plan truths and confirmed all eight report and validation links resolve. EVID-01 and Phase 34 are now complete.
 - No candidate source was materialized, built, or run. No ROM, BIOS, save, emulator, GUI, host game, or CI action occurred. The accounting controls are documentary checks, not guest controls. No owner UAT is required.
 
 ## Decisions Made
@@ -87,11 +96,11 @@ status: complete
 - Keep the existing Phase 31 route only; no proposed Phase 32/33 candidate has a distinct, admitted, rights-reviewed and reproducible guest result with a useful recurring-cost case.
 - Do not infer candidate or marginal CI cost from Phase 31's workflow, test, or targeted retest timings.
 - Do not estimate the commercial compatibility gap. The report is not a commercial compatibility claim.
-- Stop at executor handoff. Independent verification must pass before the orchestrator updates EVID-01 or closes Phase 34.
+- Close EVID-01 and Phase 34 only after independent verification passes; then proceed to the separate v10.0 milestone audit and archive lifecycle.
 
 ## Deviations from Plan
 
-None in evidence scope or report content. GSD's exact-path document commits required a permission-reviewed retry because the sandbox blocked `.git/index.lock`; only the listed planning files were committed. The existing dirty owner source files remained unstaged.
+None in evidence scope or report content. Exact-path planning commits used the sandbox-reviewed Git access required by GSD. The existing dirty owner source files remained unstaged.
 
 ## User Setup Required
 
@@ -99,11 +108,11 @@ None.
 
 ## Next Phase Readiness
 
-The assessment and its documentary checks are ready for the independent Phase 34 verifier. EVID-01 remains pending, the Phase 34 roadmap checkbox remains open, and state remains `in_progress`. The orchestrator owns the verification and subsequent milestone audit/completion lifecycle. Publication and the external authority gates remain with the owner.
+The v10.0 workstream is complete. No Phase 35 or additional test run is planned; the milestone audit, archive, and cleanup are next. Publication and the separate BIOS/provider, commercial-title, and physical-hardware authority gates remain with the owner.
 
 ## Self-Check: PASSED
 
-The assessment, validation, and summary exist. Task commits `d0fc0b4` and `83c61b9` are ancestors of the recorded plan head, and the two-task commit count matches `git rev-list` from the persisted plan-start HEAD.
+The assessment, validation, summary, security register, and passed independent verification exist and are linked. Task commits `d0fc0b4` and `83c61b9` match the two-task plan; EVID-01 and Phase 34 are complete after the independent 9/9 verdict.
 
 ---
 *Phase: 34-ladder-value-assessment*

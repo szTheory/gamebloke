@@ -25,7 +25,7 @@ available evidence and move to the value assessment without adding fixtures.
 - [x] **Phase 31: Modern rkanoid Route** - Finish the pinned route and establish fixture admission and evidence reporting at the level the route supports. (completed 2026-12-02)
 - [x] **Phase 32: Genre-Distinct Homebrew** - Qualify one distinct homebrew checkpoint or record why the second route is deferred. (completed 2026-12-02)
 - [x] **Phase 33: Targeted External Test Decision** - Promote at most one exact BIOS-free test case if a named uncovered behavior warrants it. (completed 2026-12-02)
-- [ ] **Phase 34: Ladder Value Assessment** - Account for distinct evidence and measured cost and decide whether another fixture is justified.
+- [x] **Phase 34: Ladder Value Assessment** - Account for distinct evidence and measured cost and decide whether another fixture is justified. (completed 2026-12-02)
 
 ## Phase Details
 
@@ -95,8 +95,12 @@ Plans:
 2. The assessment applies the stopping rule to the next candidate and records the outcome with evidence. Duplication, lack of a reliable observable result, failed admission, or absence of a named gap ends expansion. If a distinct opportunity remains, it is recorded with the evidence needed to reconsider it at a later scope decision.
 3. The report identifies remaining machine behavior unknowns and the authority needed for separate BIOS, rights-reviewed commercial-title, publication, and physical hardware work. Its claims are bounded to the exact observed OSS/homebrew routes and make no estimate of the size of the commercial compatibility gap.
 
-**Plans**: 0/1 plans executed
-- [ ] 34-01-PLAN.md
+**Plans**: 1/1 plans complete
+- [x] 34-01-PLAN.md
+
+**Outcome (2026-12-02):** The ladder assessment concludes that the existing Phase 31 homebrew route is the only admitted route, Phases 32–33 add zero candidate passes, and no new fixture or CI case is justified. The claim remains limited to the recorded BIOS-none `agb` v16 evidence, with no commercial compatibility-gap estimate. See the [assessment](phases/34-ladder-value-assessment/34-LADDER-ASSESSMENT.md) and [independent verification](phases/34-ladder-value-assessment/34-VERIFICATION.md).
+
+**Phase verification:** Independent review passed all 9 roadmap and plan truths and resolved all report-relative evidence links.
 
 ## Progress
 
@@ -109,4 +113,4 @@ admission evidence.
 | 31. Modern rkanoid Route | 1/1 | Complete    | 2026-12-02 |
 | 32. Genre-Distinct Homebrew | 1/1 | Complete    | 2026-12-02 |
 | 33. Targeted External Test Decision | 1/1 | Complete    | 2026-12-02 |
-| 34. Ladder Value Assessment | 0/1 | Planned     | - |
+| 34. Ladder Value Assessment | 1/1 | Complete    | 2026-12-02 |

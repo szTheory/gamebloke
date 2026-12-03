@@ -21,13 +21,13 @@
     {
       "number": "34",
       "name": "Ladder Value Assessment",
-      "status": "in_progress"
+      "status": "complete"
     }
   ],
   "next": {
-    "command": "$gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 4 of 4 · 75% · executing"
+    "command": "$gsd-new-milestone",
+    "label": "Start a new milestone",
+    "reason": "All phases complete — start a new milestone"
   },
-  "updated_at": "2026-12-03T02:41:56.902Z"
+  "updated_at": "2026-12-03T03:19:51.412Z"
 }

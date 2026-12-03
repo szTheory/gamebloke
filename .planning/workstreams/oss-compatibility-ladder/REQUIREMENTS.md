@@ -41,7 +41,7 @@ Requirements for this milestone. Each maps to exactly one roadmap phase.
   tests, has a source-grounded result and meaningful negative control, and fits
   the current BIOS-none profile; otherwise its incompatibility or lack of
   distinct value is recorded without broad-suite adoption.
-- [ ] **EVID-01**: The completed ladder reports behavior classes covered,
+- [x] **EVID-01**: The completed ladder reports behavior classes covered,
   remaining unknowns and authority gates, and measured setup/build/test cost.
   It stops expanding when the next candidate duplicates evidence, lacks a
   reliable result, fails fixture admission, or has no named behavior gap.
@@ -84,7 +84,7 @@ Updated during roadmap creation.
 | HOME-01 | Phase 31 | Complete |
 | HOME-02 | Phase 32 | Complete (documented deferral) |
 | OSS-01 | Phase 33 | Complete |
-| EVID-01 | Phase 34 | Pending |
+| EVID-01 | Phase 34 | Complete |
 
 **Coverage:**
 - v1 requirements: 6 total
