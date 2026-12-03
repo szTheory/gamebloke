@@ -24,7 +24,7 @@ available evidence and move to the value assessment without adding fixtures.
 
 - [x] **Phase 31: Modern rkanoid Route** - Finish the pinned route and establish fixture admission and evidence reporting at the level the route supports. (completed 2026-12-02)
 - [x] **Phase 32: Genre-Distinct Homebrew** - Qualify one distinct homebrew checkpoint or record why the second route is deferred. (completed 2026-12-02)
-- [ ] **Phase 33: Targeted External Test Decision** - Promote at most one exact BIOS-free test case if a named uncovered behavior warrants it.
+- [x] **Phase 33: Targeted External Test Decision** - Promote at most one exact BIOS-free test case if a named uncovered behavior warrants it. (completed 2026-12-02)
 - [ ] **Phase 34: Ladder Value Assessment** - Account for distinct evidence and measured cost and decide whether another fixture is justified.
 
 ## Phase Details
@@ -77,7 +77,12 @@ Plans:
 2. If a case qualifies, a developer can reproduce its single source-built route and see the source-grounded machine-readable expected outcome, a failing negative control, and its measured cost. Recurring CI promotes at most one such case under the Phase 31 admission contract.
 3. If the stopping rule or any prerequisite rules out promotion, the record shows the specific reason and zero new recurring cases. A run that stops before the expected outcome, or has a missing result, contributes zero fixture passes.
 
-**Plans**: TBD
+**Outcome (2026-12-02):** No external case qualifies under the current `agb` v16 BIOS-none, save-none, peripheral-none profile. The possible ARM LDM/Timer0 boundary signal remains a hypothesis because the pinned startup/build path, exact profile fit, output rights, expected-value provenance, structured result, and guest negative control are not established. Phase 33 recorded zero fixture passes and no CI registration; candidate observations and costs remain unmeasured. See the [decision receipt](phases/33-targeted-external-test-decision/33-EXTERNAL-TEST-DECISION.json) and [independent verification](phases/33-targeted-external-test-decision/33-VERIFICATION.md).
+
+**Plans**: 1/1 plans complete
+- [x] 33-01-PLAN.md
+
+**Phase verification:** The independent review passed the no-case decision's 3 roadmap success criteria. The post-verification handoff is now recorded; see the [Phase 33 verification report](phases/33-targeted-external-test-decision/33-VERIFICATION.md).
 
 ### Phase 34: Ladder Value Assessment
 
@@ -102,5 +107,5 @@ admission evidence.
 |-------|----------------|--------|-----------|
 | 31. Modern rkanoid Route | 1/1 | Complete    | 2026-12-02 |
 | 32. Genre-Distinct Homebrew | 1/1 | Complete    | 2026-12-02 |
-| 33. Targeted External Test Decision | 0/TBD | Not started | - |
+| 33. Targeted External Test Decision | 1/1 | Complete    | 2026-12-02 |
 | 34. Ladder Value Assessment | 0/TBD | Not started | - |

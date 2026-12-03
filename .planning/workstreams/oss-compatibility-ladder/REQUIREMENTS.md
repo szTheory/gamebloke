@@ -36,7 +36,7 @@ Requirements for this milestone. Each maps to exactly one roadmap phase.
 
 ### Targeted OSS Tests and Marginal Value
 
-- [ ] **OSS-01**: At most one external test-ROM case is promoted to recurring
+- [x] **OSS-01**: At most one external test-ROM case is promoted to recurring
   CI when it covers a named behavior not already established by existing
   tests, has a source-grounded result and meaningful negative control, and fits
   the current BIOS-none profile; otherwise its incompatibility or lack of
@@ -83,7 +83,7 @@ Updated during roadmap creation.
 | FIX-02 | Phase 31 | Complete |
 | HOME-01 | Phase 31 | Complete |
 | HOME-02 | Phase 32 | Complete (documented deferral) |
-| OSS-01 | Phase 33 | Pending |
+| OSS-01 | Phase 33 | Complete |
 | EVID-01 | Phase 34 | Pending |
 
 **Coverage:**
