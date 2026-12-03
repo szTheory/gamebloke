@@ -1,10 +1,34 @@
 # Drill Dozer Startup Disposition
 
-**Disposition: blocked before launch.** The metadata-only preflight stopped at
-`content-permission-missing`. The exact Drill Dozer content permission, its
-rights-use record, and an attempt-specific RetroArch host grant are all absent
-or invalid in the authorized metadata scope. Phase 24 candidate roles and
-Phase 27's generated-diagnostic grant do not authorize this route.
+## Current status (2026-12-03)
+
+The owner’s 2026-12-02 project instructions now authorize a bounded, local
+RetroArch boot smoke test for directly stored regular `.gba` files in the
+approved gameplay-test folder, using BIOS-none and no save-file access. This
+supersedes the earlier missing-content-permission reason for that exact scope.
+No content bytes were inspected and no game attempt was made for this update.
+
+**The route remains blocked before launch because host-enforced save denial is
+unproven.** The macOS default-deny policy probe returned `Operation not
+permitted`; its read/write denial controls did not run. The existing gated
+route tool also intentionally has no protected-content read or game-process
+spawn path, so its synthetic readiness result cannot launch Drill Dozer.
+Preserve the no-launch stop until a selected host can prove it prevents save
+access before launch. If that gate is established, the owner’s existing
+bounded smoke-test authorization applies to the in-scope `.gba` file under the
+BIOS-none/no-save constraints.
+
+The sections below preserve the original 2026-12-01 metadata-only disposition
+and observations as historical evidence; the old content-permission reason is
+not the current blocker.
+
+## Historical disposition (2026-12-01)
+
+The metadata-only preflight stopped at `content-permission-missing`. At that
+time, the exact Drill Dozer content permission, its rights-use record, and an
+attempt-specific RetroArch host grant were absent or invalid in the authorized
+metadata scope. Phase 24 candidate roles and Phase 27's generated-diagnostic
+grant did not authorize this route.
 
 The ignored local refusal receipt was independently validated. It records a
 metadata-only refusal using an unbound placeholder request; it contains no
@@ -44,7 +68,7 @@ unobserved.
 No commercial game bytes, BIOS, save file, or RetroArch process were accessed
 for this disposition.
 
-## Next action
+## Historical next action
 
 The owner acts next if the route is to resume: provide exact local content
 permission with its source and allowed-use basis, an attempt-specific grant

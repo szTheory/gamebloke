@@ -3,14 +3,13 @@ gsd_state_version: "1.0"
 milestone: v9.0
 milestone_name: Drill Dozer Startup Route
 current_phase: 28
-current_phase_name: BLOCKED BEFORE LAUNCH
+current_phase_name: CLOSED AT PRELAUNCH GATE
 current_plan: 3
-status: Blocked — Phase 28 content authority and host save-denial gate
-stopped_at: Phase 28 metadata-only disposition recorded; stopped before launch at missing content and host authority
-last_updated: "2026-12-02T01:03:31.753Z"
-last_activity: 2026-12-01
-last_activity_desc: completed Phase 28 Plan 03 metadata-only disposition; route remains blocked before launch
-state_head: cbcd3b4236909b6f770abd1f62369b6b425af935
+status: Closed after owner-directed rescope; gameplay route remains blocked before launch
+stopped_at: Closed at no-launch boundary; owner-authorized boot smoke still awaits host-enforced save denial
+last_updated: "2026-12-03T16:47:12.807Z"
+last_activity: 2026-12-03
+state_head: a413157e35f6e116525b2fab7f9fd015bf833deb
 progress:
   total_phases: 3
   completed_phases: 0
@@ -27,15 +26,15 @@ See: .planning/PROJECT.md (updated 2026-12-01)
 
 **Core value:** A fresh Gamebloke instance, given a named GBA profile, content, and timed logical input, produces deterministic, observable, evidence-backed machine behavior, and every result says exactly what it proves and what it does not.
 **Most recent milestone:** v8.0 RetroArch Core Setup and First-Launch Readiness (completed locally; a GSD milestone label, not a software release)
-**Current focus:** Phase 28 metadata-only disposition is recorded; commercial route is blocked before launch by missing exact content and host authority plus unproven save denial
+**Current focus:** Closed after owner-directed rescope. No Drill Dozer launch; host-enforced save denial remains the first gate for any future bounded smoke test.
 
 ## Current Position
 
 Phase: 28 (Drill Dozer Startup Diagnosis) — BLOCKED BEFORE LAUNCH
 Current Plan: 3
 Total Plans in Phase: 3
-Status: Blocked — Phase 28 content authority and host save-denial gate
-Last activity: 2026-12-01 — completed Phase 28 Plan 03 metadata-only disposition; route remains blocked before launch
+Status: Closed after owner-directed rescope; gameplay route remains blocked before launch
+Last activity: 2026-12-03
 Progress: [░░░░░░░░░░] 0%
 
 
@@ -774,8 +773,8 @@ Preserve their scope and authority constraints if reopened.
 ## Session Continuity
 
 Last session: 2026-12-02T01:00:42.435Z
-Stopped at: Phase 28 metadata-only disposition recorded; stopped before launch at missing content and host authority
-Resume file: Next: owner supplies exact content and rights authority plus an eligible save-denied host; a later one-attempt decision is required
+Stopped at: Closed at no-launch boundary; owner-authorized boot smoke still awaits host-enforced save denial
+Resume file: None. If resumed, first prove the selected host prevents save access before any launch.
 
 ## Operator Next Steps
 

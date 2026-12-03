@@ -1,1 +1,1 @@
-workstreams/oss-compatibility-ladder/REQUIREMENTS.md
+workstreams/gba-runtime-performance/REQUIREMENTS.md

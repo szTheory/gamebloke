@@ -1,5 +1,22 @@
 # Milestones
 
+## v10.0 OSS and Homebrew Compatibility Ladder (Shipped: 2026-12-02; internal milestone, not a software release)
+
+**Scope:** Internal evidence milestone under the BIOS-none `agb` v16 direct-start, ROM-only profile. This was not a software release.
+**Verification:** The archived audit passed all six requirements across four phases; no integration or evidence-ladder gaps were found.
+**Outcome:** One pinned modern rkanoid route remained admitted. Candidate follow-ups were deferred or rejected at admission, and no additional fixture or CI case was justified. No commercial compatibility-gap estimate was made.
+**Archive:** [v10 workstream](milestones/ws-oss-compatibility-ladder-2026-12-03/ROADMAP.md), [audit](milestones/ws-oss-compatibility-ladder-2026-12-03/milestones/v10.0-MILESTONE-AUDIT.md).
+
+---
+
+## v9.0 Drill Dozer Startup Route (Closed with gaps: 2026-12-03; not shipped)
+
+**Scope disposition:** Closed at the prelaunch boundary after owner-directed reconciliation. Phase 28 completed synthetic readiness tooling only; no Drill Dozer attempt, guest trace, RetroArch presentation, or interactive checkpoint occurred. Phases 29–30 remain deferred.
+**Known gates:** The owner’s 2026-12-02 instructions authorize a bounded local RetroArch boot smoke test for the approved directly stored regular `.gba` files, with BIOS-none and no save access. The selected host still has not proven OS-enforced save denial, so launch remains blocked. The route tooling also has no protected content-read or game-process spawn path.
+**Audit:** [v9 gaps-found audit](milestones/ws-drill-dozer-startup-route-2026-12-03/v9.0-MILESTONE-AUDIT.md), [updated startup disposition](milestones/ws-drill-dozer-startup-route-2026-12-03/phases/28-drill-dozer-startup-diagnosis/28-STARTUP-DISPOSITION.md).
+
+---
+
 ## v8.0 RetroArch Core Setup and First-Launch Readiness (Shipped: 2026-12-01)
 
 **Phases completed:** 3 phases, 5 plans, 10 tasks

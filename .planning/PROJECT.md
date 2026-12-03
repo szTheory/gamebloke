@@ -20,59 +20,55 @@ says exactly what it proves and what it does not.
 
 ## Current State
 
-The latest completed GSD milestone is v8.0 RetroArch Core Setup and First-Launch
-Readiness. Its five requirements and three phases passed local verification.
-The owner confirmed the generated no-BIOS diagnostic through the installed
-Gamebloke core in RetroArch on a permitted macOS arm64 host. This establishes
-the isolated direct-load and visible keyboard-responsive diagnostic route; it
-does not establish commercial-game compatibility, host-audio quality, menu
-enumeration, or hardware accuracy. The v9.0 Drill Dozer startup route remains
-an independent blocked workstream. The owner also approved v10.0 as a
-source-built OSS/homebrew evidence ladder; Phase 31 is complete with a bounded
-patched rkanoid input-to-video/replay result, and Phase 32 is next. Neither
-workstream changes the separate BIOS/profile and save-access gates. No software
-release or hardware qualification is claimed.
+The latest completed internal milestone is v10.0 OSS and Homebrew Compatibility
+Ladder, completed 2026-12-02 and archived during cleanup on 2026-12-03. Its
+audit passed all six requirements across four phases; this was not a software
+release. Its evidence ceiling is the exact patched build's bounded timed-input
+to-valid-raw-frame response, fresh replay, and changed-input comparison. It
+does not establish a semantic menu-to-gameplay witness or estimate the
+commercial compatibility gap ([v10 audit](milestones/ws-oss-compatibility-ladder-2026-12-03/milestones/v10.0-MILESTONE-AUDIT.md)).
 
-## Active Workstream: v9.0 Drill Dozer Startup Route
+v11.0 GBA Runtime Performance is the active workstream in
+[`workstreams/gba-runtime-performance`](workstreams/gba-runtime-performance/ROADMAP.md).
+Its requirements and Phases 35–37 roadmap exist, but no phase plan,
+implementation, or performance fix has started. The current workload is the
+exact pinned, patched MIT Arkanoid title-screen smoke fixture. The reported
+3.75–4.70 FPS came from a headless Libretro probe; callback delivery and
+capture were confounded, so it identifies neither a root cause nor RetroArch
+UI performance. See the [v11 roadmap](workstreams/gba-runtime-performance/ROADMAP.md).
 
-**Goal:** Advance the local Drill Dozer route through Gamebloke's Libretro core
-and RetroArch to one named, repeatable interactive checkpoint, starting from
-the first confirmed blocker.
+v9.0 Drill Dozer was closed/rescoped at the prelaunch boundary with
+`gaps_found`, not completed. No Drill Dozer load, guest progress or stop reason,
+presentation, or interactive checkpoint occurred. If resumed, first prove
+OS-enforced save denial on the selected RetroArch host; only then can the
+existing owner-authorized local regular-`.gba`, BIOS-none, no-save smoke-test scope proceed.
+See the [v9 gaps-found audit](milestones/ws-drill-dozer-startup-route-2026-12-03/v9.0-MILESTONE-AUDIT.md)
+and [updated startup disposition](milestones/ws-drill-dozer-startup-route-2026-12-03/phases/28-drill-dozer-startup-diagnosis/28-STARTUP-DISPOSITION.md).
 
-**Target features:**
-- Bind the direct local `.gba` content, exact machine profile, BIOS mode,
-  bounded logical input, and fresh machine state for each route attempt.
-- Report loader admission, guest progress or stop reason, valid-frame status,
-  and RetroArch presentation as separate observations.
-- Use BIOS support only if route evidence establishes it as a prerequisite;
-  retain the existing source, profile, rights, and G4 review gates.
-- Do not read or write save files; if the route requires persistent backup data
-  before its checkpoint, stop at a `blocking-human` gate for owner authorization.
-- Keep Castlevania: Aria of Sorrow and Pokémon FireRed as follow-up candidates
-  after the Drill Dozer route establishes the first useful checkpoint.
+BIOS/profile authority, save access, commercial routes, frontend qualification,
+LibFuturo/Playstead reuse, publication, and physical qualification remain
+behind their existing evidence and owner-authority gates. No software release
+or hardware qualification is claimed.
 
-This scope does not claim broad GBA compatibility, game-save support,
-redistribution rights, or hardware qualification.
+## Active Workstream: v11.0 GBA Runtime Performance
 
-## Active Milestone: v10.0 OSS and Homebrew Compatibility Ladder
+**Goal:** Reproduce the pinned MIT Arkanoid title-screen smoke workload in
+Release, isolate measured execution and capture costs, profile the dominant
+path, and verify a targeted improvement on the same host.
 
-**Goal:** Use a small, source-built set of rights-reviewed homebrew and OSS
-cases to reduce named uncertainties under the existing headless `agb`
-direct-start, BIOS-none, ROM-only profile. Add a case only when it establishes
-distinct observable behavior or a distinct recurring failure class at a
-reasonable measured cost.
+**Current scope and status:** The benchmark uses the exact patched
+`rkanoid-fast-smoke.bin` fixture on `agb` v16, direct-start, BIOS-none,
+ROM-only, with no save device or peripherals. Requirements and the Phases
+35–37 roadmap are defined; no phase plan, implementation, or performance fix
+has started. The owner-local 3.75–4.70 FPS result is a headless Libretro probe
+whose callback and capture work were confounded. It is not root-cause evidence
+or a RetroArch UI result. The v10 [compatibility evidence ceiling](milestones/ws-oss-compatibility-ladder-2026-12-03/milestones/v10.0-MILESTONE-AUDIT.md)
+remains unchanged.
 
-Phase 31 completed with the pinned modern rkanoid route retained in the
-existing ARM diagnostics lane. Its evidence is limited to the exact patched
-build's timed input-to-valid-frame response, replay, and changed-input
-comparison; the semantic menu-to-gameplay witness is absent. Phase 32 will
-audit Solar Guard first and may record a deferral if its packaged asset terms,
-build, persistence/device behavior, or semantic result cannot be established.
-Commercial ROMs, BIOS inputs or implementation, save access, RetroArch UI,
-hardware qualification, and compatibility-gap estimates remain outside this
-milestone.
+Commercial ROMs, BIOS input or implementation, save access, RetroArch UI,
+hardware qualification, and broad gameplay claims remain outside v11.
 
-## Completed Milestone: v8.0 RetroArch Core Setup and First-Launch Readiness
+## Earlier Completed Milestone: v8.0 RetroArch Core Setup and First-Launch Readiness
 
 **Goal:** Make the Gamebloke Libretro core and its matching metadata installable
 and explicitly selectable through an isolated RetroArch setup, with automated
@@ -97,10 +93,23 @@ commercial compatibility, physical-controller behavior, or hardware accuracy.
 
 ## Next Milestone Goals
 
-After v9.0, review the rolling options in [ROADMAP.md](ROADMAP.md): continue
-commercial routes when their profile, rights, and local-use gates are resolved;
-or evaluate LibFuturo after both sides demonstrate the same named GBA profile
-and persistence behavior.
+The active [v11 rolling horizon](workstreams/gba-runtime-performance/ROADMAP.md)
+sets the next decisions:
+
+- **Near term:** Finish the fixture-specific performance loop with matched
+  Release baselines, sampled attribution, one profile-supported change, and a
+  same-host replay comparison. Add a CI speed threshold only if repeated
+  runner measurements clear variance and a slowdown control fails as intended.
+- **Mid term:** Promote an in-game workload only after a fresh-state,
+  timed-input menu-to-gameplay witness is reproducible, distinguishes a
+  no-transition control, and yields a valid frame; then measure that exact
+  workload.
+- **Long term:** Qualify RetroArch presentation or a bounded retail route only
+  through its own host evidence and gates. A retail smoke test first requires
+  OS-enforced save denial on the selected host. Evaluate LibFuturo Player, then
+  Playstead reuse through LibFuturo, only after the core and consumer support
+  the same named GBA profile and persistence behavior. BIOS work, save access,
+  publication, and physical qualification retain their separate owner gates.
 
 The owner's supplied `private/owner-roms/gba_bios.bin` is authorized for local
 runtime input only. It must not be committed, uploaded, used in public CI, or
@@ -249,10 +258,15 @@ option; v8.0 now covers the independent first-launch boundary.
 
 ### Active
 
-- **DRILL-01, DRILL-02, DRILL-03, DRILL-04, DRILL-05, DRILL-06, DRILL-07:** v9.0
-  Drill Dozer route binding, layered startup evidence, conditional BIOS
-  decision, explicit no-save human gate, and replay to a named checkpoint. Full wording is in
-  [REQUIREMENTS.md](REQUIREMENTS.md).
+- **PERF-01–PERF-05:** v11.0 fixture-specific Release measurement, timing
+  separation, profile-confirmed bottleneck attribution and improvement, and a
+  measured CI disposition. Full wording is in the [v11 requirements](workstreams/gba-runtime-performance/REQUIREMENTS.md).
+
+The v9.0 **DRILL-01–DRILL-07** route requirements remain incomplete and
+deferred after its `gaps_found` closeout: the audit found none fully satisfied,
+four partial, and three unsatisfied. They do not represent completed gameplay;
+resume only after the selected RetroArch host proves OS-enforced save denial.
+See the [v9 audit](milestones/ws-drill-dozer-startup-route-2026-12-03/v9.0-MILESTONE-AUDIT.md).
 
 Fixture provenance remains required for every added test image; a digest proves identity, not redistribution rights.
 
@@ -388,10 +402,12 @@ These are deferred, not abandoned. Each records what evidence would promote it.
 ## Evolution
 
 This document evolves at phase transitions and milestone boundaries. The
-project core value and product description remain accurate. v10.0 is active
-alongside the separately blocked v9.0 route; the rolling roadmap keeps both
-workstreams and a later LibFuturo evaluation conditional on their own source,
-profile, rights, consumer, and owner-authority evidence.
+project core value and product description remain accurate. v10.0 is the latest
+completed internal milestone, v11.0 GBA Runtime Performance is active, and v9.0
+is closed with gaps at the prelaunch boundary. The rolling roadmap puts the
+fixture-specific performance loop first and keeps gameplay, RetroArch/retail,
+LibFuturo/Playstead, BIOS, save, publication, and physical qualification behind
+their stated evidence and owner-authority gates.
 
 **After each phase transition** (via `/gsd-transition`):
 1. Requirements invalidated? → Move to Out of Scope with reason
