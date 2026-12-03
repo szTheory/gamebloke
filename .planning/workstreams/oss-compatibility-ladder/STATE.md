@@ -1,21 +1,20 @@
 ---
 gsd_state_version: "1.0"
 milestone: v10.0
-milestone_name: OSS and Homebrew Compatibility Ladder
-current_phase: 34
-current_plan: 01 complete
-status: completed
+status: Awaiting next milestone
 stopped_at: Phase 34 complete — all phases complete
-last_updated: "2026-12-03T03:42:20.160Z"
+last_updated: "2026-12-03T04:15:00.254Z"
 last_activity: 2026-12-02
-last_activity_desc: Phase 34 final verification passed; v10.0 milestone audit next
-state_head: bd3b3cd66dfe0692844d55f1ace2fb9d87805d8c
+last_activity_desc: Milestone v10.0 completed and archived
+state_head: 0874d9c3759d841c4985b196b3ea8dca7f82e845
 progress:
   total_phases: 4
   completed_phases: 4
   total_plans: 4
   completed_plans: 4
   percent: 100
+milestone_name: OSS and Homebrew Compatibility Ladder
+current_phase: 34
 ---
 
 # Project State
@@ -25,23 +24,20 @@ progress:
 See [Gamebloke's project record](../../PROJECT.md) (updated 2026-12-02) and the [v10.0 milestone context](MILESTONE-CONTEXT.md).
 
 **Core value:** A fresh instance with a named GBA profile, content, and timed logical input produces deterministic, observable machine behavior with evidence for each claim.
-**Current focus:** Close the v10.0 milestone audit, completion, and cleanup; Phase 34 is verified complete.
+**Current focus:** v10.0 is complete; define the next milestone only after a rolling roadmap review.
 
 ## Current Position
 
-Phase: 34
-Current Plan: 01 complete
-Total Plans in Phase: 1
-Status: completed
-Last activity: 2026-12-02 — Phase 34 final verification passed; v10.0 milestone audit next
-
-Progress: [██████████] 100%
+Phase: Milestone v10.0 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-12-02 — Milestone v10.0 completed and archived
 
 ## Performance Metrics
 
 Plans completed: 4
 GSD plan execution time: 49 minutes (not emulator or CI runtime)
-Per-phase timings: [Phase 31 measured receipt](phases/31-modern-rkanoid-route/31-RKANOID-RESULT.json)
+Per-phase timings: [Phase 31 measured receipt](milestones/v10.0-phases/31-modern-rkanoid-route/31-RKANOID-RESULT.json)
 **Per-Plan Metrics:**
 
 | Plan | Duration | Tasks | Files |
@@ -60,9 +56,9 @@ Per-phase timings: [Phase 31 measured receipt](phases/31-modern-rkanoid-route/31
 - Start with modern rkanoid at its measured evidence ceiling. Solar Guard is the first conditional second title. An individually selected Microjam game is the fallback. A new external test needs a named, uncovered behavior.
 - Judge fixture value against measured setup, build and test cost. Keep missing results, refusals and deferrals visible with zero fixture passes.
 - [Phase 31]: Retain pinned modern rkanoid and its offline admission control in the existing ARM lane. Claim patched input-to-video and replay only.
-- [Phase 32 documented deferral](phases/32-genre-distinct-homebrew/32-HOMEBREW-DECISION.json): Solar Guard remains deferred because of unresolved sample terms and unpinned build inputs; Ghost Capture remains deferred because its framework accesses SRAM before game selection. No source import, build, ROM generation, guest run or scenario, semantic control or byte output check was performed. Reopen Solar Guard only after sample terms are resolved or a route-preserving removal is reviewed, pinned inputs are recorded and matching clean builds are produced. Reopen Ghost Capture only with a reviewed no-SRAM proof and deterministic setup that preserves grab semantics. The receipt records zero fixture passes and no CI registration.
-- [Phase 33 no-case decision](phases/33-targeted-external-test-decision/33-EXTERNAL-TEST-DECISION.json), independently checked in the [verification report](phases/33-targeted-external-test-decision/33-VERIFICATION.md): no candidate currently clears the admission and result gates. The possible ARM LDM/Timer0 boundary lead remains unmeasured; candidate observations and costs are null, fixture passes and new CI cases remain zero. Reopen only with a pinned build/startup path, exact-profile and rights evidence, expected-value provenance, and a source-grounded semantic result with a meaningful guest negative control.
-- [Phase 34 assessment](phases/34-ladder-value-assessment/34-LADDER-ASSESSMENT.md), independently verified in [34-VERIFICATION.md](phases/34-ladder-value-assessment/34-VERIFICATION.md): no later candidate adds a justified fixture or CI case, and the report makes no estimate of the commercial compatibility gap. All four phases and EVID-01 are complete.
+- [Phase 32 documented deferral](milestones/v10.0-phases/32-genre-distinct-homebrew/32-HOMEBREW-DECISION.json): Solar Guard remains deferred because of unresolved sample terms and unpinned build inputs; Ghost Capture remains deferred because its framework accesses SRAM before game selection. No source import, build, ROM generation, guest run or scenario, semantic control or byte output check was performed. Reopen Solar Guard only after sample terms are resolved or a route-preserving removal is reviewed, pinned inputs are recorded and matching clean builds are produced. Reopen Ghost Capture only with a reviewed no-SRAM proof and deterministic setup that preserves grab semantics. The receipt records zero fixture passes and no CI registration.
+- [Phase 33 no-case decision](milestones/v10.0-phases/33-targeted-external-test-decision/33-EXTERNAL-TEST-DECISION.json), independently checked in the [verification report](milestones/v10.0-phases/33-targeted-external-test-decision/33-VERIFICATION.md): no candidate currently clears the admission and result gates. The possible ARM LDM/Timer0 boundary lead remains unmeasured; candidate observations and costs are null, fixture passes and new CI cases remain zero. Reopen only with a pinned build/startup path, exact-profile and rights evidence, expected-value provenance, and a source-grounded semantic result with a meaningful guest negative control.
+- [Phase 34 assessment](milestones/v10.0-phases/34-ladder-value-assessment/34-LADDER-ASSESSMENT.md), independently verified in [34-VERIFICATION.md](milestones/v10.0-phases/34-ladder-value-assessment/34-VERIFICATION.md): no later candidate adds a justified fixture or CI case, and the report makes no estimate of the commercial compatibility gap. All four phases and EVID-01 are complete.
 
 ### Pending Todos
 
@@ -75,11 +71,15 @@ None recorded.
 
 ## Deferred Items
 
-See the [v2 requirements and scope boundaries](REQUIREMENTS.md).
+See the [v10.0 requirements and scope boundaries](milestones/v10.0-REQUIREMENTS.md).
 
 ## Session Continuity
 
 Last session: 2026-12-03T03:19:51.400Z
 Stopped at: Phase 34 complete — all phases complete
 Resume file: None
-Next: Run the v10.0 milestone audit, complete the milestone, then archive and clean up phase artifacts. No Phase 35 or additional compatibility testing is planned.
+Next: Review the project roadmap before selecting another milestone. The v10.0 evidence ladder is closed; no Phase 35 or additional compatibility testing is planned without a new scope decision.
+
+## Operator Next Steps
+
+- Start the next milestone with $gsd-new-milestone

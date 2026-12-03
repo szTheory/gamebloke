@@ -270,9 +270,44 @@
 
 ---
 
+## Milestone: v10.0 — OSS and Homebrew Compatibility Ladder
+
+**Closeout:** Completed 2026-12-02 as an internal workstream milestone; no software release.
+**Phases:** 4 complete | **Plans:** 4 | **Tasks:** 6 | **Requirements:** 6/6 verified
+
+### What Was Built
+- An admitted source-built modern rkanoid route with bounded input-to-frame and replay evidence in the existing ARM diagnostics lane.
+- Source-reviewed decisions that defer Solar Guard and Ghost Capture with their exact build, rights, save-access, and reopening conditions.
+- A no-case decision for the external test candidate, followed by a measured value assessment that justifies no additional fixture or CI job.
+
+### What Worked
+- Fixture admission and profile constraints were checked before adding another candidate.
+- The stopping rule included both distinct evidence and recurring CI cost, making the no-case outcome actionable.
+- Independent phase verification and a final integration pass preserved clear handoffs between evidence decisions.
+
+### What Was Inefficient
+- The Phase 33 summary still described its independent handoff as pending after the handoff had completed. The final integration audit caught this; the summary and verifier were reconciled before closeout. Add the handoff status check to the phase-to-phase review so this mismatch is found earlier.
+
+### Patterns Established
+- A refusal, deferral, or incomplete route contributes zero fixture passes.
+- A candidate needs a distinct observable behavior, accepted provenance, and a measured recurring-cost case before promotion to CI.
+- Compatibility claims stay bound to the exact profile and observed result; this milestone makes no estimate of the commercial compatibility gap.
+
+### Key Lessons
+1. Resolve source, rights, build, profile, and persistence prerequisites before running or promoting a candidate.
+2. Use a negative control and semantic guest witness when claiming behavior; deterministic hashes establish repeatability only.
+3. Reconcile summary handoff status with the final verification report during integration review.
+
+### Cost Observations
+- Model mix and session count were not recorded.
+- The workstream state records 49 minutes of GSD plan execution time; this is not emulator, CI, or hosted wait time.
+- No additional fixture or CI lane was justified by the measured evidence and cost recorded in the assessment.
+
+---
+
 ## Cross-Milestone Trends
 
-Seven milestones are recorded. Each established that evidence must be bound to the exact claim and that missing observations stay open instead of being inferred from adjacent results.
+Eight milestone entries are recorded in this retrospective. Each established that evidence must be bound to the exact claim and that missing observations stay open instead of being inferred from adjacent results.
 
 ### Process Evolution
 
@@ -285,6 +320,7 @@ Seven milestones are recorded. Each established that evidence must be bound to t
 | v5.0 | Unknown | 2 complete | A versioned opaque API and relocated public consumer provide measurable integration evidence; adoption remains separate from fit. |
 | v6.0 | Unknown | 2 complete | A relocated installed consumer and source-bound host-fit report preserve the exact integration boundary and its unknowns. |
 | v7.0 | Unknown | 2 complete | Bounded retail triage and a separate real-module Libretro diagnostic completed without relaxing the commercial route gates. |
+| v10.0 | Not recorded | 4 complete | Candidate promotion now requires distinct evidence, admission, and measured recurring cost; no new fixture was justified. |
 
 ### Cumulative Quality
 
@@ -297,6 +333,7 @@ Seven milestones are recorded. Each established that evidence must be bound to t
 | v5.0 | 551 passed; 726 explicitly allowed skips; zero failures | 9/9 requirements; 2/2 phase verifications; 1/1 E2E flow | None |
 | v6.0 | See archived audit: 551 ran; 726 allowed skips; zero failures | 6/6 requirements; 2/2 phase verifications; 2/2 E2E flows | None |
 | v7.0 | 551 ran; 726 allowed skips; zero failures; plus 30 generated Phase 24 controls | 6/6 requirements; 2/2 phase verifications; 2/2 local flows; 2/2 Nyquist-compliant | None |
+| v10.0 | Existing bounded Phase 31 route; no new fixture case in Phases 32–34 | 6/6 requirements; 4/4 phase verifications; 3/3 handoffs | None |
 
 ### Top Lessons (Verified Across Milestones)
 
