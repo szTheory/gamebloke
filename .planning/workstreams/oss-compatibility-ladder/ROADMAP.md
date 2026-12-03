@@ -95,7 +95,8 @@ Plans:
 2. The assessment applies the stopping rule to the next candidate and records the outcome with evidence. Duplication, lack of a reliable observable result, failed admission, or absence of a named gap ends expansion. If a distinct opportunity remains, it is recorded with the evidence needed to reconsider it at a later scope decision.
 3. The report identifies remaining machine behavior unknowns and the authority needed for separate BIOS, rights-reviewed commercial-title, publication, and physical hardware work. Its claims are bounded to the exact observed OSS/homebrew routes and make no estimate of the size of the commercial compatibility gap.
 
-**Plans**: TBD
+**Plans**: 0/1 plans executed
+- [ ] 34-01-PLAN.md
 
 ## Progress
 
@@ -108,4 +109,4 @@ admission evidence.
 | 31. Modern rkanoid Route | 1/1 | Complete    | 2026-12-02 |
 | 32. Genre-Distinct Homebrew | 1/1 | Complete    | 2026-12-02 |
 | 33. Targeted External Test Decision | 1/1 | Complete    | 2026-12-02 |
-| 34. Ladder Value Assessment | 0/TBD | Not started | - |
+| 34. Ladder Value Assessment | 0/1 | Planned     | - |
