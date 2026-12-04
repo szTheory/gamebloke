@@ -448,9 +448,6 @@ static bool phase35_direct_run(gbl_machine *machine, phase35_mode mode,
         };
         deadline += GBL_PPU_FRAME_CYCLES;
     }
-    if (mode == PHASE35_MODE_CORE_PCM) {
-        output->audio_frames = output->audio_bytes / GBL_AUDIO_FRAME_BYTES;
-    }
     return true;
 }
 
