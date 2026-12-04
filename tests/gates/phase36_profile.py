@@ -161,7 +161,13 @@ def reject_symlink_components(path: Path, stop: Path) -> None:
             refuse("unsafe-input-path", f"symlink path component: {cursor}")
 
 
+def reject_lexical_parent_components(path: Path, label: str) -> None:
+    if ".." in path.parts:
+        refuse("unsafe-input-path", f"{label} contains a lexical parent component: {path}")
+
+
 def project_file(path: Path, *, limit: int = MAX_JSON) -> Path:
+    reject_lexical_parent_components(path, "project path")
     absolute = path if path.is_absolute() else ROOT / path
     absolute = Path(os.path.abspath(absolute))
     if not is_inside(absolute, ROOT):
@@ -191,6 +197,7 @@ def write_fresh(path: Path, data: bytes, *, limit: int = MAX_JSON) -> None:
 
 
 def ensure_private_capture_dir(path: Path) -> Path:
+    reject_lexical_parent_components(path, "capture directory")
     absolute = Path(os.path.abspath(path if path.is_absolute() else ROOT / path))
     base = EVIDENCE_DIR.resolve()
     if not is_inside(absolute, base) or absolute == base:
@@ -206,6 +213,7 @@ def ensure_private_capture_dir(path: Path) -> Path:
 
 
 def scratch_path(path: Path, label: str) -> Path:
+    reject_lexical_parent_components(path, label)
     absolute = Path(os.path.abspath(path))
     prefix = Path("/private/tmp")
     if not is_inside(absolute, prefix):
@@ -221,6 +229,7 @@ def scratch_path(path: Path, label: str) -> Path:
 
 
 def authorized_profile_binary(path: Path) -> Path:
+    reject_lexical_parent_components(path, "profile executable")
     absolute = Path(os.path.abspath(path))
     evidence_root = EVIDENCE_DIR.resolve()
     if is_inside(absolute, evidence_root):
@@ -582,6 +591,7 @@ def validate_receipt(receipt_path: Path, source_dir: Path | None = None) -> tupl
 
 
 def validate_output_target(path: Path, owned_dir: Path) -> Path:
+    reject_lexical_parent_components(path, "output path")
     absolute = Path(os.path.abspath(path))
     if not is_inside(absolute, owned_dir):
         refuse("unsafe-output-path", str(path))
@@ -866,6 +876,9 @@ def _sample_report_identity(text: str, pid: int, executable: Path, *,
                             macho_uuid: str | None = None,
                             dsym_path: Path | None = None,
                             verified_argv: list[str] | None = None) -> dict[str, Any]:
+    reject_lexical_parent_components(executable, "sampled executable")
+    if dsym_path is not None:
+        reject_lexical_parent_components(dsym_path, "sampled dSYM")
     process_line = next((x.strip() for x in text.splitlines() if x.strip().startswith("Process:")), "")
     path_line = next((x.strip() for x in text.splitlines() if x.strip().startswith("Path:")), "")
     identifier_line = next((x.strip() for x in text.splitlines() if x.strip().startswith("Identifier:")), "")
@@ -1633,6 +1646,9 @@ def validate_capture_row(row: dict[str, Any], receipt: dict[str, Any], capture_d
         report = report if report.is_absolute() else ROOT / report
         launch_path = launch_path if launch_path.is_absolute() else ROOT / launch_path
         guest_path = guest_path if guest_path.is_absolute() else ROOT / guest_path
+        reject_lexical_parent_components(report, "raw profile report")
+        reject_lexical_parent_components(launch_path, "launch record")
+        reject_lexical_parent_components(guest_path, "guest record")
         report = Path(os.path.abspath(report)); launch_path = Path(os.path.abspath(launch_path))
         guest_path = Path(os.path.abspath(guest_path))
         if not is_inside(Path(os.path.abspath(report)), capture_dir) or not is_inside(Path(os.path.abspath(launch_path)), capture_dir):
@@ -1665,6 +1681,7 @@ def validate_capture_row(row: dict[str, Any], receipt: dict[str, Any], capture_d
         if len(image_uuid) < 2 or image_uuid[1] != profile_image.get("macho_uuid"):
             refuse("wrong-profile-binary", "launch executable UUID differs")
         dsym_path = Path(profile_image.get("dsym_path", ""))
+        reject_lexical_parent_components(dsym_path, "profile dSYM")
         if dsym_path.is_symlink() or not dsym_path.is_dir() or \
            not is_inside(Path(os.path.abspath(dsym_path)), EVIDENCE_DIR.resolve()):
             refuse("debug-symbols-missing", "launch dSYM is missing or outside task evidence")
@@ -1690,6 +1707,8 @@ def validate_capture_row(row: dict[str, Any], receipt: dict[str, Any], capture_d
         sampler_output = Path(launch.get("sampler_output_path", ""))
         if not stderr.is_absolute(): stderr = ROOT / stderr
         if not sampler_output.is_absolute(): sampler_output = ROOT / sampler_output
+        reject_lexical_parent_components(stderr, "capture stderr")
+        reject_lexical_parent_components(sampler_output, "sampler output")
         stderr = Path(os.path.abspath(stderr)); sampler_output = Path(os.path.abspath(sampler_output))
         for path, digest, code in ((stderr, launch.get("stderr_sha256"), "launch-record-mismatch"),
                                    (sampler_output, launch.get("sampler_output_sha256"), "launch-record-mismatch")):
@@ -1811,17 +1830,26 @@ def self_test_preflight() -> None:
         sentinel = area / "sentinel.txt"
         sentinel.write_text("preserve-me")
         before = sha_file(sentinel)
-        for bad in ("../sentinel.txt", "/private/tmp/outside", "a/../../sentinel"):
+        traversal_cases = (
+            (area / "../sentinel.txt", "unsafe-input-path"),
+            (area / "a/../../sentinel", "unsafe-input-path"),
+            (Path("/private/tmp/outside"), "unsafe-output-path"),
+        )
+        for bad, expected_code in traversal_cases:
             try:
-                rel = PurePosixPath(bad)
-                if rel.is_absolute() or ".." in rel.parts:
-                    refuse("unsafe-input-path", bad)
-                validate_output_target(area / bad, area)
+                validate_output_target(bad, area)
             except GateError as exc:
-                if exc.code != "unsafe-input-path":
-                    raise
+                if exc.code != expected_code:
+                    refuse("self-test-failed", f"output traversal expected {expected_code}, got {exc.code}")
             else:
-                refuse("self-test-failed", f"accepted unsafe path {bad}")
+                refuse("self-test-failed", f"production output validator accepted unsafe path {bad}")
+        try:
+            project_file(ROOT / "tests/gates/../AGENTS.md")
+        except GateError as exc:
+            if exc.code != "unsafe-input-path":
+                refuse("self-test-failed", f"project traversal expected unsafe-input-path, got {exc.code}")
+        else:
+            refuse("self-test-failed", "production project-path validator accepted lexical traversal")
         link = area / "link"
         link.symlink_to(sentinel)
         try:
