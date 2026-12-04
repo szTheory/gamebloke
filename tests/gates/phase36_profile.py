@@ -61,7 +61,7 @@ def refuse(code: str, detail: str) -> None:
     raise GateError(code, detail)
 
 
-def sha_bytes(data: bytes) -> str:
+def sha_bytes(data: bytes | bytearray) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
@@ -75,6 +75,36 @@ def sha_file(path: Path, limit: int = MAX_JSON) -> str:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             h.update(block)
     return h.hexdigest()
+
+
+def read_bounded_file(path: Path, limit: int, *, label: str) -> bytearray:
+    """Read a regular file through a no-follow descriptor with a hard byte cap."""
+    if limit < 0:
+        refuse("invalid-output-limit", f"{label} limit must be nonnegative")
+    nofollow = getattr(os, "O_NOFOLLOW", None)
+    if nofollow is None:
+        refuse("unsafe-input-path", f"no-follow file open is unavailable for {label}")
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | nofollow)
+    except OSError as exc:
+        refuse("input-read-failed", f"{label}: {exc}")
+    try:
+        metadata = os.fstat(fd)
+        if not stat.S_ISREG(metadata.st_mode):
+            refuse("unsafe-input-path", f"{label} is not a regular file")
+        if metadata.st_size > limit:
+            refuse("input-too-large", f"{label} exceeds {limit} bytes")
+        data = bytearray()
+        while len(data) <= limit:
+            block = os.read(fd, min(65_536, limit + 1 - len(data)))
+            if not block:
+                break
+            data.extend(block)
+        if len(data) > limit:
+            refuse("input-too-large", f"{label} grew beyond {limit} bytes while reading")
+        return data
+    finally:
+        os.close(fd)
 
 
 def canonical(value: Any) -> bytes:
@@ -1240,11 +1270,9 @@ def capture_one(receipt: dict[str, Any], phase35: Any, profile_exe: Path,
         refuse("capture-outside-window", "native sampler interval is not inside the recorded measured window")
     if not (begin["mono_ns"] <= sampler_start and sampler_end <= end["mono_ns"]):
         refuse("marker-mismatch", "capture escaped marker bounds")
-    raw_data = raw_path.read_bytes()
-    if not raw_data or len(raw_data) > MAX_SAMPLE:
-        refuse("sample-output-missing", "native sample report is missing, empty, or oversized")
-    if not raw_path.is_file() or raw_path.is_symlink():
-        refuse("sample-output-missing", "native sample report is not a regular file")
+    raw_data = read_bounded_file(raw_path, MAX_SAMPLE, label="native sample report")
+    if not raw_data:
+        refuse("sample-output-missing", "native sample report is empty")
     report_text = raw_data.decode("utf-8", "replace")
     image = _sample_report_identity(report_text, child.pid, executable,
                                     parent_pid=os.getpid(),
@@ -1608,7 +1636,8 @@ def validate_capture_row(row: dict[str, Any], receipt: dict[str, Any], capture_d
             refuse("unsafe-input-path", "guest record is outside owned capture directory")
         reject_symlink_components(report, capture_dir); reject_symlink_components(launch_path, capture_dir)
         reject_symlink_components(guest_path, capture_dir)
-        if sha_file(report, MAX_SAMPLE) != row.get("raw_report_sha256"):
+        raw_report_data = read_bounded_file(report, MAX_SAMPLE, label="native sample report")
+        if sha_bytes(raw_report_data) != row.get("raw_report_sha256"):
             refuse("sample-output-mismatch", "raw profile digest changed")
         if sha_file(launch_path) != row.get("launch_sha256"):
             refuse("launch-record-mismatch", "launch record digest changed")
@@ -1665,7 +1694,7 @@ def validate_capture_row(row: dict[str, Any], receipt: dict[str, Any], capture_d
         markers_from_stderr = parse_markers(stderr.read_bytes(), row["pid"])
         if {"begin": markers_from_stderr[0], "end": markers_from_stderr[1]} != markers:
             refuse("marker-mismatch", "retained stderr marker records differ")
-        report_text = report.read_text(encoding="utf-8", errors="replace")
+        report_text = raw_report_data.decode("utf-8", "replace")
         report_identity = _sample_report_identity(
             report_text, row["pid"], image_path,
             parent_pid=launch.get("parent_pid"),
@@ -1920,6 +1949,19 @@ def self_test_preflight() -> None:
 
 def self_test_attribution(profile: dict[str, Any], receipt_path: Path,
                           receipt: dict[str, Any], capture_dir: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="gamebloke-phase36-sample-limit-",
+                                     dir="/private/tmp") as temp:
+        oversized = Path(temp) / "oversized.sample"
+        with oversized.open("wb") as stream:
+            stream.truncate(MAX_SAMPLE + 1)
+        try:
+            read_bounded_file(oversized, MAX_SAMPLE, label="self-test sample report")
+        except GateError as exc:
+            if exc.code != "input-too-large":
+                refuse("self-test-failed", f"oversized sample expected input-too-large, got {exc.code}")
+        else:
+            refuse("self-test-failed", "oversized sampler report was read")
+
     with tempfile.TemporaryDirectory(prefix="gamebloke-phase36-output-limit-",
                                      dir="/private/tmp") as temp:
         pid_path = Path(temp) / "child.pid"
@@ -1991,7 +2033,8 @@ def self_test_attribution(profile: dict[str, Any], receipt_path: Path,
     dsym = Path(image["dsym_path"])
     report_path = Path(row["raw_report_path"])
     if not report_path.is_absolute(): report_path = ROOT / report_path
-    report_text = report_path.read_text(encoding="utf-8", errors="replace")
+    report_text = read_bounded_file(
+        report_path, MAX_SAMPLE, label="native sample report").decode("utf-8", "replace")
     identity_kwargs = {"parent_pid": launch["parent_pid"],
                        "start_identity": launch["target_identity"]["start_identity"],
                        "binary_sha256": image["sha256"],
