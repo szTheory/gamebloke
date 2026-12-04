@@ -1,12 +1,28 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": null,
-  "phases": [],
+  "milestone": "v11.0 — GBA Runtime Performance",
+  "phases": [
+    {
+      "number": "35",
+      "name": "Matched Release Baseline",
+      "status": "pending"
+    },
+    {
+      "number": "36",
+      "name": "Sampled Bottleneck and Targeted Change",
+      "status": "pending"
+    },
+    {
+      "number": "37",
+      "name": "Verified Improvement and CI Decision",
+      "status": "pending"
+    }
+  ],
   "next": {
-    "command": "$gsd-discuss-phase",
-    "label": "Discuss the first phase",
-    "reason": "Project initialized — plan your first phase"
+    "command": "$gsd-progress --next",
+    "label": "Advance to the next step",
+    "reason": "Phase 2 of 3 · 0% · executing"
   },
-  "updated_at": "2026-12-03T17:26:09.333Z"
+  "updated_at": "2026-12-04T06:04:49.276Z"
 }
