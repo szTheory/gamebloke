@@ -47,7 +47,7 @@ set(all_black_sha
 
 set(stage admission)
 set(checks_remaining admission toolchain source patch build right right-repeat no-right
-  replay-comparison changed-input-comparison)
+  replay-comparison changed-input-comparison phase35-benchmark)
 function(homebrew_fail reason)
   # The check that failed was attempted. Only later checks were not run.
   list(REMOVE_ITEM checks_remaining "${stage}")
@@ -153,6 +153,24 @@ if(NOT DEFINED _GBL_RKANOID_WORKER_DIR)
   endif()
   # Leave time for admission and cleanup before the 180-second CTest limit.
   set(worker_timeout 150)
+  set(worker_phase35_args "")
+  if(PHASE35_LOCAL_MATRIX)
+    if(NOT DEFINED PHASE35_TIMEOUT OR
+       NOT PHASE35_TIMEOUT MATCHES "^[1-9][0-9]*$" OR
+       PHASE35_TIMEOUT GREATER 1200)
+      homebrew_fail("phase35-local-timeout-invalid")
+    endif()
+    set(worker_timeout "${PHASE35_TIMEOUT}")
+    list(APPEND worker_phase35_args
+      "-DPHASE35_LOCAL_MATRIX=ON"
+      "-DPHASE35_TIMEOUT=${PHASE35_TIMEOUT}")
+    if(DEFINED PHASE35_OUTPUT)
+      list(APPEND worker_phase35_args "-DPHASE35_OUTPUT=${PHASE35_OUTPUT}")
+    endif()
+    if(DEFINED PHASE35_SAMPLES)
+      list(APPEND worker_phase35_args "-DPHASE35_SAMPLES=${PHASE35_SAMPLES}")
+    endif()
+  endif()
   set(worker_tools "")
   foreach(tool IN ITEMS PATCH_EXECUTABLE MAKE_EXECUTABLE)
     if(DEFINED ${tool})
@@ -163,7 +181,7 @@ if(NOT DEFINED _GBL_RKANOID_WORKER_DIR)
     COMMAND "${PYTHON_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/rkanoid_supervise.py"
       "${BIN}" "${worker_timeout}" "${CMAKE_COMMAND}"
       "-DBIN=${BIN}" "-DMANIFEST=${MANIFEST}" "-DTOOLCHAIN_ROOT=${TOOLCHAIN_ROOT}"
-      ${worker_tools} -P "${CMAKE_CURRENT_LIST_FILE}"
+      ${worker_tools} ${worker_phase35_args} -P "${CMAKE_CURRENT_LIST_FILE}"
     RESULT_VARIABLE result)
   if(NOT "${result}" STREQUAL "0")
     message(FATAL_ERROR "homebrew-rkanoid: supervised worker failed (${result})")
@@ -463,5 +481,63 @@ if(right_sha STREQUAL no_right_sha)
 endif()
 
 message(STATUS "homebrew-rkanoid: changed_input_differs=true")
+
+set(stage phase35-benchmark)
+set(phase35_driver "${BIN}/phase35_rkanoid")
+if(NOT EXISTS "${phase35_driver}" OR IS_DIRECTORY "${phase35_driver}" OR
+   IS_SYMLINK "${phase35_driver}")
+  homebrew_fail("phase35-driver-target-missing-or-not-regular")
+endif()
+file(REAL_PATH "${BIN}" phase35_bin_real)
+file(REAL_PATH "${phase35_driver}" phase35_driver_real)
+if(NOT phase35_driver_real STREQUAL "${phase35_bin_real}/phase35_rkanoid")
+  homebrew_fail("phase35-driver-outside-binary-root")
+endif()
+if(DEFINED PHASE35_OUTPUT AND NOT "${PHASE35_OUTPUT}" STREQUAL "")
+  set(phase35_output "${PHASE35_OUTPUT}")
+elseif(DEFINED ENV{GBL_PHASE35_OUTPUT} AND
+       NOT "$ENV{GBL_PHASE35_OUTPUT}" STREQUAL "")
+  set(phase35_output "$ENV{GBL_PHASE35_OUTPUT}")
+else()
+  set(phase35_output "${BIN}/phase35-armed/collection.json")
+endif()
+if(DEFINED PHASE35_SAMPLES AND NOT "${PHASE35_SAMPLES}" STREQUAL "")
+  set(phase35_samples "${PHASE35_SAMPLES}")
+elseif(DEFINED ENV{GBL_PHASE35_SAMPLES} AND
+       NOT "$ENV{GBL_PHASE35_SAMPLES}" STREQUAL "")
+  set(phase35_samples "$ENV{GBL_PHASE35_SAMPLES}")
+else()
+  set(phase35_samples 1)
+endif()
+if(NOT phase35_samples MATCHES "^(1|5)$")
+  homebrew_fail("phase35-sample-count-invalid")
+endif()
+if(PHASE35_LOCAL_MATRIX)
+  set(phase35_timeout "${PHASE35_TIMEOUT}")
+else()
+  set(phase35_timeout 100)
+endif()
+execute_process(
+  COMMAND "${PYTHON_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/phase35_benchmark.py"
+    collect-armed --source "${repo}" --bin "${BIN}" --rom "${rom}"
+    --output "${phase35_output}" --timeout "${phase35_timeout}"
+    --samples "${phase35_samples}"
+  RESULT_VARIABLE phase35_result OUTPUT_VARIABLE phase35_output_text
+  ERROR_VARIABLE phase35_error OUTPUT_STRIP_TRAILING_WHITESPACE
+  TIMEOUT "${phase35_timeout}")
+if(NOT "${phase35_result}" STREQUAL "0")
+  homebrew_fail("phase35-worker-refused: ${phase35_error}${phase35_output_text}")
+endif()
+if(NOT EXISTS "${phase35_output}" OR IS_DIRECTORY "${phase35_output}" OR
+   IS_SYMLINK "${phase35_output}")
+  homebrew_fail("phase35-collection-missing-or-not-regular")
+endif()
+message(STATUS "homebrew-rkanoid: phase35_samples=${phase35_samples} output=${phase35_output}")
+if(PHASE35_LOCAL_MATRIX)
+  message(STATUS "phase35: local matrix characterization ok samples=${phase35_samples} modes=5")
+else()
+  message(STATUS "phase35: arm characterization ok mode=core scenario=neutral positive=passed short-work=invalid-guest-work")
+endif()
+list(REMOVE_ITEM checks_remaining phase35-benchmark)
 message(STATUS "homebrew-rkanoid: witness=absent reason=no-source-grounded-title-menu-to-gameplay-signal")
 message(STATUS "homebrew-rkanoid: route_passes=1 stage=complete ceiling=patched-input-to-video-replay checks_not_run=")
