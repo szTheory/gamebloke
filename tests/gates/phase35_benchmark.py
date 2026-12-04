@@ -22,6 +22,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -31,6 +32,10 @@ from typing import Any
 RECEIPT_SCHEMA = "gamebloke.phase35-release/1"
 COLLECTION_SCHEMA = "gamebloke.phase35-collection/1"
 SAMPLE_SCHEMA = "gamebloke.phase35-sample/1"
+PHASE35_TASK_DIR = "phase35-matched-release-baseline"
+MAX_PROCESS_TIMEOUT_SECONDS = 1320.0
+MAX_DRIVER_TIMEOUT_SECONDS = 180.0
+MAX_COLLECTION_TIMEOUT_SECONDS = 1200.0
 FIXTURE_ID = "rkanoid-fast-smoke"
 FIXTURE_SHA256 = "b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48"
 POST_MEASUREMENT_METADATA_PATHS = {
@@ -69,6 +74,25 @@ KNOWN_SAMPLE_FIELDS = {
     "throughput_fps",
 }
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
+SOURCE_OVERLAY_ALLOWLIST = frozenset({
+    # The ten owner-edited files present when this phase began.
+    "AGENTS.md",
+    "CMakeLists.txt",
+    "adapters/libretro/gamebloke_libretro.c",
+    "cmake/CheckContract.cmake",
+    "contracts/evidence.json",
+    "docs/evidence-contract.md",
+    "docs/retroarch-first-use.md",
+    "tests/gates/contract_case.cmake",
+    "tests/inventory/ci.txt",
+    "tests/libretro_frontend_test.c",
+    # The five Phase 35 implementation files included in the measurement snapshot.
+    "tests/benchmarks/phase35_libretro.c",
+    "tests/benchmarks/phase35_rkanoid.c",
+    "tests/diagnostics.cmake",
+    "tests/gates/homebrew_rkanoid.cmake",
+    "tests/gates/phase35_benchmark.py",
+})
 
 
 class BenchError(Exception):
@@ -80,6 +104,172 @@ class BenchError(Exception):
 
 def refuse(code: str, detail: str) -> None:
     raise BenchError(code, detail)
+
+
+def project_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def owner_project_root() -> Path:
+    local_root = project_root()
+    task_root = local_root.parent
+    if local_root.name == "source" and task_root.name == PHASE35_TASK_DIR and \
+            task_root.parent.name == "private":
+        owner_root = task_root.parent.parent
+        if local_root != owner_root / "private" / PHASE35_TASK_DIR / "source" or \
+                not (owner_root / ".git").exists():
+            refuse("unsafe-source-root", "isolated Phase 35 clone is outside its task-owned layout")
+        return owner_root
+    return local_root
+
+
+def expected_task_root() -> Path:
+    return owner_project_root() / "private" / PHASE35_TASK_DIR
+
+
+def expected_evidence_root() -> Path:
+    return expected_task_root() / "evidence"
+
+
+def expected_source_root() -> Path:
+    return expected_task_root() / "source"
+
+
+def expected_build_root() -> Path:
+    return expected_source_root() / "build" / "phase35-release"
+
+
+def expected_toolchain_root() -> Path:
+    return owner_project_root() / "build" / "toolchains"
+
+
+def validate_timeout(value: float, *, maximum: float, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        refuse("invalid-timeout", f"{label} must be finite, > 0, and <= {maximum:g}s")
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
+        finite = False
+    if not finite or value <= 0 or value > maximum:
+        refuse("invalid-timeout", f"{label} must be finite, > 0, and <= {maximum:g}s")
+    return float(value)
+
+
+def require_exact_path(value: Path, expected: Path, label: str) -> Path:
+    candidate = Path(os.path.abspath(value))
+    expected = Path(os.path.abspath(expected))
+    if candidate != expected:
+        refuse("unsafe-path", f"{label} must be the task-owned path {expected}")
+    return expected
+
+
+def require_private_directory(path: Path, *, create: bool = False) -> Path:
+    root = owner_project_root()
+    relative = path.relative_to(root)
+    current = root
+    for part in relative.parts:
+        current = current / part
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            if not create:
+                refuse("unsafe-output-directory", f"missing private directory: {current}")
+            current.mkdir(mode=0o700)
+            info = current.lstat()
+        if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
+            refuse("unsafe-output-directory", f"not a regular directory: {current}")
+        mode = stat.S_IMODE(info.st_mode)
+        if current == root / "private":
+            if mode & 0o022:
+                refuse("unsafe-output-directory", f"private parent must not be group/world writable: {current}")
+        elif mode != 0o700:
+            refuse("unsafe-output-directory", f"directory must have mode 0700: {current}")
+    return path
+
+
+def secure_evidence_directory(*, create: bool = False) -> Path:
+    evidence = expected_evidence_root()
+    require_private_directory(evidence, create=create)
+    relative = evidence.relative_to(owner_project_root())
+    rc, _out, _err, _elapsed = run_bounded(
+        ["git", "-C", str(owner_project_root()), "check-ignore", "-q", "--", str(relative)],
+        timeout=10, check=False)
+    if rc != 0:
+        refuse("unsafe-output-directory", "Phase 35 evidence directory is not Git-ignored")
+    return evidence
+
+
+def secure_receipt_path(value: Path, *, create_parent: bool = False) -> Path:
+    expected = expected_evidence_root() / "phase35-release-receipt.json"
+    require_exact_path(value, expected, "receipt")
+    secure_evidence_directory(create=create_parent)
+    if expected.exists() or expected.is_symlink():
+        info = expected.lstat()
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or \
+                stat.S_IMODE(info.st_mode) != 0o600:
+            refuse("unsafe-output", "receipt must be a regular private file with mode 0600")
+    return expected
+
+
+def secure_evidence_output(value: Path, filename: str) -> Path:
+    expected = expected_evidence_root() / filename
+    require_exact_path(value, expected, "evidence output")
+    secure_evidence_directory()
+    try:
+        info = expected.lstat()
+    except FileNotFoundError:
+        return expected
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        refuse("unsafe-output", f"evidence output must be a regular file: {expected}")
+    os.chmod(expected, 0o600)
+    return expected
+
+
+def trusted_source_root(value: Path) -> Path:
+    expected = expected_source_root()
+    require_exact_path(value, expected, "source root")
+    task_root = expected_task_root()
+    require_private_directory(task_root)
+    for directory in (expected,):
+        require_private_directory(directory)
+    return source_root(expected)
+
+
+def trusted_build_root(value: Path, source: Path, *, create: bool = False) -> Path:
+    expected = expected_build_root()
+    require_exact_path(value, expected, "build root")
+    require_exact_path(source, expected_source_root(), "source root")
+    for directory in (source / "build", expected):
+        try:
+            info = directory.lstat()
+        except FileNotFoundError:
+            if not create:
+                refuse("unsafe-build-directory", f"missing build directory: {directory}")
+            directory.mkdir(mode=0o700)
+            info = directory.lstat()
+        except OSError as exc:
+            refuse("unsafe-build-directory", f"{directory}: {exc}")
+        if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
+            refuse("unsafe-build-directory", f"not a regular directory: {directory}")
+        if stat.S_IMODE(info.st_mode) != 0o700:
+            os.chmod(directory, 0o700)
+    return expected
+
+
+def trusted_toolchain_root(value: Path) -> Path:
+    expected = expected_toolchain_root()
+    require_exact_path(value, expected, "toolchain root")
+    owner_root = owner_project_root()
+    current = owner_root
+    for part in expected.relative_to(owner_root).parts:
+        current = current / part
+        try:
+            info = current.lstat()
+        except OSError as exc:
+            refuse("wrong-toolchain-identity", f"{current}: {exc}")
+        if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
+            refuse("wrong-toolchain-identity", f"not a regular directory: {current}")
+    return expected
 
 
 def strict_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -185,10 +375,22 @@ def require_sha(value: Any, label: str) -> str:
 
 def run_bounded(argv: list[str], *, cwd: Path | None = None, timeout: float,
                 output_limit: int = 8_000_000, env: dict[str, str] | None = None,
-                check: bool = True) -> tuple[int, bytes, bytes, float]:
+                check: bool = True, absolute_deadline: float | None = None
+                ) -> tuple[int, bytes, bytes, float]:
     if not argv or any(not isinstance(part, str) for part in argv):
         refuse("invalid-argv", "command must be a nonempty string array")
+    timeout = validate_timeout(timeout, maximum=MAX_PROCESS_TIMEOUT_SECONDS,
+                               label="process timeout")
     start = time.monotonic()
+    deadline = start + timeout
+    if absolute_deadline is not None:
+        if isinstance(absolute_deadline, bool) or \
+                not isinstance(absolute_deadline, (int, float)) or \
+                not math.isfinite(absolute_deadline):
+            refuse("invalid-timeout", "absolute process deadline must be finite monotonic time")
+        deadline = min(deadline, float(absolute_deadline))
+        if deadline <= start:
+            refuse("process-timeout", f"{argv[0]} collection deadline expired before launch")
     try:
         child = subprocess.Popen(
             argv, cwd=str(cwd) if cwd else None,
@@ -197,14 +399,15 @@ def run_bounded(argv: list[str], *, cwd: Path | None = None, timeout: float,
         )
     except OSError as exc:
         refuse("process-start-failed", f"{argv[0]}: {exc}")
-    selector = selectors.DefaultSelector()
-    buffers = {child.stdout: bytearray(), child.stderr: bytearray()}
-    for stream in buffers:
-        os.set_blocking(stream.fileno(), False)
-        selector.register(stream, selectors.EVENT_READ)
-    deadline = time.monotonic() + timeout
+    selector: selectors.BaseSelector | None = None
+    buffers: dict[Any, bytearray] = {}
     interrupted: str | None = None
     try:
+        selector = selectors.DefaultSelector()
+        buffers = {child.stdout: bytearray(), child.stderr: bytearray()}
+        for stream in buffers:
+            os.set_blocking(stream.fileno(), False)
+            selector.register(stream, selectors.EVENT_READ)
         while selector.get_map():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -231,38 +434,26 @@ def run_bounded(argv: list[str], *, cwd: Path | None = None, timeout: float,
             # unregister both pipes. If a descendant inherited one, timeout
             # still bounds its lifetime.
         if interrupted:
-            if os.name == "posix":
-                try:
-                    os.killpg(child.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-                try:
-                    child.wait(timeout=0.25)
-                except subprocess.TimeoutExpired:
-                    try:
-                        os.killpg(child.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    child.wait()
-            else:
-                child.kill()
-                child.wait()
             if interrupted == "timeout":
                 refuse("process-timeout", f"{argv[0]} exceeded {timeout:.1f}s")
             refuse("process-output-too-large", argv[0])
-        child.wait(timeout=max(0.1, deadline - time.monotonic()))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(argv, timeout)
+        child.wait(timeout=remaining)
     except subprocess.TimeoutExpired:
-        if os.name == "posix":
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        else:
-            child.kill()
-        child.wait()
         refuse("process-timeout", f"{argv[0]} exceeded {timeout:.1f}s")
     finally:
-        selector.close()
+        try:
+            if selector is not None:
+                selector.close()
+        finally:
+            terminate_owned_process_group(child)
+            for stream in buffers:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
     stdout, stderr = bytes(buffers[child.stdout]), bytes(buffers[child.stderr])
     elapsed = time.monotonic() - start
     rc = int(child.returncode)
@@ -270,6 +461,43 @@ def run_bounded(argv: list[str], *, cwd: Path | None = None, timeout: float,
         detail = stderr.decode("utf-8", "replace")[-3000:]
         refuse("process-failed", f"exit={rc} argv={argv[0]} stderr={detail}")
     return rc, stdout, stderr, elapsed
+
+
+def terminate_owned_process_group(child: subprocess.Popen[bytes]) -> None:
+    """Stop any descendants left in this command's private process group."""
+    if os.name == "posix":
+        try:
+            os.killpg(child.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        grace_deadline = time.monotonic() + 0.25
+        while time.monotonic() < grace_deadline:
+            child.poll()  # Reap the direct child before checking whether its group remains.
+            try:
+                os.killpg(child.pid, 0)
+            except ProcessLookupError:
+                break
+            except OSError:
+                break
+            time.sleep(0.01)
+        else:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        if child.poll() is None:
+            try:
+                child.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                child.wait()
+    else:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
 
 
 def source_root(path: Path) -> Path:
@@ -322,12 +550,122 @@ def current_source_manifest(root: Path) -> tuple[list[dict[str, Any]], str, str]
     return files, digest, head
 
 
+def changed_source_paths(before: list[Any], after: list[Any]) -> list[str]:
+    def index(rows: list[Any], label: str) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for item_any in rows:
+            item = require_mapping(item_any, label)
+            name = require_string(item.get("path"), f"{label}.path")
+            if name in result:
+                refuse("wrong-manifest-identity", f"duplicate path in {label}: {name}")
+            result[name] = item
+        return result
+    before_by_path = index(before, "source manifest row")
+    after_by_path = index(after, "source manifest row")
+    return sorted(path for path in before_by_path.keys() | after_by_path.keys()
+                  if before_by_path.get(path) != after_by_path.get(path))
+
+
+def capture_source_manifest(root: Path, evidence_dir: Path, filename: str, label: str, *,
+                            allow_post_measurement_delta: bool) -> Path:
+    require_exact_path(evidence_dir, expected_evidence_root(), "evidence directory")
+    secure_evidence_directory()
+    files, digest, head = current_source_manifest(root)
+    path = evidence_dir / filename
+    expected = {"schema": "gamebloke.phase35-source-manifest/1",
+                "head": head, "sha256": digest, "files": files}
+    if path.exists() or path.is_symlink():
+        existing = require_mapping(
+            strict_json_file(path, 32_000_000, f"retained {label} source manifest"),
+            f"retained {label} source manifest")
+        existing_rows = require_list(existing.get("files"), f"retained {label} files")
+        if existing.get("schema") != expected["schema"] or existing.get("head") != head or \
+                existing.get("sha256") != sha_bytes(canonical_json_bytes(existing_rows)):
+            refuse("stale-source-manifest", f"retained {label} source manifest is malformed or has a different HEAD")
+        changed = changed_source_paths(existing_rows, files)
+        if changed and (not allow_post_measurement_delta or
+                        not set(changed).issubset(POST_MEASUREMENT_METADATA_PATHS)):
+            refuse("stale-source-manifest",
+                   f"retained {label} source differs outside allowed post-measurement metadata")
+    else:
+        save_json(path, expected)
+    return path
+
+
+def capture_measurement_source_manifest(root: Path, evidence_dir: Path, *,
+                                        allow_post_measurement_delta: bool) -> Path:
+    return capture_source_manifest(root, evidence_dir,
+        "phase35-source-manifest-as-run.json", "measurement",
+        allow_post_measurement_delta=allow_post_measurement_delta)
+
+
+def capture_collection_source_manifest(root: Path, evidence_dir: Path, *,
+                                       allow_post_measurement_delta: bool) -> Path:
+    return capture_source_manifest(root, evidence_dir,
+        "phase35-source-manifest-current.json", "collection",
+        allow_post_measurement_delta=allow_post_measurement_delta)
+
+
 def ensure_secure_directory(path: Path) -> Path:
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     if path.is_symlink() or not path.is_dir():
         refuse("unsafe-output-directory", str(path))
     os.chmod(path, 0o700)
     return path.resolve()
+
+
+def ensure_private_child_directory(root: Path, relative: Path) -> Path:
+    if relative.is_absolute() or ".." in relative.parts:
+        refuse("unsafe-output-directory", f"invalid private child path: {relative}")
+    root_info = root.lstat()
+    if not stat.S_ISDIR(root_info.st_mode) or stat.S_ISLNK(root_info.st_mode) or \
+            stat.S_IMODE(root_info.st_mode) != 0o700:
+        refuse("unsafe-output-directory", f"private root is not a mode-0700 directory: {root}")
+    current = root
+    for part in relative.parts:
+        current = current / part
+        try:
+            current.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+        try:
+            info = current.lstat()
+        except OSError as exc:
+            refuse("unsafe-output-directory", f"cannot inspect private child {current}: {exc}")
+        if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
+            refuse("unsafe-output-directory", f"private child is unsafe: {current}")
+        if stat.S_IMODE(info.st_mode) != 0o700:
+            os.chmod(current, 0o700)
+    return current
+
+
+def atomic_write_private_file(path: Path, data: bytes, mode: int) -> None:
+    try:
+        existing = path.lstat()
+    except FileNotFoundError:
+        existing = None
+    if existing is not None and (stat.S_ISLNK(existing.st_mode) or
+                                 not stat.S_ISREG(existing.st_mode)):
+        refuse("unsafe-output", f"private output is not a regular file: {path}")
+    temp = path.with_name(path.name + f".tmp-{os.getpid()}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    created = False
+    try:
+        fd = os.open(temp, flags, 0o600)
+        created = True
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temp, mode)
+        os.replace(temp, path)
+    except BaseException:
+        if created:
+            try:
+                temp.unlink()
+            except FileNotFoundError:
+                pass
+        raise
 
 
 def ensure_output_file(path: Path) -> Path:
@@ -650,14 +988,17 @@ def sample_guest_identity(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def invoke_driver(driver: Path, rom: Path, mode: str, scenario: str, *,
-                  untimed: bool, timeout: float, window_markers: bool = False) -> tuple[dict[str, Any], list[str], int]:
+                  untimed: bool, timeout: float, window_markers: bool = False,
+                  absolute_deadline: float | None = None) -> tuple[dict[str, Any], list[str], int]:
+    timeout = validate_timeout(timeout, maximum=MAX_DRIVER_TIMEOUT_SECONDS,
+                               label="driver timeout")
     argv = [str(driver), "--rom", str(rom), "--mode", mode, "--scenario", scenario]
     if untimed:
         argv.append("--untimed")
     if window_markers:
         argv.append("--window-markers")
     rc, stdout, stderr, _elapsed = run_bounded(argv, timeout=timeout,
-        output_limit=131_072, check=False)
+        output_limit=131_072, check=False, absolute_deadline=absolute_deadline)
     if stderr:
         # Driver diagnostics are bounded and retained only as sanitized text.
         diagnostic = stderr.decode("utf-8", "replace")[-3000:]
@@ -671,6 +1012,8 @@ def invoke_driver(driver: Path, rom: Path, mode: str, scenario: str, *,
 
 def collection_for(source: Path, bin_dir: Path, rom: Path, *, samples: int,
                    timeout: float, matrix: bool) -> dict[str, Any]:
+    timeout = validate_timeout(timeout, maximum=MAX_COLLECTION_TIMEOUT_SECONDS,
+                               label="collection timeout")
     source = source_root(source)
     if bin_dir.is_symlink():
         refuse("unsafe-build-directory", str(bin_dir))
@@ -707,7 +1050,8 @@ def collection_for(source: Path, bin_dir: Path, rom: Path, *, samples: int,
             if time.monotonic() >= deadline:
                 refuse("collection-timeout", "matrix deadline reached")
             record, argv, rc = invoke_driver(driver, rom, mode, "neutral",
-                untimed=False, timeout=min(180.0, deadline - time.monotonic()))
+                untimed=False, timeout=min(180.0, deadline - time.monotonic()),
+                absolute_deadline=deadline)
             work = guest_work_or_refusal(record, mode=mode, scenario="neutral", timed=True)
             video = valid_video(record)
             validate_mode_output(record, mode)
@@ -722,7 +1066,8 @@ def collection_for(source: Path, bin_dir: Path, rom: Path, *, samples: int,
             if time.monotonic() >= deadline:
                 refuse("collection-timeout", "neutral replay deadline reached")
             replay, argv, rc = invoke_driver(driver, rom, mode, "neutral",
-                untimed=True, timeout=min(180.0, deadline - time.monotonic()))
+                untimed=True, timeout=min(180.0, deadline - time.monotonic()),
+                absolute_deadline=deadline)
             work = guest_work_or_refusal(replay, mode=mode, scenario="neutral", timed=False)
             video = valid_video(replay)
             validate_mode_output(replay, mode)
@@ -736,7 +1081,8 @@ def collection_for(source: Path, bin_dir: Path, rom: Path, *, samples: int,
                 if time.monotonic() >= deadline:
                     refuse("collection-timeout", "correctness replay deadline reached")
                 replay, argv, rc = invoke_driver(driver, rom, mode, scenario,
-                    untimed=True, timeout=min(180.0, deadline - time.monotonic()))
+                    untimed=True, timeout=min(180.0, deadline - time.monotonic()),
+                    absolute_deadline=deadline)
                 work = guest_work_or_refusal(replay, mode=mode, scenario=scenario, timed=False)
                 video = valid_video(replay)
                 validate_mode_output(replay, mode)
@@ -780,8 +1126,11 @@ def collection_for(source: Path, bin_dir: Path, rom: Path, *, samples: int,
                 refuse("correctness-replay-mismatch", f"{mode} checkpoint cycle differs")
     # Timed RIGHT/no-RIGHT are forbidden; those scenarios above are fresh
     # observation-only processes and remain outside the throughput matrix.
+    short_remaining = deadline - time.monotonic()
+    if short_remaining <= 0:
+        refuse("collection-timeout", "deadline reached before short-work control")
     short, short_argv, short_rc = invoke_driver(driver, rom, "core", "short-work",
-        untimed=False, timeout=min(180.0, max(1.0, deadline - time.monotonic())))
+        untimed=False, timeout=min(180.0, short_remaining), absolute_deadline=deadline)
     if short_rc != 0:
         refuse("short-work-control-invalid", "driver did not return a candidate record")
     short_work = guest_work_or_refusal(short, mode="core", scenario="short-work",
@@ -997,6 +1346,8 @@ def check_collection(collection: Any, *, require_matrix: bool) -> dict[str, Any]
 
 
 def source_identity(root: Path, evidence_dir: Path) -> dict[str, Any]:
+    require_exact_path(evidence_dir, expected_evidence_root(), "evidence directory")
+    secure_evidence_directory()
     files, digest, head = current_source_manifest(root)
     # Preserve only effective non-HEAD input bytes; unchanged source remains
     # reconstructible from the full-history commit named by `head`.
@@ -1005,6 +1356,9 @@ def source_identity(root: Path, evidence_dir: Path) -> dict[str, Any]:
     changed_names = {name for name in changed_text.split("\0") if name}
     untracked_names = {name for name in untracked_text.split("\0") if name}
     overlay_names = changed_names | untracked_names
+    unexpected_names = sorted(overlay_names - SOURCE_OVERLAY_ALLOWLIST)
+    if unexpected_names:
+        refuse("unapproved-source-overlay", ", ".join(unexpected_names[:8]))
     supplement = ensure_secure_directory(evidence_dir / "source-supplement")
     overlay_rows: list[dict[str, Any]] = []
     for row in files:
@@ -1012,20 +1366,13 @@ def source_identity(root: Path, evidence_dir: Path) -> dict[str, Any]:
         current = root / name
         if name not in overlay_names:
             continue
-        target = supplement / name
-        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if row["kind"] == "symlink":
-            os.symlink(os.readlink(current), target)
-            overlay_rows.append({"path": name, "kind": "symlink",
-                                 "target": os.readlink(current),
-                                 "mode": row["mode"], "sha256": row["sha256"],
-                                 "size": row["size"]})
-            continue
+        if row["kind"] != "file":
+            refuse("unapproved-source-overlay", f"non-regular overlay file: {name}")
+        relative = Path(name)
+        parent = ensure_private_child_directory(supplement, relative.parent)
+        target = parent / relative.name
         data = read_regular(current, 32_000_000, name)
-        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
-        os.chmod(target, row["mode"])
+        atomic_write_private_file(target, data, row["mode"])
         overlay_rows.append({"path": name, "kind": "file", "mode": row["mode"],
                              "sha256": row["sha256"], "size": row["size"]})
     deleted_paths = sorted(name for name in changed_names if not (root / name).exists())
@@ -1183,37 +1530,60 @@ def create_receipt(source: Path, build: Path, toolchain_root: Path,
     collection = strict_json_file(collection_path, 32_000_000, "collection")
     check_collection(collection, require_matrix=True)
     evidence_dir = ensure_secure_directory(receipt_path.parent)
+    require_exact_path(evidence_dir, expected_evidence_root(), "evidence directory")
+    secure_evidence_directory()
     files, manifest_sha, head = current_source_manifest(root)
-    if collection.get("source_head") != head or collection.get("source_manifest_sha256") != manifest_sha:
-        refuse("source-manifest-mismatch", "source changed during measurement")
+    if collection.get("source_head") != head:
+        refuse("source-manifest-mismatch", "source HEAD changed during measurement")
     source_info = source_identity(root, evidence_dir)
     if source_info["effective_manifest_sha256"] != manifest_sha:
         refuse("source-manifest-mismatch", "source supplement digest mismatch")
-    measured_manifest_path = Path(require_string(
-        collection.get("measurement_source_manifest_path", source_info["effective_manifest_path"]),
-        "collection.measurement_source_manifest_path"))
-    measured_manifest_file_sha = require_sha(collection.get(
-        "measurement_source_manifest_file_sha256",
-        source_info["effective_manifest_file_sha256"]),
-        "collection.measurement_source_manifest_file_sha256")
+    measured_manifest_path = evidence_dir / "phase35-source-manifest-as-run.json"
+    require_exact_path(measured_manifest_path,
+                       expected_evidence_root() / "phase35-source-manifest-as-run.json",
+                       "measurement source manifest")
+    if "measurement_source_manifest_path" in collection:
+        require_exact_path(Path(require_string(collection.get("measurement_source_manifest_path"),
+                                               "collection.measurement_source_manifest_path")),
+                           measured_manifest_path, "collection measurement source manifest")
+    measured_manifest_file_sha = sha_file(measured_manifest_path, 32_000_000)
     measured_manifest_sha = require_sha(collection.get(
-        "measurement_source_manifest_sha256", manifest_sha),
+        "measurement_source_manifest_sha256", collection.get("source_manifest_sha256")),
         "collection.measurement_source_manifest_sha256")
     if sha_file(measured_manifest_path, 32_000_000) != measured_manifest_file_sha:
         refuse("wrong-manifest-identity", "measurement source manifest file digest changed")
-    measured_manifest = strict_json_file(measured_manifest_path, 32_000_000,
-                                         "measurement source manifest")
-    if measured_manifest.get("schema") != "gamebloke.phase35-source-manifest/1" or \
-            measured_manifest.get("head") != head or measured_manifest.get("sha256") != measured_manifest_sha or \
-            sha_bytes(canonical_json_bytes(measured_manifest.get("files"))) != measured_manifest_sha:
-        refuse("wrong-manifest-identity", "measurement source manifest fields differ")
+    measured_manifest = require_mapping(
+        strict_json_file(measured_manifest_path, 32_000_000, "measurement source manifest"),
+        "measurement source manifest")
     measured_rows = require_list(measured_manifest.get("files"),
                                  "measurement source manifest.files")
-    current_rows = {row["path"]: row for row in files}
-    measured_rows_by_path = {require_string(row.get("path"), "measurement file.path"): row
-                             for row in measured_rows}
-    changed_paths = sorted(path for path in current_rows.keys() | measured_rows_by_path.keys()
-                           if current_rows.get(path) != measured_rows_by_path.get(path))
+    if measured_manifest.get("schema") != "gamebloke.phase35-source-manifest/1" or \
+            measured_manifest.get("head") != head or measured_manifest.get("sha256") != measured_manifest_sha or \
+            sha_bytes(canonical_json_bytes(measured_rows)) != measured_manifest_sha:
+        refuse("wrong-manifest-identity", "measurement source manifest fields differ")
+    collection_manifest_path = evidence_dir / "phase35-source-manifest-current.json"
+    require_exact_path(collection_manifest_path,
+                       expected_evidence_root() / "phase35-source-manifest-current.json",
+                       "collection source manifest")
+    collection_manifest = require_mapping(strict_json_file(
+        collection_manifest_path, 32_000_000, "collection source manifest"),
+        "collection source manifest")
+    collection_rows = require_list(collection_manifest.get("files"),
+                                   "collection source manifest.files")
+    collection_sha = require_sha(collection.get("source_manifest_sha256"),
+                                 "collection.source_manifest_sha256")
+    if collection_manifest.get("schema") != "gamebloke.phase35-source-manifest/1" or \
+            collection_manifest.get("head") != head or collection_manifest.get("sha256") != collection_sha or \
+            sha_bytes(canonical_json_bytes(collection_rows)) != collection_sha:
+        refuse("source-manifest-mismatch", "collection source manifest differs from the measured collection")
+    if collection.get("source_head") != measured_manifest.get("head") or \
+            measured_manifest.get("head") != collection_manifest.get("head"):
+        refuse("source-manifest-mismatch", "measurement and collection source HEADs differ")
+    post_measurement_paths = changed_source_paths(measured_rows, collection_rows)
+    post_collection_paths = changed_source_paths(collection_rows, files)
+    if not set(post_measurement_paths + post_collection_paths).issubset(POST_MEASUREMENT_METADATA_PATHS):
+        refuse("wrong-manifest-identity", "source changed outside post-measurement metadata")
+    changed_paths = changed_source_paths(measured_rows, files)
     if not set(changed_paths).issubset(POST_MEASUREMENT_METADATA_PATHS):
         refuse("wrong-manifest-identity", "unexpected post-measurement source changes")
     source_info["measurement_manifest"] = {
@@ -1221,6 +1591,13 @@ def create_receipt(source: Path, build: Path, toolchain_root: Path,
         "file_sha256": measured_manifest_file_sha,
         "sha256": measured_manifest_sha,
         "changed_paths": changed_paths,
+    }
+    source_info["collection_manifest"] = {
+        "path": str(collection_manifest_path),
+        "file_sha256": sha_file(collection_manifest_path, 32_000_000),
+        "sha256": collection_sha,
+        "post_measurement_changed_paths": post_measurement_paths,
+        "post_collection_changed_paths": post_collection_paths,
     }
     build_info = build_metadata(root, build.resolve(strict=True))
     toolchain = toolchain_identity(root, toolchain_root.resolve(strict=True))
@@ -1313,18 +1690,51 @@ def validate_receipt(receipt: Any, *, verify_paths: bool = True) -> dict[str, An
     fixture = require_mapping(doc.get("fixture"), "fixture")
     workload = require_mapping(doc.get("workload"), "workload")
     phase36 = require_mapping(doc.get("phase36"), "phase36")
+    trusted_source = trusted_source_root(
+        Path(require_string(source.get("root"), "source.root")))
+    trusted_build = trusted_build_root(
+        Path(require_string(build.get("path"), "build.path")), trusted_source)
+    toolchain = require_mapping(doc.get("toolchain"), "toolchain")
+    trusted_toolchain = trusted_toolchain_root(
+        Path(require_string(toolchain.get("root"), "toolchain.root")))
     effective_files = require_list(source.get("effective_files"), "source.effective_files")
     if sha_bytes(canonical_json_bytes(effective_files)) != source.get("effective_manifest_sha256"):
         refuse("wrong-manifest-identity", "effective manifest digest does not bind file rows")
     measurement_manifest = require_mapping(source.get("measurement_manifest"),
                                            "source.measurement_manifest")
+    collection_manifest = require_mapping(source.get("collection_manifest"),
+                                          "source.collection_manifest")
     require_string(measurement_manifest.get("path"), "source.measurement_manifest.path")
     require_sha(measurement_manifest.get("file_sha256"),
                 "source.measurement_manifest.file_sha256")
     require_sha(measurement_manifest.get("sha256"), "source.measurement_manifest.sha256")
-    if not isinstance(measurement_manifest.get("changed_paths"), list) or \
-            measurement_manifest.get("changed_paths") != sorted(set(measurement_manifest.get("changed_paths"))) or \
-            not set(measurement_manifest.get("changed_paths")).issubset(POST_MEASUREMENT_METADATA_PATHS):
+    evidence_root = expected_evidence_root()
+    require_exact_path(Path(measurement_manifest["path"]),
+                       evidence_root / "phase35-source-manifest-as-run.json",
+                       "measurement source manifest")
+    require_string(collection_manifest.get("path"), "source.collection_manifest.path")
+    require_sha(collection_manifest.get("file_sha256"),
+                "source.collection_manifest.file_sha256")
+    require_sha(collection_manifest.get("sha256"), "source.collection_manifest.sha256")
+    require_exact_path(Path(collection_manifest["path"]),
+                       evidence_root / "phase35-source-manifest-current.json",
+                       "collection source manifest")
+    require_exact_path(Path(require_string(source.get("manifest_path"), "source.manifest_path")),
+                       evidence_root / "source-supplement-manifest.json",
+                       "source supplement manifest")
+    require_exact_path(Path(require_string(source.get("effective_manifest_path"),
+                                           "source.effective_manifest_path")),
+                       evidence_root / "effective-source-manifest.json",
+                       "effective source manifest")
+    require_exact_path(Path(require_string(source.get("supplement_root"),
+                                           "source.supplement_root")),
+                       evidence_root / "source-supplement", "source supplement")
+    changed_paths = [require_string(path, f"source.measurement_manifest.changed_paths[{index}]")
+                     for index, path in enumerate(require_list(
+                         measurement_manifest.get("changed_paths"),
+                         "source.measurement_manifest.changed_paths"))]
+    if changed_paths != sorted(set(changed_paths)) or \
+            not set(changed_paths).issubset(POST_MEASUREMENT_METADATA_PATHS):
         refuse("wrong-manifest-identity", "measurement source changed_paths is unexpected")
     if fixture.get("id") != FIXTURE_ID:
         refuse("wrong-admitted-digest", "fixture id differs")
@@ -1336,9 +1746,29 @@ def validate_receipt(receipt: Any, *, verify_paths: bool = True) -> dict[str, An
     if require_sha(invocation_image.get("sha256"), "fixture.invocation.sha256") != image.get("sha256"):
         refuse("wrong-admitted-digest", "generated and retained fixture digests differ")
     admission = require_mapping(fixture.get("admission_manifest"), "fixture.admission_manifest")
+    if admission.get("path") != "tests/fixtures/manifest.json":
+        refuse("fixture-authority-mismatch", "admission manifest path differs")
+    fixture_files = (("source_lock", FIXTURE_LOCK, FIXTURE_LOCK_SHA256),
+                     ("fast_boot_patch", FIXTURE_PATCH, FIXTURE_PATCH_SHA256),
+                     ("license", FIXTURE_LICENSE, FIXTURE_LICENSE_SHA256))
+    for key, expected_path, expected_sha in fixture_files:
+        item = require_mapping(fixture.get(key), f"fixture.{key}")
+        if item.get("path") != expected_path or \
+                require_sha(item.get("sha256"), f"fixture.{key}.sha256") != expected_sha:
+            refuse("fixture-authority-mismatch", f"{key} path or digest differs")
+    notice = require_mapping(fixture.get("notice"), "fixture.notice")
+    if notice.get("path") != FIXTURE_NOTICE:
+        refuse("fixture-authority-mismatch", "notice path differs")
+    require_sha(notice.get("sha256"), "fixture.notice.sha256")
+    if require_mapping(fixture.get("license"), "fixture.license").get("spdx") != "MIT":
+        refuse("fixture-authority-mismatch", "license identifier differs")
     if verify_paths:
+        evidence_dir = secure_evidence_directory()
         measurement_path = Path(require_string(measurement_manifest.get("path"),
                                                "source.measurement_manifest.path"))
+        require_exact_path(measurement_path,
+                           evidence_dir / "phase35-source-manifest-as-run.json",
+                           "measurement manifest")
         if sha_file(measurement_path, 32_000_000) != measurement_manifest.get("file_sha256"):
             refuse("wrong-manifest-identity", "measurement source manifest file changed")
         measured = strict_json_file(measurement_path, 32_000_000,
@@ -1349,6 +1779,32 @@ def validate_receipt(receipt: Any, *, verify_paths: bool = True) -> dict[str, An
                 measured.get("sha256") != measurement_manifest.get("sha256") or \
                 sha_bytes(canonical_json_bytes(measured_rows)) != measurement_manifest.get("sha256"):
             refuse("wrong-manifest-identity", "measurement source manifest fields differ")
+        collection_manifest_path = Path(require_string(collection_manifest.get("path"),
+                                                       "source.collection_manifest.path"))
+        require_exact_path(collection_manifest_path,
+                           evidence_dir / "phase35-source-manifest-current.json",
+                           "collection source manifest")
+        if sha_file(collection_manifest_path, 32_000_000) != collection_manifest.get("file_sha256"):
+            refuse("wrong-manifest-identity", "collection source manifest file digest changed")
+        collected = require_mapping(strict_json_file(collection_manifest_path, 32_000_000,
+                                                     "collection source manifest"),
+                                    "collection source manifest")
+        collection_rows = require_list(collected.get("files"), "collection source files")
+        if collected.get("schema") != "gamebloke.phase35-source-manifest/1" or \
+                collected.get("head") != source.get("head") or \
+                collected.get("sha256") != collection_manifest.get("sha256") or \
+                sha_bytes(canonical_json_bytes(collection_rows)) != collection_manifest.get("sha256"):
+            refuse("wrong-manifest-identity", "collection source manifest fields differ")
+        if collection_manifest.get("sha256") != sha_bytes(canonical_json_bytes(collection_rows)):
+            refuse("wrong-manifest-identity", "collection source manifest digest differs")
+        measured_to_collection = changed_source_paths(measured_rows, collection_rows)
+        collection_to_current = changed_source_paths(collection_rows, effective_files)
+        if measured_to_collection != collection_manifest.get("post_measurement_changed_paths") or \
+                collection_to_current != collection_manifest.get("post_collection_changed_paths") or \
+                not set(measured_to_collection + collection_to_current).issubset(POST_MEASUREMENT_METADATA_PATHS):
+            refuse("wrong-manifest-identity", "collection source deltas differ")
+        if collection_manifest.get("sha256") != sha_bytes(canonical_json_bytes(collection_rows)):
+            refuse("wrong-manifest-identity", "collection source manifest digest differs")
         measured_by_path = {require_string(row.get("path"), "measurement file.path"): row
                             for row in measured_rows}
         current_by_path = {require_string(row.get("path"), "source file.path"): row
@@ -1361,17 +1817,14 @@ def validate_receipt(receipt: Any, *, verify_paths: bool = True) -> dict[str, An
         retained_fixture_path({"path": require_string(image.get("path"),
                                                        "fixture.image.path")},
                               measurement_path.parent)
-        fixture_root = source_root(Path(require_string(source.get("root"), "source.root")))
-        if admission.get("path") != "tests/fixtures/manifest.json" or \
-                sha_file(fixture_root / "tests/fixtures/manifest.json", 4_000_000) != admission.get("sha256"):
+        fixture_root = trusted_source
+        if sha_file(fixture_root / "tests/fixtures/manifest.json", 4_000_000) != admission.get("sha256"):
             refuse("fixture-authority-mismatch", "admission manifest digest changed")
-        for key, expected in (("source_lock", FIXTURE_LOCK_SHA256),
-                              ("fast_boot_patch", FIXTURE_PATCH_SHA256),
-                              ("license", FIXTURE_LICENSE_SHA256)):
-            item = require_mapping(fixture.get(key), f"fixture.{key}")
-            rel = require_string(item.get("path"), f"fixture.{key}.path")
+        for key, rel, expected in fixture_files:
             if sha_file(fixture_root / rel, 1_000_000) != expected:
                 refuse("fixture-authority-mismatch", rel)
+        if sha_file(fixture_root / FIXTURE_NOTICE, 1_000_000) != notice.get("sha256"):
+            refuse("fixture-authority-mismatch", FIXTURE_NOTICE)
     if fixture.get("source_commit") != FIXTURE_SOURCE_COMMIT or \
             fixture.get("url") != FIXTURE_URL or fixture.get("profile") != PROFILE:
         refuse("fixture-authority-mismatch", "fixture source/profile identity differs")
@@ -1382,7 +1835,7 @@ def validate_receipt(receipt: Any, *, verify_paths: bool = True) -> dict[str, An
     if workload.get("warmup_frames") != WARMUP_FRAMES or workload.get("measured_frames") != MEASURED_FRAMES:
         refuse("invalid-guest-work", "receipt workload cardinality differs")
     if verify_paths:
-        root = source_root(Path(require_string(source.get("root"), "source.root")))
+        root = trusted_source
         actual_files, actual_digest, actual_head = current_source_manifest(root)
         if actual_head != source.get("head") or actual_digest != source.get("effective_manifest_sha256"):
             refuse("wrong-manifest-identity", "source manifest or HEAD changed")
@@ -1391,9 +1844,11 @@ def validate_receipt(receipt: Any, *, verify_paths: bool = True) -> dict[str, An
             refuse("wrong-manifest-identity", "source file manifest differs")
         exe = require_mapping(build.get("executable"), "build.executable")
         exe_path = Path(require_string(exe.get("path"), "build.executable.path"))
+        if exe_path != resolve_driver(trusted_build):
+            refuse("wrong-executable-identity", "receipt executable is not the task-owned target")
         if sha_file(exe_path) != exe.get("sha256"):
             refuse("wrong-executable-identity", str(exe_path))
-        build_path = Path(require_string(build.get("path"), "build.path"))
+        build_path = trusted_build
         if build.get("build_type") != "Release" or build.get("generator") != "Ninja":
             refuse("wrong-build-identity", "benchmark must use Release/Ninja")
         cache = strict_cache(build_path / "CMakeCache.txt")
@@ -1422,6 +1877,8 @@ def validate_receipt(receipt: Any, *, verify_paths: bool = True) -> dict[str, An
             refuse("wrong-build-identity", "effective compile/link command record differs")
         arm_gate = require_mapping(doc.get("arm_gate"), "arm_gate")
         junit_path = Path(require_string(arm_gate.get("junit_path"), "arm_gate.junit_path"))
+        require_exact_path(junit_path, evidence_dir / "phase35-arm-single.xml",
+                           "ARM JUnit evidence")
         if sha_file(junit_path, 1_000_000) != arm_gate.get("junit_sha256"):
             refuse("wrong-arm-gate-identity", "JUnit evidence digest changed")
         parsed_gate = parse_junit(junit_path)
@@ -1429,11 +1886,25 @@ def validate_receipt(receipt: Any, *, verify_paths: bool = True) -> dict[str, An
             refuse("wrong-arm-gate-identity", "JUnit evidence no longer shows one passed row")
         arm_collection_path = Path(require_string(arm_gate.get("collection_path"),
                                                   "arm_gate.collection_path"))
+        require_exact_path(arm_collection_path, evidence_dir / "phase35-arm-single.json",
+                           "ARM collection evidence")
         if sha_file(arm_collection_path, 8_000_000) != arm_gate.get("collection_sha256"):
             refuse("wrong-arm-gate-identity", "one-sample collection digest changed")
         check_collection(strict_json_file(arm_collection_path, 8_000_000,
                                            "one-sample collection"), require_matrix=False)
         manifest_path = Path(require_string(source.get("manifest_path"), "source.manifest_path"))
+        require_exact_path(manifest_path, evidence_dir / "source-supplement-manifest.json",
+                           "source supplement manifest")
+        require_exact_path(Path(require_string(source.get("effective_manifest_path"),
+                                               "source.effective_manifest_path")),
+                           evidence_dir / "effective-source-manifest.json",
+                           "effective source manifest")
+        require_exact_path(Path(require_string(source.get("supplement_root"),
+                                               "source.supplement_root")),
+                           evidence_dir / "source-supplement", "source supplement")
+        supplement_root = Path(require_string(source.get("supplement_root"),
+                                              "source.supplement_root"))
+        require_private_directory(supplement_root)
         manifest = strict_json_file(manifest_path, 8_000_000, "source supplement manifest")
         if sha_file(manifest_path) != source.get("supplement_manifest_sha256"):
             refuse("wrong-manifest-identity", "source supplement manifest digest changed")
@@ -1443,28 +1914,29 @@ def validate_receipt(receipt: Any, *, verify_paths: bool = True) -> dict[str, An
                 manifest.get("effective_manifest_sha256") != source.get("effective_manifest_sha256") or \
                 manifest.get("files") != source.get("supplement_files"):
             refuse("wrong-manifest-identity", "source supplement manifest fields differ")
-        supplement_root = Path(require_string(source.get("supplement_root"), "source.supplement_root"))
         supplement_files = require_list(manifest.get("files"), "supplement.files")
         for item_any in supplement_files:
             item = require_mapping(item_any, "supplement file")
             rel = Path(require_string(item.get("path"), "supplement.path"))
-            if rel.is_absolute() or ".." in rel.parts:
+            if rel.is_absolute() or ".." in rel.parts or rel.as_posix() not in SOURCE_OVERLAY_ALLOWLIST:
                 refuse("wrong-manifest-identity", "unsafe source supplement path")
             path = supplement_root / rel
             kind = item.get("kind")
-            if kind == "symlink":
-                if not path.is_symlink() or os.readlink(path) != item.get("target"):
-                    refuse("wrong-manifest-identity", str(rel))
-                target_digest = sha_bytes(os.readlink(path).encode("utf-8", "surrogateescape"))
-                if target_digest != item.get("sha256"):
-                    refuse("wrong-manifest-identity", str(rel))
-            elif kind == "file":
-                if sha_file(path, 32_000_000) != item.get("sha256"):
-                    refuse("wrong-manifest-identity", str(rel))
-                if stat.S_IMODE(path.stat().st_mode) != item.get("mode"):
-                    refuse("wrong-manifest-identity", f"mode differs for {rel}")
-            else:
+            if kind != "file":
                 refuse("wrong-manifest-identity", f"unknown supplement kind {kind}")
+            parent = supplement_root
+            for part in rel.parts[:-1]:
+                parent = parent / part
+                try:
+                    info = parent.lstat()
+                except OSError as exc:
+                    refuse("wrong-manifest-identity", f"unsafe supplement parent {parent}: {exc}")
+                if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
+                    refuse("wrong-manifest-identity", f"unsafe supplement parent {parent}")
+            if sha_file(path, 32_000_000) != item.get("sha256"):
+                refuse("wrong-manifest-identity", str(rel))
+            if stat.S_IMODE(path.stat().st_mode) != item.get("mode"):
+                refuse("wrong-manifest-identity", f"mode differs for {rel}")
         full_manifest_path = Path(require_string(source.get("effective_manifest_path"),
                                                  "source.effective_manifest_path"))
         full_manifest = strict_json_file(full_manifest_path, 32_000_000, "effective source manifest")
@@ -1489,7 +1961,7 @@ def validate_receipt(receipt: Any, *, verify_paths: bool = True) -> dict[str, An
     collection = {"schema": COLLECTION_SCHEMA, "modes": list(MODES),
         "samples_per_mode": SAMPLES_PER_MODE, "samples": doc.get("samples"),
         "source_head": source.get("head"),
-        "source_manifest_sha256": source.get("effective_manifest_sha256"),
+        "source_manifest_sha256": collection_manifest.get("sha256"),
         "build_directory": build.get("path"),
         "driver_path": build_executable.get("path"),
         "driver_sha256": build_executable.get("sha256"),
@@ -1502,7 +1974,7 @@ def validate_receipt(receipt: Any, *, verify_paths: bool = True) -> dict[str, An
     if collection.get("driver_sha256") != build_executable.get("sha256"):
         refuse("wrong-executable-identity", "sample worker executable digest differs from receipt")
     if collection.get("source_head") != source.get("head") or \
-            collection.get("source_manifest_sha256") != source.get("effective_manifest_sha256"):
+            collection.get("source_manifest_sha256") != collection_manifest.get("sha256"):
         refuse("wrong-manifest-identity", "sample collection source binding differs from receipt")
     if collection.get("build_directory") != build.get("path"):
         refuse("wrong-build-identity", "sample collection build directory differs")
@@ -1538,13 +2010,31 @@ def validate_receipt(receipt: Any, *, verify_paths: bool = True) -> dict[str, An
         refuse("altered-replay", "unprofiled selected sample argv differs")
     if phase36.get("executable") != build.get("executable"):
         refuse("wrong-executable-identity", "Phase 36 executable binding differs")
-    source_root_path = source_root(Path(require_string(source.get("root"), "source.root")))
-    build_path_for_replay = Path(require_string(build.get("path"), "build.path")).resolve()
-    toolchain = require_mapping(doc.get("toolchain"), "toolchain")
+    source_root_path = trusted_source
+    build_path_for_replay = trusted_build
     expected_configure = phase36_configure_argv(source_root_path, build_path_for_replay,
-        Path(require_string(toolchain.get("root"), "toolchain.root")).resolve())
+        trusted_toolchain)
     if phase36.get("configure_argv") != expected_configure:
         refuse("wrong-build-identity", "Phase 36 configure argv does not match the Release build")
+    expected_build_argv = ["cmake", "--build", str(build_path_for_replay),
+                           "--target", "phase35_rkanoid", "gamebloke-run"]
+    if phase36.get("build_argv") != expected_build_argv:
+        refuse("wrong-build-identity", "Phase 36 build argv does not match the Release build")
+    expected_source_locator = {
+        "head": source.get("head"),
+        "manifest_sha256": source.get("effective_manifest_sha256"),
+        "supplement_manifest": source.get("manifest_path"),
+    }
+    if phase36.get("source_locator") != expected_source_locator:
+        refuse("wrong-manifest-identity", "Phase 36 source locator does not bind the receipt source")
+    expected_reconstruction = {
+        "source_commit": FIXTURE_SOURCE_COMMIT,
+        "source_lock": FIXTURE_LOCK,
+        "patch": FIXTURE_PATCH,
+        "image_sha256": FIXTURE_SHA256,
+    }
+    if phase36.get("fixture_reconstruction") != expected_reconstruction:
+        refuse("fixture-authority-mismatch", "fixture reconstruction metadata differs")
     replay_argv = require_list(phase36.get("neutral_replay_argv"), "phase36.neutral_replay_argv")
     sample_argv = require_list(phase36.get("unprofiled_sample_argv"), "phase36.unprofiled_sample_argv")
     profile_argv = require_list(phase36.get("profile_window_argv"), "phase36.profile_window_argv")
@@ -1570,7 +2060,7 @@ def validate_receipt(receipt: Any, *, verify_paths: bool = True) -> dict[str, An
             not isinstance(marker_format.get("begin"), str) or not isinstance(marker_format.get("end"), str):
         refuse("altered-replay", "Phase 36 marker format is missing or enabled in baseline timing")
     if verify_paths:
-        expected_toolchain = toolchain_identity(root, Path(require_string(toolchain.get("root"), "toolchain.root")))
+        expected_toolchain = toolchain_identity(root, trusted_toolchain)
         if any(expected_toolchain.get(key) != toolchain.get(key)
                for key in ("root", "host", "release", "check_output", "lock_sha256")):
             refuse("wrong-toolchain-identity", "pinned ARM toolchain check differs")
@@ -1591,10 +2081,34 @@ def self_test(receipt: dict[str, Any]) -> None:
                                                 64_000_000, "self-test receipt"),
                               "self-test receipt")
     cases = [
+        ("receipt-selected-source-root", ("source", "root"),
+         str(project_root()), "unsafe-path"),
+        ("receipt-selected-build-root", ("build", "path"),
+         str(project_root() / "build"), "unsafe-path"),
+        ("receipt-selected-toolchain-root", ("toolchain", "root"),
+         str(project_root() / "private"), "unsafe-path"),
+        ("receipt-selected-measurement-manifest", ("source", "measurement_manifest", "path"),
+         "/tmp/outside-measurement.json", "unsafe-path"),
+        ("receipt-selected-collection-manifest", ("source", "collection_manifest", "path"),
+         "/tmp/outside-collection.json", "unsafe-path"),
+        ("receipt-selected-supplement-manifest", ("source", "manifest_path"),
+         "/tmp/outside-supplement.json", "unsafe-path"),
+        ("receipt-selected-fixture-lock", ("fixture", "source_lock", "path"),
+         "../../outside.lock", "fixture-authority-mismatch"),
+        ("receipt-selected-notice", ("fixture", "notice", "path"),
+         "../../outside-notice.md", "fixture-authority-mismatch"),
+        ("altered-build-handoff", ("phase36", "build_argv"),
+         ["cmake", "--build", "/tmp/other-build"], "wrong-build-identity"),
+        ("altered-source-locator", ("phase36", "source_locator", "supplement_manifest"),
+         "/tmp/other-manifest.json", "wrong-manifest-identity"),
+        ("altered-fixture-reconstruction", ("phase36", "fixture_reconstruction", "image_sha256"),
+         "0" * 64, "fixture-authority-mismatch"),
         ("wrong-image", ("fixture", "image", "sha256"), "0" * 64, "wrong-admitted-digest"),
         ("wrong-manifest", ("source", "effective_manifest_sha256"), "0" * 64, "wrong-manifest-identity"),
         ("unexpected-measurement-delta", ("source", "measurement_manifest", "changed_paths"),
          ["unrelated.c"], "wrong-manifest-identity"),
+        ("malformed-measurement-delta-entry", ("source", "measurement_manifest", "changed_paths"),
+         [{}], "wrong-type"),
         ("wrong-executable", ("build", "executable", "sha256"), "0" * 64, "wrong-executable-identity"),
         ("wrong-generated-image", ("fixture", "invocation", "sha256"), "0" * 64, "wrong-admitted-digest"),
         ("wrong-generated-path", ("fixture", "invocation", "path"),
@@ -1632,6 +2146,18 @@ def self_test(receipt: dict[str, Any]) -> None:
     sample["samples"][0]["record"]["work"]["measured_frames"] = 1
     cases2.append(("short-work", sample, "invalid-guest-work"))
     sample = copy.deepcopy(receipt)
+    callback_sample = next((row for row in sample["samples"]
+                            if row.get("mode") == "retro-audio"), None)
+    if callback_sample is None:
+        refuse("self-test-missing-input", "retro-audio sample required for callback short-work control")
+    callbacks = require_mapping(callback_sample["record"].get("callbacks"),
+                                "retro-audio.callbacks")
+    if require_int(callbacks.get("audio_calls"), "retro-audio.callbacks.audio_calls", 1) < 1 or \
+            require_int(callbacks.get("video_calls"), "retro-audio.callbacks.video_calls", 1) < 1:
+        refuse("self-test-missing-input", "retro-audio sample must record positive audio/video callbacks")
+    callback_sample["record"]["work"]["measured_frames"] = 1
+    cases2.append(("short-work-with-positive-callbacks", sample, "invalid-guest-work"))
+    sample = copy.deepcopy(receipt)
     sample["samples"][0]["record"]["video"]["state"] = "invalid"
     cases2.append(("invalid-frame", sample, "invalid-frame"))
     sample = copy.deepcopy(receipt)
@@ -1648,6 +2174,112 @@ def self_test(receipt: dict[str, Any]) -> None:
                 refuse("self-test-wrong-refusal", f"{label}: expected {expected}, got {exc.code}")
         else:
             refuse("self-test-accepted-invalid", label)
+    for value, maximum, label in ((float("inf"), MAX_DRIVER_TIMEOUT_SECONDS, "infinite replay"),
+                                  (float("nan"), MAX_DRIVER_TIMEOUT_SECONDS, "NaN replay"),
+                                  (0.0, MAX_DRIVER_TIMEOUT_SECONDS, "zero replay"),
+                                  (-1.0, MAX_DRIVER_TIMEOUT_SECONDS, "negative replay"),
+                                  (MAX_DRIVER_TIMEOUT_SECONDS + 1,
+                                   MAX_DRIVER_TIMEOUT_SECONDS, "oversized replay"),
+                                  (MAX_COLLECTION_TIMEOUT_SECONDS + 1,
+                                   MAX_COLLECTION_TIMEOUT_SECONDS, "oversized collection")):
+        try:
+            validate_timeout(value, maximum=maximum, label=label)
+        except BenchError as exc:
+            if exc.code != "invalid-timeout":
+                refuse("self-test-wrong-refusal", f"{label}: expected invalid-timeout, got {exc.code}")
+        else:
+            refuse("self-test-accepted-invalid", label)
+    self_test_process_group_cleanup()
+    self_test_process_launch_deadline()
+    self_test_selector_setup_cleanup()
+
+
+def self_test_process_group_cleanup() -> None:
+    if os.name != "posix":
+        return
+    with tempfile.TemporaryDirectory(prefix="gamebloke-phase35-process-group-") as temp_dir:
+        marker = Path(temp_dir) / "escaped-descendant"
+        descendant = (
+            "import signal,sys,time; "
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            "time.sleep(0.7); open(sys.argv[1], 'wb').close()"
+        )
+        parent = (
+            "import subprocess,sys,time; "
+            "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]], "
+            "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(10)"
+        )
+        try:
+            run_bounded([sys.executable, "-c", parent, descendant, str(marker)],
+                        timeout=0.1, check=False)
+        except BenchError as exc:
+            if exc.code != "process-timeout":
+                refuse("self-test-wrong-refusal",
+                       f"descendant cleanup: expected process-timeout, got {exc.code}")
+        else:
+            refuse("self-test-accepted-invalid", "timed-out process group")
+        time.sleep(0.75)
+        if marker.exists():
+            refuse("self-test-process-leak", "timed-out descendant survived its process group")
+
+
+def self_test_process_launch_deadline() -> None:
+    original_popen = subprocess.Popen
+
+    def delayed_popen(*args: Any, **kwargs: Any) -> subprocess.Popen[bytes]:
+        time.sleep(0.05)
+        return original_popen(*args, **kwargs)
+
+    subprocess.Popen = delayed_popen  # type: ignore[assignment]
+    try:
+        try:
+            run_bounded([sys.executable, "-c", "pass"], timeout=1.0, check=False,
+                        absolute_deadline=time.monotonic() + 0.01)
+        except BenchError as exc:
+            if exc.code != "process-timeout":
+                refuse("self-test-wrong-refusal",
+                       f"delayed launch: expected process-timeout, got {exc.code}")
+        else:
+            refuse("self-test-accepted-invalid", "delayed process launch beyond timeout")
+    finally:
+        subprocess.Popen = original_popen  # type: ignore[assignment]
+
+
+def self_test_selector_setup_cleanup() -> None:
+    if os.name != "posix":
+        return
+    with tempfile.TemporaryDirectory(prefix="gamebloke-phase35-selector-setup-") as temp_dir:
+        marker = Path(temp_dir) / "escaped-descendant"
+        descendant = (
+            "import signal,sys,time; "
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            "time.sleep(0.7); open(sys.argv[1], 'wb').close()"
+        )
+        parent = (
+            "import subprocess,sys,time; "
+            "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]], "
+            "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(10)"
+        )
+        original_selector = selectors.DefaultSelector
+
+        def fail_selector() -> selectors.BaseSelector:
+            raise OSError("injected selector creation failure")
+
+        selectors.DefaultSelector = fail_selector  # type: ignore[assignment]
+        try:
+            try:
+                run_bounded([sys.executable, "-c", parent, descendant, str(marker)],
+                            timeout=5.0, check=False)
+            except OSError as exc:
+                if "injected selector creation failure" not in str(exc):
+                    refuse("self-test-unexpected-error", f"selector setup: {exc}")
+            else:
+                refuse("self-test-accepted-invalid", "selector creation failure")
+        finally:
+            selectors.DefaultSelector = original_selector  # type: ignore[assignment]
+        time.sleep(0.75)
+        if marker.exists():
+            refuse("self-test-process-leak", "selector failure left a process-group descendant")
 
 
 def expect_refusal(receipt: Any, expected: str, label: str) -> None:
@@ -1661,13 +2293,8 @@ def expect_refusal(receipt: Any, expected: str, label: str) -> None:
 
 
 def configure_and_build(source: Path, toolchain_root: Path, build: Path) -> dict[str, int]:
-    source = source_root(source)
-    build = build.absolute()
-    if not build.is_relative_to(source / "build"):
-        refuse("unsafe-build-directory", str(build))
-    build.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    build.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(build, 0o700)
+    source = trusted_source_root(source)
+    build = trusted_build_root(build, source, create=True)
     configure_argv = phase36_configure_argv(source, build, toolchain_root)
     _rc, _out, _err, configure_seconds = run_bounded(configure_argv, cwd=source,
         timeout=180, output_limit=4_000_000)
@@ -1687,17 +2314,22 @@ def phase36_configure_argv(source: Path, build: Path, toolchain_root: Path) -> l
 
 
 def run_local(args: argparse.Namespace) -> None:
-    source = source_root(Path(args.source))
-    toolchain_root = Path(args.toolchain_root).resolve(strict=True)
-    receipt_path = ensure_output_file(Path(args.receipt))
-    evidence_dir = ensure_secure_directory(receipt_path.parent)
+    source = trusted_source_root(Path(args.source))
+    toolchain_root = trusted_toolchain_root(Path(args.toolchain_root))
+    receipt_path = secure_receipt_path(Path(args.receipt), create_parent=True)
+    evidence_dir = secure_evidence_directory(create=True)
+    collection_path = evidence_dir / "phase35-collection.json"
+    capture_measurement_source_manifest(source, evidence_dir,
+                                        allow_post_measurement_delta=collection_path.exists())
+    capture_collection_source_manifest(source, evidence_dir,
+                                       allow_post_measurement_delta=collection_path.exists())
     build = source / "build" / "phase35-release"
     timings = configure_and_build(source, toolchain_root, build)
-    collection_path = evidence_dir / "phase35-collection.json"
     # The normal ARM row remains separately selected and JUnit-checked. The
     # local matrix uses its explicit longer worker path; it never inherits the
     # 180-second CI row timeout.
-    junit_temp = evidence_dir / "phase35-arm-single.xml"
+    junit_temp = secure_evidence_output(evidence_dir / "phase35-arm-single.xml",
+                                       "phase35-arm-single.xml")
     ctest_argv = ["ctest", "--test-dir", str(build), "-R", "^homebrew\\.rkanoid\\.gameplay$",
                   "--no-tests=error", "--output-junit", str(junit_temp), "--output-on-failure"]
     _rc, _out, _err, ctest_seconds = run_bounded(ctest_argv, cwd=source,
@@ -1715,10 +2347,27 @@ def run_local(args: argparse.Namespace) -> None:
         # source/build/executable and the retained, admitted fixture image.
         collection = strict_json_file(collection_path, 32_000_000, "existing collection")
         check_collection(collection, require_matrix=True)
-        _files, current_manifest_sha, current_head = current_source_manifest(source)
+        measured_manifest = require_mapping(strict_json_file(
+            evidence_dir / "phase35-source-manifest-as-run.json", 32_000_000,
+            "measurement source manifest"), "measurement source manifest")
+        collection_manifest = require_mapping(strict_json_file(
+            evidence_dir / "phase35-source-manifest-current.json", 32_000_000,
+            "collection source manifest"), "collection source manifest")
+        current_rows, _current_manifest_sha, current_head = current_source_manifest(source)
+        collection_rows = require_list(collection_manifest.get("files"), "collection source files")
         if collection.get("source_head") != current_head or \
-                collection.get("source_manifest_sha256") != current_manifest_sha:
-            refuse("stale-collection", "source HEAD or effective manifest changed")
+                collection.get("source_head") != collection_manifest.get("head") or \
+                collection.get("source_manifest_sha256") != collection_manifest.get("sha256") or \
+                collection_manifest.get("sha256") != sha_bytes(canonical_json_bytes(collection_rows)):
+            refuse("stale-collection", "collection differs from its retained source manifest")
+        measurement_rows = require_list(measured_manifest.get("files"), "measurement source files")
+        if measured_manifest.get("head") != collection_manifest.get("head") or \
+                measured_manifest.get("sha256") != sha_bytes(canonical_json_bytes(measurement_rows)):
+            refuse("stale-collection", "measurement and collection source manifests are inconsistent")
+        post_measurement = changed_source_paths(measurement_rows, collection_rows)
+        post_collection = changed_source_paths(collection_rows, current_rows)
+        if not set(post_measurement + post_collection).issubset(POST_MEASUREMENT_METADATA_PATHS):
+            refuse("stale-collection", "source changed outside post-measurement metadata")
         expected_driver = resolve_driver(build)
         if collection.get("build_directory") != str(build.resolve(strict=True)) or \
                 collection.get("driver_path") != str(expected_driver) or \
@@ -1760,8 +2409,21 @@ def run_local(args: argparse.Namespace) -> None:
     print(f"phase35: release receipt ok sha256={digest} selected=core/neutral samples=25")
 
 
+def secure_collection_output(output: Path, bin_dir: Path) -> Path:
+    candidate = Path(os.path.abspath(output))
+    gate_output = Path(os.path.abspath(bin_dir / "phase35-armed" / "collection.json"))
+    matrix_output = expected_evidence_root() / "phase35-collection.json"
+    if candidate == matrix_output:
+        secure_evidence_directory()
+    elif candidate != gate_output:
+        refuse("unsafe-output", "collection output is outside the admitted gate or evidence path")
+    return ensure_output_file(candidate)
+
+
 def command_collect(args: argparse.Namespace) -> None:
-    output = ensure_output_file(Path(args.output))
+    validate_timeout(args.timeout, maximum=MAX_COLLECTION_TIMEOUT_SECONDS,
+                     label="collection timeout")
+    output = secure_collection_output(Path(args.output), Path(args.bin))
     collection = collection_for(Path(args.source), Path(args.bin), Path(args.rom),
         samples=args.samples, timeout=args.timeout, matrix=(args.samples == SAMPLES_PER_MODE))
     if args.samples == SAMPLES_PER_MODE:
@@ -1775,7 +2437,7 @@ def command_collect(args: argparse.Namespace) -> None:
 
 
 def command_validate(args: argparse.Namespace) -> None:
-    receipt_path = Path(args.receipt)
+    receipt_path = secure_receipt_path(Path(args.receipt))
     receipt = strict_json_file(receipt_path, 64_000_000, "receipt")
     validate_receipt(receipt, verify_paths=True)
     if args.self_test:
@@ -1789,7 +2451,10 @@ def command_validate_arm(args: argparse.Namespace) -> None:
 
 
 def command_replay(args: argparse.Namespace) -> None:
-    receipt = strict_json_file(Path(args.receipt), 64_000_000, "receipt")
+    timeout = validate_timeout(args.timeout, maximum=MAX_DRIVER_TIMEOUT_SECONDS,
+                               label="replay timeout")
+    receipt_path = secure_receipt_path(Path(args.receipt))
+    receipt = strict_json_file(receipt_path, 64_000_000, "receipt")
     validated = validate_receipt(receipt, verify_paths=True)
     mode = args.mode or validated["phase36"]["selected_mode"]
     scenario = args.scenario or "neutral"
@@ -1801,7 +2466,7 @@ def command_replay(args: argparse.Namespace) -> None:
     exe = resolve_driver(build)
     rom = Path(validated["fixture"]["image"]["path"])
     record, argv, rc = invoke_driver(exe, rom, mode, scenario, untimed=args.untimed,
-                                     timeout=args.timeout, window_markers=args.window_markers)
+                                     timeout=timeout, window_markers=args.window_markers)
     if scenario == "neutral":
         guest_work_or_refusal(record, mode=mode, scenario=scenario, timed=not args.untimed)
         valid_video(record)
