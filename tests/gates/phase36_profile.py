@@ -2272,6 +2272,29 @@ def validate_junit_bytes(data: bytes, expected_names: list[str]) -> dict[str, An
             "errors": 0, "skipped": 0, "disabled": 0}
 
 
+def validate_candidate_command_output_path(recorded: Any, build_dir: Path,
+                                           filename: str, label: str) -> Path:
+    if not isinstance(recorded, str) or not recorded:
+        refuse("candidate-command-output-path-mismatch", f"{label} path is missing")
+    recorded_path = Path(recorded)
+    reject_lexical_parent_components(recorded_path, label)
+    safe_build = scratch_path(build_dir, f"{label} build")
+    expected = safe_build / filename
+    if recorded_path != expected:
+        refuse("candidate-command-output-path-mismatch",
+               f"{label} output must be the generated file {expected}")
+    safe_output = scratch_path(recorded_path, label)
+    try:
+        build_root = safe_build.resolve(strict=True)
+        output_path = safe_output.resolve(strict=True)
+    except OSError as exc:
+        refuse("candidate-command-output-path-mismatch", f"{label} output is missing or unsafe: {exc}")
+    if (output_path == build_root or not is_inside(output_path, build_root) or
+            not output_path.is_file()):
+        refuse("candidate-command-output-path-mismatch", f"{label} output is not a file inside its build directory")
+    return safe_output
+
+
 def validate_ctest_executable(executable: Path, build_dir: Path) -> None:
     reject_lexical_parent_components(executable, "CTest executable")
     if not executable.is_absolute():
@@ -2354,6 +2377,77 @@ def self_test_ctest_containment() -> None:
                 refuse("self-test-failed", f"CTest symlink escape expected path refusal, got {exc.code}")
         else:
             refuse("self-test-failed", "CTest symlink executable outside build was accepted")
+
+
+def self_test_candidate_output_path() -> None:
+    host_file = Path("/etc/hosts")
+    with tempfile.TemporaryDirectory(prefix="gamebloke-phase36-", dir="/private/tmp") as temp:
+        task_root = Path(temp)
+        build_dir = task_root / "build"
+        build_dir.mkdir()
+        expected_output = build_dir / "phase36-focused-base.xml"
+        expected_output.write_text("<testsuite/>")
+        sha_file_impl = globals()["sha_file"]
+        host_hash_attempted = False
+
+        def track_sha_file(path: Path, limit: int = MAX_JSON) -> str:
+            nonlocal host_hash_attempted
+            if Path(path) == host_file:
+                host_hash_attempted = True
+                refuse("self-test-host-file-access", "candidate metadata reached arbitrary host file")
+            return sha_file_impl(path, limit)
+
+        original_sha_file = sha_file_impl
+        globals()["sha_file"] = track_sha_file
+        malicious = {
+            "focused": {
+                "test_names": FOCUSED_NAMES,
+                "regex": FOCUSED_REGEX,
+                "fixture_setup_exclusion_regex": ".*",
+                "fixture_cleanup_exclusion_regex": ".*",
+                "base": {"build_dir": str(build_dir), "command_output_path": str(host_file)},
+            }
+        }
+        try:
+            try:
+                validate_focused_evidence(malicious)
+            except GateError as exc:
+                if exc.code != "candidate-command-output-path-mismatch":
+                    refuse("self-test-failed", f"host output path expected rejection, got {exc.code}")
+            else:
+                refuse("self-test-failed", "arbitrary host command output path was accepted")
+            if host_hash_attempted:
+                refuse("self-test-failed", "arbitrary host file reached sha_file")
+        finally:
+            globals()["sha_file"] = original_sha_file
+
+        valid_output = validate_candidate_command_output_path(
+            str(expected_output), build_dir, "phase36-focused-base.xml", "self-test focused output")
+        if valid_output != expected_output:
+            refuse("self-test-failed", "valid focused command output path changed unexpectedly")
+
+        traversal = str(build_dir / "../outside.xml")
+        try:
+            validate_candidate_command_output_path(
+                traversal, build_dir, "phase36-focused-base.xml", "self-test focused output")
+        except GateError as exc:
+            if exc.code != "unsafe-input-path":
+                refuse("self-test-failed", f"output traversal expected unsafe-input-path, got {exc.code}")
+        else:
+            refuse("self-test-failed", "traversal command output path was accepted")
+
+        outside_output = task_root / "outside.xml"
+        outside_output.write_text("outside")
+        expected_output.unlink()
+        expected_output.symlink_to(outside_output)
+        try:
+            validate_candidate_command_output_path(
+                str(expected_output), build_dir, "phase36-focused-base.xml", "self-test focused output")
+        except GateError as exc:
+            if exc.code != "unsafe-input-path":
+                refuse("self-test-failed", f"output symlink expected unsafe-input-path, got {exc.code}")
+        else:
+            refuse("self-test-failed", "symlinked command output path was accepted")
 
 
 def validate_candidate_mode(candidate: dict[str, Any], receipt: dict[str, Any],
@@ -2610,6 +2704,9 @@ def validate_focused_evidence(candidate: dict[str, Any]) -> None:
     for variant in ("base", "candidate"):
         entry = focused.get(variant, {})
         build_dir = scratch_path(Path(entry.get("build_dir", "")), f"{variant} focused build")
+        command_output = validate_candidate_command_output_path(
+            entry.get("command_output_path"), build_dir,
+            f"phase36-focused-{variant}.xml", f"{variant} focused CTest output")
         junit = evidence_file(entry.get("junit_path"), f"{variant} focused JUnit", limit=1_000_000)
         selection = evidence_file(entry.get("selection_path"), f"{variant} focused selection", limit=4_000_000)
         if sha_file(junit, 1_000_000) != entry.get("junit_sha256") or \
@@ -2619,12 +2716,12 @@ def validate_focused_evidence(candidate: dict[str, Any]) -> None:
         validate_ctest_selection(selection, FOCUSED_NAMES, build_dir)
         command = ["ctest", "--test-dir", str(build_dir), "-R", FOCUSED_REGEX,
                    "--output-failure", "--no-tests=error", "--output-junit",
-                   entry.get("command_output_path", "")]
+                   str(command_output)]
         selection_command = ["ctest", "--test-dir", str(build_dir), "--show-only=json-v1",
                              "-R", FOCUSED_REGEX, "-FS", ".*", "-FC", ".*"]
         if entry.get("command_argv") != command or \
            entry.get("selection_command_argv") != selection_command or \
-           sha_file(Path(entry.get("command_output_path", "")), 1_000_000) != entry.get("junit_sha256"):
+           sha_file(command_output, 1_000_000) != entry.get("junit_sha256"):
             refuse("focused-command-mismatch", f"{variant} focused CTest command/output differs")
         if result["tests"] != len(FOCUSED_NAMES):
             refuse("junit-not-one-pass", f"{variant} focused run did not pass all three checks")
@@ -2679,6 +2776,9 @@ def validate_candidate_arm(candidate: dict[str, Any], receipt: dict[str, Any],
         refuse("arm-short-work-control-invalid", f"short-work produced {short_work.get('frames')} frames")
     build_dir = candidate_src / "build/phase35-release"
     validate_ctest_selection(selection, ["homebrew.rkanoid.gameplay"], build_dir, arm=True)
+    command_output = validate_candidate_command_output_path(
+        arm.get("command_output_path"), build_dir, "phase36-rkanoid.xml",
+        "candidate ARM CTest output")
     command = arm.get("command_argv")
     expected_command = ["ctest", "--test-dir", str(build_dir), "-R", "^homebrew\\.rkanoid\\.gameplay$",
                         "--output-failure", "--no-tests=error", "--output-junit",
@@ -2688,7 +2788,7 @@ def validate_candidate_arm(candidate: dict[str, Any], receipt: dict[str, Any],
                                   "-FS", ".*", "-FC", ".*"]
     if command != expected_command or \
        arm.get("selection_command_argv") != expected_selection_command or \
-       sha_file(Path(arm.get("command_output_path", "")), 1_000_000) != arm.get("junit_sha256"):
+       sha_file(command_output, 1_000_000) != arm.get("junit_sha256"):
         refuse("arm-command-mismatch", "recorded CTest command does not match the passing JUnit")
     log = log_path.read_text(encoding="utf-8", errors="replace")
     if "-- homebrew-rkanoid: replay_equal=true" not in log or \
@@ -2807,6 +2907,7 @@ def self_test_candidate(candidate: dict[str, Any], receipt_path: Path,
     expect("junit-selection-mismatch", lambda: validate_junit_bytes(
         synthetic_junit(wrong_selection), FOCUSED_NAMES))
     self_test_ctest_containment()
+    self_test_candidate_output_path()
 
 
 def do_candidate(args: argparse.Namespace) -> None:
