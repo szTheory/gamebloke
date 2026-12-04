@@ -17,7 +17,7 @@ created: "2026-12-04"
 |----------|-------|
 | **Framework** | CMake + CTest; C17 project |
 | **Config file** | `CMakeLists.txt`, `CMakePresets.json` |
-| **Quick run command** | `ctest --test-dir build/diagnostics-arm -R '^homebrew\.rkanoid\.gameplay$' --output-on-failure` (after Phase 35 produces its admitted build and receipt) |
+| **Quick run command** | Exact fixture CTest from the isolated candidate tree, with JUnit and an empty-selection error. See task 36-01-02 below. |
 | **Full suite command** | `sh scripts/verify-phase12-fast.sh` only if the change spans beyond the selected boundary |
 | **Estimated runtime** | Measure on the execution host; the Phase 35 test and full-suite costs are not a phase 36 core-throughput measure. |
 
@@ -32,18 +32,20 @@ created: "2026-12-04"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 36-01-01 | 01 | 1 | PERF-03 | T-36-01/02/03/05 | Reject missing or mismatched receipt, source/build, process/window, or attribution evidence | Artifact consistency + native sampling | `python3 tests/gates/phase36_profile.py preflight --receipt "$PHASE36_BASELINE_RECEIPT" --source-dir "$PHASE36_BASE_SRC"`<br>`python3 tests/gates/phase36_profile.py attribution --receipt "$PHASE36_BASELINE_RECEIPT" --profile "$PHASE36_PHASE_DIR/36-PROFILE.json" --capture-dir "$PHASE36_CAPTURE_DIR" --self-test` | Wave 0: task creates checker | ⬜ pending |
-| 36-01-02 | 01 | 1 | PERF-03 | T-36-03/04/06 | Preserve guest behavior and outputs; reject candidate/source tampering or skipped checks | CTest + artifact consistency | `(cd "$PHASE36_CANDIDATE_SRC" && ctest --test-dir build/diagnostics-arm -R '^homebrew\.rkanoid\.gameplay$' --output-on-failure)`<br>`ctest --test-dir "$PHASE36_FOCUSED_BUILD" -R "$PHASE36_FOCUSED_TEST_RE" --output-on-failure`<br>`python3 tests/gates/phase36_profile.py candidate --receipt "$PHASE36_BASELINE_RECEIPT" --profile "$PHASE36_PHASE_DIR/36-PROFILE.json" --candidate "$PHASE36_PHASE_DIR/36-CANDIDATE.json" --source-dir "$PHASE36_BASE_SRC" --candidate-src "$PHASE36_CANDIDATE_SRC" --patch "$PHASE36_CANDIDATE_PATCH" --self-test` | Existing route; checker from task 36-01-01 | ⬜ pending |
+| 36-01-01 | 01 | 1 | PERF-03 | T-36-01/02/03/05/06 | Validate the final Phase 35 receipt and completed gate. Reject unsafe input/output paths, foreign or stale PIDs, unusable window evidence, and uncorroborated stacks. | Receipt and path/process controls + bounded native sampling + attribution check | `python3 -B tests/gates/phase35_benchmark.py validate --receipt "$PHASE36_BASELINE_RECEIPT"`<br>`python3 -B tests/gates/phase36_profile.py preflight --receipt "$PHASE36_BASELINE_RECEIPT" --source-dir "$PHASE36_BASE_SRC" --self-test`<br>`python3 -B tests/gates/phase36_profile.py attribution --receipt "$PHASE36_BASELINE_RECEIPT" --profile "$PHASE36_PHASE_DIR/36-PROFILE.json" --capture-dir "$PHASE36_CAPTURE_DIR" --self-test` | Phase 35 validator exists. Task adds the capture and profile checker. | ⬜ pending |
+| 36-01-02 | 01 | 1 | PERF-03 | T-36-03/04/06 | Preserve fixed guest work, outputs, and changed-input distinction. Reject altered candidate/source, stale or invalid JUnit, and missing, unselected, or skipped tests. | Isolated Release replay + CTest/JUnit + candidate consistency | `(cd "$PHASE36_CANDIDATE_SRC" && ctest --test-dir build/diagnostics-arm -R '^homebrew\.rkanoid\.gameplay$' --output-on-failure --no-tests=error --output-junit build/diagnostics-arm/phase36-rkanoid.xml)`<br>`ctest --test-dir "$PHASE36_FOCUSED_BUILD" -R "$PHASE36_FOCUSED_TEST_RE" --output-on-failure --no-tests=error --output-junit "$PHASE36_FOCUSED_BUILD/phase36-focused.xml"`<br>`python3 -B tests/gates/phase36_profile.py candidate --receipt "$PHASE36_BASELINE_RECEIPT" --profile "$PHASE36_PHASE_DIR/36-PROFILE.json" --candidate "$PHASE36_PHASE_DIR/36-CANDIDATE.json" --source-dir "$PHASE36_BASE_SRC" --candidate-src "$PHASE36_CANDIDATE_SRC" --patch "$PHASE36_CANDIDATE_PATCH" --self-test` | Fixture route exists. Task extends the checker and selects a focused test from attribution. | ⬜ pending |
 
 ## Wave 0 Requirements
 
-- [ ] Phase 35 must produce and pass the exact workload receipt and replay checks before Phase 36 collects a profile.
-- [ ] Add a cheap report consistency check for required sample data, symbol resolution, and receipt/build/workload identity; do not run profiling in CI.
+The read-only planning check `python3 -I -c 'import ast,sys; ast.parse(sys.stdin.read())' < tests/gates/phase35_benchmark.py` exited 0. It checked the existing validator's Python syntax. Phase 36 receipt and runtime checks remain pending.
+
+- [ ] Require the completed Phase 35 verification and strictly validate the final receipt, its ARM gate and its selected `core/neutral` replay before launching.
+- [ ] Add the local consistency and negative controls for receipt/build/workload identity, unsafe inputs and outputs, foreign/stale processes, and out-of-window capture. Use the existing `--window-markers` and require sampler start/end to lie within the final guest JSON's `CLOCK_MONOTONIC` window.
 - [ ] Choose any subsystem regression command only after the profile identifies the affected path.
 
 ## Manual-Only Verifications
 
-All objective behavior in PERF-03 is intended to have an automated artifact check or replay command. No owner UAT is planned. If sample stacks do not resolve or corroboration does not support one path, record the blocker and stop without an optimization.
+Automated checks cover receipt scope, approved paths, target process identity, measured-window containment, output, replay and candidate reconstruction. The executor reviews the observed named stacks and their attribution limits. If the stacks fail to resolve or corroboration leaves the dominant path ambiguous, record the blocker and stop before target selection. No owner UAT is planned.
 
 ## Validation Sign-Off
 

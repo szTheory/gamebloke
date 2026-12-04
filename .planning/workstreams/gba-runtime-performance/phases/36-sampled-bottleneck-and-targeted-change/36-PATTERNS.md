@@ -1,204 +1,85 @@
-# Phase 36: Sampled Bottleneck and Targeted Change - Pattern Map
+# Phase 36: Sampled Bottleneck and Targeted Change — Pattern Map
 
 **Mapped:** 2026-12-04
-**Files analyzed:** 8 prospective paths/artifacts
-**Nearest analogs found:** 8 / 8 (none is a profile-specific collector or report parser)
+**Files classified:** 5 planned artifacts plus one profile-selected source location
+**Analogs found:** 5 / 5 planned artifacts; no profile-specific sampler exists
 
-> Scope note: no `36-CONTEXT.md` exists, and `36-RESEARCH.md` does not name a committed source-file target list. Phase 35 has not been planned or executed. The CPU, machine, and Libretro paths below are conditional seams only; none is a selected optimization target. The Phase 35 receipt must choose the measured mode before profiling, and only a symbolized, corroborated Phase 36 profile may select a code path.
+> Scope: the owner chose to continue without `36-CONTEXT.md`. Phase 35 now has a completed Release receipt at `private/phase35-matched-release-baseline/evidence/phase35-release-receipt.json`; its selected workload is `core/neutral`. Phase 36 preflight must validate the final receipt and require completed Phase 35 verification before profiling. The driver's existing `--window-markers` option exposes its PID and monotonic window. Candidate source locations remain hypothetical until independent samples identify a stable named path. Do not infer a target from historical FPS, filenames, or this map.
 
 ## File Classification
 
-| Prospective file/path | Role | Data Flow | Closest Analog | Match Quality / Status |
-|-----------------------|------|-----------|----------------|------------------------|
-| Phase 36 capture/report artifacts (exact filenames TBD) | utility | batch / transform | `tests/gates/homebrew_rkanoid.cmake` | partial; fixed workload orchestration, but no profiler wrapper exists |
-| Phase 36 profile-report consistency check (path TBD, only if a reusable checker is added) | test / utility | transform | `tests/gates/diagnostic_receipt.cmake` | role-match; fail-closed identity and artifact validation, not a profile parser |
-| `CMakePresets.json` (conditional profile-build preset) | config | transform | existing diagnostics and Release presets | role-match; only change if a persistent symbolized optimized build preset is justified |
-| `src/cpu.c` (conditional candidate) | model | batch / request-response | `src/cpu.c` bounded run path | exact code-role match; hypothetical until sampled |
-| `src/machine.c` (conditional candidate) | model | event-driven | `src/machine.c` prepare/commit path | exact code-role match; hypothetical until sampled |
-| `adapters/libretro/gamebloke_libretro.c` (conditional candidate) | adapter | event-driven / request-response | `retro_run` in the same file | exact role match; only relevant if Phase 35 selects Libretro mode |
-| `tests/gates/homebrew_rkanoid.cmake` (existing replay boundary; extend only if evidence requires) | test | batch | same file | exact role and data-flow match for fixed workload/replay checks |
-| `CMakeLists.txt` (conditional test registration) | config | transform | current `homebrew.rkanoid.gameplay` CTest registration | role-match; do not register profiling as CI work |
+| Planned file or location | Role | Data flow | Closest analog | Match quality |
+|---|---|---|---|---|
+| `tests/gates/phase36_profile.py` | test / utility | file I/O, batch transform, bounded subprocess | `tests/gates/phase35_benchmark.py`; `tests/gates/diagnostic_receipt.cmake` | role match; receipt/process patterns, not a sampler parser |
+| `36-PROFILE.json` | evidence artifact | file I/O, transform | Phase 35 release receipt schema and validation | partial; no profile report exists yet |
+| `36-CANDIDATE.json` | evidence artifact | file I/O, transform | Phase 35 receipt and `tests/gates/diagnostic_receipt.cmake` | partial; bind the candidate to actual profile evidence and exact source inputs |
+| `36-BLOCKER.md` (only when execution stops) | documentation | transform | phase verification/blocker records | partial; no Phase 36 blocker exists |
+| One production source file in an isolated candidate snapshot (chosen only after attribution) | model or utility | depends on observed stack | the exact tracked symbol implementation named by the profile | unknown until sampled |
+
+The plan does not require a persistent CMake preset, CI profiling job, new dependency, or `CMakeLists.txt` change. The `core/neutral` workload runs the headless driver; Libretro callback code is outside this selected observation mode and is not a candidate based on this receipt.
 
 ## Pattern Assignments
 
-### Phase 36 capture/report artifacts (exact filenames TBD)
+### `tests/gates/phase36_profile.py` and `36-PROFILE.json`
 
-**Analog:** `tests/gates/homebrew_rkanoid.cmake`
+**Closest analogs:** `tests/gates/phase35_benchmark.py` and `tests/gates/diagnostic_receipt.cmake`.
 
-The existing gate admits the fixture before running it, invokes a bounded runner in fresh processes, validates guest and raw-frame observations, repeats identical timed input, and checks a changed-input control. Its workload/profile declarations are at `tests/gates/homebrew_rkanoid.cmake:3-38`; the replay and changed-input checks are at `tests/gates/homebrew_rkanoid.cmake:443-465`.
+Use the Phase 35 Python harness for strict JSON, path identity, bounded argument-vector subprocesses, stable refusal codes, and non-vacuous self-tests. Its `run_bounded()` runs each child in a new POSIX session and terminates the owned process group from `finally`; its regression self-test covers a descendant that ignores `SIGTERM` (`tests/gates/phase35_benchmark.py:376-477,2050-2110`). Reuse the approach and keep all raw capture files in a task-owned ignored directory. Validate types before sorting or making sets from receipt values.
 
-**Workload and replay pattern** (lines 398-465):
+For fail-closed receipt identity, follow `check_identity()`: compare the source revision and input-manifest digest, then bind each executable digest (`tests/gates/diagnostic_receipt.cmake:51-69`). Phase 36 should additionally bind the actual final receipt digest, exact selected argv, workload, profile binary, effective compiler flags, sampler, PID, and capture interval. Derive accepted attribution from observed stack rows instead of a report's claimed success field.
 
-```cmake
-if(NOT right_sha STREQUAL repeat_sha)
-  homebrew_fail("identical timed input did not reproduce the raw frame")
-endif()
-message(STATUS "homebrew-rkanoid: replay_equal=true")
-list(REMOVE_ITEM checks_remaining replay-comparison)
-set(stage changed-input-comparison)
-if(right_sha STREQUAL no_right_sha)
-  homebrew_fail("Right input did not change the raw frame")
-endif()
-```
+No code currently parses `/usr/bin/sample` output. Keep the report checker small and local; do not add a profiler package or recurring CI profiling job. Reject absent or skipped evidence, path traversal, symlinked or out-of-scope evidence paths, unresolved dominant stacks, and contradictory leaders. Store only sanitized stack summaries and evidence references in tracked planning artifacts.
 
-For profiling, bind every capture to the eventual Phase 35 receipt and its selected mode. Keep build/setup outside the capture interval; attach `/usr/bin/sample` to the exact benchmark PID. Sampling is for attribution only. Use the existing unprofiled Release route for throughput and preserve its fixed work, semantic progress, raw-output validity, replay, and changed-input checks.
+### Profile window and sampler invocation
 
-### Phase 36 profile-report consistency check (path TBD, if added)
+**Closest analog:** `tests/benchmarks/phase35_rkanoid.c`.
 
-**Analog:** `tests/gates/diagnostic_receipt.cmake`
+The benchmark already parses `--window-markers` and emits `phase35-window begin/end` messages with PID, `CLOCK_MONOTONIC` timestamps, mode, and scenario (`tests/benchmarks/phase35_rkanoid.c:661-679,756-790`). Use the receipt's exact profile invocation in fresh processes. The begin marker precedes the actual measured `start_ns`; therefore, a marker alone is not proof of overlap. Record sampler invocation start/end on the shared monotonic clock and require the entire capture interval to lie inside the run record's actual measured `start_ns` / `end_ns`. If the existing markers and final run record cannot prove containment, discard the capture and record the blocker.
 
-There is no profile-report checker in the phase artifacts. The closest tracked pattern verifies required inputs and fails closed when a receipt's source/build identity is stale. `check_identity` binds each document to its run token, source commit, manifest digest, source-input digest, and built runner hashes (`tests/gates/diagnostic_receipt.cmake:50-70`).
+On the researched Darwin arm64 host, `/usr/bin/sample -fullPaths -file` is available. Treat its stacks as sampled relative weight, not invocation counts, exact call durations, or throughput. Keep profiler observations separate from unprofiled Release throughput. Recheck actual tool availability at execution and stop with evidence if symbols or interval containment cannot be established.
 
-**Identity validation pattern** (lines 50-70):
+### Candidate workload and behavior checks
 
-```cmake
-function(check_identity doc)
-  check_run_token("${doc}")
-  string(JSON source_commit GET "${doc}" source_commit)
-  string(JSON expected_source GET "${run}" source_commit)
-  if(NOT source_commit STREQUAL expected_source)
-    message(FATAL_ERROR "diagnostic-receipt: source-pin-mismatch")
-  endif()
-  string(JSON bound_manifest GET "${doc}" manifest_sha256)
-  string(JSON bound_inputs GET "${doc}" source_input_sha256)
-  if(NOT bound_manifest STREQUAL actual_manifest_sha OR NOT bound_inputs STREQUAL actual_inputs_sha)
-    message(FATAL_ERROR "diagnostic-receipt: stale-authority")
-  endif()
-endfunction()
-```
+**Closest analog:** `tests/gates/homebrew_rkanoid.cmake`.
 
-If planning adds a cheap report check, use this fail-closed shape for required identity fields and mismatches. The check should reject missing samples, unresolved symbols, an absent or mismatched Phase 35 receipt, and inconsistent binary/workload identity. Do not add a profiler dependency or a profile job to CI. The report's final path and schema remain planning decisions because Phase 35 has not produced the process/mode contract yet.
+This gate executes fresh fixture cases, checks guest state and expected work, validates frame byte length and digest, then repeats identical input and compares a changed-input control. Its current checks reject malformed/incorrect run results and verify frame identity before accepting the scenario (`tests/gates/homebrew_rkanoid.cmake:321-463`). Reuse the same semantic-plus-byte-level distinction for the profile and the candidate: preserve fixed neutral guest work and valid output, use fresh state, confirm same-input replay, and retain the distinguishing input result. Add a focused boundary oracle only after the profile names the affected subsystem.
 
-### `CMakePresets.json` (conditional profile-build preset)
+### Conditional source candidate
 
-**Analog:** `CMakePresets.json` existing `diagnostics` / `diagnostics-arm` Release configuration.
+No source file is selected yet. After the independent captures corroborate a named stack, follow that exact implementation and invariant. For CPU work, `src/cpu.c` validates bounded run inputs and refuses invalid time-operation preparation before committing progress (`src/cpu.c:4786-4825,5134-5158`). For machine work, `src/machine.c` keeps preview validation separate from commit (`src/machine.c:3728-3828,4190-4248`). Those are conditional examples, not optimization targets. Preserve the applicable timing, refusal, progress, and state-mutation contracts and add no broader edits than the observed work justifies.
 
-The project already keeps configure/build lanes in presets (`CMakePresets.json:6-9,44-62`). If the phase introduces a persistent profile preset, make it separate from the throughput preset and preserve the effective optimized flags while adding symbols. Record the compiler and actual effective flags; do not assume `RelWithDebInfo` produces equivalent code. A one-off local configure may be enough, so the research does not require a new preset.
-
-### `src/cpu.c` (conditional candidate; not selected)
-
-**Analog:** `src/cpu.c`, `gbl_cpu_run_audio` and its per-unit timing preparation.
-
-The bounded CPU run validates its inputs before execution, prepares time operations for each unit, and stops on refusal rather than committing incomplete work (`src/cpu.c:4786-4825,5134-5158`). The timing builder delegates preparation to the canonical machine (`src/cpu.c:4137-4164`).
-
-**Run-path pattern** (lines 5134-5158):
-
-```c
-if (!gbl_cpu_build_time_operations(
-        machine, &unit, time_operations, &time_operation_count,
-        &prepared_time, &time_status)) {
-    run_result.termination = GBL_RUN_STOPPED;
-    run_result.reason = time_status == GBL_TIME_STATUS_INVALID_ARGUMENT
-                            ? GBL_RUN_REASON_INVALID_CPU_STATE
-                            : gbl_cpu_time_refusal_reason(time_status);
-    break;
-}
-if (time_status != GBL_TIME_STATUS_OK) {
-    run_result.termination = GBL_RUN_STOPPED;
-    run_result.reason = gbl_cpu_time_refusal_reason(time_status);
-    break;
-}
-```
-
-Treat `gbl_cpu_run` / `gbl_cpu_run_audio` as possible sampled symbols only. If a profile selects this path, preserve cycle-budget, refusal, timing, and progress semantics; pair the existing focused runner checks with the fixed fixture replay. Do not optimize this loop based on the file name or historical FPS.
-
-### `src/machine.c` (conditional candidate; not selected)
-
-**Analog:** `src/machine.c` prepare/commit boundary.
-
-The machine prepares event/time changes against a candidate preview, validates operations and bounds, and commits only a validated preview (`src/machine.c:3728-3828,4190-4248`). This keeps refusal behavior and machine state mutation explicit.
-
-**Commit guard pattern** (lines 4190-4210):
-
-```c
-if (machine == NULL || !machine->initialized || preview == NULL ||
-    preview->event_count > GBL_EVENT_CAPACITY ||
-    preview->input_event_count > GBL_INPUT_EVENT_CAPACITY ||
-    preview->input_event_cursor > preview->input_event_count ||
-    (preview->dma_transaction_active &&
-     preview->dma_transaction_dispatched >
-         GBL_MACHINE_MAX_EVENT_DISPATCH) ||
-    !gbl_ppu_commit_preview_valid(machine, preview)) {
-    return false;
-}
-```
-
-`gbl_machine_prepare_operations_audio_internal` and `gbl_machine_commit_time_checked` are only candidate symbols until the report names them. If selected, retain the prepare/validate/commit separation and select the corresponding boundary test only after the actual stack identifies the subsystem.
-
-### `adapters/libretro/gamebloke_libretro.c` (conditional candidate; not selected)
-
-**Analog:** `retro_run` in the same file.
-
-This adapter applies the current logical input, runs the canonical CPU to a frame deadline, captures audio when enabled, then delivers audio/video callbacks (`adapters/libretro/gamebloke_libretro.c:424-560`). It is an adapter path rather than canonical machine work. The file is Git-tracked but modified in the current worktree; retain the owner's edits and include their bytes in build identity.
-
-**Core call pattern** (lines 424-560):
-
-```c
-while (gbl_retro_machine->master_cycles < gbl_retro_next_deadline) {
-    const uint64_t remaining = gbl_retro_next_deadline -
-                               gbl_retro_machine->master_cycles;
-    options.cycle_budget = remaining + budget_slack;
-    if (audio_capture_active) {
-        run_status = gbl_cpu_run_audio(
-            gbl_retro_machine, &options, &result, &audio_capture,
-            gbl_retro_audio_staging, sizeof(gbl_retro_audio_staging),
-            audio_capture_end_cycle);
-    } else {
-        run_status = gbl_cpu_run(gbl_retro_machine, &options, &result);
-    }
-}
-```
-
-Use this seam only if the Phase 35 receipt says the measured workload is Libretro. If it instead identifies the headless runner, adapter callback, audio, and presentation costs are outside that measured mode and are not candidates.
-
-### `tests/gates/homebrew_rkanoid.cmake` (existing workload/replay boundary)
-
-**Analog:** same file; exact match.
-
-The gate locks the fixture's profile to `agb/direct-start/none/rom-only`, no save, and no peripherals (`tests/gates/homebrew_rkanoid.cmake:3-38`). It runs fixed-cycle input cases, checks guest/result/frame claims, validates output bytes, repeats the same input, and requires a changed-input output (`tests/gates/homebrew_rkanoid.cmake:280-465`). Reuse its semantic-plus-byte-level checks for a candidate replay. Extend this gate only if the receipt/profile workflow needs an additional assertion; do not weaken the existing guest-work controls.
-
-### `CMakeLists.txt` (conditional test registration)
-
-**Analog:** existing `homebrew.rkanoid.gameplay` registration (`CMakeLists.txt:708-725`).
-
-The gate is in the diagnostics ARM lane, labeled as core/game/guest/integration work, and runs with the manifest and locked toolchain. Follow that registration style only for a distinct local validation boundary. The research says profiling should not run in CI; a report consistency check may be local and cheap without adding a CI sampling job. `CMakeLists.txt` is modified in the current worktree, so preserve its user changes and include its current contents in the profile-build identity.
+The selected `core/neutral` receipt does not include Libretro scheduling, callbacks, audio delivery, or video presentation. The modified owner file `adapters/libretro/gamebloke_libretro.c` remains part of the current dirty worktree and must be preserved; do not treat it as an eligible target for this headless workload. Reconstruct the measured build from the receipt's as-run source manifest, source supplement, and recorded metadata deltas rather than from HEAD alone.
 
 ## Shared Patterns
 
-### Receipt and build identity
+### Receipt and source identity
 
-**Sources:** `tests/gates/diagnostic_receipt.cmake:50-70`; `.planning/ROADMAP.md:82-91`
-**Apply to:** every profile capture and any machine-readable attribution report.
+**Sources:** `tests/gates/diagnostic_receipt.cmake:51-69`; `tests/gates/phase35_benchmark.py:1660-1714`; final Phase 35 receipt.
+**Apply to:** preflight, every capture, and candidate evidence.
 
-Bind report data to the future Phase 35 receipt, selected mode, fixture/image, input and work bounds, source snapshot including dirty files, profile-binary digest, compiler/effective flags, host architecture, sampler identity/settings, exact PID/executable/arguments, and capture interval. `HEAD` by itself is not enough in this dirty checkout. If any symbol or identity cannot be resolved, retain the blocker and do not select a source target.
+Require the final verified Phase 35 receipt; identify its exact digest, admitted fixture, `agb` v16 BIOS-none/no-save profile, `core/neutral` workload, source/build provenance, and exact invocation. In the current dirty checkout, include all effective build inputs (including owner-edited files) in the isolated snapshot fingerprint. Preserve those files byte-for-byte and unstaged. Do not confuse the as-run source manifest, later metadata-only changes, and current source state.
 
-### Deterministic machine and adapter boundary
+### Optimized symbolized build
 
-**Sources:** `src/cpu.c:4137-4164`; `src/machine.c:3728-3828,4190-4248`; `adapters/libretro/gamebloke_libretro.c:424-560`
-**Apply to:** whichever path the future profile names.
+**Sources:** Phase 35 receipt build commands and `CMakePresets.json:6-62`.
+**Apply to:** the profile build only.
 
-Keep host sampling outside the canonical machine. Preserve CPU bounded-run and refusal behavior, machine preview/commit semantics, and adapter callback work only when that adapter mode is the measured mode.
+Create a separate output tree and preserve the receipt's compiler, architecture, optimizer/codegen flags, macros, LTO, and link settings while adding debug symbols. Compare actual compile/link commands and effective flags; a configuration name such as `RelWithDebInfo` is not evidence of equivalence. Record the profile binary identity separately from the unprofiled Release executable and use only unprofiled Release results for throughput.
 
-### Behavior checks and throughput
+### Reproducible result and stop behavior
 
-**Sources:** `tests/gates/homebrew_rkanoid.cmake:398-465`; PERF-03 in `.planning/REQUIREMENTS.md:28-31`
-**Apply to:** one future, evidence-selected candidate.
+**Sources:** `tests/gates/homebrew_rkanoid.cmake:398-463`; PERF-03 in `.planning/REQUIREMENTS.md:28-31`.
+**Apply to:** both profiling and the isolated candidate.
 
-Use sampled profiles only to attribute stacks and relative sample weight. Use unprofiled Release runs to determine throughput. Keep the fixed guest workload, fresh state, semantic progress, valid raw frame, same-input replay, changed-input control, and affected subsystem checks. Sample counts are not invocation counts or exact per-call costs.
+Keep guest work, progress/stop reason, logical input, valid raw frame, and any applicable media behavior as separate observations. Retain a blocker and stop before target selection if symbols, window containment, repeated attribution, source recovery, or a focused behavior oracle cannot be established. If a safe narrow candidate is not supported, do not create a speculative patch.
 
 ## No Exact Analog Found
 
-There is no existing Gamebloke profile report, native sampling wrapper, or Phase 36 profile-report consistency checker. The closest identity-check pattern is the diagnostic receipt gate above; the closest workload/replay pattern is the homebrew fixture gate. A persistent helper or report schema should be planned only after the Phase 35 receipt exposes the exact process and mode.
-
-| Prospective item | Role | Data Flow | Reason |
-|------------------|------|-----------|--------|
-| Reusable native sampling wrapper (only if needed; exact path TBD) | utility | batch | No existing project wrapper; direct `/usr/bin/sample` invocation is already the research recommendation. |
-| Profile report schema/checker (only if useful; exact path TBD) | test / utility | transform | No profile report format or checker exists; receipt checker provides the closest identity-validation pattern. |
+The project has no native stack-sampler wrapper, profile report parser, or profile schema. Use `/usr/bin/sample` directly and add only the small local checker/report needed by the plan. There is no exact source-edit analog for a yet-unknown bottleneck; the future edit must follow the symbol and invariant actually established by Phase 36 samples.
 
 ## Metadata
 
-**Analog search scope:** `src/`, `adapters/libretro/`, `tests/`, `tests/gates/`, root CMake configuration, and Phase 36 research/validation artifacts.
-**Files scanned:** 7 tracked source/config analogs were read; adjacent tests were searched to keep regression selection profile-dependent.
-**Tracked-source check:** every code/config analog named here is present in `git ls-files`; ignored mirrors were not used.
-**Worktree note:** preserve the owner's dirty changes. In particular, `CMakeLists.txt`, `adapters/libretro/gamebloke_libretro.c`, and Libretro test files have uncommitted modifications. Include all effective source/build inputs in the profile identity.
+**Analog search scope:** `src/`, `adapters/libretro/`, `tests/`, `tests/gates/`, root CMake presets, and Phase 36 artifacts.
+**Tracked-source check:** all named code analogs are tracked files (`git ls-files` verified); ignored build/runtime mirrors were not used.
+**Worktree note:** `CMakeLists.txt`, `adapters/libretro/gamebloke_libretro.c`, and other files are owner-edited and must remain byte-identical and unstaged in the main checkout. The Phase 36 base/candidate identity must include their measured effective bytes.
 **Pattern extraction date:** 2026-12-04

@@ -13,8 +13,8 @@ affects: [36-sampled-bottleneck-and-targeted-change]
 actuals:
   tokens: 36629
   tasks: 2
-  commits: 2
-commits: 2
+  commits: 3
+commits: 3
 plan_head_before: 98cc58281fca4d1689003b52029343ed4a8cc150
 plan_head_after: d141afcc8d80ede1af7ef7fa479d65a76fddfbab
 
@@ -77,7 +77,7 @@ status: complete
 
 ## Performance
 
-- **Duration:** about 120 minutes from the first retained inventory capture to final verification.
+- **Duration:** about 211 minutes from the first retained inventory capture through final verification.
 - **First retained evidence:** 2026-12-04T14:08:45Z.
 - **Completed:** 2026-12-04T16:09:10Z.
 - **Tasks:** 2.
@@ -87,7 +87,7 @@ status: complete
 
 - Added a native benchmark driver and benchmark-only build of the actual Libretro adapter. The required ARM CTest row emits one valid positive characterization and refuses a real short-work run as `invalid-guest-work`.
 - Collected five serial fresh-process samples in each of `core`, `core-pcm`, `retro-min`, `retro-video-hash`, and `retro-audio`. Every timed operation used neutral mask 0, with 24 warm-up frames followed by 120 measured guest frames.
-- Produced and validated receipt schema `gamebloke.phase35-release/1`. The selected Phase 36 workload is `core/neutral`; the retained same-mode untimed replay, fixture reconstruction, effective source manifest, build commands, executable digest, and profiler marker format are included.
+- Produced and validated receipt schema `gamebloke.phase35-release/1`. The selected Phase 36 workload is `core/neutral`; the retained same-mode untimed replay, fixture reconstruction, as-run and collection source manifests, build commands, executable digest, and profiler marker format are included.
 - Kept RIGHT/no-RIGHT observations outside the timing matrix as correctness evidence. The short-work control also ran separately and was not counted as throughput.
 - Verified the owner input overlay still matches all 10 captured SHA-256 digests; the index is unstaged, and the two task commits contain only the five Phase 35 files.
 
@@ -101,11 +101,11 @@ status: complete
 | `retro-min` | 4.586682 | 4.538968 | 4.613672 | 0.074704 |
 | `retro-video-hash` | 4.563075 | 4.501093 | 4.614842 | 0.113748 |
 
-The retained matrix contains 25 timed samples and an internal collection interval of 1,089.997 seconds. Separately measured local workflow costs were 1.812 seconds for configure, 0.430 seconds for build, and 58.134 seconds for the ARM CTest/oracle run. The outer matrix-worker duration is unavailable: the first receipt validation failed before that outer timing was persisted. It was not reconstructed from the inner collection interval.
+The retained matrix contains 25 timed samples and an internal collection interval of 1,089.997 seconds. The final canonical run separately measured 1.813 seconds for configure, 0.278 seconds for build, and 58.161 seconds for the ARM CTest/oracle run. The outer matrix-worker duration is unavailable: the first receipt validation failed before that outer timing was persisted. It was not reconstructed from the inner collection interval.
 
 ## Evidence and Phase 36 Handoff
 
-Evidence is retained under the ignored, access-controlled `private/phase35-matched-release-baseline/` tree. The receipt SHA-256 is `2328696b2055ca6fa63eb42de4c2ac7989bdaa721a783b716f127c3bc615ae3c`.
+Evidence is retained under the ignored, access-controlled `private/phase35-matched-release-baseline/` tree. The final receipt SHA-256 is `870724701c424d4c7cf2dd7072103a0b3187025acc0179861814454e6ddf5b5b`. It separately binds the original as-run source manifest (`284166d…`), the collection source snapshot (`e0d5a54…`), and the metadata-only source changes made after each snapshot.
 
 The receipt records the selected mode as `core/neutral`, the exact Release configure/build argv, the executable digest, and the admitted source-built fixture digest. Its neutral replay uses `phase35_rkanoid --rom <retained fixture> --mode core --scenario neutral --untimed`. Profiling can attach to the same executable with `--window-markers`; the markers bracket the measured loop using `CLOCK_MONOTONIC` and include PID, timestamp, mode, and scenario.
 
@@ -113,8 +113,9 @@ The receipt records the selected mode as `core/neutral`, the exact Release confi
 
 1. **Task 1: Admit the locked fixture and prove one bounded Release sample in the ARM gate** - `dda3fb1` (`feat`).
 2. **Task 2: Measure matched modes and validate the Phase 36 handoff** - `d141afc` (`fix`).
+3. **Post-review hardening: Close process, deadline, and short-work validation gaps** - `3ae5e19` (`fix`).
 
-The GSD executor could not stage the metadata from its sandbox because `.git/index.lock` is not writable there. The orchestrator will persist these planning artifacts with the same file-scoped GSD commit flow used for the plan.
+The GSD executor could not stage metadata from its sandbox because `.git/index.lock` is not writable there. The orchestrator persisted the phase summary and workstream state with the file-scoped GSD commit flow. The final security audit closed all registered high findings; no Phase 36 profiling was started.
 
 ## Files Created/Modified
 
@@ -169,7 +170,14 @@ The GSD executor could not stage the metadata from its sandbox because `.git/ind
 - **Files modified:** `tests/gates/phase35_benchmark.py`.
 - **Verification:** Both symlink negative controls returned `unsafe-fixture`; exact bounded receipt and replay checks passed.
 
-**Total deviations:** 5 auto-fixed correctness/security issues. No new dependencies were added, and no Phase 36 implementation was started.
+**6. [Rule 2 - Review hardening] Bound process cleanup, collection deadlines, and callback-bearing short work**
+- **Found during:** Final code and goal review.
+- **Issue:** Process-group descendants could outlive an interrupted command; selector initialization was outside cleanup; child launch/wait timing could exceed the absolute collection deadline; malformed manifest entries could escape the stable refusal path; and incomplete guest work was not permanently checked alongside positive adapter callbacks.
+- **Fix:** Clean the owned group in `finally`, including selector setup failure; enforce the minimum of local and absolute deadlines without a wait floor; type-check manifest paths; and reject a retro-audio sample with positive callbacks when measured guest work is short.
+- **Files modified:** `tests/gates/phase35_benchmark.py`.
+- **Verification:** Focused self-tests cover a SIGTERM-ignoring descendant, delayed process launch, selector creation failure, malformed manifest input, and callback-bearing short work. The final receipt, ARM JUnit, selected replay, code review, and security audit passed.
+
+**Total deviations:** 6 auto-fixed correctness/security issues. No new dependencies were added, and no Phase 36 implementation was started.
 
 ## Issues Encountered
 
