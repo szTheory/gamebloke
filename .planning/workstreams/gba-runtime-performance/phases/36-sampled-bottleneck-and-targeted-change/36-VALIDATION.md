@@ -17,13 +17,13 @@ created: "2026-12-04"
 |----------|-------|
 | **Framework** | CMake + CTest; C17 project |
 | **Config file** | `CMakeLists.txt`, `CMakePresets.json` |
-| **Quick run command** | Exact fixture CTest from the isolated candidate tree, with JUnit and an empty-selection error. See task 36-01-02 below. |
+| **Quick run command** | `ctest --test-dir "$PHASE36_FOCUSED_BUILD" -R "$PHASE36_FOCUSED_TEST_RE" --output-on-failure --no-tests=error --output-junit "$PHASE36_FOCUSED_BUILD/phase36-focused.xml"`. Resolve the test after profiling and run it on the base and candidate before the slower fixture route. |
 | **Full suite command** | `sh scripts/verify-phase12-fast.sh` only if the change spans beyond the selected boundary |
-| **Estimated runtime** | Measure on the execution host; the Phase 35 test and full-suite costs are not a phase 36 core-throughput measure. |
+| **Estimated runtime** | Measure the focused command after selecting the affected boundary. Phase 35 measured 58.161 seconds for the ARM fixture check and oracle, so reserve that route and the longer replays for candidate acceptance. |
 
 ## Sampling Rate
 
-- **After each candidate edit:** Run focused behavior, timing, or refusal checks for the path selected by the profile.
+- **After each candidate edit:** Run the focused behavior, timing, or refusal check for the path selected by the profile. Resolve failures before running the fixture and replay suite.
 - **After candidate verification:** Run the exact admitted fixture route with fresh state, replay, changed-input control, and valid-frame checks.
 - **Before `$gsd-verify-work`:** Retain the Phase 35 receipt binding, profile-binary identity, sampler settings, repeated/focused attribution, candidate source identity, and focused replay evidence.
 - **Feedback latency:** Use the measured duration of the focused command; do not derive emulator throughput from the profile run or CTest duration.

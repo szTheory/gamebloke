@@ -6,7 +6,7 @@
 
 ## User Constraints
 
-- No `CONTEXT.md` exists; the owner chose to continue without one.
+- The initial research proceeded without a context file. The autonomous discussion subsequently recorded the established phase scope in `36-CONTEXT.md`.
 - The final Phase 35 receipt is retained at `private/phase35-matched-release-baseline/evidence/phase35-release-receipt.json`. This research does not embed its digest: Phase 36 preflight must validate the receipt, bind its actual SHA-256 and selected invocation, and require completed Phase 35 verification before any build or capture. [OBSERVED: orchestrator update, 2026-12-04; receipt at `private/phase35-matched-release-baseline/evidence/phase35-release-receipt.json:1`]
 - Keep the workload to the pinned `rkanoid-fast-smoke.bin` on `agb v16`, direct-start, BIOS-none, ROM-only, no-save, and no-peripheral settings. Use only the measured mode selected by the Phase 35 receipt.
 - Do not add a profiler dependency or CI speed threshold. Do not use commercial ROMs, BIOS files, saves, frontend presentation, gameplay compatibility, or hardware-accuracy claims.

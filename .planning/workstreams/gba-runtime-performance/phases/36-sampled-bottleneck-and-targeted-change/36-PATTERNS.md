@@ -4,7 +4,7 @@
 **Files classified:** 5 planned artifacts plus one profile-selected source location
 **Analogs found:** 5 / 5 planned artifacts; no profile-specific sampler exists
 
-> Scope: the owner chose to continue without `36-CONTEXT.md`. Phase 35 now has a completed Release receipt at `private/phase35-matched-release-baseline/evidence/phase35-release-receipt.json`; its selected workload is `core/neutral`. Phase 36 preflight must validate the final receipt and require completed Phase 35 verification before profiling. The driver's existing `--window-markers` option exposes its PID and monotonic window. Candidate source locations remain hypothetical until independent samples identify a stable named path. Do not infer a target from historical FPS, filenames, or this map.
+> Scope: `36-CONTEXT.md` records the autonomous discussion for the established phase scope. Phase 35 has a completed Release receipt at `private/phase35-matched-release-baseline/evidence/phase35-release-receipt.json`; its selected workload is `core/neutral`. Phase 36 preflight must validate the final receipt and require completed Phase 35 verification before profiling. The driver's existing `--window-markers` option exposes its PID and monotonic window. Candidate source locations remain hypothetical until independent samples identify a stable named path. Do not infer a target from historical FPS, filenames, or this map.
 
 ## File Classification
 
