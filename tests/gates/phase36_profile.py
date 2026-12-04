@@ -25,6 +25,7 @@ import sys
 import tempfile
 import time
 import shutil
+import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -1680,8 +1681,18 @@ def validate_profile_doc(profile: dict[str, Any], receipt_path: Path, receipt: d
            row["attribution"]["external_function_counts"][0]["count"] for row in captures]:
         refuse("attribution-mismatch", "dominant external leaf differs from raw stacks")
     candidate = evidence.get("candidate_evidence", {})
-    if candidate.get("status") != "pending until task 36-01-02":
-        refuse("candidate-evidence-premature", "candidate remains pending until task 36-01-02")
+    candidate_status = candidate.get("status")
+    if candidate_status == "pending until task 36-01-02":
+        pass
+    elif candidate_status == "passed":
+        candidate_path = project_file(Path(candidate.get("path", "")), limit=4_000_000)
+        candidate_doc = strict_json(candidate_path, 4_000_000)
+        if candidate_doc.get("status") != "passed" or \
+           candidate_doc.get("profile_sha256") != sha_file(PROFILE_PATH) or \
+           candidate_doc.get("receipt_sha256") != sha_file(receipt_path):
+            refuse("candidate-evidence-binding-mismatch", "passed candidate evidence is not bound to this profile and receipt")
+    else:
+        refuse("candidate-evidence-status-invalid", f"candidate status is {candidate_status!r}")
 
 
 def self_test_preflight() -> None:
@@ -1858,7 +1869,7 @@ def self_test_attribution(profile: dict[str, Any], receipt_path: Path,
         attribution["top"].update(source=None, symbol="???")
         attribution["top_paths"][0].update(source=None, symbol="???")
     expect("unresolved-symbols", remove_leader_symbol)
-    expect("candidate-evidence-premature", lambda x: x["evidence_map"]["candidate_evidence"].update(status="passed"))
+    expect("candidate-evidence-status-invalid", lambda x: x["evidence_map"]["candidate_evidence"].update(status="unverified"))
     row = profile["captures"][0]
     launch_path = Path(row["launch_path"])
     if not launch_path.is_absolute(): launch_path = ROOT / launch_path
@@ -1958,9 +1969,534 @@ def do_attribution(args: argparse.Namespace) -> None:
     print("phase36: attribution ok")
 
 
-def do_candidate(args: argparse.Namespace) -> None:
-    refuse("candidate-not-implemented", "candidate mode is added after profile corroboration")
+def evidence_file(value: Any, label: str, *, limit: int = MAX_JSON) -> Path:
+    if not isinstance(value, str) or not value:
+        refuse("candidate-evidence-missing", f"{label} path is absent")
+    path = project_file(Path(value), limit=limit)
+    evidence_root = EVIDENCE_DIR.resolve()
+    if not is_inside(path, evidence_root):
+        refuse("unsafe-input-path", f"{label} is outside Phase 36 evidence: {path}")
+    reject_symlink_components(path, EVIDENCE_DIR)
+    return path
 
+
+def validate_junit_bytes(data: bytes, expected_names: list[str]) -> dict[str, Any]:
+    if not data or len(data) > 1_000_000:
+        refuse("junit-cardinality", "JUnit is empty or oversized")
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as exc:
+        refuse("junit-malformed", str(exc))
+    cases = list(root.iter("testcase"))
+    names = [case.attrib.get("name") for case in cases]
+    if names != expected_names:
+        refuse("junit-selection-mismatch", f"expected {expected_names}, got {names}")
+    for case in cases:
+        if any(case.find(tag) is not None for tag in ("failure", "error", "skipped")):
+            refuse("junit-not-one-pass", f"test {case.attrib.get('name')} failed, errored, or skipped")
+    tests = root.attrib.get("tests")
+    if tests not in (None, str(len(expected_names))):
+        refuse("junit-count-mismatch", f"tests={tests}")
+    for key in ("failures", "errors", "skipped", "disabled"):
+        if root.attrib.get(key) not in (None, "0"):
+            refuse("junit-not-one-pass", f"{key}={root.attrib.get(key)}")
+    return {"testcases": names, "tests": len(names), "failures": 0,
+            "errors": 0, "skipped": 0, "disabled": 0}
+
+
+def validate_ctest_selection(path: Path, expected_names: list[str], build_dir: Path,
+                             *, arm: bool = False) -> None:
+    doc = strict_json(path, 4_000_000)
+    if not isinstance(doc, dict) or doc.get("kind") != "ctestInfo":
+        refuse("ctest-selection-invalid", f"not CTest JSON: {path.name}")
+    tests = doc.get("tests")
+    names = [row.get("name") for row in tests] if isinstance(tests, list) else []
+    if names != expected_names:
+        refuse("ctest-selection-mismatch", f"expected {expected_names}, got {names}")
+    for row in tests:
+        command = row.get("command")
+        if not isinstance(command, list) or not command:
+            refuse("ctest-selection-invalid", "selected test has no command")
+        props = {x.get("name"): x.get("value") for x in row.get("properties", [])
+                 if isinstance(x, dict)}
+        if props.get("WORKING_DIRECTORY") != str(build_dir):
+            refuse("ctest-selection-mismatch", f"working directory differs for {row.get('name')}")
+        if arm:
+            if row.get("name") != "homebrew.rkanoid.gameplay" or \
+               not any(arg == f"-DBIN={build_dir}" for arg in command):
+                refuse("ctest-selection-mismatch", "ARM route command is not bound to candidate build")
+        elif not is_inside(Path(command[0]), build_dir):
+            refuse("ctest-selection-mismatch", f"focused test executable escapes build: {command[0]}")
+
+
+def validate_candidate_mode(candidate: dict[str, Any], receipt: dict[str, Any],
+                            profile: dict[str, Any], receipt_path: Path,
+                            profile_path: Path) -> None:
+    if candidate.get("schema") != "gamebloke.phase36-candidate/1":
+        refuse("candidate-schema-mismatch", str(candidate.get("schema")))
+    if candidate.get("status") != "passed":
+        refuse("candidate-status-mismatch", str(candidate.get("status")))
+    if candidate.get("selected_mode") != "core" or receipt["phase36"].get("selected_mode") != "core":
+        refuse("wrong-mode", "candidate must preserve the receipt-selected core route")
+    if candidate.get("receipt_sha256") != sha_file(receipt_path):
+        refuse("receipt-binding-mismatch", "candidate receipt digest differs")
+    if candidate.get("profile_sha256") != sha_file(profile_path):
+        refuse("profile-binding-mismatch", "candidate attribution digest differs")
+    attribution = profile.get("attribution", {}).get("dominant_source_backed_caller", {})
+    reported = candidate.get("attribution", {})
+    if (reported.get("source"), reported.get("symbol")) != \
+       (attribution.get("source"), attribution.get("symbol")):
+        refuse("candidate-attribution-mismatch", "candidate does not target the corroborated external caller")
+    if attribution.get("source") != "src/machine.c" or attribution.get("symbol") != "gbl_preview_advance_to":
+        refuse("candidate-attribution-mismatch", "selected source path is not the measured caller")
+    change = candidate.get("change", {})
+    if change.get("path") != "src/machine.c" or change.get("symbol") != "gbl_preview_advance_to":
+        refuse("candidate-scope-mismatch", "candidate source edit escaped the measured function")
+    if candidate.get("throughput_comparison") != "deferred to Phase 37":
+        refuse("throughput-authority-mismatch", "Phase 36 must not compare candidate throughput")
+
+
+def candidate_rows(base_src: Path, candidate_src: Path,
+                   receipt: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str, str]:
+    phase35 = receipt["source"]
+    original = phase35["effective_files"]
+    verify_manifest_tree(base_src, original)
+    expected_head = phase35["head"]
+    for src, label in ((base_src, "base"), (candidate_src, "candidate")):
+        head, _err, _start, _end = run_checked(["git", "-C", str(src), "rev-parse", "HEAD"], timeout=10)
+        if head.decode().strip() != expected_head:
+            refuse("source-identity-mismatch", f"{label} snapshot HEAD differs from Phase 35")
+    candidate = copy.deepcopy(original)
+    row = next((item for item in candidate if item.get("path") == "src/machine.c"), None)
+    path = candidate_src / "src/machine.c"
+    if row is None or path.is_symlink() or not path.is_file():
+        refuse("source-identity-mismatch", "candidate machine source is missing or unsafe")
+    st = path.stat()
+    row.update({"sha256": sha_file(path), "size": st.st_size,
+                "mode": stat.S_IMODE(st.st_mode)})
+    differences = changed_paths(original, candidate)
+    if differences != ["src/machine.c"]:
+        refuse("candidate-scope-mismatch", f"candidate effective source changes {differences}")
+    verify_manifest_tree(candidate_src, candidate)
+    base_sha = sha_bytes(canonical(original) + b"\n")
+    candidate_sha = sha_bytes(canonical(candidate) + b"\n")
+    return original, candidate, base_sha, candidate_sha
+
+
+def validate_candidate_source(candidate: dict[str, Any], receipt: dict[str, Any],
+                              base_src: Path, candidate_src: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    original, rows, base_sha, candidate_sha = candidate_rows(base_src, candidate_src, receipt)
+    source = candidate.get("source", {})
+    if source.get("base_head") != receipt["source"]["head"] or \
+       source.get("candidate_head") != receipt["source"]["head"]:
+        refuse("source-identity-mismatch", "candidate/base commit identity differs")
+    if source.get("base_manifest_sha256") != receipt["source"]["effective_manifest_sha256"] or \
+       source.get("base_rows_sha256") != base_sha or \
+       source.get("candidate_rows_sha256") != candidate_sha or \
+       source.get("changed_paths") != ["src/machine.c"]:
+        refuse("source-fingerprint-mismatch", "candidate source fingerprint or changed path differs")
+    changed_row = next(item for item in rows if item["path"] == "src/machine.c")
+    if source.get("candidate_changed_row") != changed_row:
+        refuse("source-fingerprint-mismatch", "candidate changed file row differs")
+    return original, rows
+
+
+def validate_patch_binding(candidate: dict[str, Any], patch_path: Path,
+                           patch_bytes: bytes) -> None:
+    patch = candidate.get("patch", {})
+    recorded = evidence_file(patch.get("path"), "candidate patch", limit=2_000_000)
+    if Path(os.path.abspath(patch_path)) != recorded:
+        refuse("patch-binding-mismatch", "--patch differs from candidate document path")
+    if sha_bytes(patch_bytes) != patch.get("sha256") or sha_file(recorded, 2_000_000) != patch.get("sha256"):
+        refuse("patch-digest-mismatch", "candidate patch digest differs")
+    headers = [line for line in patch_bytes.decode("utf-8", "strict").splitlines()
+               if line.startswith(("--- ", "+++ "))]
+    if headers != ["--- a/src/machine.c", "+++ b/src/machine.c"]:
+        refuse("patch-scope-mismatch", f"candidate patch targets {headers}")
+
+
+def copy_manifest_tree(source: Path, destination: Path,
+                       rows: list[dict[str, Any]]) -> None:
+    destination.mkdir(mode=0o700, parents=True, exist_ok=False)
+    for row in rows:
+        rel = PurePosixPath(row["path"])
+        src = source.joinpath(*rel.parts)
+        dest = destination.joinpath(*rel.parts)
+        dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if row["kind"] == "symlink":
+            os.symlink(os.readlink(src), dest)
+        else:
+            shutil.copy2(src, dest, follow_symlinks=False)
+
+
+def verify_patch_reconstruction(base_src: Path, base_rows: list[dict[str, Any]],
+                                candidate_rows_doc: list[dict[str, Any]],
+                                patch_bytes: bytes) -> None:
+    task_root = base_src.parent
+    scratch_path(task_root, "patch reconstruction root")
+    with tempfile.TemporaryDirectory(prefix="patch-", dir=task_root) as temp_name:
+        area = Path(temp_name)
+        tree = area / "source"
+        copy_manifest_tree(base_src, tree, base_rows)
+        verify_manifest_tree(tree, base_rows)
+        patch_file = area / "candidate.patch"
+        patch_file.write_bytes(patch_bytes)
+        out, _err, _start, _end = run_checked(
+            ["/usr/bin/patch", "-p1", "--batch", "--forward", "-i", str(patch_file)],
+            timeout=15, cwd=tree)
+        verify_manifest_tree(tree, candidate_rows_doc)
+        out, _err, _start, _end = run_checked(
+            ["/usr/bin/patch", "-p1", "--batch", "-R", "-i", str(patch_file)],
+            timeout=15, cwd=tree)
+        verify_manifest_tree(tree, base_rows)
+
+
+def candidate_projection(record: dict[str, Any], phase35: Any,
+                         scenario: str) -> dict[str, Any]:
+    phase35.guest_work_or_refusal(record, mode="core", scenario=scenario, timed=False)
+    work = phase35.get_work(record)
+    fields = ("end_cycles", "end_epoch", "end_instructions", "end_keyinput",
+              "end_pressed_mask", "keyinput", "mask", "measured_frames",
+              "start_cycles", "start_epoch", "start_instructions", "start_keyinput",
+              "start_pressed_mask", "warmup_frames")
+    guest = {key: work[key] for key in fields}
+    guest["reason"] = record.get("reason")
+    guest["termination"] = record.get("termination")
+    return {"guest": guest,
+            "output": {"video": phase35.valid_video(record),
+                       "audio": record.get("audio"),
+                       "callbacks": record.get("callbacks")},
+            "reason": record.get("reason"),
+            "termination": record.get("termination")}
+
+
+def validate_candidate_replays(replay_doc: dict[str, Any], receipt: dict[str, Any],
+                               phase35: Any, receipt_path: Path,
+                               expected_executable: Path,
+                               expected_binary_sha256: str) -> None:
+    if replay_doc.get("schema") != "gamebloke.phase36-candidate-replays/1" or \
+       replay_doc.get("receipt_sha256") != sha_file(receipt_path) or \
+       replay_doc.get("fixture_sha256") != receipt["fixture"]["image"]["sha256"] or \
+       replay_doc.get("mode") != "core" or replay_doc.get("throughput_used") is not False:
+        refuse("replay-binding-mismatch", "candidate replay header differs from the selected receipt")
+    rows = replay_doc.get("replays")
+    expected_scenarios = ["neutral", "neutral", "right", "no-right"]
+    if not isinstance(rows, list) or [row.get("scenario") for row in rows] != expected_scenarios:
+        refuse("replay-selection-mismatch", "exact neutral/repeat and untimed input rows are required")
+    refs: dict[str, dict[str, Any]] = {}
+    for bucket in (receipt.get("neutral_replays", []), receipt.get("correctness", [])):
+        for row in bucket:
+            record = row.get("record")
+            if isinstance(record, dict) and row.get("mode") == "core":
+                refs[record.get("id")] = row
+    projections: list[dict[str, Any]] = []
+    input_traces: dict[str, list[tuple[int, int]]] = {}
+    for row in rows:
+        scenario = row["scenario"]
+        path = evidence_file(row.get("record_path"), f"{scenario} raw replay", limit=8_000_000)
+        if sha_file(path, 8_000_000) != row.get("record_sha256"):
+            refuse("replay-digest-mismatch", f"{scenario} raw replay digest differs")
+        run_doc = strict_json(path, 8_000_000)
+        if not isinstance(run_doc, dict) or run_doc.get("exit_status") != 0:
+            refuse("replay-binding-mismatch", f"{scenario} command did not pass")
+        argv = run_doc.get("argv")
+        rom = receipt.get("fixture", {}).get("evidence", {}).get("path") or \
+              receipt.get("fixture", {}).get("image", {}).get("path") or \
+              str(ROOT / "private/phase35-matched-release-baseline/evidence/fixture/rkanoid-fast-smoke.bin")
+        expected_argv = [str(expected_executable), "--rom", str(rom), "--mode", "core",
+                         "--scenario", scenario, "--untimed"]
+        if argv != expected_argv or sha_file(expected_executable, 128_000_000) != expected_binary_sha256:
+            refuse("replay-command-mismatch", f"{scenario} command is not bound to the candidate executable/fixture")
+        record = run_doc.get("record")
+        if not isinstance(record, dict) or record.get("fixture_sha256") != receipt["fixture"]["image"]["sha256"] or \
+           record.get("mode") != "core" or record.get("scenario") != scenario:
+            refuse("replay-binding-mismatch", f"{scenario} raw guest record is outside the admitted route")
+        projected = candidate_projection(record, phase35, scenario)
+        if projected != row.get("candidate_projection"):
+            refuse("guest-output-mismatch", f"{scenario} candidate projection differs from its raw record")
+        matched_id = row.get("matched_phase35_id")
+        reference = refs.get(matched_id)
+        if not reference or reference.get("scenario") != scenario or reference.get("exit_status") != 0:
+            refuse("replay-binding-mismatch", f"{scenario} row does not name a passing Phase 35 record")
+        ref_record = reference["record"]
+        try:
+            phase35.guest_work_or_refusal(ref_record, mode="core", scenario=scenario, timed=False)
+            phase35.valid_video(ref_record)
+        except Exception as exc:
+            refuse("replay-binding-mismatch", f"Phase 35 {scenario} reference is invalid: {exc}")
+        ref_projection = candidate_projection(ref_record, phase35, scenario)
+        if row.get("matched_phase35_projection") != ref_projection or projected != ref_projection:
+            refuse("replay-output-mismatch", f"candidate {scenario} does not match its exact Phase 35 control")
+        projections.append(projected)
+        work = phase35.get_work(record)
+        input_traces[scenario] = [(item["operation"], item["pressed_mask"])
+                                  for item in phase35.get_input_rows(work)]
+    if projections[0] != projections[1] or replay_doc.get("same_input_repeat_equal") is not True:
+        refuse("replay-repeat-mismatch", "fresh same-input neutral replays do not match")
+    if input_traces["right"] == input_traces["no-right"] or \
+       replay_doc.get("right_no_right_input_distinct") is not True:
+        refuse("changed-input-evidence-missing", "RIGHT and no-RIGHT guest inputs are not distinct")
+    if replay_doc.get("right_no_right_checkpoint_frame_equal_to_receipt") is not True:
+        refuse("replay-output-mismatch", "untimed input-control frame hashes must match their receipt rows")
+    expected_distinction = "covered by admitted timed homebrew.rkanoid.gameplay route; untimed 16-operation correctness records intentionally share the Phase 35 frame hash"
+    if replay_doc.get("changed_frame_distinction") != expected_distinction:
+        refuse("changed-input-evidence-missing", "timed gameplay route must remain the changed-frame witness")
+
+
+def validate_candidate_build(candidate: dict[str, Any], receipt: dict[str, Any],
+                             candidate_src: Path) -> None:
+    build = candidate.get("build", {})
+    identity_path = evidence_file(build.get("identity_path"), "candidate build identity", limit=2_000_000)
+    if sha_file(identity_path, 2_000_000) != build.get("identity_sha256"):
+        refuse("wrong-build-identity", "candidate build identity digest differs")
+    identity = strict_json(identity_path, 2_000_000)
+    if (identity.get("schema") != "gamebloke.phase36-candidate-build/1" or
+            identity.get("receipt_sha256") != sha_file(RECEIPT_DEFAULT) or
+            identity.get("phase35_commands_sha256") != receipt["build"]["effective_target_commands_sha256"] or
+            identity.get("normalized_commands_match_receipt") is not True or
+            identity.get("command_count") != 13 or
+            identity.get("build_command_argv") != ["cmake", "--build",
+                "<candidate-source>/build/phase35-release", "--target", "phase35_rkanoid", "gamebloke-run"]):
+        refuse("wrong-build-identity", "candidate Release recipe differs from the receipt")
+    executable = scratch_path(Path(build.get("candidate_executable", "")), "candidate executable")
+    if not is_inside(executable, candidate_src) or executable.name != "phase35_rkanoid":
+        refuse("unsafe-input-path", "candidate executable is outside candidate source snapshot")
+    digest = sha_file(executable, 128_000_000)
+    if digest != build.get("binary_sha256") or digest != identity.get("binary_sha256"):
+        refuse("wrong-build-identity", "candidate Release executable digest differs")
+    replay_executable = scratch_path(Path(build.get("replay_executable", "")),
+                                     "candidate replay executable")
+    if not replay_executable.is_file() or sha_file(replay_executable, 128_000_000) != digest:
+        refuse("wrong-build-identity", "candidate replay executable differs from the source-bound Release build")
+
+
+FOCUSED_NAMES = ["time.events.refusal", "dma.sound_refusal", "determinism.phase10"]
+FOCUSED_REGEX = "^(time\\.events\\.refusal|dma\\.sound_refusal|determinism\\.phase10)$"
+
+
+def validate_focused_evidence(candidate: dict[str, Any]) -> None:
+    focused = candidate.get("focused", {})
+    if focused.get("test_names") != FOCUSED_NAMES or focused.get("regex") != FOCUSED_REGEX or \
+       focused.get("fixture_setup_exclusion_regex") != ".*" or \
+       focused.get("fixture_cleanup_exclusion_regex") != ".*":
+        refuse("focused-selection-mismatch", "focused refusal/determinism selection differs")
+    for variant in ("base", "candidate"):
+        entry = focused.get(variant, {})
+        build_dir = scratch_path(Path(entry.get("build_dir", "")), f"{variant} focused build")
+        junit = evidence_file(entry.get("junit_path"), f"{variant} focused JUnit", limit=1_000_000)
+        selection = evidence_file(entry.get("selection_path"), f"{variant} focused selection", limit=4_000_000)
+        if sha_file(junit, 1_000_000) != entry.get("junit_sha256") or \
+           sha_file(selection, 4_000_000) != entry.get("selection_sha256"):
+            refuse("focused-evidence-digest-mismatch", f"{variant} focused evidence digest differs")
+        result = validate_junit_bytes(junit.read_bytes(), FOCUSED_NAMES)
+        validate_ctest_selection(selection, FOCUSED_NAMES, build_dir)
+        command = ["ctest", "--test-dir", str(build_dir), "-R", FOCUSED_REGEX,
+                   "--output-failure", "--no-tests=error", "--output-junit",
+                   entry.get("command_output_path", "")]
+        selection_command = ["ctest", "--test-dir", str(build_dir), "--show-only=json-v1",
+                             "-R", FOCUSED_REGEX, "-FS", ".*", "-FC", ".*"]
+        if entry.get("command_argv") != command or \
+           entry.get("selection_command_argv") != selection_command or \
+           sha_file(Path(entry.get("command_output_path", "")), 1_000_000) != entry.get("junit_sha256"):
+            refuse("focused-command-mismatch", f"{variant} focused CTest command/output differs")
+        if result["tests"] != len(FOCUSED_NAMES):
+            refuse("junit-not-one-pass", f"{variant} focused run did not pass all three checks")
+
+
+def route_hashes_from_log(log: str) -> dict[str, str]:
+    hashes: dict[str, str] = {}
+    for scenario in ("right", "right-repeat", "no-right"):
+        pattern = re.compile(
+            rf"(?m)^-- homebrew-rkanoid: scenario={re.escape(scenario)} semantic=absent "
+            rf"frame=valid emitted=true byte_length=76800 sha256=([0-9a-f]{{64}}) "
+            rf"reported_sha256=([0-9a-f]{{64}}) epoch=21 sample_cycle=5898816 completion_cycle=6095936$")
+        match = pattern.search(log)
+        if not match or match.group(1) != match.group(2):
+            refuse("arm-route-evidence-mismatch", f"{scenario} timed route frame is absent or invalid")
+        hashes[scenario] = match.group(1)
+    return hashes
+
+
+def validate_candidate_arm(candidate: dict[str, Any], receipt: dict[str, Any],
+                           candidate_src: Path, phase35: Any,
+                           receipt_path: Path) -> None:
+    arm = candidate.get("arm", {})
+    junit = evidence_file(arm.get("junit_path"), "candidate ARM JUnit", limit=1_000_000)
+    collection_path = evidence_file(arm.get("collection_path"), "candidate ARM collection", limit=32_000_000)
+    log_path = evidence_file(arm.get("ctest_log_path"), "candidate ARM CTest log", limit=4_000_000)
+    selection = evidence_file(arm.get("selection_path"), "candidate ARM selection", limit=4_000_000)
+    for path, field in ((junit, "junit_sha256"), (collection_path, "collection_sha256"),
+                        (log_path, "ctest_log_sha256"), (selection, "selection_sha256")):
+        if sha_file(path) != arm.get(field):
+            refuse("arm-evidence-digest-mismatch", f"candidate ARM {field} differs")
+    summary = phase35.parse_junit(junit)
+    if summary != {"testcase": "homebrew.rkanoid.gameplay", "tests": 1,
+                   "failures": 0, "errors": 0, "skipped": 0}:
+        refuse("arm-junit-invalid", "candidate ARM must have exactly one passing fixture row")
+    collection = strict_json(collection_path, 32_000_000)
+    try:
+        phase35.check_collection(collection, require_matrix=False)
+    except Exception as exc:
+        refuse(getattr(exc, "code", "arm-collection-invalid"), str(exc))
+    if collection.get("build_directory") != str(candidate_src / "build/phase35-release") or \
+       collection.get("fixture", {}).get("sha256") != receipt["fixture"]["image"]["sha256"]:
+        refuse("arm-collection-invalid", "ARM collection is not from the receipt-bound candidate build/fixture")
+    controls = collection.get("controls", [])
+    if len(controls) != 1 or controls[0].get("name") != "short-work" or \
+       controls[0].get("status") != "expected-refusal" or \
+       controls[0].get("refusal") != "invalid-guest-work":
+        refuse("arm-short-work-control-invalid", "candidate short-work refusal is absent")
+    short_work = phase35.guest_work_or_refusal(controls[0]["record"], mode="core",
+                                               scenario="short-work", timed=True, allow_short=True)
+    if short_work.get("frames") != 1:
+        refuse("arm-short-work-control-invalid", f"short-work produced {short_work.get('frames')} frames")
+    build_dir = candidate_src / "build/phase35-release"
+    validate_ctest_selection(selection, ["homebrew.rkanoid.gameplay"], build_dir, arm=True)
+    command = arm.get("command_argv")
+    expected_command = ["ctest", "--test-dir", str(build_dir), "-R", "^homebrew\\.rkanoid\\.gameplay$",
+                        "--output-failure", "--no-tests=error", "--output-junit",
+                        str(build_dir / "phase36-rkanoid.xml")]
+    expected_selection_command = ["ctest", "--test-dir", str(build_dir), "--show-only=json-v1",
+                                  "-R", "^homebrew\\.rkanoid\\.gameplay$",
+                                  "-FS", ".*", "-FC", ".*"]
+    if command != expected_command or \
+       arm.get("selection_command_argv") != expected_selection_command or \
+       sha_file(Path(arm.get("command_output_path", "")), 1_000_000) != arm.get("junit_sha256"):
+        refuse("arm-command-mismatch", "recorded CTest command does not match the passing JUnit")
+    log = log_path.read_text(encoding="utf-8", errors="replace")
+    if "-- homebrew-rkanoid: replay_equal=true" not in log or \
+       "-- homebrew-rkanoid: changed_input_differs=true" not in log or \
+       "-- homebrew-rkanoid: phase35_samples=1" not in log or \
+       "-- phase35: arm characterization ok mode=core scenario=neutral positive=passed short-work=invalid-guest-work" not in log or \
+       "-- homebrew-rkanoid: route_passes=1 stage=complete ceiling=patched-input-to-video-replay checks_not_run=" not in log:
+        refuse("arm-route-evidence-mismatch", "CTest log lacks replay, input, refusal, or route pass markers")
+    hashes = route_hashes_from_log(log)
+    events = {}
+    for scenario in ("right", "no-right"):
+        match = re.search(rf"(?m)^-- homebrew-rkanoid: scenario={re.escape(scenario)} input_events=([^\n]+)$", log)
+        if not match:
+            refuse("arm-route-evidence-mismatch", f"{scenario} input trace is missing")
+        events[scenario] = match.group(1)
+    if "4000000/16" not in events["right"] or "4000000/16" in events["no-right"]:
+        refuse("arm-route-evidence-mismatch", "timed admitted route input traces do not isolate RIGHT")
+    recorded_route = arm.get("changed_input_route", {})
+    if (recorded_route.get("source") != "passing homebrew.rkanoid.gameplay CTest output" or
+            recorded_route.get("right_frame_sha256") != hashes["right"] or
+            recorded_route.get("right_repeat_frame_sha256") != hashes["right-repeat"] or
+            recorded_route.get("no_right_frame_sha256") != hashes["no-right"] or
+            hashes["right"] != hashes["right-repeat"] or hashes["right"] == hashes["no-right"] or
+            recorded_route.get("same_input_repeats_equal") is not True or
+            recorded_route.get("changed_input_frames_differ") is not True):
+        refuse("arm-route-evidence-mismatch", "right/repeat/no-right frame distinction is not supported")
+    if arm.get("candidate_executable_sha256") != candidate.get("build", {}).get("binary_sha256") or \
+       arm.get("fixture_sha256") != receipt["fixture"]["image"]["sha256"] or \
+       arm.get("receipt_sha256") != sha_file(receipt_path):
+        refuse("arm-identity-mismatch", "ARM results do not bind to candidate executable/receipt")
+    if arm.get("throughput_comparison") != "deferred to Phase 37":
+        refuse("throughput-authority-mismatch", "candidate ARM evidence contains a throughput comparison")
+
+
+def validate_candidate_doc(candidate: dict[str, Any], receipt_path: Path,
+                           profile_path: Path, receipt: dict[str, Any],
+                           profile: dict[str, Any], base_src: Path,
+                           candidate_src: Path, patch_path: Path) -> None:
+    validate_candidate_mode(candidate, receipt, profile, receipt_path, profile_path)
+    validate_profile_doc(profile, receipt_path, receipt, ensure_private_capture_dir(
+        EVIDENCE_DIR / "captures-bound"))
+    base_rows, candidate_manifest_rows = validate_candidate_source(
+        candidate, receipt, base_src, candidate_src)
+    patch_path = project_file(patch_path, limit=2_000_000)
+    patch_bytes = patch_path.read_bytes()
+    validate_patch_binding(candidate, patch_path, patch_bytes)
+    verify_patch_reconstruction(base_src, base_rows, candidate_manifest_rows, patch_bytes)
+    validate_candidate_build(candidate, receipt, candidate_src)
+
+    replay_entry = candidate.get("replay_evidence", {})
+    replay_path = evidence_file(replay_entry.get("path"), "candidate replay summary", limit=8_000_000)
+    if sha_file(replay_path, 8_000_000) != replay_entry.get("sha256"):
+        refuse("replay-digest-mismatch", "candidate replay summary digest differs")
+    replay_doc = strict_json(replay_path, 8_000_000)
+    phase35 = load_phase35()
+    replay_executable = scratch_path(Path(candidate.get("build", {}).get("replay_executable", "")),
+                                     "candidate replay executable")
+    validate_candidate_replays(replay_doc, receipt, phase35, receipt_path,
+                               replay_executable, candidate.get("build", {}).get("binary_sha256", ""))
+    validate_focused_evidence(candidate)
+    validate_candidate_arm(candidate, receipt, candidate_src, phase35, receipt_path)
+
+
+def self_test_candidate(candidate: dict[str, Any], receipt_path: Path,
+                        profile_path: Path, receipt: dict[str, Any],
+                        profile: dict[str, Any], base_src: Path,
+                        candidate_src: Path, patch_path: Path) -> None:
+    def expect(code: str, action: Any) -> None:
+        try:
+            action()
+        except GateError as exc:
+            if exc.code != code:
+                refuse("self-test-failed", f"expected {code}, got {exc.code}")
+        else:
+            refuse("self-test-failed", f"negative control accepted {code}")
+
+    wrong_mode = copy.deepcopy(candidate)
+    wrong_mode["selected_mode"] = "retro-video-hash"
+    expect("wrong-mode", lambda: validate_candidate_mode(
+        wrong_mode, receipt, profile, receipt_path, profile_path))
+
+    patch_bytes = patch_path.read_bytes()
+    expect("patch-digest-mismatch", lambda: validate_patch_binding(
+        candidate, patch_path, patch_bytes + b"\n# changed patch control\n"))
+
+    stale = copy.deepcopy(candidate)
+    stale["source"]["candidate_rows_sha256"] = "0" * 64
+    expect("source-fingerprint-mismatch", lambda: validate_candidate_source(
+        stale, receipt, base_src, candidate_src))
+
+    replay_entry = candidate["replay_evidence"]
+    replay_path = evidence_file(replay_entry["path"], "candidate replay summary", limit=8_000_000)
+    replay_doc = strict_json(replay_path, 8_000_000)
+    tampered_replay = copy.deepcopy(replay_doc)
+    tampered_replay["replays"][0]["candidate_projection"]["output"]["video"]["sha256"] = "0" * 64
+    phase35 = load_phase35()
+    replay_executable = scratch_path(Path(candidate.get("build", {}).get("replay_executable", "")),
+                                     "candidate replay executable")
+    expect("guest-output-mismatch", lambda: validate_candidate_replays(
+        tampered_replay, receipt, phase35, receipt_path, replay_executable,
+        candidate.get("build", {}).get("binary_sha256", "")))
+
+    def synthetic_junit(names: list[str], *, skipped: bool = False) -> bytes:
+        rows = []
+        for index, name in enumerate(names):
+            child = "<skipped/>" if skipped and index == 1 else ""
+            rows.append(f'<testcase name="{name}" classname="{name}">{child}</testcase>')
+        return (f'<testsuite tests="{len(names)}" failures="0" errors="0" skipped="{int(skipped)}" '
+                f'disabled="0">{"".join(rows)}</testsuite>').encode()
+
+    expect("junit-not-one-pass", lambda: validate_junit_bytes(
+        synthetic_junit(FOCUSED_NAMES, skipped=True), FOCUSED_NAMES))
+    expect("junit-selection-mismatch", lambda: validate_junit_bytes(
+        b'<testsuite tests="0" failures="0" errors="0" skipped="0"/>', FOCUSED_NAMES))
+    wrong_selection = FOCUSED_NAMES[:-1] + ["phase.not_selected"]
+    expect("junit-selection-mismatch", lambda: validate_junit_bytes(
+        synthetic_junit(wrong_selection), FOCUSED_NAMES))
+
+
+def do_candidate(args: argparse.Namespace) -> None:
+    receipt_path = project_file(Path(args.receipt))
+    profile_path = project_file(Path(args.profile))
+    candidate_path = project_file(Path(args.candidate), limit=4_000_000)
+    base_src = scratch_path(Path(args.source_dir), "base source snapshot")
+    candidate_src = scratch_path(Path(args.candidate_src), "candidate source snapshot")
+    patch_path = project_file(Path(args.patch), limit=2_000_000)
+    receipt, _ = validate_receipt(receipt_path, base_src)
+    profile = strict_json(profile_path)
+    candidate = strict_json(candidate_path, 4_000_000)
+    validate_candidate_doc(candidate, receipt_path, profile_path, receipt, profile,
+                           base_src, candidate_src, patch_path)
+    if args.self_test:
+        self_test_candidate(candidate, receipt_path, profile_path, receipt, profile,
+                            base_src, candidate_src, patch_path)
+    print("phase36: candidate ok")
 
 
 def build_parser() -> argparse.ArgumentParser:
