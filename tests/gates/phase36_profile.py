@@ -1799,43 +1799,44 @@ def self_test_preflight() -> None:
         # Keep an unrelated process alive while proving owned group cleanup.
         foreign = subprocess.Popen(["/bin/sleep", "30"], start_new_session=True)
         try:
-            verify_pid_command(foreign.pid, ["/deliberately/not-the-foreign-command"])
-        except GateError as exc:
-            if exc.code != "foreign-pid": raise
-        else:
-            _terminate_group(foreign.pid)
-            refuse("self-test-failed", "foreign process argv was accepted")
-        try:
-            verify_pid_command(99999999, ["/does/not/exist"])
-        except GateError as exc:
-            if exc.code not in {"process-failed", "foreign-pid"}: raise
-        else:
-            _terminate_group(foreign.pid)
-            refuse("self-test-failed", "stale process id was accepted")
-        owned_code = "import subprocess,time; p=subprocess.Popen(['/bin/sleep','30']); time.sleep(30)"
-        owned = subprocess.Popen([sys.executable, "-c", owned_code], start_new_session=True,
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(0.05)
-        _terminate_group(owned.pid, owned)
-        if owned.poll() is None:
-            _terminate_group(owned.pid, owned)
-            _terminate_group(foreign.pid)
-            refuse("self-test-failed", "owned process survived group cleanup")
-        if foreign.poll() is not None:
-            _terminate_group(foreign.pid)
-            refuse("self-test-failed", "unrelated process was terminated")
-        ps_out, _err, _s, _e = run_checked(["/bin/ps", "-ww", "-axo", "pgid=,stat="], timeout=5)
-        group_members = []
-        for line in ps_out.decode("utf-8", "replace").splitlines():
-            fields = line.split()
-            if len(fields) >= 2 and fields[0] == str(owned.pid) and not fields[1].startswith("Z"):
-                group_members.append(line.strip())
-        if group_members:
-            _terminate_group(foreign.pid)
-            refuse("self-test-failed", f"owned process group descendants survived: {group_members}")
-        _terminate_group(foreign.pid)
-        if sha_file(sentinel) != before:
-            refuse("self-test-failed", "unsafe-path control changed the sentinel")
+            try:
+                verify_pid_command(foreign.pid, ["/deliberately/not-the-foreign-command"])
+            except GateError as exc:
+                if exc.code != "foreign-pid": raise
+            else:
+                refuse("self-test-failed", "foreign process argv was accepted")
+            try:
+                verify_pid_command(99999999, ["/does/not/exist"])
+            except GateError as exc:
+                if exc.code not in {"process-failed", "foreign-pid"}: raise
+            else:
+                refuse("self-test-failed", "stale process id was accepted")
+            owned: subprocess.Popen[bytes] | None = None
+            try:
+                owned_code = "import subprocess,time; p=subprocess.Popen(['/bin/sleep','30']); time.sleep(30)"
+                owned = subprocess.Popen([sys.executable, "-c", owned_code], start_new_session=True,
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(0.05)
+                _terminate_group(owned.pid, owned)
+                if owned.poll() is None:
+                    refuse("self-test-failed", "owned process survived group cleanup")
+                if foreign.poll() is not None:
+                    refuse("self-test-failed", "unrelated process was terminated")
+                ps_out, _err, _s, _e = run_checked(["/bin/ps", "-ww", "-axo", "pgid=,stat="], timeout=5)
+                group_members = []
+                for line in ps_out.decode("utf-8", "replace").splitlines():
+                    fields = line.split()
+                    if len(fields) >= 2 and fields[0] == str(owned.pid) and not fields[1].startswith("Z"):
+                        group_members.append(line.strip())
+                if group_members:
+                    refuse("self-test-failed", f"owned process group descendants survived: {group_members}")
+            finally:
+                if owned is not None:
+                    _terminate_group(owned.pid, owned)
+            if sha_file(sentinel) != before:
+                refuse("self-test-failed", "unsafe-path control changed the sentinel")
+        finally:
+            _terminate_group(foreign.pid, foreign)
         synthetic = """Call graph:
   10 Thread_0x1000
       10 main (in phase35_rkanoid) /private/base/tests/benchmarks/phase35_rkanoid.c:1
