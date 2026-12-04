@@ -43,6 +43,7 @@ MAX_CAPTURE_SECONDS = 120
 SAMPLE_SECONDS = 8
 SAMPLE_INTERVAL_MS = 1
 MAX_PROCESS_OUTPUT = 2_000_000
+TRUSTED_C_COMPILER_PATH = "/usr/bin/cc"
 ALLOWED_POST_MEASUREMENT = {
     "tests/diagnostics.cmake",
     "tests/gates/homebrew_rkanoid.cmake",
@@ -385,6 +386,21 @@ def run_checked(argv: list[str], *, timeout: float = 30,
     return out, err, start_ns, end_ns
 
 
+def trusted_compiler_identity(receipt_path: Any) -> tuple[str, str]:
+    """Resolve and invoke only the independently allowed system compiler."""
+    if not isinstance(receipt_path, str) or receipt_path != TRUSTED_C_COMPILER_PATH:
+        refuse("wrong-build-tool", "receipt compiler path is not the allowed system compiler")
+    trusted_path = Path(TRUSTED_C_COMPILER_PATH)
+    if (trusted_path.is_symlink() or not trusted_path.is_file() or
+            not os.access(trusted_path, os.X_OK) or trusted_path.resolve(strict=True) != trusted_path):
+        refuse("wrong-build-tool", "allowed system compiler is missing or has an unexpected path identity")
+    compiler_out, _err, _start, _end = run_checked([TRUSTED_C_COMPILER_PATH, "--version"], timeout=10)
+    version_lines = compiler_out.decode("utf-8", "replace").splitlines()
+    if not version_lines:
+        refuse("wrong-build-tool", "allowed system compiler returned no version")
+    return TRUSTED_C_COMPILER_PATH, version_lines[0]
+
+
 def load_phase35() -> Any:
     script = ROOT / "tests/gates/phase35_benchmark.py"
     spec = importlib.util.spec_from_file_location("phase35_benchmark", script)
@@ -698,9 +714,8 @@ def build_identity(receipt: dict[str, Any], source_dir: Path,
     cmake_version = cmake_out.decode("utf-8", "replace").splitlines()[0]
     if cmake_version != receipt["build"].get("cmake_version"):
         refuse("wrong-build-tool", f"expected {receipt['build'].get('cmake_version')}, got {cmake_version}")
-    compiler_path = receipt["build"]["compiler"].get("path")
-    compiler_out, _err, _start, _end = run_checked([compiler_path, "--version"], timeout=10)
-    compiler_version = compiler_out.decode("utf-8", "replace").splitlines()[0]
+    compiler_path, compiler_version = trusted_compiler_identity(
+        receipt["build"]["compiler"].get("path"))
     if compiler_version != receipt["build"]["compiler"].get("version"):
         refuse("wrong-build-tool", f"compiler changed: {compiler_version}")
 
@@ -1830,6 +1845,22 @@ def self_test_preflight() -> None:
         sentinel = area / "sentinel.txt"
         sentinel.write_text("preserve-me")
         before = sha_file(sentinel)
+        fake_compiler = area / "receipt-compiler"
+        fake_compiler_marker = area / "receipt-compiler.invoked"
+        fake_compiler.write_text("#!/bin/sh\nprintf invoked > \"$0.invoked\"\n")
+        os.chmod(fake_compiler, 0o700)
+        try:
+            trusted_compiler_identity(str(fake_compiler))
+        except GateError as exc:
+            if exc.code != "wrong-build-tool":
+                refuse("self-test-failed", f"untrusted compiler expected wrong-build-tool, got {exc.code}")
+        else:
+            refuse("self-test-failed", "receipt-derived compiler path was accepted")
+        if fake_compiler_marker.exists():
+            refuse("self-test-failed", "untrusted receipt compiler was executed")
+        allowed_compiler, allowed_version = trusted_compiler_identity(TRUSTED_C_COMPILER_PATH)
+        if allowed_compiler != TRUSTED_C_COMPILER_PATH or not allowed_version:
+            refuse("self-test-failed", "independently allowed compiler identity is unavailable")
         traversal_cases = (
             (area / "../sentinel.txt", "unsafe-input-path"),
             (area / "a/../../sentinel", "unsafe-input-path"),
