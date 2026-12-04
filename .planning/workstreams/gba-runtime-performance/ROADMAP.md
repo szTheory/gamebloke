@@ -53,7 +53,8 @@ and presentation, and hardware qualification are outside v11.
 3. Matched measurements keep the guest timeline fixed while changing one boundary at a time. They distinguish canonical guest execution, adapter delivery, and video/audio capture or sink work where each can be isolated. They keep setup, build, and assertion overhead separate from the timed guest work. Enabling the Libretro audio callback also enables adapter PCM capture, so that comparison reports the combined path until a narrower measurement isolates its parts.
 4. A bounded characterization in the existing ARM diagnostics workflow uses the same admitted fixture, input and guest-work bounds for its selected mode and reports guest throughput separately from setup/build/test time. A deliberately stopped or invalid-frame run fails the same correctness gate even if it returns callbacks quickly. Missing and skipped required samples are visible in the result.
 
-**Plans**: TBD
+**Plans**: 1/1 plans executed
+- [x] 35-01-PLAN.md
 
 **Verification approach.** Reuse the manifest admission and the v10 `right`,
 `right-repeat`, and `no-right` correctness cases before timing. Keep semantic
@@ -130,7 +131,7 @@ still permits the CI characterization disposition and cannot satisfy PERF-04.
 
 | Phase | Plans Complete | Status | Completed |
 |---|---|---|---|
-| 35. Matched Release Baseline | TBD | Not started | - |
+| 35. Matched Release Baseline | 1/1 | In Progress | - |
 | 36. Sampled Bottleneck and Targeted Change | TBD | Not started | - |
 | 37. Verified Improvement and CI Decision | TBD | Not started | - |
 

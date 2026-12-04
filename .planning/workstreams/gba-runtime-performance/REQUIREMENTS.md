@@ -11,14 +11,14 @@ does not.
 
 ### Reproduction and Measurement
 
-- [ ] **PERF-01**: A bounded local Release benchmark uses the admitted,
+- [x] **PERF-01**: A bounded local Release benchmark uses the admitted,
   source-built `rkanoid-fast-smoke` fixture, a fixed input schedule, explicit
   guest-work bounds, and fresh machine state per sample. Its machine-readable
   receipt binds source/build identity, fixture identity, profile and BIOS mode,
   input and bounds, host/toolchain, callback mode, guest progress, valid-frame
   status, and per-sample elapsed time and throughput. Missing or skipped
   observations are explicit.
-- [ ] **PERF-02**: The same benchmark separates guest execution, video/audio
+- [x] **PERF-02**: The same benchmark separates guest execution, video/audio
   callback and capture work, and host setup from one another. Comparisons vary
   one boundary at a time and do not treat capture-enabled timing as proof of
   audio synthesis cost or RetroArch host-audio behavior.
@@ -72,8 +72,8 @@ does not.
 
 | Requirement | Phase | Status |
 |---|---:|---|
-| PERF-01 | Phase 35 | Pending |
-| PERF-02 | Phase 35 | Pending |
+| PERF-01 | Phase 35 | Complete |
+| PERF-02 | Phase 35 | Complete |
 | PERF-03 | Phase 36 | Pending |
 | PERF-04 | Phase 37 | Pending |
 | PERF-05 | Phase 37 | Pending |
