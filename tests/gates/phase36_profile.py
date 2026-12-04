@@ -279,6 +279,16 @@ def _terminate_group(pid: int, child: subprocess.Popen[bytes] | None = None) -> 
                 pass
 
 
+def terminate_and_reap_group(pid: int, child: subprocess.Popen[bytes]) -> None:
+    """Terminate the owned session even if its leader exited before EOF."""
+    _terminate_group(pid, child)
+    try:
+        child.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        _terminate_group(pid, child)
+        child.wait(timeout=1)
+
+
 class BoundedPipeCollector:
     """Incrementally drain child pipes while keeping combined output bounded."""
 
@@ -364,15 +374,12 @@ def run_bounded(argv: list[str], *, timeout: float, output_limit: int = MAX_PROC
     except subprocess.TimeoutExpired:
         refuse("process-timeout", f"{argv[0]} exceeded {timeout:.1f}s")
     finally:
-        if collector is not None:
-            collector.close()
-        if not complete:
-            _terminate_group(child.pid, child)
-            try:
-                child.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                _terminate_group(child.pid, child)
-                child.wait(timeout=1)
+        try:
+            if not complete:
+                terminate_and_reap_group(child.pid, child)
+        finally:
+            if collector is not None:
+                collector.close()
     return child.returncode, out, err, start_ns, end_ns
 
 
@@ -1249,6 +1256,7 @@ def capture_one(receipt: dict[str, Any], phase35: Any, profile_exe: Path,
     sample_rc: int | None = None
     sampler_start = sampler_end = 0
     collector: BoundedPipeCollector | None = None
+    capture_complete = False
     try:
         collector = BoundedPipeCollector(child, MAX_PROCESS_OUTPUT)
         # The begin marker is the readiness signal; it is not accepted as the
@@ -1277,15 +1285,18 @@ def capture_one(receipt: dict[str, Any], phase35: Any, profile_exe: Path,
         if target_after["start_identity"] != target["start_identity"]:
             refuse("foreign-pid", "target PID start identity changed during sample")
         stdout, stderr = collector.finish(timeout=MAX_CAPTURE_SECONDS)
+        capture_complete = True
     except subprocess.TimeoutExpired:
         refuse("benchmark-timeout", f"benchmark exceeded {MAX_CAPTURE_SECONDS}s")
     except GateError:
         raise
     finally:
-        if collector is not None:
-            collector.close()
-        if child.poll() is None:
-            _terminate_group(child.pid, child)
+        try:
+            if not capture_complete:
+                terminate_and_reap_group(child.pid, child)
+        finally:
+            if collector is not None:
+                collector.close()
     if child.returncode != 0:
         refuse("benchmark-failed", f"exit={child.returncode}: {stderr[-1000:].decode('utf-8','replace')}")
     if sha_file(executable, 128_000_000) != before_binary_sha:
