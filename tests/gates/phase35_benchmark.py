@@ -1451,6 +1451,17 @@ def build_metadata(source: Path, build: Path) -> dict[str, Any]:
     }
 
 
+def validate_build_command_records(build: dict[str, Any],
+                                   observed_compile_commands: list[Any],
+                                   observed_target_commands: list[str]) -> None:
+    if require_list(build.get("compile_commands"), "build.compile_commands") != \
+            observed_compile_commands:
+        refuse("wrong-build-identity", "compile command records differ from compile_commands.json")
+    if require_list(build.get("effective_target_commands"),
+                    "build.effective_target_commands") != observed_target_commands:
+        refuse("wrong-build-identity", "effective target command records differ from Ninja")
+
+
 def strict_cache(path: Path) -> dict[str, str]:
     data = read_regular(path, 8_000_000, "CMakeCache.txt").decode("utf-8", "strict")
     result: dict[str, str] = {}
@@ -1863,6 +1874,8 @@ def validate_receipt(receipt: Any, *, verify_paths: bool = True) -> dict[str, An
             refuse("wrong-build-identity", "compile_commands.json digest changed")
         compile_commands = strict_json_bytes(compile_commands_raw, 16_000_000,
                                              "compile_commands.json")
+        if not isinstance(compile_commands, list):
+            refuse("build-commands-malformed", "compile_commands must be an array")
         compile_files = {str(Path(row.get("file", "")).resolve())
                          for row in require_list(compile_commands, "compile_commands")
                          if isinstance(row, dict)}
@@ -1875,6 +1888,10 @@ def validate_receipt(receipt: Any, *, verify_paths: bool = True) -> dict[str, An
             timeout=30, output_limit=2_000_000, check=False)
         if rc != 0 or sha_bytes(target_commands) != build.get("effective_target_commands_sha256"):
             refuse("wrong-build-identity", "effective compile/link command record differs")
+        validate_build_command_records(
+            build,
+            compile_commands,
+            target_commands.decode("utf-8", "replace").splitlines())
         arm_gate = require_mapping(doc.get("arm_gate"), "arm_gate")
         junit_path = Path(require_string(arm_gate.get("junit_path"), "arm_gate.junit_path"))
         require_exact_path(junit_path, evidence_dir / "phase35-arm-single.xml",
@@ -2080,6 +2097,7 @@ def self_test(receipt: dict[str, Any]) -> None:
     receipt = require_mapping(strict_json_bytes(canonical_json_bytes(receipt),
                                                 64_000_000, "self-test receipt"),
                               "self-test receipt")
+    self_test_build_command_records(require_mapping(receipt.get("build"), "build"))
     cases = [
         ("receipt-selected-source-root", ("source", "root"),
          str(project_root()), "unsafe-path"),
@@ -2192,6 +2210,49 @@ def self_test(receipt: dict[str, Any]) -> None:
     self_test_process_group_cleanup()
     self_test_process_launch_deadline()
     self_test_selector_setup_cleanup()
+
+
+def self_test_build_command_records(build: dict[str, Any]) -> None:
+    observed_compile_commands = copy.deepcopy(
+        require_list(build.get("compile_commands"), "build.compile_commands"))
+    observed_target_commands = copy.deepcopy(
+        require_list(build.get("effective_target_commands"),
+                     "build.effective_target_commands"))
+    validate_build_command_records(build, observed_compile_commands,
+                                   observed_target_commands)
+
+    compile_sample = copy.deepcopy(build)
+    compile_records = require_list(compile_sample.get("compile_commands"),
+                                  "build.compile_commands")
+    if not compile_records or not isinstance(compile_records[0], dict) or \
+            not isinstance(compile_records[0].get("command"), str):
+        refuse("self-test-missing-input", "compile command record required")
+    compile_records[0]["command"] += " --receipt-self-test-tamper"
+    expect_build_command_refusal(compile_sample, observed_compile_commands,
+                                 observed_target_commands, "altered-compile-command-array")
+
+    target_sample = copy.deepcopy(build)
+    target_records = require_list(target_sample.get("effective_target_commands"),
+                                 "build.effective_target_commands")
+    if not target_records or not isinstance(target_records[0], str):
+        refuse("self-test-missing-input", "effective target command record required")
+    target_records[0] += " --receipt-self-test-tamper"
+    expect_build_command_refusal(target_sample, observed_compile_commands,
+                                 observed_target_commands, "altered-target-command-array")
+
+
+def expect_build_command_refusal(build: dict[str, Any],
+                                 observed_compile_commands: list[Any],
+                                 observed_target_commands: list[str],
+                                 label: str) -> None:
+    try:
+        validate_build_command_records(build, observed_compile_commands,
+                                       observed_target_commands)
+    except BenchError as exc:
+        if exc.code == "wrong-build-identity":
+            return
+        refuse("self-test-wrong-refusal", f"{label}: expected wrong-build-identity, got {exc.code}")
+    refuse("self-test-accepted-invalid", label)
 
 
 def self_test_process_group_cleanup() -> None:
