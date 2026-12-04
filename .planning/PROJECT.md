@@ -30,12 +30,16 @@ commercial compatibility gap ([v10 audit](milestones/ws-oss-compatibility-ladder
 
 v11.0 GBA Runtime Performance is the active workstream in
 [`workstreams/gba-runtime-performance`](workstreams/gba-runtime-performance/ROADMAP.md).
-Its requirements and Phases 35–37 roadmap exist, but no phase plan,
-implementation, or performance fix has started. The current workload is the
-exact pinned, patched MIT Arkanoid title-screen smoke fixture. The reported
-3.75–4.70 FPS came from a headless Libretro probe; callback delivery and
-capture were confounded, so it identifies neither a root cause nor RetroArch
-UI performance. See the [v11 roadmap](workstreams/gba-runtime-performance/ROADMAP.md).
+Phases 35 and 36 are complete and verified; Phase 37 will compare the retained
+candidate against the exact Release baseline and decide whether the existing CI
+lane supports a speed threshold. Phase 36's repeated native samples attributed
+the leading external copy leaf to `gbl_preview_advance_to` and produced one
+bounded preview-copy candidate. No paired unprofiled throughput improvement
+has been established. The workload remains the exact pinned, patched MIT
+Arkanoid title-screen smoke fixture. The earlier 3.75–4.70 FPS result came from
+a headless Libretro probe whose callback and capture work were confounded; it
+identifies neither a root cause nor RetroArch UI performance. See the
+[v11 roadmap](workstreams/gba-runtime-performance/ROADMAP.md).
 
 v9.0 Drill Dozer was closed/rescoped at the prelaunch boundary with
 `gaps_found`, not completed. No Drill Dozer load, guest progress or stop reason,
@@ -59,10 +63,15 @@ path, and verify a targeted improvement on the same host.
 **Current scope and status:** The benchmark uses the exact patched
 `rkanoid-fast-smoke.bin` fixture on `agb` v16, direct-start, BIOS-none,
 ROM-only, with no save device or peripherals. Requirements and the Phases
-35–37 roadmap are defined; no phase plan, implementation, or performance fix
-has started. The owner-local 3.75–4.70 FPS result is a headless Libretro probe
-whose callback and capture work were confounded. It is not root-cause evidence
-or a RetroArch UI result. The v10 [compatibility evidence ceiling](milestones/ws-oss-compatibility-ladder-2026-12-03/milestones/v10.0-MILESTONE-AUDIT.md)
+35–37 roadmap are defined. Phases 35 and 36 completed their baseline,
+attribution, candidate, review, verification, and security gates. The bounded
+candidate removes one helper-local preview copy while preserving caller-owned
+refusal atomicity. Its exact patch and source identity remain in ignored local
+evidence for Phase 37 to reconstruct and compare. No paired unprofiled Release
+improvement has been established, and this fixture-specific result is not a
+gameplay, frontend, compatibility, or hardware-accuracy claim. The owner's
+earlier 3.75–4.70 FPS result remains a headless Libretro probe whose callback
+and capture work were confounded. The v10 [compatibility evidence ceiling](milestones/ws-oss-compatibility-ladder-2026-12-03/milestones/v10.0-MILESTONE-AUDIT.md)
 remains unchanged.
 
 Commercial ROMs, BIOS input or implementation, save access, RetroArch UI,
@@ -397,17 +406,20 @@ These are deferred, not abandoned. Each records what evidence would promote it.
 | Owner-supplied `gba_bios.bin` (owner, 2026-11-30) | The exact local file may be used as runtime input, but its bytes stay out of Git, uploads, public CI, and redistribution. Identity is not provenance; no profile or BIOS-support change follows. | Local-only file permission; G4 remains open |
 | OSS/homebrew evidence ladder (owner, 2026-12-02) | Continue with source-built OSS/homebrew routes until distinct evidence reaches diminishing returns; retain exact profile, fixture rights, no-save, and evidence-ceiling gates. | v10.0 approved; no commercial-compatibility-gap estimate follows |
 | Phase 31 rkanoid recurring test disposition | Keep the admitted source-built input-to-frame/replay route in the existing ARM lane based on measured local value and cost; do not add a lane. | Verified locally at fixed revision; semantic gameplay witness and hosted timing remain unestablished |
+| v11 measurement authority (Phases 35–36, 2026-12-04) | Use unprofiled Release receipts for throughput and repeated native samples only for attribution; keep the workload, input, and output boundaries receipt-bound. | Phase 36 identified the leading source-backed caller and retained one bounded candidate; Phase 37 must prove any gain beyond baseline variation |
+| Phase 36 preview candidate boundary (2026-12-04) | Remove only `gbl_preview_advance_to`'s helper-local copy while keeping each caller's private transaction candidate for refusal atomicity. | Patch remains in ignored local evidence until Phase 37 reconstructs and measures it |
 | Project license | Owner authority. The repo is public with no LICENSE file yet, so default copyright applies until the owner chooses one. | — Pending (owner gate) |
 
 ## Evolution
 
 This document evolves at phase transitions and milestone boundaries. The
-project core value and product description remain accurate. v10.0 is the latest
-completed internal milestone, v11.0 GBA Runtime Performance is active, and v9.0
-is closed with gaps at the prelaunch boundary. The rolling roadmap puts the
-fixture-specific performance loop first and keeps gameplay, RetroArch/retail,
-LibFuturo/Playstead, BIOS, save, publication, and physical qualification behind
-their stated evidence and owner-authority gates.
+project core value and product description remain accurate. v10.0 remains the
+latest completed internal milestone, v11.0 GBA Runtime Performance is active at
+Phase 37, and v9.0 is closed with gaps at the prelaunch boundary. The rolling
+roadmap keeps the matched fixture-specific improvement and CI decision first,
+then gameplay, RetroArch/retail, LibFuturo/Playstead, BIOS, save, publication,
+and physical qualification behind their stated evidence and owner-authority
+gates.
 
 **After each phase transition** (via `/gsd-transition`):
 1. Requirements invalidated? → Move to Out of Scope with reason
@@ -423,4 +435,4 @@ their stated evidence and owner-authority gates.
 4. Update Context with current state
 
 ---
-*Last updated 2026-12-02 after Phase 31 verification and transition to Phase 32; no software release or hardware qualification is claimed.*
+*Last updated 2026-12-04 after Phase 36 verification and transition to Phase 37; no software release or hardware qualification is claimed.*

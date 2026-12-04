@@ -11,7 +11,7 @@
     {
       "number": "36",
       "name": "Sampled Bottleneck and Targeted Change",
-      "status": "in_progress"
+      "status": "complete"
     },
     {
       "number": "37",
@@ -21,8 +21,8 @@
   ],
   "next": {
     "command": "$gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 2 of 3 · 33% · executing"
+    "label": "Advance to the next step (plan phase 37)",
+    "reason": "Phase 3 of 3 — needs a plan"
   },
-  "updated_at": "2026-12-04T18:44:17.401Z"
+  "updated_at": "2026-12-04T22:46:33.738Z"
 }

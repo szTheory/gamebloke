@@ -89,7 +89,7 @@ status: complete
 1. **Task 1: Attribute the receipt-selected workload** — `b31c838` (`perf(36-01): attribute receipt-selected workload`)
 2. **Task 2: Verify the bounded candidate and replay** — `ff6b6d5` (`perf(36-01): verify bounded candidate and replay`)
 
-The planning state and roadmap updates are on disk. The final metadata commit could not be staged because the commit SDK was denied permission to create `.git/index.lock`; the five planning metadata files remain unstaged for the parent workflow to handle.
+The executor's first metadata staging attempt was denied by the sandbox. The parent workflow completed the scoped planning metadata commit as `837203d` using the approved elevated GSD helper; no owner-edited files were included.
 
 ## Files Created or Modified
 
@@ -97,21 +97,26 @@ The planning state and roadmap updates are on disk. The final metadata commit co
 - `36-PROFILE.json` — sanitized summary bound to the receipt, symbolized build, sampler windows, and raw capture evidence.
 - `36-CANDIDATE.json` — candidate identity, patch digest, focused tests, replay records, and ARM route evidence.
 - `36-VALIDATION.md` — completed validation matrix and sign-off.
+- `36-REVIEW.md` — final clean code review.
+- `36-VERIFICATION.md` — final 6/6 goal-backward verification.
+- `36-SECURITY.md` — ASVS L1 threat register with no blocking threats open.
 - `private/phase36-sampled-bottleneck/evidence/candidate/candidate.patch` — ignored, reviewable one-file source patch retained for Phase 37.
 
 ## Verification
 
 - Phase 35 strict receipt validation passed. Phase 36 preflight, process/path controls, capture-window checks, attribution parsing, and attribution negative controls passed.
-- Base and candidate CTest selections each contained exactly `time.events.refusal`, `dma.sound_refusal`, and `determinism.phase10`; both JUnit results passed with no skipped or failed rows.
+- Base and candidate CTest selections each contained exactly `time.events.refusal`, `dma.sound_refusal`, and `determinism.phase10`; both JUnit results passed all three rows without skips.
 - Two fresh candidate neutral replays matched the Phase 35 neutral record. Candidate RIGHT and no-RIGHT replays matched their exact Phase 35 controls, including the same operation-15 frame hash and distinct input traces.
 - The candidate ARM JUnit contained exactly one passing `homebrew.rkanoid.gameplay` row. The retained route log proved matching right/repeat frame hashes, a distinct no-right frame, and the expected short-work refusal.
 - Candidate self-tests refused tampered patch data, stale source identity, changed guest output, wrong mode, empty results, skipped results, and an unselected test result.
+- Post-execution hardening fixed the completed-requirement parser, bounded output and report reads, process-group cleanup, lexical path checks, compiler allowlisting, capture output recording, and candidate/CTest output containment. The focused current-source controls passed; final code review is clean and security verification reports `threats_open: 0`.
+- The final candidate CLI was not rerun after its disposable source/build snapshots were removed. The verifier independently checked the retained patch, JUnit and replay digests and results, and reran the receipt-bound attribution and current gate controls.
 - No throughput comparison was made; Phase 35's unprofiled Release receipt remains the measurement authority, and the paired candidate comparison belongs to Phase 37.
 
 ## Decisions Made
 
 - The most frequent `_platform_memmove` leaf is an external platform function. The report attributes it through exact Gamebloke stack callers and does not relabel it as Gamebloke self work.
-- The candidate removes only `gbl_preview_advance_to`'s local struct copy. The public caller transaction candidates and their failure postconditions remain intact.
+- The candidate removes only `gbl_preview_advance_to`'s local struct copy. The public caller transaction candidates and their refusal postconditions remain intact.
 - Phase 35's untimed core RIGHT/no-RIGHT correctness rows intentionally share a checkpoint frame hash. They remain matched input controls; the timed admitted gameplay route provides the changed-frame witness.
 
 ## Deviations from Plan
@@ -126,7 +131,7 @@ The planning state and roadmap updates are on disk. The final metadata commit co
 
 ## Issues Encountered
 
-The build-location and sandbox process-inspection issues were resolved as described above. No validation blocker remains. The final metadata commit returned `staging_failed` because creating `.git/index.lock` was denied (`Operation not permitted`). The SDK directs the executor not to retry a staging failure; task commits remain complete and the metadata files are left unstaged.
+The build-location and sandbox process-inspection issues were resolved as described above. The executor's initial metadata staging attempt was denied by the sandbox; the parent workflow later completed the scoped metadata commit. No validation or security blocker remains.
 
 ## User Setup Required
 

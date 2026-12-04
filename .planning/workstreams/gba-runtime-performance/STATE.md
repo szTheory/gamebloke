@@ -2,21 +2,21 @@
 gsd_state_version: "1.0"
 milestone: v11.0
 milestone_name: GBA Runtime Performance
-current_phase: 36
-current_phase_name: Sampled Bottleneck and Targeted Change
+current_phase: 37
+current_phase_name: Verified Improvement and CI Decision
 current_plan: N/A
-status: verifying
-stopped_at: Completed 36-01-PLAN.md
-last_updated: "2026-12-04T21:15:55.952Z"
+status: planning
+stopped_at: Phase 36 security closeout complete; ready to discuss Phase 37
+last_updated: "2026-12-04T22:46:33.729Z"
 last_activity: 2026-12-04
-last_activity_desc: Phase 35 complete, transitioned to Phase 36
-state_head: ff6b6d573c5a2c28db589309e60b792f466c6ec5
+last_activity_desc: Phase 36 complete, transitioned to Phase 37
+state_head: 06c3d0ed9148a7b8ef4baa9dfceec97386f25f4a
 progress:
   total_phases: 3
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 2
   completed_plans: 2
-  percent: 33
+  percent: 67
 ---
 
 # Project State
@@ -26,22 +26,22 @@ progress:
 Current Plan: Not started
 Total Plans in Phase: 1
 
-Phase: 36 (Sampled Bottleneck and Targeted Change) — READY TO EXECUTE
+Phase: 37 — Verified Improvement and CI Decision
 Plan: 1 of 1
-Status: Phase complete — ready for verification
-Last activity: 2026-12-04 — Phase 35 complete, transitioned to Phase 36
-Progress: [███░░░░░░░] 33%
+Status: Ready to plan
+Last activity: 2026-12-04 — Phase 36 complete, transitioned to Phase 37
+Progress: [███████░░░] 67%
 
 
 ## Progress
 
-**Phases Complete:** 1
+**Phases Complete:** 2
 **Current Plan:** 1 of 1
 
 ## Session Continuity
 
-**Last session:** 2026-12-04T21:14:22.087Z
-**Stopped At:** Completed 36-01-PLAN.md
+**Last session:** 2026-12-04T22:38:13.678Z
+**Stopped At:** Phase 36 security closeout complete; ready to discuss Phase 37
 **Resume File:** None
 
 ## Performance Metrics
@@ -61,5 +61,4 @@ Progress: [███░░░░░░░] 33%
 - [Phase 36]: Use the admitted timed gameplay route as the changed-frame witness because the untimed core RIGHT/no-RIGHT checkpoints share a frame hash.
 
 ### Blockers
-
-- Phase 36 metadata commit could not stage files because the sandbox denied creation of .git/index.lock (Operation not permitted); the executor did not retry per SDK staging-failure guidance.
+None
