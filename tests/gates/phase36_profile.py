@@ -1266,7 +1266,7 @@ def capture_one(receipt: dict[str, Any], phase35: Any, profile_exe: Path,
             refuse("profile-binary-changed", "executable changed immediately before sampling")
         sampler_argv = ["/usr/bin/sample", str(child.pid), str(SAMPLE_SECONDS),
                         str(SAMPLE_INTERVAL_MS), "-fullPaths", "-file", str(raw_path)]
-        sample_rc, _sample_stdout, sample_stderr, sampler_start, sampler_end = run_bounded(
+        sample_rc, sample_stdout, sample_stderr, sampler_start, sampler_end = run_bounded(
             sampler_argv, timeout=SAMPLE_SECONDS + 20, output_limit=MAX_PROCESS_OUTPUT,
             on_tick=collector.drain_ready)
         if sample_rc != 0:
