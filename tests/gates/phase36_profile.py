@@ -19,6 +19,7 @@ import platform
 import re
 import shlex
 import signal
+import selectors
 import stat
 import subprocess
 import sys
@@ -27,7 +28,7 @@ import time
 import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Callable
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,6 +42,7 @@ MAX_SAMPLE = 12_000_000
 MAX_CAPTURE_SECONDS = 120
 SAMPLE_SECONDS = 8
 SAMPLE_INTERVAL_MS = 1
+MAX_PROCESS_OUTPUT = 2_000_000
 ALLOWED_POST_MEASUREMENT = {
     "tests/diagnostics.cmake",
     "tests/gates/homebrew_rkanoid.cmake",
@@ -237,8 +239,72 @@ def _terminate_group(pid: int, child: subprocess.Popen[bytes] | None = None) -> 
                 pass
 
 
-def run_bounded(argv: list[str], *, timeout: float, output_limit: int = 2_000_000,
-                cwd: Path | None = None) -> tuple[int, bytes, bytes, int, int]:
+class BoundedPipeCollector:
+    """Incrementally drain child pipes while keeping combined output bounded."""
+
+    def __init__(self, child: subprocess.Popen[bytes], output_limit: int):
+        if output_limit < 0:
+            refuse("invalid-output-limit", "output limit must be nonnegative")
+        self.child = child
+        self.output_limit = output_limit
+        self.total = 0
+        self.stdout = bytearray()
+        self.stderr = bytearray()
+        self.selector = selectors.DefaultSelector()
+        for name, stream in (("stdout", child.stdout), ("stderr", child.stderr)):
+            if stream is not None:
+                self.selector.register(stream, selectors.EVENT_READ, name)
+
+    def close(self) -> None:
+        self.selector.close()
+
+    def _read_ready(self, timeout: float) -> None:
+        for key, _ in self.selector.select(timeout):
+            remaining_with_control_byte = self.output_limit - self.total + 1
+            chunk = os.read(key.fileobj.fileno(), min(65_536, remaining_with_control_byte))
+            if not chunk:
+                self.selector.unregister(key.fileobj)
+                continue
+            target = self.stdout if key.data == "stdout" else self.stderr
+            target.extend(chunk)
+            self.total += len(chunk)
+            if self.total > self.output_limit:
+                refuse("process-output-too-large", str(self.child.args[0]))
+
+    def drain_ready(self) -> None:
+        """Drain currently readable bytes; used while another owned command runs."""
+        self._read_ready(0)
+
+    def wait_for_stderr_line(self, *, timeout: float) -> bool:
+        deadline = time.monotonic() + timeout
+        while b"\n" not in self.stderr and self.selector.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(self.child.args, timeout)
+            self._read_ready(min(remaining, 0.05))
+        return b"\n" in self.stderr
+
+    def finish(self, *, timeout: float,
+               on_tick: Callable[[], None] | None = None) -> tuple[bytes, bytes]:
+        deadline = time.monotonic() + timeout
+        while self.selector.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(self.child.args, timeout)
+            self._read_ready(min(remaining, 0.05))
+            if on_tick is not None:
+                on_tick()
+        remaining = deadline - time.monotonic()
+        try:
+            self.child.wait(timeout=max(0, remaining))
+        except subprocess.TimeoutExpired:
+            raise subprocess.TimeoutExpired(self.child.args, timeout) from None
+        return bytes(self.stdout), bytes(self.stderr)
+
+
+def run_bounded(argv: list[str], *, timeout: float, output_limit: int = MAX_PROCESS_OUTPUT,
+                cwd: Path | None = None,
+                on_tick: Callable[[], None] | None = None) -> tuple[int, bytes, bytes, int, int]:
     if not argv or any(not isinstance(x, str) for x in argv):
         refuse("invalid-argv", "expected a nonempty argument vector")
     start_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
@@ -248,14 +314,20 @@ def run_bounded(argv: list[str], *, timeout: float, output_limit: int = 2_000_00
                                  stderr=subprocess.PIPE, start_new_session=True)
     except OSError as exc:
         refuse("process-start-failed", f"{argv[0]}: {exc}")
+    collector: BoundedPipeCollector | None = None
+    complete = False
     try:
-        out, err = child.communicate(timeout=timeout)
+        collector = BoundedPipeCollector(child, output_limit)
+        out, err = collector.finish(timeout=timeout, on_tick=on_tick)
         end_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+        complete = True
     except subprocess.TimeoutExpired:
-        _terminate_group(child.pid, child)
         refuse("process-timeout", f"{argv[0]} exceeded {timeout:.1f}s")
-    if len(out) + len(err) > output_limit:
-        refuse("process-output-too-large", argv[0])
+    finally:
+        if collector is not None:
+            collector.close()
+        if not complete and child.poll() is None:
+            _terminate_group(child.pid, child)
     return child.returncode, out, err, start_ns, end_ns
 
 
@@ -1113,15 +1185,15 @@ def capture_one(receipt: dict[str, Any], phase35: Any, profile_exe: Path,
         refuse("process-start-failed", str(exc))
     sample_rc: int | None = None
     sampler_start = sampler_end = 0
-    sample_stdout = sample_stderr = b""
+    collector: BoundedPipeCollector | None = None
     try:
-        # select() is used directly here so the benchmark's begin marker is the
-        # readiness signal; it is not accepted as the measured interval edge.
-        import select
-        ready, _, _ = select.select([child.stderr], [], [], 10)
-        if not ready:
+        collector = BoundedPipeCollector(child, MAX_PROCESS_OUTPUT)
+        # The begin marker is the readiness signal; it is not accepted as the
+        # measured interval edge. Both pipes are drained under one output cap.
+        if not collector.wait_for_stderr_line(timeout=10):
             refuse("marker-missing", "benchmark did not emit its begin marker")
-        begin_line = child.stderr.readline()
+        begin_end = collector.stderr.find(b"\n") + 1
+        begin_line = bytes(collector.stderr[:begin_end])
         if not begin_line.startswith(b"phase35-window begin "):
             refuse("marker-mismatch", begin_line.decode("utf-8", "replace").strip())
         time.sleep(0.03)
@@ -1131,8 +1203,9 @@ def capture_one(receipt: dict[str, Any], phase35: Any, profile_exe: Path,
             refuse("profile-binary-changed", "executable changed immediately before sampling")
         sampler_argv = ["/usr/bin/sample", str(child.pid), str(SAMPLE_SECONDS),
                         str(SAMPLE_INTERVAL_MS), "-fullPaths", "-file", str(raw_path)]
-        sample_rc, sample_stdout, sample_stderr, sampler_start, sampler_end = run_bounded(
-            sampler_argv, timeout=SAMPLE_SECONDS + 20, output_limit=2_000_000)
+        sample_rc, _sample_stdout, sample_stderr, sampler_start, sampler_end = run_bounded(
+            sampler_argv, timeout=SAMPLE_SECONDS + 20, output_limit=MAX_PROCESS_OUTPUT,
+            on_tick=collector.drain_ready)
         if sample_rc != 0:
             refuse("sampler-failed", sample_stderr.decode("utf-8", "replace")[-1500:])
         if child.poll() is not None:
@@ -1140,17 +1213,16 @@ def capture_one(receipt: dict[str, Any], phase35: Any, profile_exe: Path,
         target_after = verify_pid_command(child.pid, argv)
         if target_after["start_identity"] != target["start_identity"]:
             refuse("foreign-pid", "target PID start identity changed during sample")
-        stdout, tail_stderr = child.communicate(timeout=MAX_CAPTURE_SECONDS)
+        stdout, stderr = collector.finish(timeout=MAX_CAPTURE_SECONDS)
     except subprocess.TimeoutExpired:
-        _terminate_group(child.pid, child)
         refuse("benchmark-timeout", f"benchmark exceeded {MAX_CAPTURE_SECONDS}s")
     except GateError:
-        _terminate_group(child.pid, child)
         raise
     finally:
+        if collector is not None:
+            collector.close()
         if child.poll() is None:
             _terminate_group(child.pid, child)
-    stderr = begin_line + tail_stderr
     if child.returncode != 0:
         refuse("benchmark-failed", f"exit={child.returncode}: {stderr[-1000:].decode('utf-8','replace')}")
     if sha_file(executable, 128_000_000) != before_binary_sha:
@@ -1847,6 +1919,32 @@ def self_test_preflight() -> None:
 
 def self_test_attribution(profile: dict[str, Any], receipt_path: Path,
                           receipt: dict[str, Any], capture_dir: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="gamebloke-phase36-output-limit-",
+                                     dir="/private/tmp") as temp:
+        pid_path = Path(temp) / "child.pid"
+        noisy_child = (
+            "import os,sys,time; "
+            "open(sys.argv[1], 'w').write(str(os.getpid())); "
+            "os.write(1, b'o' * 600); os.write(2, b'e' * 600); time.sleep(30)"
+        )
+        try:
+            run_bounded([sys.executable, "-c", noisy_child, str(pid_path)],
+                        timeout=5, output_limit=1024)
+        except GateError as exc:
+            if exc.code != "process-output-too-large":
+                refuse("self-test-failed", f"bounded output expected process-output-too-large, got {exc.code}")
+        else:
+            refuse("self-test-failed", "bounded output control accepted excess combined output")
+        if not pid_path.is_file():
+            refuse("self-test-failed", "bounded output control did not start its child")
+        noisy_pid = int(pid_path.read_text())
+        try:
+            os.kill(noisy_pid, 0)
+        except ProcessLookupError:
+            pass
+        else:
+            refuse("self-test-failed", "output-limit refusal left its process alive")
+
     expected = "sample profile attributes the dominant runtime cost"
     for checkbox in (" ", "x"):
         synthetic_requirements = (
