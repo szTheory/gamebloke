@@ -83,8 +83,8 @@ the reproducible workload. A stable average alone cannot establish a trend.
 1. A retained sampling report ties named hot stacks and their relative sample weight to the benchmark receipt, an identified optimized symbolized build, its compiler and flags, the sampler, and the measured mode. The report distinguishes the sampled attribution from unprofiled Release throughput.
 2. A repeated sample or a focused corroborating observation supports the same dominant path before a target is selected. One bounded candidate change addresses that path and passes focused behavior and replay checks for the affected machine or adapter boundary. The candidate and its source identity are available for the final paired comparison.
 
-**Plans**: 1 plan
-- [ ] 36-01-PLAN.md — Attribute the receipt-selected workload and verify one profile-supported candidate.
+**Plans**: 1/1 plans executed
+- [x] 36-01-PLAN.md — Attribute the receipt-selected workload and verify one profile-supported candidate.
 
 **Verification approach.** Use native sampling on the reference host with a
 separate symbolized build. Compare repeated call stacks on the fixed workload.
@@ -133,7 +133,7 @@ still permits the CI characterization disposition and cannot satisfy PERF-04.
 | Phase | Plans Complete | Status | Completed |
 |---|---|---|---|
 | 35. Matched Release Baseline | 1/1 | Complete    | 2026-12-04 |
-| 36. Sampled Bottleneck and Targeted Change | 0/1 | Planned | - |
+| 36. Sampled Bottleneck and Targeted Change | 1/1 | In Progress | - |
 | 37. Verified Improvement and CI Decision | TBD | Not started | - |
 
 ## Rolling Horizon

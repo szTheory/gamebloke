@@ -25,7 +25,7 @@ does not.
 
 ### Diagnosis and Improvement
 
-- [ ] **PERF-03**: A sampling profile tied to an identified symbolized build
+- [x] **PERF-03**: A sampling profile tied to an identified symbolized build
   attributes the dominant runtime cost to named code paths before optimization
   targets are selected. Profiled runs are used for attribution; unprofiled
   Release runs determine throughput.
@@ -74,7 +74,7 @@ does not.
 |---|---:|---|
 | PERF-01 | Phase 35 | Complete |
 | PERF-02 | Phase 35 | Complete |
-| PERF-03 | Phase 36 | Pending |
+| PERF-03 | Phase 36 | Complete |
 | PERF-04 | Phase 37 | Pending |
 | PERF-05 | Phase 37 | Pending |
 
