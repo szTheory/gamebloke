@@ -1298,13 +1298,17 @@ def strict_json_from_bytes(data: bytes, label: str) -> Any:
         refuse("guest-output-invalid", f"{label}: {exc}")
 
 
+def perf03_requirement_text(requirements: str) -> str:
+    match = re.search(r"(?ms)^- \[[ xX]\] \*\*PERF-03\*\*:\s*(.+?)(?=\n- \[[ xX]\]|\n### |\Z)", requirements)
+    if not match:
+        refuse("evidence-map-missing", "PERF-03 text was not found")
+    return " ".join(match.group(1).split())
+
+
 def requirement_map() -> dict[str, Any]:
     req = (ROOT / ".planning/workstreams/gba-runtime-performance/REQUIREMENTS.md").read_text()
     road = (ROOT / ".planning/workstreams/gba-runtime-performance/ROADMAP.md").read_text()
-    match = re.search(r"(?ms)^- \[ \] \*\*PERF-03\*\*:\s*(.+?)(?=\n- \[|\n### )", req)
-    if not match:
-        refuse("evidence-map-missing", "PERF-03 text was not found")
-    perf03 = " ".join(match.group(1).split())
+    perf03 = perf03_requirement_text(req)
     phase = re.search(r"(?ms)^### Phase 36:.*?(?=^### Phase 37:|\Z)", road)
     if not phase:
         refuse("evidence-map-missing", "Phase 36 roadmap text was not found")
@@ -1843,6 +1847,15 @@ def self_test_preflight() -> None:
 
 def self_test_attribution(profile: dict[str, Any], receipt_path: Path,
                           receipt: dict[str, Any], capture_dir: Path) -> None:
+    expected = "sample profile attributes the dominant runtime cost"
+    for checkbox in (" ", "x"):
+        synthetic_requirements = (
+            f"- [{checkbox}] **PERF-03**: sample profile attributes the dominant\n"
+            "  runtime cost\n- [ ] **PERF-04**: unrelated requirement\n"
+        )
+        if perf03_requirement_text(synthetic_requirements) != expected:
+            refuse("self-test-failed", f"PERF-03 checkbox state {checkbox!r} parsed incorrectly")
+
     def expect(code: str, mutate: Any) -> None:
         test = copy.deepcopy(profile)
         mutate(test)
