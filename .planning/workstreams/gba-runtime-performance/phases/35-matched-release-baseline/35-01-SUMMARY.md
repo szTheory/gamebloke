@@ -13,8 +13,8 @@ affects: [36-sampled-bottleneck-and-targeted-change]
 actuals:
   tokens: 36629
   tasks: 2
-  commits: 3
-commits: 3
+  commits: 4
+commits: 4
 plan_head_before: 98cc58281fca4d1689003b52029343ed4a8cc150
 plan_head_after: d141afcc8d80ede1af7ef7fa479d65a76fddfbab
 
@@ -88,6 +88,7 @@ status: complete
 - Added a native benchmark driver and benchmark-only build of the actual Libretro adapter. The required ARM CTest row emits one valid positive characterization and refuses a real short-work run as `invalid-guest-work`.
 - Collected five serial fresh-process samples in each of `core`, `core-pcm`, `retro-min`, `retro-video-hash`, and `retro-audio`. Every timed operation used neutral mask 0, with 24 warm-up frames followed by 120 measured guest frames.
 - Produced and validated receipt schema `gamebloke.phase35-release/1`. The selected Phase 36 workload is `core/neutral`; the retained same-mode untimed replay, fixture reconstruction, as-run and collection source manifests, build commands, executable digest, and profiler marker format are included.
+- Bound the receipt's compile-command arrays to the hash-checked `compile_commands.json` and Ninja output; self-tests reject edits to either recorded array.
 - Kept RIGHT/no-RIGHT observations outside the timing matrix as correctness evidence. The short-work control also ran separately and was not counted as throughput.
 - Verified the owner input overlay still matches all 10 captured SHA-256 digests; the index is unstaged, and the two task commits contain only the five Phase 35 files.
 
@@ -114,6 +115,7 @@ The receipt records the selected mode as `core/neutral`, the exact Release confi
 1. **Task 1: Admit the locked fixture and prove one bounded Release sample in the ARM gate** - `dda3fb1` (`feat`).
 2. **Task 2: Measure matched modes and validate the Phase 36 handoff** - `d141afc` (`fix`).
 3. **Post-review hardening: Close process, deadline, and short-work validation gaps** - `3ae5e19` (`fix`).
+4. **Post-review receipt-integrity fix: Bind recorded build commands to hashed evidence** - `b7f7d3d` (`fix`).
 
 The GSD executor could not stage metadata from its sandbox because `.git/index.lock` is not writable there. The orchestrator persisted the phase summary and workstream state with the file-scoped GSD commit flow. The final security audit closed all registered high findings; no Phase 36 profiling was started.
 
@@ -177,7 +179,14 @@ The GSD executor could not stage metadata from its sandbox because `.git/index.l
 - **Files modified:** `tests/gates/phase35_benchmark.py`.
 - **Verification:** Focused self-tests cover a SIGTERM-ignoring descendant, delayed process launch, selector creation failure, malformed manifest input, and callback-bearing short work. The final receipt, ARM JUnit, selected replay, code review, and security audit passed.
 
-**Total deviations:** 6 auto-fixed correctness/security issues. No new dependencies were added, and no Phase 36 implementation was started.
+**7. [Rule 2 - Receipt integrity] Compare recorded build-command arrays with their hash-bound evidence**
+- **Found during:** Final Phase 35 code review.
+- **Issue:** The validator checked the evidence digests and used the observed compile commands to verify compiled files, but it did not compare the receipt's command arrays with those observations.
+- **Fix:** Compare the receipt's `compile_commands` with the parsed hash-checked `compile_commands.json` and `effective_target_commands` with the hash-checked Ninja output. Add independent receipt self-test controls that mutate each array while retaining its digest.
+- **Files modified:** `tests/gates/phase35_benchmark.py`.
+- **Verification:** `python3 -B tests/gates/phase35_benchmark.py validate --receipt private/phase35-matched-release-baseline/evidence/phase35-release-receipt.json --self-test` passed. The final code review confirmed the warning is closed; the 25-sample matrix was not rerun.
+
+**Total deviations:** 7 auto-fixed correctness/security issues. No new dependencies were added, and no Phase 36 implementation was started.
 
 ## Issues Encountered
 

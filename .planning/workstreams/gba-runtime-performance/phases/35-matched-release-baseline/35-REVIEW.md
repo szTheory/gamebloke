@@ -1,13 +1,14 @@
 ---
 phase: 35-matched-release-baseline
-reviewed: 2026-12-04T17:35:05Z
+reviewed: 2026-12-04T17:58:15Z
 depth: standard
-files_reviewed: 4
+files_reviewed: 5
 files_reviewed_list:
+  - tests/benchmarks/phase35_libretro.c
+  - tests/benchmarks/phase35_rkanoid.c
+  - tests/diagnostics.cmake
+  - tests/gates/homebrew_rkanoid.cmake
   - tests/gates/phase35_benchmark.py
-  - .planning/workstreams/gba-runtime-performance/phases/35-matched-release-baseline/35-01-SUMMARY.md
-  - .planning/workstreams/gba-runtime-performance/phases/35-matched-release-baseline/35-VALIDATION.md
-  - .planning/workstreams/gba-runtime-performance/phases/35-matched-release-baseline/35-SECURITY.md
 findings:
   critical: 0
   warning: 0
@@ -19,21 +20,21 @@ status: clean
 
 # Phase 35: Code Review Report
 
-**Reviewed:** 2026-12-04T17:35:05Z  
+**Reviewed:** 2026-12-04T17:58:15Z  
 **Depth:** standard  
-**Files Reviewed:** 4  
+**Files Reviewed:** 5  
 **Status:** clean
 
 ## Summary
 
-The follow-up review verified the process-group cleanup paths, selector-setup failure cleanup, absolute deadline handling across process launch, and typed refusal for malformed `changed_paths`. The added callback-bearing short-work self-test starts from a valid `retro-audio` sample, confirms positive audio/video callback counts, mutates only `measured_frames`, and expects `invalid-guest-work`; receipt validation reaches the fixed-work check before mode-output checks. The explicit timeout floor and earlier process leaks are resolved. Final receipt SHA-256 (`870724701c424d4c7cf2dd7072103a0b3187025acc0179861814454e6ddf5b5b`) matches the summary, validation, and security records. Its effective manifest binds the current benchmark script SHA-256 (`e318a5f3242f361de6373fbdf21fd72a68cd83dff4991d7b691be26239bf6cbb`). All reviewed files meet quality standards. No issues found.
+Follow-up review confirmed the receipt now compares its stored `compile_commands` array with the hash-checked `compile_commands.json` and its stored `effective_target_commands` array with the hash-checked current Ninja output. The self-test retains a positive control and adds one mutation control for each array. The previously reported receipt-integrity finding is closed. The focused receipt validation was reported passing; the 25-sample matrix was not rerun.
 
 ## Narrative Findings (AI reviewer)
 
-No remaining findings after the follow-up review.
+All reviewed files meet quality standards. No unresolved findings remain.
 
 ---
 
-_Reviewed: 2026-12-04T17:35:05Z_  
+_Reviewed: 2026-12-04T17:58:15Z_  
 _Reviewer: the agent (gsd-code-reviewer)_  
 _Depth: standard_
