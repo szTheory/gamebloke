@@ -6,7 +6,7 @@
     {
       "number": "35",
       "name": "Matched Release Baseline",
-      "status": "in_progress"
+      "status": "complete"
     },
     {
       "number": "36",
@@ -21,8 +21,8 @@
   ],
   "next": {
     "command": "$gsd-progress --next",
-    "label": "Advance to the next step (verify)",
-    "reason": "Phase 1 of 3 · 0% · ready to verify"
+    "label": "Advance to the next step",
+    "reason": "Phase 2 of 3 · 33% · executing"
   },
-  "updated_at": "2026-12-04T16:10:18.728Z"
+  "updated_at": "2026-12-04T18:19:26.021Z"
 }

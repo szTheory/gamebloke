@@ -32,7 +32,7 @@ and presentation, and hardware qualification are outside v11.
 
 ## Phases
 
-- [ ] **Phase 35: Matched Release Baseline** - Reproduce the admitted workload locally and in the existing ARM diagnostics lane, isolate timing boundaries, and prove the correctness check catches a bad run.
+- [x] **Phase 35: Matched Release Baseline** - Reproduce the admitted workload locally and in the existing ARM diagnostics lane, isolate timing boundaries, and prove the correctness check catches a bad run. (completed 2026-12-04)
 - [ ] **Phase 36: Sampled Bottleneck and Targeted Change** - Attribute the dominant cost on the fixed workload and make one bounded change supported by the profile.
 - [ ] **Phase 37: Verified Improvement and CI Decision** - Verify a same-host Release improvement with replay and decide whether runner evidence supports a CI speed threshold.
 
@@ -53,7 +53,7 @@ and presentation, and hardware qualification are outside v11.
 3. Matched measurements keep the guest timeline fixed while changing one boundary at a time. They distinguish canonical guest execution, adapter delivery, and video/audio capture or sink work where each can be isolated. They keep setup, build, and assertion overhead separate from the timed guest work. Enabling the Libretro audio callback also enables adapter PCM capture, so that comparison reports the combined path until a narrower measurement isolates its parts.
 4. A bounded characterization in the existing ARM diagnostics workflow uses the same admitted fixture, input and guest-work bounds for its selected mode and reports guest throughput separately from setup/build/test time. A deliberately stopped or invalid-frame run fails the same correctness gate even if it returns callbacks quickly. Missing and skipped required samples are visible in the result.
 
-**Plans**: 1/1 plans executed
+**Plans**: 1/1 plans complete
 - [x] 35-01-PLAN.md
 
 **Verification approach.** Reuse the manifest admission and the v10 `right`,
@@ -131,7 +131,7 @@ still permits the CI characterization disposition and cannot satisfy PERF-04.
 
 | Phase | Plans Complete | Status | Completed |
 |---|---|---|---|
-| 35. Matched Release Baseline | 1/1 | In Progress | - |
+| 35. Matched Release Baseline | 1/1 | Complete    | 2026-12-04 |
 | 36. Sampled Bottleneck and Targeted Change | TBD | Not started | - |
 | 37. Verified Improvement and CI Decision | TBD | Not started | - |
 

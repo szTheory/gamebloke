@@ -77,9 +77,9 @@ status: complete
 
 ## Performance
 
-- **Duration:** about 211 minutes from the first retained inventory capture through final verification.
+- **Duration:** about 241 minutes from the first retained inventory capture through final verification.
 - **First retained evidence:** 2026-12-04T14:08:45Z.
-- **Completed:** 2026-12-04T16:09:10Z.
+- **Completed:** 2026-12-04T18:09:30Z.
 - **Tasks:** 2.
 - **Files changed:** 5 benchmark and gate files.
 
@@ -117,7 +117,7 @@ The receipt records the selected mode as `core/neutral`, the exact Release confi
 3. **Post-review hardening: Close process, deadline, and short-work validation gaps** - `3ae5e19` (`fix`).
 4. **Post-review receipt-integrity fix: Bind recorded build commands to hashed evidence** - `b7f7d3d` (`fix`).
 
-The GSD executor could not stage metadata from its sandbox because `.git/index.lock` is not writable there. The orchestrator persisted the phase summary and workstream state with the file-scoped GSD commit flow. The final security audit closed all registered high findings; no Phase 36 profiling was started.
+The GSD executor could not stage metadata from its sandbox because Git index writes are disabled there. The orchestrator persisted the phase summary and workstream state with the file-scoped GSD commit flow. The final security audit closed all registered high findings; no Phase 36 profiling was started.
 
 ## Files Created/Modified
 
