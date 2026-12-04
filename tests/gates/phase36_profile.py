@@ -356,8 +356,13 @@ def run_bounded(argv: list[str], *, timeout: float, output_limit: int = MAX_PROC
     finally:
         if collector is not None:
             collector.close()
-        if not complete and child.poll() is None:
+        if not complete:
             _terminate_group(child.pid, child)
+            try:
+                child.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                _terminate_group(child.pid, child)
+                child.wait(timeout=1)
     return child.returncode, out, err, start_ns, end_ns
 
 
@@ -1961,6 +1966,44 @@ def self_test_attribution(profile: dict[str, Any], receipt_path: Path,
                 refuse("self-test-failed", f"oversized sample expected input-too-large, got {exc.code}")
         else:
             refuse("self-test-failed", "oversized sampler report was read")
+
+    with tempfile.TemporaryDirectory(prefix="gamebloke-phase36-group-timeout-",
+                                     dir="/private/tmp") as temp:
+        group_path = Path(temp) / "group.pid"
+        terminated_path = Path(temp) / "descendant.terminated"
+        descendant_code = (
+            "import os,signal,sys,time\n"
+            "def stop(_sig, _frame):\n"
+            "    with open(sys.argv[1], 'w') as stream: stream.write('terminated')\n"
+            "    raise SystemExit(0)\n"
+            "signal.signal(signal.SIGTERM, stop)\n"
+            "os.write(1, b'ready\\n')\n"
+            "time.sleep(30)\n"
+        )
+        parent_code = (
+            "import os,subprocess,sys; "
+            "open(sys.argv[1], 'w').write(str(os.getpid())); "
+            "subprocess.Popen([sys.executable, '-c', sys.argv[2], sys.argv[3]])"
+        )
+        group_pid: int | None = None
+        try:
+            try:
+                run_bounded([sys.executable, "-c", parent_code, str(group_path),
+                             descendant_code, str(terminated_path)],
+                            timeout=1, output_limit=1024)
+            except GateError as exc:
+                if exc.code != "process-timeout":
+                    refuse("self-test-failed", f"inherited-pipe control expected process-timeout, got {exc.code}")
+            else:
+                refuse("self-test-failed", "inherited-pipe descendant did not time out")
+            if not group_path.is_file():
+                refuse("self-test-failed", "inherited-pipe control did not start its process group")
+            group_pid = int(group_path.read_text())
+            if not terminated_path.is_file():
+                refuse("self-test-failed", "timed-out process group left its pipe-holding descendant alive")
+        finally:
+            if group_pid is not None:
+                _terminate_group(group_pid)
 
     with tempfile.TemporaryDirectory(prefix="gamebloke-phase36-output-limit-",
                                      dir="/private/tmp") as temp:
