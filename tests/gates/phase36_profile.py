@@ -2272,6 +2272,22 @@ def validate_junit_bytes(data: bytes, expected_names: list[str]) -> dict[str, An
             "errors": 0, "skipped": 0, "disabled": 0}
 
 
+def validate_ctest_executable(executable: Path, build_dir: Path) -> None:
+    reject_lexical_parent_components(executable, "CTest executable")
+    if not executable.is_absolute():
+        refuse("ctest-selection-mismatch", f"CTest executable is not absolute: {executable}")
+    safe_build = scratch_path(build_dir, "CTest build directory")
+    safe_executable = scratch_path(executable, "CTest executable")
+    try:
+        build_root = safe_build.resolve(strict=True)
+        executable_path = safe_executable.resolve(strict=True)
+    except OSError as exc:
+        refuse("ctest-selection-mismatch", f"CTest executable/build path is missing: {exc}")
+    if (executable_path == build_root or not is_inside(executable_path, build_root) or
+            not executable_path.is_file() or not os.access(executable_path, os.X_OK)):
+        refuse("ctest-selection-mismatch", f"focused test executable escapes build: {executable}")
+
+
 def validate_ctest_selection(path: Path, expected_names: list[str], build_dir: Path,
                              *, arm: bool = False) -> None:
     doc = strict_json(path, 4_000_000)
@@ -2293,8 +2309,51 @@ def validate_ctest_selection(path: Path, expected_names: list[str], build_dir: P
             if row.get("name") != "homebrew.rkanoid.gameplay" or \
                not any(arg == f"-DBIN={build_dir}" for arg in command):
                 refuse("ctest-selection-mismatch", "ARM route command is not bound to candidate build")
-        elif not is_inside(Path(command[0]), build_dir):
-            refuse("ctest-selection-mismatch", f"focused test executable escapes build: {command[0]}")
+        else:
+            validate_ctest_executable(Path(command[0]), build_dir)
+
+
+def self_test_ctest_containment() -> None:
+    with tempfile.TemporaryDirectory(prefix="gamebloke-phase36-", dir="/private/tmp") as temp:
+        task_root = Path(temp)
+        build_dir = task_root / "build"
+        outside_dir = task_root / "outside"
+        build_dir.mkdir()
+        outside_dir.mkdir()
+        outside_executable = outside_dir / "test"
+        outside_executable.write_text("#!/bin/sh\nexit 0\n")
+        outside_executable.chmod(0o700)
+        selection_path = task_root / "ctest-selection.json"
+
+        def write_selection(executable: str) -> None:
+            selection_path.write_text(json.dumps({
+                "kind": "ctestInfo",
+                "tests": [{
+                    "name": "time.events.refusal",
+                    "command": [executable],
+                    "properties": [{"name": "WORKING_DIRECTORY", "value": str(build_dir)}],
+                }],
+            }))
+
+        write_selection(str(build_dir / "../outside/test"))
+        try:
+            validate_ctest_selection(selection_path, ["time.events.refusal"], build_dir)
+        except GateError as exc:
+            if exc.code not in ("unsafe-input-path", "ctest-selection-mismatch"):
+                refuse("self-test-failed", f"CTest traversal expected path refusal, got {exc.code}")
+        else:
+            refuse("self-test-failed", "CTest build/../outside executable was accepted")
+
+        in_build_link = build_dir / "test"
+        in_build_link.symlink_to(outside_executable)
+        write_selection(str(in_build_link))
+        try:
+            validate_ctest_selection(selection_path, ["time.events.refusal"], build_dir)
+        except GateError as exc:
+            if exc.code not in ("unsafe-input-path", "ctest-selection-mismatch"):
+                refuse("self-test-failed", f"CTest symlink escape expected path refusal, got {exc.code}")
+        else:
+            refuse("self-test-failed", "CTest symlink executable outside build was accepted")
 
 
 def validate_candidate_mode(candidate: dict[str, Any], receipt: dict[str, Any],
@@ -2747,6 +2806,7 @@ def self_test_candidate(candidate: dict[str, Any], receipt_path: Path,
     wrong_selection = FOCUSED_NAMES[:-1] + ["phase.not_selected"]
     expect("junit-selection-mismatch", lambda: validate_junit_bytes(
         synthetic_junit(wrong_selection), FOCUSED_NAMES))
+    self_test_ctest_containment()
 
 
 def do_candidate(args: argparse.Namespace) -> None:
