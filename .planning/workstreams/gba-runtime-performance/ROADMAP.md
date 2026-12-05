@@ -162,9 +162,9 @@ still permits the CI characterization disposition and cannot satisfy PERF-04.
   4. Receipts (fast.json etc.) record the committed driver sha; 37-COMPARISON/37-CI-DISPOSITION digests and PERF-04/05 wording are updated (landed patch, scoped to one host/fixture/core-neutral); 37-REVIEW is refreshed or marked superseded for the final driver.
   5. Commits are path-scoped; the owner's uncommitted files (AGENTS.md, CMakeLists.txt, adapters/libretro, cmake/CheckContract.cmake, contracts/evidence.json, docs/*, tests/gates/contract_case.cmake, tests/inventory/ci.txt, tests/libretro_frontend_test.c) are never staged or reverted.
 Deferred (recorded debt): wiring unit tests into CTest/inventory (touches owner-dirty files), receipt validate subcommand, hosted ARM lane run, fresh-clone reproducibility of private/ evidence.
-**Plans:** 3 plans
+**Plans:** 1/3 plans executed
 
 Plans:
-- [ ] 38-01-PLAN.md — Narrow the owner-overlay check for live AGENTS.md, add preflight and negative-control tests (wave 1)
+- [x] 38-01-PLAN.md — Narrow the owner-overlay check for live AGENTS.md, add preflight and negative-control tests (wave 1)
 - [ ] 38-02-PLAN.md — Land the Phase 36 candidate in src/machine.c with a refusal-postcondition test; full diagnostics-arm CTest (wave 2)
 - [ ] 38-03-PLAN.md — Focused review, regenerate the canonical receipt, update digests, trust note, STATE fix (wave 3)
