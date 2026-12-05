@@ -20,7 +20,7 @@
 **Success Criteria**:
 1. `ctest` runs the Python gate unit tests and the CI inventory lists them; a deliberately broken gate fails the lane.
 2. Each consumed receipt kind has a `validate` subcommand that rejects malformed, stale-digest, and wrong-schema receipts (negative controls pass).
-3. A fresh clone without `private/` yields the documented "local-only evidence missing" result for each dependent gate, tested.
+3. A fresh clone without `private/` yields the documented "local-only evidence missing" result for each dependent Phase 37 gate (arm, compare, `verify-phase37-fast.sh`), tested; Phase 35/36 validators are out of scope.
 4. The full local `cmake --workflow --preset ci` passes before the PR.
 
 ### Phase 40: Semantic Menu-to-Gameplay Witness

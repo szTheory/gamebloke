@@ -22,7 +22,8 @@ fast-boot image; `agb` direct-start, BIOS-none, ROM-only, no saves.
   lane, measure-cost) has a `validate` subcommand that rejects a malformed,
   stale-digest, or wrong-schema receipt, with a negative control.
 - [ ] **GATE-03**: On a fresh clone without ignored `private/` evidence, every
-  gate that needs it exits with a documented, tested "local-only evidence
+  Phase 37 arm/compare gate and the `verify-phase37-fast.sh` route that later
+  phases consume (the Phase 35/36 receipt validators are out of scope) exits with a documented, tested "local-only evidence
   missing" result rather than a crash or a false pass.
 
 ### Semantic Witness
