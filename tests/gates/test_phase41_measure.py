@@ -670,6 +670,54 @@ class UnexpectedStopTests(StubCase):
 NO_BIOS_VALUES = (4, 5, 6, 7, 8, 9, 10, 11)
 
 
+class PathRefusalTests(StubCase):
+    def outside_copy(self, source: Path) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        target = Path(tmp.name) / source.name
+        shutil.copy2(source, target)
+        return target
+
+    def test_outside_driver_refuses_before_any_launch(self):
+        self.assertEqual(self.stub.finish(mutation={}).code, 0)
+        launches = self.stub.launches
+        for name, kwargs in (("driver", {"driver": self.outside_copy(self.stub.driver)}),
+                             ("witness", {"witness_driver":
+                                          self.outside_copy(self.stub.witness)})):
+            with self.subTest(path=name):
+                before = list(self.stub.root.glob("fin-*"))
+                with self.assertRaises(measure.MeasureError) as caught:
+                    run_dir = self.stub.root / ("fin-x%s" % name)
+                    (run_dir / "records").mkdir(parents=True)
+                    base = dict(root=self.stub.root, driver=self.stub.driver,
+                                fixture=self.stub.fixture, sched=self.stub.sched,
+                                run_dir=run_dir, cache={}, started=0.0, pairs=1, timeout=30.0,
+                                driver_override=True)
+                    base.update(kwargs)
+                    with self.stub.patched({}):
+                        measure.finish_run(**base)
+                self.assertEqual(caught.exception.code, "evidence-root-unsafe")
+                self.assertEqual(self.stub.launches, launches)
+                self.assertEqual(list((run_dir / "records").iterdir()), [])
+                self.assertEqual(len(list(self.stub.root.glob("fin-*"))), len(before) + 1)
+
+    def test_stop_receipt_failure_keeps_the_stop_exit_code_and_decision(self):
+        self.assertEqual(self.stub.finish(mutation={}).code, 0)
+        boom = measure.MeasureError("paths", "evidence-root-unsafe", "forced")
+        with mock.patch.object(measure, "build_receipt", side_effect=boom):
+            owner = self.stub.finish(mutation={"core-pcm-pair0-b": cpu_mutation(6)})
+            plain = self.stub.finish(mutation={"core-pcm-pair0-b": cpu_mutation(2)})
+        self.assertEqual(owner.code, 3)
+        self.assertTrue((owner.run_dir / "OWNER-DECISION.md").is_file())
+        self.assertIn("owner-decision bios-none-stop GBL_CPU_STOP_SWI_NO_BIOS", owner.err)
+        self.assertIn("stop receipt not written (evidence-root-unsafe)", owner.err)
+        self.assertIsNone(owner.receipt)
+        self.assertEqual(plain.code, 4)
+        self.assertIn("stopped core-pcm-pair0-b", plain.err)
+        self.assertIn("stop receipt not written", plain.err)
+        self.assertTrue((plain.run_dir / "records" / "core-pcm-pair0-b.json").is_file())
+
+
 class OwnerDecisionTests(StubCase):
     def decision(self, reason: int) -> Finished:
         done = self.stub.finish(mutation={"core-pcm-pair0-b": cpu_mutation(reason)})

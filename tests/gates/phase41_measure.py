@@ -467,6 +467,22 @@ def build_driver(build_dir: Path) -> Dict[str, str]:
     return cache
 
 
+def preflight_paths(root: Path, driver: Path, fixture: Path, witness_driver: Optional[Path],
+                    run_dir: Optional[Path] = None) -> None:
+    """Refuse every path the receipt will name before any launch spends measurement time.
+
+    rel() raises evidence-root-unsafe for a path outside the repository root. Running it
+    here means a long series is never discarded, and a recorded stop never loses its
+    receipt, because of a path refusal that could have been known up front."""
+    paths = [driver, fixture, root / ORACLE_RELATIVE, root / FACTS_RELATIVE]
+    if witness_driver is not None:
+        paths.append(witness_driver)
+    if run_dir is not None:
+        paths.append(run_dir / "records")
+    for path in paths:
+        rel(path, root)
+
+
 def file_row(path: Path, root: Optional[Path] = None) -> Dict[str, Any]:
     return {"path": rel(path, root), "sha256": sha_file(path), "size": path.stat().st_size}
 
@@ -838,6 +854,7 @@ def measure_command(args: argparse.Namespace) -> int:
         raise MeasureError("witness", "witness-driver-missing", "witness driver binary is missing")
     if sha_file(fixture) != FIXTURE_SHA256:
         raise MeasureError("fixture", "image-sha-mismatch", rel(fixture))
+    preflight_paths(root, driver, fixture, witness_driver)
     run_dir = make_run_dir(evidence_root)
     return finish_run(root, driver=driver, fixture=fixture, sched=sched, run_dir=run_dir,
                       cache=cache, started=started, pairs=args.pairs, timeout=args.timeout,
@@ -936,12 +953,31 @@ def write_receipt(receipt_path: Path, receipt: Dict[str, Any]) -> None:
         0o600)
 
 
+def try_write_stop_receipt(receipt_path: Path, root: Path, sched: Dict[str, Any],
+                           result: Dict[str, Any], driver: Path, fixture: Path, run_dir: Path,
+                           cache: Dict[str, str], started: float, driver_override: bool) -> bool:
+    """Write the receipt of a recorded stop; a failure here never hides the stop itself.
+
+    The raw records and any OWNER-DECISION.md are already on disk and the caller still
+    returns the stop exit code (3 or 4), so a recorded stop is not reported as a refusal."""
+    try:
+        write_receipt(receipt_path, build_receipt(root, sched, result, driver, fixture, run_dir,
+                                                  cache, started, driver_override=driver_override))
+    except (MeasureError, OSError) as exc:
+        print("phase41-measure: stop receipt not written (%s); the retained records and the "
+              "stop are kept" % (exc.code if isinstance(exc, MeasureError)
+                                 else exc.__class__.__name__), file=sys.stderr)
+        return False
+    return True
+
+
 def finish_run(root: Path, *, driver: Path, fixture: Path, sched: Dict[str, Any],
                run_dir: Path, cache: Dict[str, str], started: float, pairs: int,
                timeout: float, driver_override: bool, witness_driver: Optional[Path] = None,
                sleep: Callable[[float], None] = time.sleep,
                clock_ns: Callable[[], int] = time.monotonic_ns) -> int:
     """Run the series, record every stop, write the receipt, return the exit code."""
+    preflight_paths(root, driver, fixture, witness_driver, run_dir)
     result = run_measurement(root, driver=driver, fixture=fixture, fixture_sha256=FIXTURE_SHA256,
                              sched=sched, run_dir=run_dir, pairs=pairs, timeout=timeout,
                              sleep=sleep, clock_ns=clock_ns)
@@ -951,16 +987,16 @@ def finish_run(root: Path, *, driver: Path, fixture: Path, sched: Dict[str, Any]
         workload = {"schedule": sched["events"], "image_sha256": FIXTURE_SHA256,
                     "profile": "agb/direct-start/none/rom-only"}
         decision = write_owner_decision(run_dir, stop, workload, root=root)
-        write_receipt(receipt_path, build_receipt(root, sched, result, driver, fixture, run_dir,
-                                                  cache, started, driver_override=driver_override))
+        try_write_stop_receipt(receipt_path, root, sched, result, driver, fixture, run_dir,
+                               cache, started, driver_override)
         print("phase41-measure: owner-decision bios-none-stop %s (see %s); the GSD run must "
               "stop at a blocking-human gate" % (stop["cpu_stop_name"], safe_rel(decision, root)),
               file=sys.stderr)
         return 3
     if result["status"] != "measured":
         stop = result["stops"][0]
-        write_receipt(receipt_path, build_receipt(root, sched, result, driver, fixture, run_dir,
-                                                  cache, started, driver_override=driver_override))
+        try_write_stop_receipt(receipt_path, root, sched, result, driver, fixture, run_dir,
+                               cache, started, driver_override)
         print("phase41-measure: stopped %s: %s" % (stop["sample_id"], stop["cause"]),
               file=sys.stderr)
         return 4
