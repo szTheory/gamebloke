@@ -305,6 +305,37 @@
 
 ---
 
+## Milestone: v11.0 — GBA Runtime Performance
+
+**Shipped:** 2026-12-05
+**Phases:** 4 | **Plans:** 7
+
+### What Was Built
+- A source-bound Release receipt comparing five fixed-work modes, handing Phase 36 a verified core/neutral replay and measurement window.
+- A symbolized sampling profile identified the external copy leaf; a bounded in-place preview candidate raised median FPS 4.307 to 7.457 (one host, `rkanoid-fast-smoke`, core/neutral) and is landed in `src/machine.c` with refusal-postcondition tests.
+- A canonical local route and ARM CI lane with a characterization-only CI disposition (no speed threshold).
+
+### What Worked
+- Digest-bound receipts made every claim re-checkable; the milestone audit's integration pass caught a real broken route that per-phase verification missed.
+- Fan-out research with adversarial lenses converged quickly on a small, scoped gap-closure phase.
+
+### What Was Inefficient
+- The canonical route was coupled to byte-exact uncommitted owner files (INT-1), and the improvement was left as a scratch-only gitignored patch until Phase 38.
+- Receipts were produced from an uncommitted driver; review predated the final driver commit.
+
+### Patterns Established
+- Narrow live-tree guards to build-relevant files and record excluded live hashes in the receipt; keep negative controls.
+- Never archive phase directories that tracked gate scripts read by fixed path.
+
+### Key Lessons
+- Run the audit's integration check before declaring a perf route "canonical"; commit the driver before generating receipts.
+- Evidence under gitignored `private/` is locally verifiable only; a fresh clone should fail fast with a clear message.
+
+### Cost Observations
+- Model mix and session count were not recorded.
+
+---
+
 ## Cross-Milestone Trends
 
 Eight milestone entries are recorded in this retrospective. Each established that evidence must be bound to the exact claim and that missing observations stay open instead of being inferred from adjacent results.
@@ -321,6 +352,7 @@ Eight milestone entries are recorded in this retrospective. Each established tha
 | v6.0 | Unknown | 2 complete | A relocated installed consumer and source-bound host-fit report preserve the exact integration boundary and its unknowns. |
 | v7.0 | Unknown | 2 complete | Bounded retail triage and a separate real-module Libretro diagnostic completed without relaxing the commercial route gates. |
 | v10.0 | Not recorded | 4 complete | Candidate promotion now requires distinct evidence, admission, and measured recurring cost; no new fixture was justified. |
+| v11.0 | Not recorded | 4 complete | Verified fixture-specific speedup landed; audit-driven gap closure decoupled the canonical route from unrelated owner edits. |
 
 ### Cumulative Quality
 
