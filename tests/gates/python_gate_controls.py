@@ -27,7 +27,7 @@ COPY_GLOBS = (
 )
 
 # Unittest targets for the unmutated copy; later plans extend this tuple.
-CLEAN_TARGETS = ("test_phase37_arm", "test_phase37_compare")
+CLEAN_TARGETS = ("test_phase37_arm", "test_phase37_compare", "test_phase37_fresh_clone")
 
 ARM_ANCHOR = 'LIVE_UNCHECKED = frozenset({"AGENTS.md", "tests/inventory/ci.txt"})'
 COMPARE_ANCHOR = 'refuse("ci-test-result-masking-property", f"{name}: {prop_name}")'

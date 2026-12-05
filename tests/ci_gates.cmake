@@ -168,7 +168,7 @@ if(GBL_LANE STREQUAL "ci")
   # Python gate unit tests (GATE-01). ci lane only: the hygiene lane has no Python
   # guarantee. Later plans add modules to this one-line list.
   find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
-  foreach(module IN ITEMS arm compare)
+  foreach(module IN ITEMS arm compare fresh_clone)
     gbl_add_test(
       NAME gates.phase37.${module}.unit
       LABELS gate unit
