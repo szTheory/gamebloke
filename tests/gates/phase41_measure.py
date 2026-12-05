@@ -48,6 +48,49 @@ ORACLE_RELATIVE = "tests/gates/rkanoid_witness_oracle.cmake"
 FACTS_RELATIVE = "tests/witness/rkanoid-witness-facts.txt"
 VARIANTS = ("core", "core-pcm", "core-video-hash")
 STOPS_NONE = "no stop met; ended at cycle budget"
+SERIES_IDS = ("core-pcm", "core-video-hash")
+REALTIME_CYCLES_PER_SECOND = 16777216
+REALTIME_FRAME_RATE_CONTEXT = 59.7275
+NOT_MEASURED = (
+    {"id": "retro-min",
+     "reason": "the frontend path sets a one-event input timeline at the current cycle every "
+               "frame and cannot reproduce the cycle-exact schedule"},
+    {"id": "retro-video-hash",
+     "reason": "the frontend path sets a one-event input timeline at the current cycle every "
+               "frame and cannot reproduce the cycle-exact schedule"},
+    {"id": "retro-audio",
+     "reason": "the frontend path sets a one-event input timeline at the current cycle every "
+               "frame and cannot reproduce the cycle-exact schedule"},
+)
+_PROMOTE = ("a leaf above about 20 percent of sampled time on the in-game workload and "
+            "same-runner repeatability")
+FOLLOW_ON = (
+    {"id": "reprofile-in-game", "title": "Re-profile the in-game workload",
+     "evidence": "retained Phase 36 records owner-state-before.json and "
+                 "profile-build-identity.json, and the Phase 37 comparison.json records "
+                 "(file names only, no copied numbers)",
+     "promote_when": _PROMOTE,
+     "defer_because": "the Phase 36 profile used the title workload, not the in-game one",
+     "started": False},
+    {"id": "hosted-runner-variance", "title": "Hosted-runner variance study",
+     "evidence": "this local characterization is one host only; Phase 37 comparison.json "
+                 "records are local",
+     "promote_when": _PROMOTE,
+     "defer_because": "no speed gate exists yet, so hosted variance changes no decision",
+     "started": False},
+    {"id": "real-time-throughput", "title": "Real-time throughput toward the hardware frame rate",
+     "evidence": "this receipt reports guest FPS as context only against the real-time "
+                 "frame rate; it is not a claim",
+     "promote_when": _PROMOTE,
+     "defer_because": "a future requirement, outside this phase",
+     "started": False},
+    {"id": "capture-path-cost", "title": "Cost of the PCM and video-hash capture paths",
+     "evidence": "this receipt separates the two capture series; Phase 37 comparison.json "
+                 "records cover the title workload only",
+     "promote_when": _PROMOTE,
+     "defer_because": "capture cost is reported here as a characterization, not a target",
+     "started": False},
+)
 PRIVATE_DEPENDENT_COMMANDS = frozenset({"measure"})
 PRIVATE_FREE_COMMANDS = frozenset({"validate", "control-stop"})
 TIMEOUT_TERMINATION = 1
@@ -96,10 +139,11 @@ class Launch(NamedTuple):
     too_large: bool
 
 
-def rel(path: Path) -> str:
+def rel(path: Path, root: Optional[Path] = None) -> str:
     """Repository-root-relative POSIX path; never absolute."""
+    base = (root or ROOT).resolve()
     try:
-        return path.resolve().relative_to(ROOT).as_posix()
+        return path.resolve().relative_to(base).as_posix()
     except ValueError:
         raise MeasureError("paths", "evidence-root-unsafe",
                            "path is outside the repository root")
@@ -302,8 +346,8 @@ def build_driver(build_dir: Path) -> Dict[str, str]:
     return cache
 
 
-def file_row(path: Path) -> Dict[str, Any]:
-    return {"path": rel(path), "sha256": sha_file(path), "size": path.stat().st_size}
+def file_row(path: Path, root: Optional[Path] = None) -> Dict[str, Any]:
+    return {"path": rel(path, root), "sha256": sha_file(path), "size": path.stat().st_size}
 
 
 def sample_cause(launch: Launch) -> Tuple[str, str]:
@@ -329,27 +373,237 @@ def ceiling_object() -> Dict[str, Any]:
     }
 
 
-def run_tracer(root: Path, driver: Path, fixture: Path, sched: Dict[str, Any],
-               run_dir: Path, timeout: float) -> Tuple[Dict[str, Any], Optional[str]]:
-    sample_id = "core-pcm-pair0-a"
-    argv = driver_argv(driver, sched, fixture, FIXTURE_SHA256, "core", sample_id)
-    outcome = launch_driver(argv, timeout)
-    kind, cause = sample_cause(outcome)
-    if outcome.stdout:
-        atomic_write_private_file(run_dir / "records" / (sample_id + ".json"),
-                                  outcome.stdout, 0o600)
-    if kind:
-        return {}, "%s: %s" % (sample_id, cause)
-    try:
-        record = parse_record(outcome.stdout, sched)
-    except MeasureError as exc:
-        if exc.code == "driver-output-malformed":
-            return {}, "%s: driver-output-malformed: %s" % (sample_id, exc.detail)
-        raise
-    cause_text = unclean_cause(record)
-    if cause_text:
-        return {}, "%s: %s" % (sample_id, cause_text)
-    return record, None
+def abba_order(pair_count: int) -> List[Tuple[str, str]]:
+    return [("a", "b") if i % 2 == 0 else ("b", "a") for i in range(pair_count)]
+
+
+def stats(values: Sequence[float]) -> Dict[str, float]:
+    ordered = sorted(values)
+    count = len(ordered)
+    if count == 0:
+        raise MeasureError("stats", "arguments-invalid", "no values")
+    middle = count // 2
+    median = ordered[middle] if count % 2 == 1 else (ordered[middle - 1] + ordered[middle]) / 2
+    return {"min": ordered[0], "median": median, "max": ordered[-1],
+            "spread": ordered[-1] - ordered[0]}
+
+
+def guest_fps(cycles: int, elapsed_ns: int, frame_cycles: int) -> float:
+    return cycles / frame_cycles * 1e9 / elapsed_ns
+
+
+def check_guest_work_equal(records: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    if not records:
+        raise MeasureError("equality", "guest-output-mismatch", "no records")
+    first = records[0]
+    for field in ("final_cycles", "retired_instructions", "frame_sha256", "ram_sha256"):
+        for record in records:
+            if record[field] != first[field]:
+                raise MeasureError("equality", "guest-output-mismatch",
+                                   "%s differs at %s" % (field, record.get("sample_id", "?")))
+    pcm_records = [r for r in records if r["variant"] == "core-pcm"]
+    for record in pcm_records:
+        if record["pcm_bytes"] <= 0:
+            raise MeasureError("equality", "capture-count-mismatch",
+                               "pcm_bytes at %s" % record.get("sample_id", "?"))
+        for field in ("pcm_bytes", "pcm_sha256"):
+            if record[field] != pcm_records[0][field]:
+                raise MeasureError("equality", "guest-output-mismatch",
+                                   "%s differs at %s" % (field, record.get("sample_id", "?")))
+    for record in records:
+        name = record.get("sample_id", "?")
+        if record["variant"] != "core-pcm" and \
+                (record["pcm_bytes"] != 0 or record["pcm_sha256"] is not None):
+            raise MeasureError("equality", "capture-count-mismatch", "pcm output at %s" % name)
+        expected = record["last_epoch"] + 1 if record["variant"] == "core-video-hash" else 0
+        if record["video_hashes"] != expected:
+            raise MeasureError("equality", "capture-count-mismatch",
+                               "video_hashes at %s" % name)
+    return {"equal": True, "final_cycles": first["final_cycles"],
+            "retired_instructions": first["retired_instructions"],
+            "frame_sha256": first["frame_sha256"], "ram_sha256": first["ram_sha256"]}
+
+
+def sign_of(value: int) -> str:
+    return "+" if value > 0 else ("-" if value < 0 else "0")
+
+
+def summarize(records: Sequence[Dict[str, Any]], sched: Dict[str, Any],
+              pairs: int) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+    series_out: Dict[str, Any] = {}
+    variants: Dict[str, Any] = {}
+    deltas: Dict[str, Any] = {}
+    separation: Dict[str, Any] = {}
+    order = abba_order(pairs)
+    for series in SERIES_IDS:
+        mine = [r for r in records if r["series"] == series]
+        by_slot: Dict[str, List[Dict[str, Any]]] = {"a": [], "b": []}
+        for record in sorted(mine, key=lambda r: (r["pair"], r["slot"])):
+            by_slot[record["slot"]].append(record)
+        series_out[series] = {
+            "pairs": pairs,
+            "order": ["".join(pair) for pair in order],
+            "sample_ids": [r["sample_id"] for r in mine],
+        }
+        for slot, variant in (("a", "core"), ("b", series)):
+            rows = by_slot[slot]
+            elapsed = [r["elapsed_ns"] for r in rows]
+            fps = [guest_fps(r["final_cycles"], r["elapsed_ns"], sched["frame_cycles"])
+                   for r in rows]
+            ratio = [r["final_cycles"] / REALTIME_CYCLES_PER_SECOND /
+                     (r["elapsed_ns"] / 1e9) for r in rows]
+            variants["%s/%s" % (series, variant)] = {
+                "series": series, "variant": variant, "slot": slot,
+                "samples": [r["sample_id"] for r in rows],
+                "elapsed_ns_values": elapsed, "elapsed_ns": stats(elapsed),
+                "guest_fps_values": fps, "guest_fps": stats(fps),
+                "realtime_ratio": stats(ratio),
+                "realtime_context": {
+                    "gba_cycles_per_second": REALTIME_CYCLES_PER_SECOND,
+                    "realtime_frame_rate_context_only": REALTIME_FRAME_RATE_CONTEXT,
+                },
+            }
+        delta = [b["elapsed_ns"] - a["elapsed_ns"] for a, b in zip(by_slot["a"], by_slot["b"])]
+        signs = [sign_of(d) for d in delta]
+        deltas[series] = {"b_minus_a_ns": delta, "median_ns": stats(delta)["median"],
+                          "signs": signs}
+        b_rows = by_slot["b"]
+        entry: Dict[str, Any] = {
+            "median_paired_delta_ns": stats(delta)["median"],
+            "all_pairs_same_sign": len(set(signs)) == 1 and signs[0] != "0",
+        }
+        if series == "core-pcm":
+            entry["pcm_bytes"] = b_rows[0]["pcm_bytes"]
+            entry["pcm_sha256"] = b_rows[0]["pcm_sha256"]
+        else:
+            entry["video_hashes"] = b_rows[0]["video_hashes"]
+        separation[series] = entry
+    return series_out, variants, deltas, separation
+
+
+def retain_raw(run_dir: Path, sample_id: str, raw: bytes) -> None:
+    if raw:
+        atomic_write_private_file(run_dir / "records" / (sample_id + ".json"), raw, 0o600)
+
+
+def run_measurement(root: Path, *, driver: Path, fixture: Path, fixture_sha256: str,
+                    sched: Dict[str, Any], run_dir: Path, pairs: int = 6,
+                    timeout: float = DEFAULT_TIMEOUT,
+                    sleep: Callable[[float], None] = time.sleep,
+                    clock_ns: Callable[[], int] = time.monotonic_ns) -> Dict[str, Any]:
+    records: List[Dict[str, Any]] = []
+    stops: List[Dict[str, Any]] = []
+    order = abba_order(pairs)
+    launched = 0
+    for series in SERIES_IDS:
+        previous_end: Optional[int] = None
+        for pair, slots in enumerate(order):
+            for slot in slots:
+                sample_id = "%s-pair%d-%s" % (series, pair, slot)
+                variant = "core" if slot == "a" else series
+                argv = driver_argv(driver, sched, fixture, fixture_sha256, variant, sample_id)
+                if launched:
+                    sleep(LAUNCH_GAP_SECONDS)
+                launched += 1
+                began = clock_ns()
+                outcome = launch_driver(argv, timeout)
+                ended = clock_ns()
+                if previous_end is not None and began - previous_end > PAIR_GAP_MAX_NS:
+                    raise MeasureError("series", "pair-gap-invalid",
+                                       "gap before %s exceeds the limit" % sample_id)
+                previous_end = ended
+                retain_raw(run_dir, sample_id, outcome.stdout)
+                kind, cause = sample_cause(outcome)
+                record: Optional[Dict[str, Any]] = None
+                if not kind:
+                    try:
+                        record = parse_record(outcome.stdout, sched)
+                    except MeasureError as exc:
+                        if exc.code != "driver-output-malformed":
+                            raise
+                        kind, cause = "malformed-output", "driver-output-malformed: " + exc.detail
+                if record is not None and (record["label"] != sample_id or
+                                           record["variant"] != variant):
+                    record = None
+                    kind, cause = "malformed-output", \
+                        "driver-output-malformed: label or variant differs"
+                if record is not None:
+                    unclean = unclean_cause(record)
+                    if unclean:
+                        kind, cause = "guest-stop", unclean
+                        record = None
+                if kind:
+                    stops.append({"sample_id": sample_id, "kind": kind, "cause": cause})
+                    return {"status": "stopped", "records": records, "stops": stops,
+                            "stop_sample_id": sample_id, "series": {}, "variants": {},
+                            "paired_deltas": {}, "separation": {}, "guest_work": None}
+                assert record is not None
+                record["sample_id"] = sample_id
+                record["series"] = series
+                record["slot"] = slot
+                record["pair"] = pair
+                record["launch_start_ns"] = began
+                record["launch_end_ns"] = ended
+                records.append(record)
+    guest_work = check_guest_work_equal(records)
+    series_out, variants, deltas, separation = summarize(records, sched, pairs)
+    return {"status": "measured", "records": records, "stops": [], "stop_sample_id": None,
+            "series": series_out, "variants": variants, "paired_deltas": deltas,
+            "separation": separation, "guest_work": guest_work}
+
+
+def build_receipt(root: Path, sched: Dict[str, Any], result: Dict[str, Any], driver: Path,
+                  fixture: Path, run_dir: Path, cache: Dict[str, str], started: float,
+                  driver_override: bool = False) -> Dict[str, Any]:
+    retained: Dict[str, Any] = {
+        "driver": file_row(driver, root), "fixture": file_row(fixture, root),
+        "oracle": file_row(root / ORACLE_RELATIVE, root),
+        "facts": file_row(root / FACTS_RELATIVE, root),
+    }
+    for record in result["records"]:
+        retained["record:" + record["sample_id"]] = file_row(
+            run_dir / "records" / (record["sample_id"] + ".json"), root)
+    with open(__file__, "rb") as handle:
+        task_driver_sha = hashlib.sha256(handle.read()).hexdigest()
+    return {
+        "schema": SCHEMA,
+        "status": result["status"],
+        "created_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "ceiling": ceiling_object(),
+        "workload": {
+            "schedule": sched["events"], "press_cycle": sched["press_cycle"],
+            "hold_frames": sched["hold_frames"], "release_cycle": sched["release_cycle"],
+            "last_epoch": sched["last_epoch"], "deadline_cycle": sched["deadline_cycle"],
+            "image_sha256": FIXTURE_SHA256,
+            "profile": {"machine": "agb", "boot": "direct-start", "bios": "none",
+                        "cartridge": "rom-only", "save": "none"},
+            "window": ("fresh machine state to the epoch deadline; the timed region starts "
+                       "after the input timeline is set and ends at the last deadline"),
+            "schedule_source": {ORACLE_RELATIVE: sched["oracle_sha256"],
+                                FACTS_RELATIVE: sched["facts_sha256"]},
+        },
+        "host": {"system": platform.system(), "machine": platform.machine(),
+                 "python": platform.python_version(),
+                 "build_type": cache.get("CMAKE_BUILD_TYPE"),
+                 "c_flags": cache.get("CMAKE_C_FLAGS"),
+                 "c_flags_release": cache.get("CMAKE_C_FLAGS_RELEASE")},
+        "driver": {"path": rel(driver, root), "sha256": sha_file(driver),
+                   "target": DRIVER_TARGET, "override": driver_override},
+        "task_driver_sha256": task_driver_sha,
+        "series": result["series"],
+        "variants": result["variants"],
+        "paired_deltas": result["paired_deltas"],
+        "guest_work": result["guest_work"],
+        "separation": result["separation"],
+        "stops": result["stops"],
+        "stops_statement": STOPS_NONE if not result["stops"] else
+        "%d stop(s) met" % len(result["stops"]),
+        "not_measured": list(NOT_MEASURED),
+        "followon": list(FOLLOW_ON),
+        "retained_reports": retained,
+        "error": None,
+        "total_elapsed_seconds": round(time.monotonic() - started, 3),
+    }
 
 
 def measure_command(args: argparse.Namespace) -> int:
@@ -373,32 +627,24 @@ def measure_command(args: argparse.Namespace) -> int:
     if sha_file(fixture) != FIXTURE_SHA256:
         raise MeasureError("fixture", "image-sha-mismatch", rel(fixture))
     run_dir = make_run_dir(evidence_root)
-    record, stop = run_tracer(root, driver, fixture, sched, run_dir, args.timeout)
-    if stop is not None:
-        print("phase41-measure: stopped " + stop, file=sys.stderr)
+    result = run_measurement(root, driver=driver, fixture=fixture, fixture_sha256=FIXTURE_SHA256,
+                             sched=sched, run_dir=run_dir, pairs=args.pairs,
+                             timeout=args.timeout)
+    if result["status"] == "stopped":
+        stop = result["stops"][0]
+        print("phase41-measure: stopped %s: %s" % (stop["sample_id"], stop["cause"]),
+              file=sys.stderr)
         return 4
     receipt_path = run_dir / "measurement.json"
     if receipt_path.exists() or receipt_path.is_symlink():
         raise MeasureError("receipt", "receipt-already-exists", rel(receipt_path))
-    receipt = {
-        "schema": SCHEMA,
-        "status": "measured",
-        "created_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "ceiling": ceiling_object(),
-        "workload": {"schedule": sched["events"], "last_epoch": sched["last_epoch"],
-                     "deadline_cycle": sched["deadline_cycle"],
-                     "image_sha256": FIXTURE_SHA256},
-        "driver": {"path": rel(driver), "sha256": sha_file(driver),
-                   "target": DRIVER_TARGET, "override": bool(args.driver)},
-        "guest": {k: record[k] for k in ("final_cycles", "retired_instructions",
-                                         "frame_sha256", "ram_sha256")},
-        "stops": [], "stops_statement": STOPS_NONE, "error": None,
-        "total_elapsed_seconds": round(time.monotonic() - started, 3),
-    }
+    receipt = build_receipt(root, sched, result, driver, fixture, run_dir, cache, started,
+                            driver_override=bool(args.driver))
     atomic_write_private_file(
-        receipt_path, (json.dumps(receipt, indent=2) + "\n").encode("utf-8"), 0o600)
-    print("phase41-measure: measured receipt=%s samples=1 unique_guest_work=1" %
-          rel(receipt_path))
+        receipt_path, (json.dumps(receipt, indent=2, allow_nan=False) + "\n").encode("utf-8"),
+        0o600)
+    print("phase41-measure: measured receipt=%s samples=%d unique_guest_work=1" %
+          (rel(receipt_path), len(result["records"])))
     return 0
 
 
@@ -419,6 +665,18 @@ def bounded_float(low: float, high: float) -> Callable[[str], float]:
     return convert
 
 
+def bounded_int(low: int, high: int) -> Callable[[str], int]:
+    def convert(text: str) -> int:
+        try:
+            value = int(text, 10)
+        except ValueError:
+            raise argparse.ArgumentTypeError("not an integer")
+        if not (low <= value <= high):
+            raise argparse.ArgumentTypeError("outside %d..%d" % (low, high))
+        return value
+    return convert
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = Parser(prog="phase41_measure.py", description=__doc__)
     sub = parser.add_subparsers(dest="command", parser_class=Parser)
@@ -426,6 +684,7 @@ def build_parser() -> argparse.ArgumentParser:
     measure.add_argument("--evidence-root", default=DEFAULT_EVIDENCE_ROOT)
     measure.add_argument("--build-dir", default=DEFAULT_BUILD_DIR)
     measure.add_argument("--driver", default=None)
+    measure.add_argument("--pairs", type=bounded_int(1, 12), default=6)
     measure.add_argument("--timeout", type=bounded_float(1, 120), default=DEFAULT_TIMEOUT)
     sub.add_parser("validate", help="validate a receipt (later plan)")
     sub.add_parser("control-stop", help="stop-path control (later plan)")
