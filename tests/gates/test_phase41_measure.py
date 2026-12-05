@@ -879,7 +879,7 @@ class WitnessCrosscheckTests(StubCase):
 class ControlStopTests(StubCase):
     def setup_build(self, mutation: Dict[str, Any]) -> Path:
         build = self.stub.root / "build" / "diagnostics-arm"
-        (build / "generated" / "fixtures").mkdir(parents=True)
+        (build / "generated" / "fixtures").mkdir(parents=True, exist_ok=True)
         shutil.copy2(self.stub.driver, build / measure.DRIVER_TARGET)
         (build / "generated" / "fixtures" / "owned-arm-swi.gba").write_bytes(b"synthetic swi")
         self.stub.mutation = mutation
@@ -924,6 +924,21 @@ class ControlStopTests(StubCase):
             self.run_control({"control-stop": self.SWI}, "--scratch",
                              "private/phase41-measurement/evidence/control")
         self.assertEqual(caught.exception.code, "evidence-root-unsafe")
+
+
+    def test_scratch_must_be_a_subdirectory_under_build(self):
+        code, _out = self.run_control({"control-stop": self.SWI}, "--scratch", "build/ok-scratch")
+        self.assertEqual(code, 0)
+        self.assertTrue((self.stub.root / "build" / "ok-scratch" / "OWNER-DECISION.md").is_file())
+        for scratch in ("build", "private", "private/other", "private/phase41-control",
+                        "build/diagnostics-arm", "build/diagnostics-arm/inside", "docs/x"):
+            with self.subTest(scratch=scratch):
+                with self.assertRaises(measure.MeasureError) as caught:
+                    self.run_control({"control-stop": self.SWI}, "--scratch", scratch)
+                self.assertEqual(caught.exception.code, "evidence-root-unsafe")
+                self.assertRegex(caught.exception.detail, r"scratch|under private/ or build/")
+        self.assertFalse((self.stub.root / "private" / "OWNER-DECISION.md").exists())
+        self.assertFalse((self.stub.root / "build" / "OWNER-DECISION.md").exists())
 
 
 class ValidateCase(StubCase):

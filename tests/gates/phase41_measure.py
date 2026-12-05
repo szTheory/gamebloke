@@ -1029,10 +1029,12 @@ def control_stop_command(args: argparse.Namespace) -> int:
     if not fixture.is_file():
         raise MeasureError("control", "control-fixture-missing", safe_rel(fixture, root))
     scratch = resolve_evidence_root(args.scratch)
-    if scratch == root / "private" / "phase41-measurement" or \
-            (root / "private" / "phase41-measurement") in scratch.parents:
+    build_root = root / "build"
+    if build_root not in scratch.parents or scratch == build_dir or build_dir in scratch.parents:
         raise MeasureError("control", "evidence-root-unsafe",
-                           "the control never writes into the measurement evidence tree")
+                           "the control scratch must be a subdirectory under build/ and never "
+                           "private/, build/ itself or the build tree; it never writes into the "
+                           "measurement evidence tree")
     sched = derive_schedule(root)
     control = dict(sched)
     control["events"] = "0:0"
