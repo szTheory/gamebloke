@@ -608,8 +608,8 @@ exists.
 ### Dated characterization
 
 Dated 2026-12-05, Darwin arm64, Release build (`-O3 -DNDEBUG`), one host, one
-run (`run-20261205T214915Z-de901d7c`, receipt
-`private/phase41-measurement/evidence/run-20261205T214915Z-de901d7c/measurement.json`,
+run (`run-20261205T223514Z-dd749276`, receipt
+`private/phase41-measurement/evidence/run-20261205T223514Z-dd749276/measurement.json`,
 accepted by `validate --kind measurement --require-files`): a characterization
 of this workload on this host, not a performance claim.
 The window is 3006347 guest cycles (about 10.7 frames), 335358 retired
@@ -618,27 +618,30 @@ variant; guest FPS is frames of 280896 cycles per wall second.
 
 | Series and variant | Elapsed median (s) | Elapsed min to max (s) | Spread (s) | Guest FPS median | Guest FPS min to max |
 | --- | --- | --- | --- | --- | --- |
-| core-pcm, core | 1.371 | 1.363 to 1.382 | 0.019 | 7.81 | 7.75 to 7.85 |
-| core-pcm, core-pcm | 1.642 | 1.637 to 1.653 | 0.016 | 6.52 | 6.47 to 6.54 |
-| core-video-hash, core | 1.372 | 1.366 to 1.393 | 0.028 | 7.80 | 7.68 to 7.84 |
-| core-video-hash, core-video-hash | 1.380 | 1.366 to 1.444 | 0.077 | 7.75 | 7.41 to 7.83 |
+| core-pcm, core | 1.710 | 1.390 to 2.320 | 0.929 | 6.29 | 4.61 to 7.70 |
+| core-pcm, core-pcm | 1.952 | 1.660 to 2.769 | 1.109 | 5.49 | 3.87 to 6.45 |
+| core-video-hash, core | 1.388 | 1.377 to 2.116 | 0.739 | 7.71 | 5.06 to 7.77 |
+| core-video-hash, core-video-hash | 1.391 | 1.375 to 1.526 | 0.151 | 7.69 | 7.01 to 7.78 |
 
 | Series | Paired delta signs (capture minus core) | Median paired delta (ms) | Capture output |
 | --- | --- | --- | --- |
-| core-pcm | + + + + + + | +270.6 | 23484 PCM bytes |
-| core-video-hash | + + + + - + | +3.3 | 11 frame hashes |
+| core-pcm | + + + + + + | +296.2 | 23484 PCM bytes |
+| core-video-hash | + + - + - - | -1.4 | 11 frame hashes |
 
 Plain reading. PCM capture separates from the plain run: all six pairs are
-slower, by about 20 percent of the plain elapsed time. The video-hash series is
-not separable: the signs are mixed and the median paired delta (+3.3 ms, about
-0.2 percent of plain elapsed time) is smaller than the spread of the plain runs
-in the same series. Across the two measured runs of this day the video-hash
-median paired delta ranged from -15.4 ms (all six pairs negative, an earlier
-run whose receipt no longer validates) to +3.3 ms (this run); no verdict and no
-cause is claimed. The guest runs at roughly 13 percent of
-the real-time rate (a ratio of about 0.13 against 16777216 cycles per second,
-context only). This table is the only place measured numbers are written into
-tracked documentation or code; the receipt holds them in the ignored tree.
+slower, by about 17 percent of the plain median elapsed time in this run (about
+20 percent in the two earlier runs of the same day). The plain runs in this run
+are much noisier than in those runs (spreads up to 0.9 s); no cause is claimed.
+The video-hash series is not separable: the signs are mixed and the median
+paired delta (-1.4 ms) is far smaller than the spread of the plain runs in the
+same series. Across the three measured runs of this day the video-hash median
+paired delta was -15.4 ms (six of six pairs negative), +3.3 ms (five of six
+positive) and -1.4 ms (three of six positive); the series is not separable and
+no verdict and no cause is claimed. The guest runs at roughly 13 percent of
+the real-time rate on the video-hash plain variant (a ratio of about 0.13
+against 16777216 cycles per second, context only). This table is the only place
+measured numbers are written into tracked documentation or code; the receipt
+holds them in the ignored tree.
 
 ### Follow-on, not started
 
