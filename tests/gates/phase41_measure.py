@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from phase35_benchmark import (  # noqa: E402
     FIXTURE_SHA256, BenchError, atomic_write_private_file, run_bounded,
-    sha_file, strict_json_bytes,
+    read_regular, sha_file, strict_json_bytes,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -706,6 +706,12 @@ def crosscheck_absent(reason: str) -> Dict[str, Any]:
             "ram_sha256": None, "record": None, "reason": reason}
 
 
+def script_sha256() -> str:
+    """Digest of this script file: the task driver a receipt is bound to."""
+    with open(__file__, "rb") as handle:
+        return hashlib.sha256(handle.read()).hexdigest()
+
+
 def build_receipt(root: Path, sched: Dict[str, Any], result: Dict[str, Any], driver: Path,
                   fixture: Path, run_dir: Path, cache: Dict[str, str], started: float,
                   driver_override: bool = False, crosscheck: Optional[Dict[str, Any]] = None,
@@ -727,8 +733,7 @@ def build_receipt(root: Path, sched: Dict[str, Any], result: Dict[str, Any], dri
     if crosscheck["performed"] and witness_driver is not None:
         retained["witness_driver"] = file_row(witness_driver, root)
         retained["witness_crosscheck"] = file_row(run_dir / crosscheck["record"], root)
-    with open(__file__, "rb") as handle:
-        task_driver_sha = hashlib.sha256(handle.read()).hexdigest()
+    task_driver_sha = script_sha256()
     return {
         "schema": SCHEMA,
         "status": result["status"],
@@ -987,6 +992,199 @@ def control_stop_command(args: argparse.Namespace) -> int:
     return 0
 
 
+RECEIPT_LIMIT = 4 * 1024 * 1024
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+PERMITTED_ROOTS = (("private",), ("build",), ("tests", "gates"), ("tests", "witness"))
+NOT_MEASURED_IDS = tuple(item["id"] for item in NOT_MEASURED)
+FOLLOW_ON_IDS = tuple(item["id"] for item in FOLLOW_ON)
+VALIDATE_KIND = "measurement"
+_ANY = object()
+
+
+def invalid(code: str, detail: str) -> MeasureError:
+    return MeasureError("validate", code, detail)
+
+
+def type_ok(value: Any, kind: Any) -> bool:
+    if kind is _ANY:
+        return True
+    if kind is bool:
+        return isinstance(value, bool)
+    if kind is int:
+        return isinstance(value, int) and not isinstance(value, bool)
+    if kind == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if kind == "hex":
+        return isinstance(value, str) and HEX64.match(value) is not None
+    if kind is None:
+        return value is None
+    return isinstance(value, kind) and not isinstance(value, bool)
+
+
+def need(parent: Any, key: str, kind: Any, where: str) -> Any:
+    name = where + key
+    if not isinstance(parent, dict) or key not in parent:
+        raise invalid("receipt-malformed", "missing key %s" % name)
+    value = parent[key]
+    if not type_ok(value, kind):
+        raise invalid("receipt-malformed", "key %s has the wrong type" % name)
+    return value
+
+
+def check_shape(data: Dict[str, Any]) -> None:
+    for key, kind in (("created_utc", str), ("ceiling", dict), ("workload", dict),
+                      ("host", dict), ("driver", dict), ("task_driver_sha256", "hex"),
+                      ("series", dict), ("variants", dict), ("paired_deltas", dict),
+                      ("guest_work", dict), ("separation", dict), ("stops", list),
+                      ("stops_statement", str), ("not_measured", list), ("followon", list),
+                      ("retained_reports", dict), ("error", _ANY),
+                      ("total_elapsed_seconds", "number")):
+        need(data, key, kind, "")
+    work = data["workload"]
+    for key, kind in (("schedule", str), ("press_cycle", int), ("hold_frames", int),
+                      ("release_cycle", int), ("last_epoch", int), ("deadline_cycle", int),
+                      ("image_sha256", "hex"), ("profile", dict), ("window", str),
+                      ("schedule_source", dict), ("witness_crosscheck", dict)):
+        need(work, key, kind, "workload.")
+    for key in ("performed", "equal"):
+        need(work["witness_crosscheck"], key, bool, "workload.witness_crosscheck.")
+    need(data["host"], "build_type", (str, type(None)), "host.")
+    for key, kind in (("path", str), ("sha256", "hex"), ("target", str), ("override", bool)):
+        need(data["driver"], key, kind, "driver.")
+    need(data["guest_work"], "equal", bool, "guest_work.")
+    for group in ("paired_deltas", "separation"):
+        for series in SERIES_IDS:
+            need(data[group], series, dict, group + ".")
+    if not data["stops"] and data["stops_statement"] != STOPS_EMPTY_STATEMENT:
+        raise invalid("receipt-malformed", "stops_statement is not the exact empty-stops statement")
+    for group, ids in (("not_measured", NOT_MEASURED_IDS), ("followon", FOLLOW_ON_IDS)):
+        seen = {}
+        for item in data[group]:
+            if isinstance(item, dict) and isinstance(item.get("id"), str):
+                seen[item["id"]] = item
+        for item_id in ids:
+            if item_id not in seen:
+                raise invalid("receipt-malformed", "%s lacks %s" % (group, item_id))
+            if group == "followon":
+                where = "followon.%s." % item_id
+                for key in ("title", "evidence", "promote_when", "defer_because"):
+                    need(seen[item_id], key, str, where)
+                need(seen[item_id], "started", bool, where)
+            else:
+                need(seen[item_id], "reason", str, "not_measured.%s." % item_id)
+    if not data["retained_reports"]:
+        raise invalid("receipt-malformed", "retained_reports is empty")
+    for name, entry in data["retained_reports"].items():
+        where = "retained_reports.%s." % name
+        need(entry, "path", str, where)
+        need(entry, "sha256", "hex", where)
+        if need(entry, "size", int, where) < 0:
+            raise invalid("receipt-malformed", "key %ssize is negative" % where)
+
+
+def check_ceiling(data: Dict[str, Any]) -> None:
+    expected = ceiling_object()
+    ceiling = data["ceiling"]
+    for key in sorted(set(expected) | set(ceiling)):
+        if key not in ceiling or key not in expected or ceiling[key] != expected[key] or \
+                type(ceiling[key]) is not type(expected[key]):
+            raise invalid("receipt-ceiling-violated", "ceiling.%s differs from the pinned ceiling" % key)
+    if data["stops"]:
+        raise invalid("receipt-ceiling-violated", "stops is not empty under status measured")
+    if data["error"] is not None:
+        raise invalid("receipt-ceiling-violated", "error is not null")
+    if data["guest_work"]["equal"] is not True:
+        raise invalid("receipt-ceiling-violated", "guest_work.equal is not true")
+    if data["driver"]["override"] is not False:
+        raise invalid("receipt-ceiling-violated", "driver.override is not false")
+    if data["host"]["build_type"] != "Release":
+        raise invalid("receipt-ceiling-violated", "host.build_type is not Release")
+    check = data["workload"]["witness_crosscheck"]
+    for key in ("performed", "equal"):
+        if check[key] is not True:
+            raise invalid("receipt-ceiling-violated",
+                          "workload.witness_crosscheck.%s is not true" % key)
+    for item in data["followon"]:
+        if isinstance(item, dict) and item.get("started") is not False:
+            raise invalid("receipt-ceiling-violated",
+                          "followon %s is started" % item.get("id"))
+
+
+def contained_path(root: Path, text: str, name: str) -> Path:
+    where = "retained_reports.%s.path" % name
+    parts = text.split("/")
+    if not text or text.startswith(("/", "~")) or "\\" in text or ":" in parts[0] or \
+            any(part in ("", ".", "..") for part in parts):
+        raise invalid("receipt-path-escape", "%s is not a repository-relative path" % where)
+    if not any(tuple(parts[:len(prefix)]) == prefix and len(parts) > len(prefix)
+               for prefix in PERMITTED_ROOTS):
+        raise invalid("receipt-path-escape", "%s is outside the permitted roots" % where)
+    path = root.joinpath(*parts)
+    try:
+        path.resolve().relative_to(root.resolve())
+    except ValueError:
+        raise invalid("receipt-path-escape", "%s resolves outside the repository" % where)
+    return path
+
+
+def validate_receipt(raw: bytes, root: Path, require_files: bool,
+                     expect_sha256: Optional[str]) -> Dict[str, Any]:
+    """Check a measurement receipt; return a summary or raise MeasureError (stage validate)."""
+    try:
+        data = strict_json_bytes(raw, RECEIPT_LIMIT, "receipt")
+    except BenchError as exc:
+        raise invalid("report-malformed", "%s: %s" % (exc.code, exc.detail[-200:]))
+    if not isinstance(data, dict):
+        raise invalid("receipt-malformed", "receipt is not an object")
+    if data.get("schema") != SCHEMA:
+        raise invalid("receipt-wrong-schema", "schema is not %s" % SCHEMA)
+    status = need(data, "status", str, "")
+    if status == "owner-decision":
+        raise invalid("receipt-owner-decision-open",
+                      "status owner-decision: an owner decision is open")
+    if status != "measured":
+        raise invalid("receipt-not-passing", "status is %s, not measured" % status)
+    check_shape(data)
+    digest = hashlib.sha256(raw).hexdigest()
+    if expect_sha256 is not None and expect_sha256 != digest:
+        raise invalid("receipt-digest-mismatch", "receipt digest differs from the pinned digest")
+    check_ceiling(data)
+    if data["task_driver_sha256"] != script_sha256():
+        raise invalid("stale-driver", "task_driver_sha256 differs from this script")
+    located = {name: contained_path(root, entry["path"], name)
+               for name, entry in data["retained_reports"].items()}
+    absent: List[str] = []
+    for name, entry in data["retained_reports"].items():
+        path = located[name]
+        if not (path.is_file() or path.is_symlink()):
+            if require_files:
+                raise invalid("retained-report-absent", "retained report %s is absent" % name)
+            absent.append(name)
+            continue
+        if sha_file(path) != entry["sha256"]:
+            raise invalid("stale-digest", "retained report %s digest changed" % name)
+        if path.stat().st_size != entry["size"]:
+            raise invalid("stale-digest", "retained report %s size changed" % name)
+    return {"sha256": digest, "status": status, "absent": absent}
+
+
+def validate_command(args: argparse.Namespace) -> int:
+    if args.kind != VALIDATE_KIND:
+        raise invalid("unknown-kind", "kind %s is not supported" % args.kind)
+    receipt = Path(args.receipt)
+    path = receipt if receipt.is_absolute() else ROOT / receipt
+    try:
+        raw = read_regular(path, RECEIPT_LIMIT, "receipt")
+    except BenchError as exc:
+        raise invalid("report-malformed", "receipt %s cannot be read (%s)" %
+                      (safe_rel(path), exc.code))
+    result = validate_receipt(raw, ROOT, args.require_files, args.expect_sha256)
+    print("phase41-measure: validate ok path=%s sha256=%s kind=%s status=%s "
+          "retained-reports-absent=%d" % (safe_rel(path), result["sha256"], VALIDATE_KIND,
+                                         result["status"], len(result["absent"])))
+    return 0
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:  # type: ignore[override]
         raise MeasureError("arguments", "arguments-invalid", message)
@@ -1026,7 +1224,11 @@ def build_parser() -> argparse.ArgumentParser:
     measure.add_argument("--witness-driver", default=None)
     measure.add_argument("--pairs", type=bounded_int(1, 12), default=6)
     measure.add_argument("--timeout", type=bounded_float(1, 120), default=DEFAULT_TIMEOUT)
-    sub.add_parser("validate", help="validate a receipt (later plan)")
+    validate = sub.add_parser("validate", help="validate a measurement receipt (private-free)")
+    validate.add_argument("--kind", required=True)
+    validate.add_argument("--receipt", required=True)
+    validate.add_argument("--expect-sha256", default=None)
+    validate.add_argument("--require-files", action="store_true")
     control = sub.add_parser("control-stop", help="prove the stop recorder against a real SWI stop")
     control.add_argument("--build-dir", default=DEFAULT_BUILD_DIR)
     control.add_argument("--fixture", default=None)
@@ -1042,6 +1244,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return measure_command(args)
         if args.command == "control-stop":
             return control_stop_command(args)
+        if args.command == "validate":
+            return validate_command(args)
         raise MeasureError("arguments", "arguments-invalid",
                            "subcommand not available: %s" % (args.command,))
     except MeasureError as exc:

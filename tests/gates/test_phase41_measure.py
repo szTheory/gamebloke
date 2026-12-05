@@ -770,6 +770,319 @@ class ControlStopTests(StubCase):
         self.assertEqual(caught.exception.code, "evidence-root-unsafe")
 
 
+class ValidateCase(StubCase):
+    """A hermetic valid receipt: stub driver under build/, run evidence under private/."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        root = self.stub.root
+        build = root / "build" / "diagnostics-arm"
+        build.mkdir(parents=True)
+        self.driver = build / measure.DRIVER_TARGET
+        self.witness = build / measure.WITNESS_TARGET
+        shutil.copy2(self.stub.driver, self.driver)
+        shutil.copy2(self.stub.witness, self.witness)
+        self.run_dir = root / "private" / "phase41-measurement" / "evidence" / "run-0"
+        (self.run_dir / "records").mkdir(parents=True)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = measure.finish_run(
+                root, driver=self.driver, fixture=self.stub.fixture, sched=self.stub.sched,
+                run_dir=self.run_dir, cache={"CMAKE_BUILD_TYPE": "Release"}, started=0.0,
+                pairs=1, timeout=30.0, driver_override=True, witness_driver=self.witness,
+                sleep=lambda _s: None, clock_ns=FakeClock())
+        self.assertEqual(code, 0, err.getvalue())
+        self.out = out.getvalue()
+        self.receipt = json.loads((self.run_dir / "measurement.json").read_text())
+        self.receipt["driver"]["override"] = False
+        self.root = root
+
+    def raw_of(self, receipt: Dict[str, Any]) -> bytes:
+        return (json.dumps(receipt, indent=2) + "\n").encode("utf-8")
+
+    def validate(self, receipt: Optional[Dict[str, Any]] = None, raw: Optional[bytes] = None,
+                 require_files: bool = False, expect: Optional[str] = None) -> Dict[str, Any]:
+        if raw is None:
+            raw = self.raw_of(self.receipt if receipt is None else receipt)
+        return measure.validate_receipt(raw, self.root, require_files, expect)
+
+    def mutated(self, change: Any) -> Dict[str, Any]:
+        copy = json.loads(json.dumps(self.receipt))
+        change(copy)
+        return copy
+
+    def refused(self, code: str, fragment: str, **kwargs: Any) -> None:
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.validate(**kwargs)
+        self.assertEqual(caught.exception.code, code, caught.exception.detail)
+        self.assertIn(fragment, caught.exception.detail)
+
+
+def set_path(receipt: Dict[str, Any], path: str, value: Any) -> None:
+    node = receipt
+    parts = path.split(".")
+    for part in parts[:-1]:
+        node = node[part]
+    node[parts[-1]] = value
+
+
+def drop_path(receipt: Dict[str, Any], path: str) -> None:
+    node = receipt
+    parts = path.split(".")
+    for part in parts[:-1]:
+        node = node[part]
+    del node[parts[-1]]
+
+
+class ValidateNegativeTests(ValidateCase):
+    def test_the_unmutated_twin_passes(self):
+        result = self.validate(require_files=True)
+        self.assertEqual(result["status"], "measured")
+        self.assertEqual(result["absent"], [])
+        self.assertEqual(result["sha256"], measure.hashlib.sha256(self.raw_of(self.receipt))
+                         .hexdigest())
+
+    def test_each_mutation_gives_exactly_its_code(self):
+        self.validate(require_files=True)
+        wrong_driver = "0" * 64
+        record_key = [k for k in self.receipt["retained_reports"] if k.startswith("record:")][0]
+        cases = (
+            ("schema", "receipt-wrong-schema", "schema", lambda r: set_path(r, "schema", "x/1")),
+            ("missing top key", "receipt-malformed", "task_driver_sha256",
+             lambda r: drop_path(r, "task_driver_sha256")),
+            ("missing nested key", "receipt-malformed", "workload.press_cycle",
+             lambda r: drop_path(r, "workload.press_cycle")),
+            ("mistyped key", "receipt-malformed", "workload.hold_frames",
+             lambda r: set_path(r, "workload.hold_frames", "4")),
+            ("bool as int", "receipt-malformed", "workload.press_cycle",
+             lambda r: set_path(r, "workload.press_cycle", True)),
+            ("empty stops other statement", "receipt-malformed", "stops_statement",
+             lambda r: set_path(r, "stops_statement", "no stops")),
+            ("owner decision", "receipt-owner-decision-open", "owner-decision",
+             lambda r: set_path(r, "status", "owner-decision")),
+            ("stopped", "receipt-not-passing", "stopped",
+             lambda r: set_path(r, "status", "stopped")),
+            ("stale driver", "stale-driver", "task_driver_sha256",
+             lambda r: set_path(r, "task_driver_sha256", wrong_driver)),
+            ("retained size", "stale-digest", "size",
+             lambda r: set_path(r, "retained_reports.%s.size" % record_key,
+                                r["retained_reports"][record_key]["size"] + 1)),
+            ("retained digest", "stale-digest", "digest",
+             lambda r: set_path(r, "retained_reports.%s.sha256" % record_key, "1" * 64)),
+            ("escape dotdot", "receipt-path-escape", "retained_reports.driver.path",
+             lambda r: set_path(r, "retained_reports.driver.path", "../outside")),
+            ("escape absolute", "receipt-path-escape", "retained_reports.driver.path",
+             lambda r: set_path(r, "retained_reports.driver.path", "/etc/hosts")),
+            ("escape other root", "receipt-path-escape", "retained_reports.driver.path",
+             lambda r: set_path(r, "retained_reports.driver.path", "docs/verification.md")),
+            ("escape root itself", "receipt-path-escape", "retained_reports.driver.path",
+             lambda r: set_path(r, "retained_reports.driver.path", "build")),
+        )
+        for name, code, fragment, change in cases:
+            with self.subTest(case=name):
+                self.refused(code, fragment, receipt=self.mutated(change))
+
+    def test_duplicate_key_and_malformed_json(self):
+        raw = self.raw_of(self.receipt)
+        twin = raw.replace(b'"status": "measured"',
+                           b'"status": "measured",\n  "status": "measured"', 1)
+        self.assertNotEqual(raw, twin)
+        for name, bad in (("duplicate key", twin), ("truncated", raw[:40]),
+                          ("non-finite", raw.replace(b'"total_elapsed_seconds": ',
+                                                     b'"total_elapsed_seconds": NaN, "x": ', 1))):
+            with self.subTest(case=name):
+                self.refused("report-malformed", "", raw=bad)
+        self.refused("receipt-malformed", "object", raw=b"[1]")
+
+    def test_expect_sha256_pin(self):
+        raw = self.raw_of(self.receipt)
+        digest = measure.hashlib.sha256(raw).hexdigest()
+        self.assertEqual(self.validate(raw=raw, expect=digest)["sha256"], digest)
+        self.refused("receipt-digest-mismatch", "digest", raw=raw, expect="0" * 64)
+
+    def test_retained_byte_changes_are_stale(self):
+        path = self.run_dir / "records" / "core-pcm-pair0-a.json"
+        original = path.read_bytes()
+        self.validate(require_files=True)
+        try:
+            path.write_bytes(original[:-2] + b"X\n")
+            self.assertEqual(len(path.read_bytes()), len(original))
+            self.refused("stale-digest", "digest", require_files=True)
+            path.write_bytes(original + b" ")
+            self.refused("stale-digest", "digest", require_files=True)
+        finally:
+            path.write_bytes(original)
+        self.validate(require_files=True)
+
+    def test_absent_retained_file_depends_on_require_files(self):
+        path = self.run_dir / "records" / "core-pcm-pair0-a.json"
+        original = path.read_bytes()
+        path.unlink()
+        try:
+            self.refused("retained-report-absent", "record:core-pcm-pair0-a", require_files=True)
+            result = self.validate(require_files=False)
+            self.assertEqual(result["absent"], ["record:core-pcm-pair0-a"])
+        finally:
+            path.write_bytes(original)
+        self.assertEqual(self.validate(require_files=True)["absent"], [])
+
+    def test_symlink_escape_is_refused_before_hashing(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        (Path(outside.name) / "payload").write_bytes(b"x")
+        link = self.root / "build" / "link"
+        link.symlink_to(outside.name)
+        receipt = self.mutated(lambda r: set_path(r, "retained_reports.driver.path",
+                                                  "build/link/payload"))
+        self.refused("receipt-path-escape", "retained_reports.driver.path", receipt=receipt)
+
+    def test_validate_subcommand_lines(self):
+        path = self.run_dir / "measurement.json"
+        path.write_bytes(self.raw_of(self.receipt))
+        args = measure.build_parser().parse_args(
+            ["validate", "--kind", "measurement", "--receipt",
+             path.relative_to(self.root).as_posix(), "--require-files"])
+        out = io.StringIO()
+        with mock.patch.object(measure, "ROOT", self.root), contextlib.redirect_stdout(out):
+            self.assertEqual(measure.validate_command(args), 0)
+        digest = measure.hashlib.sha256(path.read_bytes()).hexdigest()
+        self.assertEqual(
+            out.getvalue(),
+            "phase41-measure: validate ok path=private/phase41-measurement/evidence/run-0/"
+            "measurement.json sha256=%s kind=measurement status=measured "
+            "retained-reports-absent=0\n" % digest)
+        args = measure.build_parser().parse_args(
+            ["validate", "--kind", "other", "--receipt", "x.json"])
+        with self.assertRaises(measure.MeasureError) as caught:
+            measure.validate_command(args)
+        self.assertEqual(caught.exception.code, "unknown-kind")
+        with mock.patch.object(measure, "ROOT", self.root), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            code = measure.main(["validate", "--kind", "measurement", "--receipt",
+                                 "build/absent.json"])
+        self.assertEqual(code, 2)
+        self.assertIn("phase41-measure: refused validate: report-malformed", err.getvalue())
+
+
+class CeilingTests(ValidateCase):
+    def test_each_ceiling_violation_is_refused(self):
+        self.validate(require_files=True)
+        cases = [("ceiling.%s" % flag, "ceiling.%s" % flag, True) for flag in (
+            "real_time_claim", "frontend_claim", "audio_claim", "adapter_claim",
+            "hardware_claim", "hosted_claim")]
+        cases += [
+            ("ceiling.speed_verdict", "ceiling.speed_verdict", "faster"),
+            ("ceiling.kind", "ceiling.kind", "benchmark"),
+            ("ceiling.scope", "ceiling.scope", "any host"),
+            ("guest_work.equal", "guest_work.equal", False),
+            ("driver.override", "driver.override", True),
+            ("workload.witness_crosscheck.performed", "witness_crosscheck.performed", False),
+            ("workload.witness_crosscheck.equal", "witness_crosscheck.equal", False),
+            ("error", "error", "boom"),
+            ("host.build_type", "host.build_type", "Debug"),
+        ]
+        for path, fragment, value in cases:
+            with self.subTest(path=path):
+                receipt = self.mutated(lambda r, p=path, v=value: set_path(r, p, v))
+                self.refused("receipt-ceiling-violated", fragment, receipt=receipt)
+
+    def test_ceiling_shape_and_stops(self):
+        extra = self.mutated(lambda r: set_path(r, "ceiling.more", True))
+        self.refused("receipt-ceiling-violated", "ceiling.more", receipt=extra)
+        gone = self.mutated(lambda r: drop_path(r, "ceiling.hosted_claim"))
+        self.refused("receipt-ceiling-violated", "ceiling.hosted_claim", receipt=gone)
+        stops = self.mutated(lambda r: set_path(r, "stops", [{"sample_id": "x"}]))
+        self.refused("receipt-ceiling-violated", "stops", receipt=stops)
+
+    def test_ceiling_is_the_writer_constant(self):
+        self.assertEqual(self.receipt["ceiling"], measure.ceiling_object())
+        self.assertIsNone(self.receipt["ceiling"]["speed_verdict"])
+
+
+class FollowOnTests(ValidateCase):
+    def entry(self, receipt: Dict[str, Any], group: str, item_id: str) -> Dict[str, Any]:
+        return [i for i in receipt[group] if i["id"] == item_id][0]
+
+    def test_all_four_followon_items_are_recorded_not_started(self):
+        ids = ["reprofile-in-game", "hosted-runner-variance", "real-time-throughput",
+               "capture-path-cost"]
+        self.assertEqual([i["id"] for i in self.receipt["followon"]], ids)
+        for item in self.receipt["followon"]:
+            for key in ("title", "evidence", "promote_when", "defer_because"):
+                self.assertTrue(item[key], key)
+            self.assertIs(item["started"], False)
+        self.assertEqual([i["id"] for i in self.receipt["not_measured"]],
+                         ["retro-min", "retro-video-hash", "retro-audio"])
+
+    def test_missing_items_are_malformed(self):
+        self.validate()
+        for group, ids in (("followon", measure.FOLLOW_ON_IDS),
+                           ("not_measured", measure.NOT_MEASURED_IDS)):
+            for item_id in ids:
+                with self.subTest(group=group, item=item_id):
+                    receipt = self.mutated(lambda r, g=group, i=item_id: r.__setitem__(
+                        g, [x for x in r[g] if x["id"] != i]))
+                    self.refused("receipt-malformed", item_id, receipt=receipt)
+
+    def test_started_item_violates_the_ceiling(self):
+        for item_id in measure.FOLLOW_ON_IDS:
+            with self.subTest(item=item_id):
+                receipt = self.mutated(
+                    lambda r, i=item_id: self.entry(r, "followon", i).__setitem__("started", True))
+                self.refused("receipt-ceiling-violated", item_id, receipt=receipt)
+        mistyped = self.mutated(
+            lambda r: self.entry(r, "followon", "capture-path-cost").__setitem__("started", "no"))
+        self.refused("receipt-malformed", "started", receipt=mistyped)
+        blank = self.mutated(
+            lambda r: drop_path(self.entry(r, "followon", "capture-path-cost"), "promote_when"))
+        self.refused("receipt-malformed", "promote_when", receipt=blank)
+
+
+class ReceiptShapeTests(ValidateCase):
+    def test_writer_output_validates_after_patching_the_override_field_only(self):
+        written = json.loads((self.run_dir / "measurement.json").read_text())
+        self.assertIs(written["driver"]["override"], True)
+        self.assertIs(written["workload"]["witness_crosscheck"]["performed"], True)
+        self.assertIs(written["workload"]["witness_crosscheck"]["equal"], True)
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.validate(receipt=written)
+        self.assertEqual(caught.exception.code, "receipt-ceiling-violated")
+        self.assertEqual(self.validate(require_files=True)["status"], "measured")
+
+    def test_every_path_value_is_repository_relative(self):
+        paths = [self.receipt["driver"]["path"]]
+        paths += list(self.receipt["workload"]["schedule_source"])
+        paths += [e["path"] for e in self.receipt["retained_reports"].values()]
+        self.assertGreater(len(paths), 6)
+        for text in paths:
+            with self.subTest(path=text):
+                self.assertFalse(text.startswith(("/", "~")), text)
+                self.assertIsNone(re.match(r"^[A-Za-z]:", text), text)
+                self.assertNotIn("\\", text)
+                self.assertNotIn("..", text.split("/"))
+                self.assertNotIn(str(self.root), text)
+                self.assertIsNone(re.search(r"/Users/|/home/", text))
+        dumped = json.dumps(self.receipt)
+        self.assertNotIn(str(self.root), dumped)
+
+    def test_success_line_receipt_is_relative(self):
+        line = self.out.strip()
+        match = re.match(r"^phase41-measure: measured receipt=(\S+) ", line)
+        self.assertIsNotNone(match, line)
+        self.assertEqual(match.group(1),
+                         "private/phase41-measurement/evidence/run-0/measurement.json")
+
+    def test_receipt_has_every_vocabulary_key(self):
+        keys = {"schema", "status", "created_utc", "ceiling", "workload", "host", "driver",
+                "task_driver_sha256", "series", "variants", "paired_deltas", "guest_work",
+                "separation", "stops", "stops_statement", "not_measured", "followon",
+                "retained_reports", "error", "total_elapsed_seconds"}
+        self.assertEqual(set(self.receipt), keys)
+        self.assertEqual(self.receipt["stops"], [])
+        self.assertEqual(self.receipt["stops_statement"], measure.STOPS_EMPTY_STATEMENT)
+        self.assertEqual(self.receipt["task_driver_sha256"], measure.script_sha256())
+
+
 class CompatTests(unittest.TestCase):
     def pattern(self) -> "re.Pattern[str]":
         parts = [
