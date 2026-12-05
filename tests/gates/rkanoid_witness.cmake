@@ -55,6 +55,19 @@ function(witness_fail reason)
   message(FATAL_ERROR "rkanoid-witness: ${stage}: ${reason}")
 endfunction()
 
+# Child timeout clamped to what remains of the worker budget, so a slow runner
+# reaches a stage-named failure (and its checks_not_run line) before the
+# supervisor kills the worker. The out variable receives whole seconds.
+function(witness_timeout out cap)
+  string(TIMESTAMP now "%s" UTC)
+  math(EXPR elapsed "${now} - ${witness_worker_start}")
+  witness_clamp_timeout(clamped "${cap}" "${elapsed}" "${WITNESS_WORKER_BUDGET}")
+  if(clamped STREQUAL "EXHAUSTED")
+    witness_fail("worker-budget-exhausted: ${elapsed}s of ${WITNESS_WORKER_BUDGET}s used")
+  endif()
+  set(${out} "${clamped}" PARENT_SCOPE)
+endfunction()
+
 function(admission_expect type expected)
   list(JOIN ARGN "." field)
   string(JSON actual_type ERROR_VARIABLE parse_error TYPE "${manifest_row}" ${ARGN})
@@ -151,6 +164,8 @@ if(NOT DEFINED _GBL_RKANOID_WORKER_DIR)
     witness_fail("build-directory-missing")
   endif()
   # Leave time for admission and cleanup before the 120-second CTest limit.
+  # The worker keeps its own WITNESS_WORKER_BUDGET (90 s) and reports a stage
+  # before this supervisor limit is reached.
   set(worker_timeout 100)
   set(worker_tools "")
   foreach(tool IN ITEMS PATCH_EXECUTABLE MAKE_EXECUTABLE)
@@ -170,6 +185,9 @@ if(NOT DEFINED _GBL_RKANOID_WORKER_DIR)
   return()
 endif()
 
+string(TIMESTAMP witness_worker_start "%s" UTC)
+# A receipt from an earlier passing run must not survive a failing one.
+file(REMOVE "${BIN}/witness/rkanoid-witness-receipt.txt")
 message(STATUS "rkanoid-witness: admission=passed fixture=${fixture_id}")
 list(REMOVE_ITEM checks_remaining admission)
 set(stage toolchain)
@@ -211,10 +229,11 @@ endif()
 if(NOT EXISTS "${toolchain_objdump}" OR IS_DIRECTORY "${toolchain_objdump}")
   witness_fail("locked-toolchain-tool-missing: objdump")
 endif()
+witness_timeout(witness_t20 20)
 execute_process(
   COMMAND sh "${repo}/scripts/fetch-toolchain.sh" --check --host "${toolchain_host}"
     --root "${install_root}" --lock "${repo}/${toolchain_lock}"
-  RESULT_VARIABLE result OUTPUT_VARIABLE toolchain_output ERROR_VARIABLE error TIMEOUT 20)
+  RESULT_VARIABLE result OUTPUT_VARIABLE toolchain_output ERROR_VARIABLE error TIMEOUT ${witness_t20})
 if(NOT "${result}" STREQUAL "0" OR NOT toolchain_output MATCHES
    "^toolchain-check PASSED host=${toolchain_host} release=${toolchain_release} archive_sha256=([0-9a-f]+)\n")
   witness_fail("locked-toolchain-check-failed: ${error}")
@@ -244,12 +263,13 @@ set(stage source)
 set(scratch "${_GBL_RKANOID_WORKER_DIR}")
 set(source_dir "${scratch}/source/${source_scope}")
 set(rom "${scratch}/${artifact_path}")
+witness_timeout(witness_t60 60)
 execute_process(
   COMMAND "${PYTHON_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/rkanoid_import.py"
     "${repo}/${source_lock}" "${source_lock_sha}" "${source_url}" "${source_commit}"
     "${source_scope}" "${scratch}/source"
   RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE source_receipt
-  OUTPUT_STRIP_TRAILING_WHITESPACE TIMEOUT 60)
+  OUTPUT_STRIP_TRAILING_WHITESPACE TIMEOUT ${witness_t60})
 if(NOT "${result}" STREQUAL "0" OR NOT IS_DIRECTORY "${source_dir}")
   witness_fail("pinned-source-import-failed: ${result} ${error}")
 endif()
@@ -270,25 +290,28 @@ set(stage build)
 
 foreach(make_args IN ITEMS clean check build)
   if(make_args STREQUAL "clean")
+    witness_timeout(witness_t60 60)
     execute_process(
       COMMAND "${MAKE_EXECUTABLE}" "${clean_target}"
       WORKING_DIRECTORY "${source_dir}"
       RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE output
-      TIMEOUT 60)
+      TIMEOUT ${witness_t60})
   elseif(make_args STREQUAL "check")
+    witness_timeout(witness_t90 90)
     execute_process(
       COMMAND "${MAKE_EXECUTABLE}" "${check_target}"
       WORKING_DIRECTORY "${source_dir}"
       RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE output
-      TIMEOUT 90)
+      TIMEOUT ${witness_t90})
   else()
+    witness_timeout(witness_t90 90)
     execute_process(
       COMMAND "${MAKE_EXECUTABLE}"
         "DEVKITARM=${TOOLCHAIN_ROOT}"
         "CPPFLAGS=${cppflags}"
       WORKING_DIRECTORY "${source_dir}"
       RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE output
-      TIMEOUT 90)
+      TIMEOUT ${witness_t90})
   endif()
   if(NOT "${result}" STREQUAL "0")
     witness_fail("source-${make_args}-failed: ${error}${output}")
@@ -337,9 +360,10 @@ set(h8 "")
 foreach(unused RANGE 1 8)
   string(APPEND h8 "[0-9a-f]")
 endforeach()
+witness_timeout(witness_t20 20)
 execute_process(
   COMMAND "${toolchain_nm}" -S -n "${built_elf}"
-  RESULT_VARIABLE result OUTPUT_VARIABLE nm_output ERROR_VARIABLE error TIMEOUT 20)
+  RESULT_VARIABLE result OUTPUT_VARIABLE nm_output ERROR_VARIABLE error TIMEOUT ${witness_t20})
 if(NOT "${result}" STREQUAL "0")
   witness_fail("nm-failed: ${error}")
 endif()
@@ -367,9 +391,10 @@ endif()
 math(EXPR blocks_total_expected "${blocks_size_value} / ${WITNESS_BLOCK_SIZE}")
 set(WITNESS_BLOCKS_EXPECTED "${blocks_total_expected}")
 
+witness_timeout(witness_t20 20)
 execute_process(
   COMMAND "${toolchain_objdump}" -d --disassemble=C_Entry "${built_elf}"
-  RESULT_VARIABLE result OUTPUT_VARIABLE objdump_output ERROR_VARIABLE error TIMEOUT 20)
+  RESULT_VARIABLE result OUTPUT_VARIABLE objdump_output ERROR_VARIABLE error TIMEOUT ${witness_t20})
 if(NOT "${result}" STREQUAL "0")
   witness_fail("objdump-failed: ${error}")
 endif()
@@ -425,6 +450,7 @@ function(witness_run_driver out label events)
   if(ARGC GREATER 3)
     set(addr "${ARGV3}")
   endif()
+  witness_timeout(witness_t30 30)
   execute_process(
     COMMAND "${driver}" --rom "${rom}" --image-sha256 "${expected_rom_sha}"
       --events "${events}" --first-epoch "${WITNESS_FIRST_EPOCH}"
@@ -434,7 +460,7 @@ function(witness_run_driver out label events)
       --ret-game "${ret_game}" --stack-address "${WITNESS_STACK_ADDRESS}"
       --stack-length "${WITNESS_STACK_LENGTH}" --label "${label}"
     RESULT_VARIABLE run_result OUTPUT_VARIABLE run_text ERROR_VARIABLE run_error
-    TIMEOUT 30)
+    TIMEOUT ${witness_t30})
   if(NOT "${run_result}" STREQUAL "0")
     witness_fail("driver-refused: ${label} ${run_result} ${run_error}")
   endif()
@@ -588,7 +614,19 @@ witness_run_driver(corrupted_transcript corrupted-replay-input "${corrupted_even
 witness_compare_replay(negative_verdict "${transcript}" "${corrupted_transcript}")
 witness_negative(corrupted-replay-input "${negative_verdict}" "replay-mismatch: events_sha256")
 
-math(EXPR shifted_value "${blocks_address_value} + 0x2000" OUTPUT_FORMAT HEXADECIMAL)
+# Shift up by 0x2000 when the shifted block still fits in IWRAM, otherwise
+# down, so the driver never refuses the arguments (exit 2) for a layout reason.
+math(EXPR shifted_end "${blocks_end_value} + 0x2000")
+if(shifted_end GREATER iwram_end)
+  set(shift_delta "-0x2000")
+else()
+  set(shift_delta "0x2000")
+endif()
+math(EXPR shifted_value "${blocks_address_value} + (${shift_delta})" OUTPUT_FORMAT HEXADECIMAL)
+math(EXPR shifted_end "${shifted_value} + ${blocks_size_value}")
+if(shifted_value LESS iwram_base OR shifted_end GREATER iwram_end)
+  witness_fail("negative-control-address-out-of-range: wrong-state-address")
+endif()
 witness_hex_pad("${shifted_value}" shifted_address)
 witness_run_driver(shifted_transcript wrong-state-address "${schedule}" "${shifted_address}")
 witness_evaluate_transition(negative_verdict "${shifted_transcript}" "${WITNESS_PRESS_CYCLE}"
@@ -605,6 +643,7 @@ execute_process(
 if(NOT "${result}" STREQUAL "0" OR NOT EXISTS "${bad_rom}")
   witness_fail("corrupted-image-scratch-failed: ${error}")
 endif()
+witness_timeout(witness_t30 30)
 execute_process(
   COMMAND "${driver}" --rom "${bad_rom}" --image-sha256 "${expected_rom_sha}"
     --events "${schedule}" --first-epoch "${WITNESS_FIRST_EPOCH}"
@@ -613,7 +652,7 @@ execute_process(
     --bonusx-offset "${WITNESS_BONUSX_OFFSET}" --ret-menu "${ret_menu}"
     --ret-game "${ret_game}" --stack-address "${WITNESS_STACK_ADDRESS}"
     --stack-length "${WITNESS_STACK_LENGTH}" --label corrupted-image
-  RESULT_VARIABLE result OUTPUT_VARIABLE bad_output ERROR_VARIABLE bad_error TIMEOUT 30)
+  RESULT_VARIABLE result OUTPUT_VARIABLE bad_output ERROR_VARIABLE bad_error TIMEOUT ${witness_t30})
 if("${result}" STREQUAL "0")
   witness_fail("negative-control-unexpectedly-passed: corrupted-image")
 endif()
@@ -652,9 +691,6 @@ foreach(variant IN ITEMS transcript control_a control_b jitter_transcript replay
 endforeach()
 string(APPEND receipt "replay=identical\n")
 file(WRITE "${receipt_file}" "${receipt}")
-if(NOT EXISTS "${receipt_file}")
-  witness_fail("receipt-not-written")
-endif()
 message(STATUS "rkanoid-witness: receipt=written path=witness/rkanoid-witness-receipt.txt replay=identical")
 list(REMOVE_ITEM checks_remaining receipt)
 list(JOIN checks_remaining "," not_run)

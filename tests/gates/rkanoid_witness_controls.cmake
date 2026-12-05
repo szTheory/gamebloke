@@ -1,9 +1,12 @@
 cmake_minimum_required(VERSION 3.25)
 
-# Offline controls for the menu-to-game witness comparator. No network and no
-# image: synthetic transcripts (every digest is synthetic) exercise the same
-# oracle functions the gate calls, and the built driver is exercised only on
-# argument and digest refusals that happen before any machine work.
+# Controls for the menu-to-game witness comparator. No network and no image:
+# synthetic transcripts (every digest is synthetic) exercise the same oracle
+# functions the gate calls, and the built driver is exercised only on argument
+# and digest refusals that happen before any machine work. The toolchain-stage
+# cases at the end are not offline-pure: they run the real gate (python3 and the
+# supervisor), which writes a scratch directory under the real BIN and removes
+# it again; they stop before any import, patch or build step.
 
 foreach(var IN ITEMS SRC BIN MANIFEST)
   if(NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
@@ -459,8 +462,17 @@ function(ctl_gate name toolchain_root reason)
   if(combined MATCHES "rkanoid-witness: (source|patch_sha256|image_sha256)")
     ctl_fail("${name}" "later-stage output after a toolchain failure: ${combined}")
   endif()
+  # The gate's own stage line must say it stopped in the toolchain stage with
+  # every import, patch and build check still not run.
+  if(NOT combined MATCHES "witness_passes=0 stage=toolchain checks_not_run=[a-z,]*source,patch,build")
+    ctl_fail("${name}" "no toolchain-stage line with source, patch and build not run: ${combined}")
+  endif()
+  get_property(gate_cases GLOBAL PROPERTY CTL_GATE_CASES)
+  math(EXPR gate_cases "${gate_cases} + 1")
+  set_property(GLOBAL PROPERTY CTL_GATE_CASES "${gate_cases}")
   ctl_ok("${name}")
 endfunction()
+set_property(GLOBAL PROPERTY CTL_GATE_CASES 0)
 
 set(empty_root "${WORK}/toolchain-empty")
 file(MAKE_DIRECTORY "${empty_root}")
@@ -474,12 +486,43 @@ ctl_gate(tool-missing-nm "${fake_root}" "locked-toolchain-tool-missing: nm")
 file(WRITE "${fake_root}/bin/arm-none-eabi-nm" "")
 ctl_gate(tool-missing-objdump "${fake_root}" "locked-toolchain-tool-missing: objdump")
 
-# No import, patch or build activity happened: the controls scratch holds no
-# source directory and the gate's own build-directory scratch is gone.
-if(IS_DIRECTORY "${WORK}/source" OR IS_DIRECTORY "${fake_root}/source")
-  ctl_fail(gate-cases-left-source "a source directory exists after the toolchain-stage failures")
+# Every gate case above was checked, by the gate's own stage line, to stop in
+# the toolchain stage with source, patch and build not run. Count them so a
+# dropped case cannot pass silently.
+get_property(gate_cases GLOBAL PROPERTY CTL_GATE_CASES)
+expect_equal(gate-cases-stopped-before-import "${gate_cases}" 3)
+
+# Test 10b: a stale receipt from an earlier passing run is deleted when a run
+# starts, so a failing run cannot leave a passing-looking receipt behind. A
+# scratch BIN without a driver makes the gate fail at its toolchain stage.
+set(stale_bin "${WORK}/stale-bin")
+file(MAKE_DIRECTORY "${stale_bin}/witness")
+set(stale_receipt "${stale_bin}/witness/rkanoid-witness-receipt.txt")
+file(WRITE "${stale_receipt}" "replay=identical\n")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" "-DBIN=${stale_bin}" "-DMANIFEST=${MANIFEST}"
+    "-DTOOLCHAIN_ROOT=${empty_root}" -P "${SRC}/tests/gates/rkanoid_witness.cmake"
+  RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 40)
+if("${rc}" STREQUAL "0")
+  ctl_fail(stale-receipt-removed "the gate passed without a driver")
 endif()
-ctl_ok(gate-cases-no-import-activity)
+if(EXISTS "${stale_receipt}")
+  ctl_fail(stale-receipt-removed "the stale receipt survived a failing run")
+endif()
+ctl_ok(stale-receipt-removed)
+
+# Test 11: the worker must clamp every child timeout to its budget, so a slow
+# runner reports a stage instead of being killed by the supervisor. The only
+# literal TIMEOUT left in the gate is the admission selector in the parent.
+file(READ "${SRC}/tests/gates/rkanoid_witness.cmake" gate_text)
+string(REGEX MATCHALL "TIMEOUT [0-9]+" literal_timeouts "${gate_text}")
+list(LENGTH literal_timeouts literal_count)
+expect_equal(gate-no-unclamped-child-timeouts "${literal_count}" 1)
+string(REGEX MATCHALL "TIMEOUT [$][{]witness_t[0-9]+[}]" clamped_uses "${gate_text}")
+string(REGEX MATCHALL "witness_timeout[(]witness_t[0-9]+ [0-9]+[)]" clamp_calls "${gate_text}")
+list(LENGTH clamped_uses use_count)
+list(LENGTH clamp_calls call_count)
+expect_equal(gate-every-clamped-timeout-is-computed "${use_count}" "${call_count}")
 
 get_property(total GLOBAL PROPERTY CTL_CASES)
 message(STATUS "rkanoid-witness-controls: cases=${total}")
