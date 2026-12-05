@@ -28,7 +28,7 @@ created: "2026-12-05"
 ## Sampling Rate
 
 - **After every task commit:** quick run command, plus `python3 -B tests/gates/phase37_arm.py self-test` and `preflight` (local, needs `private/`)
-- **After every plan wave:** `cmake --preset ci && ctest --test-dir build/ci -R '^(gates|inventory|ci)\.' --output-on-failure`
+- **After every plan wave:** `cmake --preset ci && ctest --test-dir build/ci -R '^(gates|inventory|ci)\.' --output-on-failure && ctest --test-dir build/ci -R '^(phase1[0-5]\.selection\.|audio\.guest\.local-exclusion$)' --output-on-failure` (the second command runs the consumers of `tests/inventory/ci.txt`: research assumption A4, checked in Plan 01 and re-run every wave; about 75 s)
 - **Before `/gsd-verify-work`:** `cmake --workflow --preset ci` green and `sh scripts/verify-phase37-fast.sh` green locally
 - **Max feedback latency:** ~5 s per task (quick run)
 
@@ -39,9 +39,9 @@ created: "2026-12-05"
 | Req | Behavior | Test Type | Automated Command | File Exists | Status |
 |-----|----------|-----------|-------------------|-------------|--------|
 | GATE-01 | Existing 20 tests run under CTest; rows in ci.txt | unit via ctest | `ctest --test-dir build/ci -R '^gates\.phase37\.(arm\|compare)\.unit$' --output-on-failure` | ❌ W0 | ⬜ pending |
-| GATE-01 | Deliberately broken gate fails | control | `ctest --test-dir build/ci -R '^gates\.python\.(nc\|pos)\.'` | ❌ W0 | ⬜ pending |
+| GATE-01 | Deliberately broken gate fails (arm, compare; later guard and validate controls) | control | `ctest --test-dir build/ci -R '^gates\.python\.(nc\|pos)\.'` | ❌ W0 | ⬜ pending |
 | GATE-02 | validate accepts good fast/lane/cost; rejects malformed, stale-digest, wrong-schema | unit | `python3 -B -m unittest test_phase37_receipts` (in `tests/gates`) | ❌ W0 | ⬜ pending |
-| GATE-03 | Each dependent command refuses with `private-evidence-missing`, no traceback, no side effects | unit (temp tree) | `python3 -B -m unittest test_phase37_fresh_clone` | ❌ W0 | ⬜ pending |
+| GATE-03 | Each dependent Phase 37 command (arm, compare, verify-phase37-fast.sh) refuses with `private-evidence-missing`, no traceback, no side effects; `broken_guard` and `broken_compare_guard` controls bite | unit (temp tree) + control | `python3 -B -m unittest test_phase37_fresh_clone` | ❌ W0 | ⬜ pending |
 | GATE-03 | ci.txt drift passes preflight; CMakeLists drift still refuses | unit | `python3 -B -m unittest test_phase37_arm` | updated in place | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
