@@ -25,21 +25,69 @@ SCRIPT_PATH = GATES / "phase41_measure.py"
 FIXTURE_BYTES = b"synthetic stub fixture"
 MUTATE_ENV = "PHASE41_STUB_MUTATION"
 
-STUB_SOURCE = '''
+STUB_LIB = '''
+import hashlib
+
+
+def events_digest(events):
+    text = "".join(" ".join(item.split(":")) + "\\n" for item in events.split(","))
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+def option(argv, name):
+    return argv[argv.index(name) + 1]
+
+
+def measure_record(argv, change):
+    variant = option(argv, "--variant")
+    last_epoch = int(option(argv, "--last-epoch"))
+    record = {
+        "schema": "gamebloke.rkanoid-measure-run/1", "label": option(argv, "--label"),
+        "variant": variant, "image_sha256": option(argv, "--image-sha256"),
+        "events_sha256": events_digest(option(argv, "--events")),
+        "last_epoch": last_epoch, "epoch_reached": last_epoch,
+        "deadline_cycle": last_epoch * 280896 + 197384, "stop": "window-complete",
+        "final_cycles": 3006350, "retired_instructions": 300001,
+        "frame_sha256": "f" * 64, "ram_sha256": "a" * 64,
+        "cpu_stopped": 0, "cpu_stop_reason": 0, "last_termination": 1, "last_reason": 2,
+        "run_status": 0, "capture_status": 0,
+        "clock": "CLOCK_MONOTONIC", "start_ns": 5000,
+        "end_ns": 5000 + (2000 if variant == "core" else 2600),
+        "elapsed_ns": (2000 if variant == "core" else 2600),
+        "pcm_bytes": 2222 if variant == "core-pcm" else 0,
+        "pcm_sha256": "b" * 64 if variant == "core-pcm" else None,
+        "video_hashes": last_epoch + 1 if variant == "core-video-hash" else 0,
+    }
+    record.update({k: v for k, v in change.items() if not k.startswith("__")})
+    return record
+
+
+def witness_record(argv, change):
+    last = int(option(argv, "--first-epoch")) + int(option(argv, "--epochs")) - 1
+    sample = {"epoch": last, "frame_sha256": "f" * 64, "ram_sha256": "a" * 64}
+    record = {"schema": "gamebloke.rkanoid-witness-run/1", "label": option(argv, "--label"),
+              "image_sha256": option(argv, "--image-sha256"),
+              "events_sha256": events_digest(option(argv, "--events")),
+              "final_cycles": 3006350, "samples": [sample]}
+    for key, value in change.items():
+        if key in ("frame_sha256", "ram_sha256"):
+            sample[key] = value
+        elif not key.startswith("__"):
+            record[key] = value
+    return record
+'''
+STUB_NAMESPACE: Dict[str, Any] = {}
+exec(STUB_LIB, STUB_NAMESPACE)
+
+STUB_MAIN = '''
 import json, os, sys, time
 
-def option(name):
-    return sys.argv[sys.argv.index(name) + 1]
-
-label = option("--label")
-variant = option("--variant")
-last_epoch = int(option("--last-epoch"))
 table = {}
 path = os.environ.get("%(env)s")
 if path:
     with open(path) as handle:
         table = json.load(handle)
-change = table.get(label, {})
+change = table.get(option(sys.argv, "--label"), {})
 if "__sleep" in change:
     time.sleep(change["__sleep"])
 if "__exit" in change:
@@ -48,57 +96,25 @@ if "__exit" in change:
 if "__garbage" in change:
     sys.stdout.write("not json\\n")
     sys.exit(0)
-record = {
-    "schema": "gamebloke.rkanoid-measure-run/1", "label": label, "variant": variant,
-    "image_sha256": option("--image-sha256"), "events_sha256": "e" * 64,
-    "last_epoch": last_epoch, "epoch_reached": last_epoch,
-    "deadline_cycle": last_epoch * 280896 + 197384, "stop": "window-complete",
-    "final_cycles": 3006350, "retired_instructions": 300001,
-    "frame_sha256": "f" * 64, "ram_sha256": "a" * 64,
-    "cpu_stopped": 0, "cpu_stop_reason": 0, "last_termination": 1, "last_reason": 2,
-    "clock": "CLOCK_MONOTONIC", "start_ns": 5000,
-    "end_ns": 5000 + (2000 if variant == "core" else 2600), "elapsed_ns":
-    (2000 if variant == "core" else 2600),
-    "pcm_bytes": 2222 if variant == "core-pcm" else 0,
-    "pcm_sha256": "b" * 64 if variant == "core-pcm" else None,
-    "video_hashes": last_epoch + 1 if variant == "core-video-hash" else 0,
-}
-record.update({k: v for k, v in change.items() if not k.startswith("__")})
-sys.stdout.write(json.dumps(record) + "\\n")
+sys.stdout.write(json.dumps(measure_record(sys.argv, change)) + "\\n")
 ''' % {"env": MUTATE_ENV}
+STUB_SOURCE = STUB_LIB + STUB_MAIN
 
-
-WITNESS_STUB_SOURCE = '''
+WITNESS_STUB_MAIN = '''
 import json, os, sys
 
-def option(name):
-    return sys.argv[sys.argv.index(name) + 1]
-
-label = option("--label")
 table = {}
 path = os.environ.get("%(env)s")
 if path:
     with open(path) as handle:
         table = json.load(handle)
-dump = os.environ.get("%(argv)s")
-if dump:
-    with open(dump, "w") as handle:
-        json.dump(sys.argv[1:], handle)
-change = table.get(label, {})
+change = table.get(option(sys.argv, "--label"), {})
 if "__exit" in change:
     sys.stderr.write("rkanoid-witness: run-failed\\n")
     sys.exit(change["__exit"])
-last = int(option("--first-epoch")) + int(option("--epochs")) - 1
-sample = {"epoch": last, "frame_sha256": "f" * 64, "ram_sha256": "a" * 64}
-record = {"schema": "gamebloke.rkanoid-witness-run/1", "label": label,
-          "final_cycles": 3006350, "samples": [sample]}
-for key, value in change.items():
-    if key in ("frame_sha256", "ram_sha256"):
-        sample[key] = value
-    elif not key.startswith("__"):
-        record[key] = value
-sys.stdout.write(json.dumps(record) + "\\n")
-''' % {"env": MUTATE_ENV, "argv": "PHASE41_STUB_ARGV"}
+sys.stdout.write(json.dumps(witness_record(sys.argv, change)) + "\\n")
+''' % {"env": MUTATE_ENV}
+WITNESS_STUB_SOURCE = STUB_LIB + WITNESS_STUB_MAIN
 
 
 class FakeClock:
@@ -116,7 +132,11 @@ class FakeClock:
 
 
 class StubRoot:
-    """A temp repository root with copied schedule sources and a stub driver."""
+    """A temp repository root with copied schedule sources and a stub driver.
+
+    By default launches are answered in-process by the same record builder the stub
+    scripts use, so most tests start no interpreter. A few tests pass real=True to go
+    through the real subprocess path (the stub scripts and run_bounded)."""
 
     def __init__(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -137,35 +157,61 @@ class StubRoot:
         self.witness.write_text("#!%s\n%s" % (sys.executable, WITNESS_STUB_SOURCE))
         self.witness.chmod(0o755)
         self.sched = measure.derive_schedule(self.root)
+        self.mutation: Dict[str, Any] = {}
+        self.witness_argv: List[str] = []
+        self.launches = 0
 
     def close(self) -> None:
         self.tmp.cleanup()
 
+    def fake_launch(self, argv: Any, timeout: float) -> Any:
+        self.launches += 1
+        argv = list(argv)
+        change = self.mutation.get(argv[argv.index("--label") + 1], {})
+        if "__sleep" in change and change["__sleep"] > timeout:
+            return measure.Launch(-1, b"", "", True, False)
+        if "__exit" in change:
+            return measure.Launch(change["__exit"], b"", "rkanoid-measure: run-failed\n",
+                                  False, False)
+        if "__garbage" in change:
+            return measure.Launch(0, b"not json\n", "", False, False)
+        if "--first-epoch" in argv:
+            self.witness_argv = argv[1:]
+            record = STUB_NAMESPACE["witness_record"](argv, change)
+        else:
+            record = STUB_NAMESPACE["measure_record"](argv, change)
+        return measure.Launch(0, (json.dumps(record) + "\n").encode("utf-8"), "", False, False)
+
+    @contextlib.contextmanager
+    def patched(self, mutation: Optional[Dict[str, Any]] = None, real: bool = False) -> Any:
+        """Route launches to the in-process fake (default) or the real stub scripts."""
+        self.mutation = mutation if mutation is not None else {}
+        with contextlib.ExitStack() as stack:
+            if real:
+                if mutation is not None:
+                    self.table.write_text(json.dumps(mutation))
+                    stack.enter_context(mock.patch.dict(os.environ, {MUTATE_ENV: str(self.table)}))
+            else:
+                stack.enter_context(mock.patch.object(measure, "launch_driver", self.fake_launch))
+            yield
+
     def run(self, mutation: Optional[Dict[str, Any]] = None, pairs: int = 6,
-            timeout: float = 30.0, clock: Optional[FakeClock] = None) -> Dict[str, Any]:
+            timeout: float = 30.0, clock: Optional[FakeClock] = None,
+            real: bool = False) -> Dict[str, Any]:
         run_dir = self.root / ("run-%d" % len(list(self.root.glob("run-*"))))
         (run_dir / "records").mkdir(parents=True)
-        env = {}
-        if mutation is not None:
-            self.table.write_text(json.dumps(mutation))
-            env[MUTATE_ENV] = str(self.table)
-        with mock.patch.dict(os.environ, env):
+        with self.patched(mutation, real):
             return measure.run_measurement(
                 self.root, driver=self.driver, fixture=self.fixture,
                 fixture_sha256="c" * 64, sched=self.sched, run_dir=run_dir, pairs=pairs,
                 timeout=timeout, sleep=lambda _s: None, clock_ns=clock or FakeClock())
 
-
     def finish(self, mutation: Optional[Dict[str, Any]] = None, pairs: int = 1,
-               timeout: float = 30.0, **extra: Any) -> "Finished":
+               timeout: float = 30.0, real: bool = False, **extra: Any) -> "Finished":
         run_dir = self.root / ("fin-%d" % len(list(self.root.glob("fin-*"))))
         (run_dir / "records").mkdir(parents=True)
-        env = {}
-        if mutation is not None:
-            self.table.write_text(json.dumps(mutation))
-            env[MUTATE_ENV] = str(self.table)
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out), \
+        with self.patched(mutation, real), contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(err):
             code = measure.finish_run(
                 self.root, driver=self.driver, fixture=self.fixture, sched=self.sched,
@@ -260,6 +306,19 @@ class LaunchOutcomeTests(StubCase):
         self.assertEqual(refused["status"], "stopped")
         self.assertEqual(refused["stops"][0]["kind"], "refusal")
         self.assertIn("3", refused["stops"][0]["cause"])
+
+    def test_real_subprocess_path_clean_timeout_exit_and_garbage(self):
+        """The one place the real stub scripts and run_bounded are exercised: a short injected
+        timeout kills a sleeping stub, so no test waits on a real multi-second sleep."""
+        self.assertEqual(self.stub.run(mutation={}, pairs=1, real=True)["status"], "measured")
+        killed = self.stub.run(mutation={"core-pcm-pair0-a": {"__sleep": 30}}, pairs=1,
+                               timeout=0.5, real=True)
+        self.assertEqual(killed["stops"][0]["kind"], "timeout")
+        refused = self.stub.run(mutation={"core-pcm-pair0-a": {"__exit": 3}}, pairs=1, real=True)
+        self.assertEqual(refused["stops"][0]["kind"], "refusal")
+        garbage = self.stub.run(mutation={"core-pcm-pair0-a": {"__garbage": 1}}, pairs=1,
+                                real=True)
+        self.assertEqual(garbage["stops"][0]["kind"], "malformed-output")
 
     def test_malformed_output_is_a_recorded_stop_not_a_refusal(self):
         self.assertEqual(self.stub.run(mutation={}, pairs=1)["status"], "measured")
@@ -548,6 +607,26 @@ class UnexpectedStopTests(StubCase):
         stop = self.check({"__exit": 1}, "refusal", "harness-refusal")
         self.assertIsNone(stop["record"])
 
+    def test_run_refusal_is_not_reported_as_a_guest_stop(self):
+        refused = {"stop": "run-refused", "run_status": 1, "capture_status": 0,
+                   "last_termination": 0, "last_reason": 0, "epoch_reached": 3}
+        stop = self.check(refused, "run-refused", "harness-refusal")
+        self.assertIn("run call refused (status 1)", stop["cause"])
+        self.assertNotIn("guest", stop["cause"])
+        self.assertEqual(stop["epoch_reached"], 3)
+
+    def test_capture_begin_refusal_names_the_capture_status(self):
+        refused = {"stop": "run-refused", "run_status": 0, "capture_status": 11,
+                   "last_termination": 0, "last_reason": 0, "epoch_reached": 2}
+        stop = self.check(refused, "run-refused", "harness-refusal")
+        self.assertIn("audio capture begin refused (status 11)", stop["cause"])
+
+    def test_nonzero_status_under_window_complete_is_not_clean(self):
+        for field in ("run_status", "capture_status"):
+            with self.subTest(field=field):
+                stop = self.check({field: 1}, "run-termination", "core-stop")
+                self.assertEqual(stop["sample_id"], "core-pcm-pair0-b")
+
     def test_malformed_output_is_a_stop_not_a_refusal(self):
         stop = self.check({"__garbage": 1}, "malformed-output", "harness-refusal")
         self.assertTrue(stop["cause"].startswith("driver-output-malformed"))
@@ -692,10 +771,8 @@ class WitnessCrosscheckTests(StubCase):
         self.assertNotIn("witness_driver", done.receipt["retained_reports"])
 
     def test_witness_receives_the_derived_schedule(self):
-        dump = self.stub.root / "witness-argv.json"
-        with mock.patch.dict(os.environ, {"PHASE41_STUB_ARGV": str(dump)}):
-            self.assertEqual(self.with_witness().code, 0)
-        argv = json.loads(dump.read_text())
+        self.assertEqual(self.with_witness().code, 0)
+        argv = self.stub.witness_argv
 
         def value(name: str) -> str:
             return argv[argv.index(name) + 1]
@@ -713,7 +790,7 @@ class WitnessCrosscheckTests(StubCase):
         run_dir = self.stub.root / "direct"
         (run_dir / "records").mkdir(parents=True)
         measured = {"final_cycles": 3006350, "frame_sha256": "f" * 64, "ram_sha256": "9" * 64}
-        with self.assertRaises(measure.MeasureError) as caught:
+        with self.stub.patched({}), self.assertRaises(measure.MeasureError) as caught:
             measure.witness_crosscheck(self.stub.root, self.stub.sched, self.stub.witness,
                                        self.stub.fixture, "c" * 64, measured, run_dir, 30.0)
         self.assertEqual(caught.exception.detail, "ram_sha256")
@@ -725,7 +802,7 @@ class ControlStopTests(StubCase):
         (build / "generated" / "fixtures").mkdir(parents=True)
         shutil.copy2(self.stub.driver, build / measure.DRIVER_TARGET)
         (build / "generated" / "fixtures" / "owned-arm-swi.gba").write_bytes(b"synthetic swi")
-        self.stub.table.write_text(json.dumps(mutation))
+        self.stub.mutation = mutation
         return build
 
     def run_control(self, mutation: Dict[str, Any], *extra: str) -> Any:
@@ -733,8 +810,7 @@ class ControlStopTests(StubCase):
         args = measure.build_parser().parse_args(["control-stop"] + list(extra))
         out = io.StringIO()
         with mock.patch.object(measure, "ROOT", self.stub.root), \
-                mock.patch.dict(os.environ, {MUTATE_ENV: str(self.stub.table)}), \
-                contextlib.redirect_stdout(out):
+                self.stub.patched(mutation), contextlib.redirect_stdout(out):
             code = measure.control_stop_command(args)
         return code, out.getvalue()
 
@@ -785,7 +861,8 @@ class ValidateCase(StubCase):
         self.run_dir = root / "private" / "phase41-measurement" / "evidence" / "run-0"
         (self.run_dir / "records").mkdir(parents=True)
         out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with self.stub.patched({}), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
             code = measure.finish_run(
                 root, driver=self.driver, fixture=self.stub.fixture, sched=self.stub.sched,
                 run_dir=self.run_dir, cache={"CMAKE_BUILD_TYPE": "Release"}, started=0.0,

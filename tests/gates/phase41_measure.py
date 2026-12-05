@@ -142,14 +142,16 @@ RECORD_FIELDS = (
     "schema", "label", "variant", "image_sha256", "events_sha256", "last_epoch",
     "epoch_reached", "deadline_cycle", "stop", "final_cycles",
     "retired_instructions", "frame_sha256", "ram_sha256", "cpu_stopped",
-    "cpu_stop_reason", "last_termination", "last_reason", "clock", "start_ns",
+    "cpu_stop_reason", "last_termination", "last_reason", "run_status",
+    "capture_status", "clock", "start_ns",
     "end_ns", "elapsed_ns", "pcm_bytes", "pcm_sha256", "video_hashes",
 )
 STRING_FIELDS = ("schema", "label", "variant", "image_sha256", "events_sha256",
                  "stop", "frame_sha256", "ram_sha256", "clock")
 INT_FIELDS = ("last_epoch", "epoch_reached", "deadline_cycle", "final_cycles",
               "retired_instructions", "cpu_stopped", "cpu_stop_reason",
-              "last_termination", "last_reason", "start_ns", "end_ns",
+              "last_termination", "last_reason", "run_status", "capture_status",
+              "start_ns", "end_ns",
               "elapsed_ns", "pcm_bytes", "video_hashes")
 SCHEDULE_NAMES = (
     ("WITNESS_START_MASK", "start_mask"),
@@ -278,7 +280,7 @@ def parse_record(stdout: bytes, sched: Dict[str, Any]) -> Dict[str, Any]:
     if pcm is not None and not isinstance(pcm, str):
         raise MeasureError("record", "driver-output-malformed", "pcm_sha256")
     if value["schema"] != RUN_SCHEMA or value["variant"] not in VARIANTS or \
-            value["stop"] not in ("window-complete", "guest-stopped") or \
+            value["stop"] not in ("window-complete", "guest-stopped", "run-refused") or \
             value["clock"] != "CLOCK_MONOTONIC":
         raise MeasureError("record", "driver-output-malformed", "vocabulary value")
     if value["elapsed_ns"] <= 0 or value["end_ns"] - value["start_ns"] != value["elapsed_ns"]:
@@ -323,6 +325,7 @@ def is_clean(record: Dict[str, Any]) -> bool:
             record["cpu_stop_reason"] == 0 and
             record["last_termination"] == TIMEOUT_TERMINATION and
             record["last_reason"] == CYCLE_BUDGET_REASON and
+            record["run_status"] == 0 and record["capture_status"] == 0 and
             record["epoch_reached"] == record["last_epoch"])
 
 
@@ -353,6 +356,13 @@ def classify_sample(sample_id: str, outcome: Launch, sched: Dict[str, Any]
                                 "driver-output-malformed: label differs", raw=raw)
     if is_clean(record):
         return record, None
+    if record["stop"] == "run-refused":
+        source = ("audio capture begin refused (status %d)" % record["capture_status"]
+                  if record["capture_status"] != 0
+                  else "run call refused (status %d)" % record["run_status"])
+        cause = "driver refused to continue: %s; epoch %d of %d" % (
+            source, record["epoch_reached"], record["last_epoch"])
+        return None, stop_entry(sample_id, "run-refused", "harness-refusal", cause, record, raw)
     reason = record["cpu_stop_reason"]
     if reason != 0:
         klass = "bios-none" if reason in BIOS_NONE else "core-stop"
