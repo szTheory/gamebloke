@@ -139,6 +139,11 @@ if(GBL_LANE STREQUAL "diagnostics" AND GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
       runner/sha256.c)
     target_include_directories(rkanoid_witness PRIVATE include src runner)
     target_link_libraries(rkanoid_witness PRIVATE gamebloke_core gbl_warnings)
+    add_executable(rkanoid_measure
+      tests/witness/rkanoid_measure.c
+      runner/sha256.c)
+    target_include_directories(rkanoid_measure PRIVATE include src runner)
+    target_link_libraries(rkanoid_measure PRIVATE gamebloke_core gbl_warnings)
     set_tests_properties(homebrew.rkanoid.gameplay PROPERTIES
       ENVIRONMENT
         "GBL_PHASE35_OUTPUT=${CMAKE_BINARY_DIR}/phase35-armed/collection.json;GBL_PHASE35_SAMPLES=1")
