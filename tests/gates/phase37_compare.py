@@ -2333,6 +2333,28 @@ def validate_comparison_receipt(path: Path, phase35: Any, phase36: Any,
     }, sort_keys=True))
 
 
+PRIVATE_DEPENDENT_COMMANDS = frozenset({"preflight", "collect", "ci-selector-check", "validate"})
+
+
+def private_evidence_paths(root: Path) -> list[tuple[Path, bool]]:
+    evidence = root / "private/phase35-matched-release-baseline/evidence"
+    return [
+        (evidence / "phase35-release-receipt.json", False),
+        (evidence / "source-supplement-manifest.json", False),
+        (evidence / "source-supplement", True),
+        (root / "private/phase36-sampled-bottleneck/evidence/candidate/candidate.patch", False),
+    ]
+
+
+def require_private_evidence(root: Path) -> None:
+    for path, is_dir in private_evidence_paths(root):
+        ok = path.is_dir() if is_dir else path.is_file()
+        if not ok:
+            refuse("private-evidence-missing",
+                   f"private evidence missing: {path} (private/ is gitignored, so this route is "
+                   "local-only and cannot run from a fresh clone)")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -2353,6 +2375,7 @@ def main() -> int:
     args = parser.parse_args()
     phase35, phase36 = modules()
     try:
+        require_private_evidence(ROOT)
         if args.command == "preflight":
             run_preflight_self_test(phase35, phase36)
         elif args.command == "collect" and args.smoke:

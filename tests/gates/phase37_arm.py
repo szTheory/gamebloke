@@ -1523,22 +1523,35 @@ def verify_owner_overlays(root: Path, source_root: Path) -> tuple[dict[str, str]
     return overlays, live_unchecked
 
 
-def owner_preflight(root: Path) -> dict[str, Any]:
+PRIVATE_DEPENDENT_COMMANDS = frozenset({"preflight", "admitted", "fast", "measure-cost"})
+# `lane` stays guard-free: measure-cost re-invokes it inside a private-less clone and it is the CI ARM job.
+PRIVATE_FREE_COMMANDS = frozenset({"self-test", "check-selector", "lane"})
+
+
+def private_evidence_paths(root: Path) -> list[tuple[Path, bool]]:
     evidence = root / "private/phase35-matched-release-baseline/evidence"
-    supplement = evidence / "source-supplement"
-    manifest_path = evidence / "source-supplement-manifest.json"
-    required = (
+    return [
         (evidence / "phase35-release-receipt.json", False),
-        (manifest_path, False),
-        (supplement, True),
+        (evidence / "source-supplement-manifest.json", False),
+        (evidence / "source-supplement", True),
         (root / "private/phase36-sampled-bottleneck/evidence/candidate/candidate.patch", False),
-    )
-    for path, is_dir in required:
+    ]
+
+
+def require_private_evidence(root: Path) -> None:
+    for path, is_dir in private_evidence_paths(root):
         ok = path.is_dir() if is_dir else path.is_file()
         if not ok:
             fail("preflight", "private-evidence-missing",
                  f"private evidence missing: {path} (private/ is gitignored, so this route is "
                  "local-only and cannot run from a fresh clone)")
+
+
+def owner_preflight(root: Path) -> dict[str, Any]:
+    evidence = root / "private/phase35-matched-release-baseline/evidence"
+    supplement = evidence / "source-supplement"
+    manifest_path = evidence / "source-supplement-manifest.json"
+    require_private_evidence(root)
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         rows = {row["path"]: row for row in manifest["files"]}
@@ -1574,7 +1587,7 @@ def run_preflight() -> None:
           f"live-unchecked: {notes}")
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
     subs.add_parser("self-test")
@@ -1595,8 +1608,15 @@ def main(argv: list[str] | None = None) -> int:
     cost = subs.add_parser("measure-cost")
     cost.add_argument("--baseline-ref", required=True)
     cost.add_argument("--receipt", required=True)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        if args.command in PRIVATE_DEPENDENT_COMMANDS and args.command != "preflight":
+            require_private_evidence(ROOT)
         if args.command == "self-test":
             test_self()
         elif args.command == "preflight":
@@ -1617,6 +1637,11 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, subprocess.SubprocessError) as exc:
         print(f"phase37-arm: refused io-error: {exc}", file=sys.stderr)
         return 2
+    except Exception as exc:
+        if isinstance(getattr(exc, "code", None), str) and isinstance(getattr(exc, "detail", None), str):
+            print(f"phase37-arm: refused {exc}", file=sys.stderr)
+            return 2
+        raise
     return 0
 
 
