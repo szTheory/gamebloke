@@ -15,6 +15,30 @@ preconditions, so no user preference, contract, dependency, or irreversible
 choice remained to ask about. The selected answers below were recorded
 autonomously in `37-CONTEXT.md`.
 
+## Build fingerprint deviation (2026-12-05)
+
+**Measured evidence:** The build-only diagnostic at
+`private/phase37-verified-improvement/evidence/run-20261205T000248Z-87a4ce8fca/build-diagnostic.json`
+(SHA-256 `d19fca5f66072979a65d7b263745d498aaa2c1e4c583f7d2813aecc157fb6ed8`)
+compared 39 normalized compile commands and 13 effective target commands from
+one fresh baseline/candidate Release build pair. Compile rows 15, 36, 37, and
+38 and target commands 0, 1, and 2 differed only in the value of
+`GBL_LIBRETRO_BUILD_VERSION`; the macro appears 4 and 3 times respectively in
+those command sets, with matching positions on both sides. Host, toolchain,
+environment, flags, and all other command fields matched. The difference was
+not a row-order-only change. No fixture was launched and no guest work was
+performed during this diagnosis. The artifact also retains the exact baseline
+and candidate source row digests, patch digest, owner/index hashes, and cleanup
+result.
+
+**Source rule:** `tests/gates/phase36_profile.py` treats this symbol as a
+build-fingerprint macro and checks that values name the receipt source head.
+Therefore this plan authorizes only substitution of that macro value, after
+validating `0.0.0+g<receipt-head-short>.s<12 lowercase hex>`, macro presence,
+count, and command positions. The actual values remain recorded. Every other
+token and metadata field stays exact and ordered; no command sorting or other
+normalization is allowed.
+
 ## Matched Release comparison
 
 | Question | Alternatives considered | Selected | Why |
