@@ -1,1 +1,1 @@
-workstreams/gba-runtime-performance/REQUIREMENTS.md
+workstreams/arkanoid-gameplay-witness/REQUIREMENTS.md
