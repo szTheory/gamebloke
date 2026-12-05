@@ -330,6 +330,14 @@ print(json.dumps({
 sys.exit(1)
 ]=])
 
+# The gate ends with a Phase 35 benchmark stage that needs the real phase35_rkanoid
+# driver. This synthetic bin has none, and that stage has its own gate, so end the
+# disposable copy once the frame assertions above it have passed.
+gbl_text_mutate("${gate}" "set(stage phase35-benchmark)\n" [=[set(stage phase35-benchmark)
+list(REMOVE_ITEM checks_remaining phase35-benchmark)
+message(STATUS "homebrew-rkanoid: route_passes=1 stage=complete ceiling=patched-input-to-video-replay checks_not_run=")
+return()
+]=])
 run_gate("${mutation}" matching-frame)
 if(NOT rc STREQUAL "0" OR NOT observed MATCHES "route_passes=1 stage=complete")
   message(FATAL_ERROR "rkanoid-admission-controls: matching frame control failed: ${observed}")
