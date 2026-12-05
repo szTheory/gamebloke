@@ -598,29 +598,34 @@ exists.
 ### Dated characterization
 
 Dated 2026-12-05, Darwin arm64, Release build (`-O3 -DNDEBUG`), one host, one
-run: a characterization of this workload on this host, not a performance claim.
+run (`run-20261205T214915Z-de901d7c`, receipt
+`private/phase41-measurement/evidence/run-20261205T214915Z-de901d7c/measurement.json`,
+accepted by `validate --kind measurement --require-files`): a characterization
+of this workload on this host, not a performance claim.
 The window is 3006347 guest cycles (about 10.7 frames), 335358 retired
 instructions. Elapsed is wall time of the timed region over six launches per
 variant; guest FPS is frames of 280896 cycles per wall second.
 
 | Series and variant | Elapsed median (s) | Elapsed min to max (s) | Spread (s) | Guest FPS median | Guest FPS min to max |
 | --- | --- | --- | --- | --- | --- |
-| core-pcm, core | 1.378 | 1.375 to 1.386 | 0.011 | 7.76 | 7.72 to 7.78 |
-| core-pcm, core-pcm | 1.655 | 1.645 to 1.705 | 0.060 | 6.47 | 6.28 to 6.51 |
-| core-video-hash, core | 1.387 | 1.368 to 1.600 | 0.231 | 7.72 | 6.69 to 7.82 |
-| core-video-hash, core-video-hash | 1.374 | 1.366 to 1.380 | 0.015 | 7.79 | 7.75 to 7.84 |
+| core-pcm, core | 1.371 | 1.363 to 1.382 | 0.019 | 7.81 | 7.75 to 7.85 |
+| core-pcm, core-pcm | 1.642 | 1.637 to 1.653 | 0.016 | 6.52 | 6.47 to 6.54 |
+| core-video-hash, core | 1.372 | 1.366 to 1.393 | 0.028 | 7.80 | 7.68 to 7.84 |
+| core-video-hash, core-video-hash | 1.380 | 1.366 to 1.444 | 0.077 | 7.75 | 7.41 to 7.83 |
 
 | Series | Paired delta signs (capture minus core) | Median paired delta (ms) | Capture output |
 | --- | --- | --- | --- |
-| core-pcm | + + + + + + | +277.1 | 23484 PCM bytes |
-| core-video-hash | - - - - - - | -15.4 | 11 frame hashes |
+| core-pcm | + + + + + + | +270.6 | 23484 PCM bytes |
+| core-video-hash | + + + + - + | +3.3 | 11 frame hashes |
 
 Plain reading. PCM capture separates from the plain run: all six pairs are
-slower, by about 20 percent of the plain elapsed time. Video-hash capture does
-not separate as a cost: the capture variant was not slower than its plain pair
-in any of the six pairs, and the median difference (about 1 percent faster) is
-within the spread of the plain runs in the same series, whose slowest launch
-was an outlier; no cause is claimed. The guest runs at roughly 13 percent of
+slower, by about 20 percent of the plain elapsed time. The video-hash series is
+not separable: the signs are mixed and the median paired delta (+3.3 ms, about
+0.2 percent of plain elapsed time) is smaller than the spread of the plain runs
+in the same series. Across the two measured runs of this day the video-hash
+median paired delta ranged from -15.4 ms (all six pairs negative, an earlier
+run whose receipt no longer validates) to +3.3 ms (this run); no verdict and no
+cause is claimed. The guest runs at roughly 13 percent of
 the real-time rate (a ratio of about 0.13 against 16777216 cycles per second,
 context only). This table is the only place measured numbers are written into
 tracked documentation or code; the receipt holds them in the ignored tree.
