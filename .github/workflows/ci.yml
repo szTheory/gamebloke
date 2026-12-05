@@ -192,9 +192,10 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - run: sh scripts/fetch-toolchain.sh --host "$GBL_TOOLCHAIN_HOST" --root build/toolchains
+      - if: matrix.group == 'thumb'
+        run: sh scripts/fetch-toolchain.sh --host "$GBL_TOOLCHAIN_HOST" --root build/toolchains
       - if: matrix.group == 'arm'
-        run: cmake --workflow --preset diagnostics-arm
+        run: python3 -B tests/gates/phase37_arm.py lane --receipt build/phase37-arm/arm-lane.json
       - if: matrix.group == 'thumb'
         run: cmake --workflow --preset diagnostics-thumb
 

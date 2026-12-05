@@ -53,7 +53,7 @@
     "ui_review": true,
     "use_worktrees": false,
     "_auto_chain_active": false,
-    "test_command": "sh scripts/verify-phase12-fast.sh"
+    "test_command": "sh scripts/verify-phase37-fast.sh"
   },
   "ship": {
     "pr_body_sections": []

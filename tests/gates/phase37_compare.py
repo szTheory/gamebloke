@@ -876,6 +876,127 @@ CI_FIXTURE_SETUP_NAMES = ("time.events.order", "time.events.boundary", "time.eve
                           "timer0.model.boundary", "phase7.selection.control")
 CI_EFFECTIVE_TEST_NAMES = tuple(sorted(set(CI_EXPLICIT_TEST_NAMES) | set(CI_FIXTURE_SETUP_NAMES)))
 CI_TEST_TARGETS = ("timer_test", "dma_test", "determinism_test")
+CTEST_RESULT_MASKING_PROPERTIES = frozenset({
+    "WILL_FAIL", "PASS_REGULAR_EXPRESSION", "SKIP_REGULAR_EXPRESSION",
+    "SKIP_RETURN_CODE",
+})
+
+
+def verify_ci_test_preview(raw: bytes) -> list[str]:
+    """Validate the full CTest inventory and properties of every selected test."""
+    try:
+        document = json.loads(raw, parse_constant=lambda item: (_ for _ in ()).throw(
+            ValueError(f"invalid constant {item}")))
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        refuse("ci-test-selection-failed", f"CTest selection preview malformed: {exc}")
+    tests = document.get("tests") if isinstance(document, dict) else None
+    if not isinstance(tests, list):
+        refuse("ci-test-selection-failed", "CTest selection preview tests must be an array")
+
+    displayed_names: list[str] = []
+    selected_counts = {name: 0 for name in CI_EFFECTIVE_TEST_NAMES}
+    for test in tests:
+        if not isinstance(test, dict) or not isinstance(test.get("name"), str) or \
+                not test["name"]:
+            refuse("ci-test-selection-failed", "CTest selection preview contains a malformed test row")
+        name = test["name"]
+        displayed_names.append(name)
+        if name not in selected_counts:
+            continue
+        selected_counts[name] += 1
+        properties = test.get("properties")
+        if not isinstance(properties, list):
+            refuse("ci-test-selection-failed", f"{name} CTest properties must be an array")
+        seen_properties: set[str] = set()
+        for prop in properties:
+            if not isinstance(prop, dict) or not isinstance(prop.get("name"), str) or \
+                    not prop["name"] or "value" not in prop:
+                refuse("ci-test-selection-failed", f"{name} has a malformed CTest property")
+            prop_name = prop["name"]
+            if prop_name in seen_properties:
+                refuse("ci-test-selection-failed", f"{name} has duplicate CTest property {prop_name}")
+            seen_properties.add(prop_name)
+            if prop_name in CTEST_RESULT_MASKING_PROPERTIES:
+                refuse("ci-test-result-masking-property", f"{name}: {prop_name}")
+
+    if len(displayed_names) != len(set(displayed_names)):
+        refuse("ci-test-selection-mismatch", "CTest selection preview contains duplicate test names")
+    missing = sorted(name for name, count in selected_counts.items() if count != 1)
+    if missing:
+        refuse("ci-test-selection-mismatch",
+               f"CTest selection preview omits required names: {missing}")
+    return displayed_names
+
+
+def route_test_preview_argv(build_root: Path) -> list[str]:
+    pattern = "^(" + "|".join(re.escape(name) for name in ADMITTED_ROUTE_NAMES) + ")$"
+    return ["ctest", "--test-dir", str(build_root), "--show-only=json-v1",
+            "-R", pattern]
+
+
+def verify_route_test_preview(raw: bytes) -> dict[str, Any]:
+    """Validate an exact route preview and all properties on its selected test."""
+    try:
+        document = json.loads(raw, parse_constant=lambda item: (_ for _ in ()).throw(
+            ValueError(f"invalid constant {item}")))
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        refuse("route-selection-invalid", f"CTest route preview malformed: {exc}")
+    tests = document.get("tests") if isinstance(document, dict) else None
+    if not isinstance(tests, list):
+        refuse("route-selection-invalid", "CTest route preview tests must be an array")
+    if len(tests) != len(ADMITTED_ROUTE_NAMES):
+        refuse("route-selection-mismatch", f"expected exactly {len(ADMITTED_ROUTE_NAMES)} route tests")
+    rows: list[dict[str, Any]] = []
+    for test in tests:
+        if not isinstance(test, dict) or not isinstance(test.get("name"), str) or \
+                not test["name"]:
+            refuse("route-selection-invalid", "CTest route preview contains a malformed test row")
+        rows.append(test)
+    names = [row["name"] for row in rows]
+    if names != list(ADMITTED_ROUTE_NAMES):
+        refuse("route-selection-mismatch", f"CTest route preview selected unexpected tests: {names}")
+
+    properties = rows[0].get("properties")
+    if not isinstance(properties, list):
+        refuse("route-selection-invalid", f"{names[0]} CTest properties must be an array")
+    seen: set[str] = set()
+    property_values: dict[str, Any] = {}
+    for prop in properties:
+        if not isinstance(prop, dict) or not isinstance(prop.get("name"), str) or \
+                not prop["name"] or "value" not in prop:
+            refuse("route-selection-invalid", f"{names[0]} has a malformed CTest property")
+        prop_name = prop["name"]
+        if prop_name in seen:
+            refuse("route-selection-invalid", f"{names[0]} has duplicate CTest property {prop_name}")
+        seen.add(prop_name)
+        if prop_name in CTEST_RESULT_MASKING_PROPERTIES:
+            refuse("ctest-result-masking-property", f"{names[0]}: {prop_name}")
+        property_values[prop_name] = prop["value"]
+    return {"selected_tests": names, "registered_count": len(tests),
+            "properties": property_values}
+
+
+def validate_route_selection_preview(selection: Any, stdout: bytes, stderr: bytes,
+                                     build_root: Path, variant: str) -> dict[str, Any]:
+    """Revalidate retained route preview bytes, command identity, and hashes."""
+    if not isinstance(selection, dict):
+        refuse("route-selection-invalid", f"{variant} route selection record is missing")
+    logs = selection.get("logs")
+    if not isinstance(logs, dict) or \
+            logs.get("stdout_path") != f"{variant}-route-selection.stdout" or \
+            logs.get("stderr_path") != f"{variant}-route-selection.stderr" or \
+            logs.get("stdout_sha256") != sha_bytes(stdout) or \
+            logs.get("stdout_size") != len(stdout) or \
+            logs.get("stderr_sha256") != sha_bytes(stderr) or \
+            logs.get("stderr_size") != len(stderr) or \
+            selection.get("argv") != route_test_preview_argv(build_root) or \
+            selection.get("exit_status") != 0:
+        refuse("route-identity-mismatch", f"{variant} retained CTest route preview identity differs")
+    preview = verify_route_test_preview(stdout)
+    if selection.get("selected_tests") != preview["selected_tests"] or \
+            selection.get("registered_count") != preview["registered_count"]:
+        refuse("route-selection-mismatch", f"{variant} retained CTest route preview summary differs")
+    return preview
 EXPECTED_VARIANT_ORDER = ("baseline", "candidate", "candidate", "baseline",
                           "baseline", "candidate", "candidate", "baseline",
                           "baseline", "candidate", "candidate", "baseline")
@@ -889,7 +1010,9 @@ def ci_test_configure_argv(source: Path, build: Path, compiler: str) -> list[str
 
 
 def ci_test_build_argv(build: Path) -> list[str]:
-    return ["cmake", "--build", str(build), "--target", *CI_TEST_TARGETS]
+    # Full lane build: the selected tests' CTest fixture closure needs every test binary
+    # (bus_test, policy gates), so a focused --target build leaves the closure failing.
+    return ["cmake", "--build", str(build)]
 
 
 def ci_test_selection_pattern() -> str:
@@ -1068,6 +1191,24 @@ def collect_route(build: dict[str, Any], variant: str, phase35: Any,
     if junit.exists() or junit.is_symlink() or collection_source.exists() or collection_source.is_symlink():
         refuse("stale-output", f"{variant} route outputs already exist")
     pattern = "^(" + "|".join(re.escape(name) for name in ADMITTED_ROUTE_NAMES) + ")$"
+    selection_argv = route_test_preview_argv(build_root)
+    selection_rc, selection_out, selection_err, _selection_elapsed = phase35.run_bounded(
+        selection_argv, timeout=min(30.0, max(0.1, deadline - time.monotonic())),
+        output_limit=1_000_000, check=False, absolute_deadline=deadline)
+    selection_logs = persist_command_log(
+        run_dir, f"{variant}-route-selection", selection_out, selection_err)
+    if selection_rc != 0:
+        refuse("route-selection-invalid", f"{variant} exact CTest route preview failed")
+    selected_preview = verify_route_test_preview(selection_out)
+    selection_preview = {
+        "argv": selection_argv, "exit_status": selection_rc,
+        "selected_tests": selected_preview["selected_tests"],
+        "registered_count": selected_preview["registered_count"],
+        "logs": selection_logs,
+    }
+    validate_route_selection_preview(selection_preview, selection_out, selection_err,
+                                     build_root, variant)
+
     argv = ["ctest", "--test-dir", str(build_root), "-R", pattern,
             "--output-on-failure", "--verbose", "--output-junit", str(junit)]
     rc, out, err, elapsed = phase35.run_bounded(
@@ -1111,6 +1252,7 @@ def collect_route(build: dict[str, Any], variant: str, phase35: Any,
     retained_path = run_dir / retained_name
     retained_sha = write_atomic_json(retained_path, collection)
     return {"variant": variant, "status": "passed", "selected_tests": list(ADMITTED_ROUTE_NAMES),
+            "selection_preview": selection_preview,
             "argv": argv, "exit_status": rc, "elapsed_ns": int(elapsed * 1e9),
             "junit_path": junit.name, "junit_sha256": sha_bytes(junit_raw),
             "ctest_logs": logs, "route_collection_path": retained_name,
@@ -1168,7 +1310,7 @@ def collect_ci_test_build(benchmark_build: dict[str, Any], variant: str,
             "GBL_DIAGNOSTIC_STAGE": "admitted"}:
         refuse("ci-test-build-identity", f"{variant} cache differs from pinned CI Release profile: {cache_fields}")
 
-    build_argv = ["cmake", "--build", str(build_root), "--target", *CI_TEST_TARGETS]
+    build_argv = ci_test_build_argv(build_root)
     build_start = time.monotonic_ns()
     rc, out, err, build_elapsed = phase35.run_bounded(
         build_argv, cwd=source,
@@ -1176,7 +1318,7 @@ def collect_ci_test_build(benchmark_build: dict[str, Any], variant: str,
         output_limit=8_000_000, env=env, check=False, absolute_deadline=deadline)
     build_log = persist_command_log(run_dir, f"{variant}-ci-build", out, err)
     if rc != 0:
-        refuse("ci-test-build-failed", f"{variant} focused CI test targets build exit={rc}")
+        refuse("ci-test-build-failed", f"{variant} full CI lane build exit={rc}")
     build_ns = time.monotonic_ns() - build_start
 
     compiler_version = checked_command_version(phase35, [compiler, "--version"],
@@ -1237,11 +1379,7 @@ def collect_ci_test_build(benchmark_build: dict[str, Any], variant: str,
     selection_logs = persist_command_log(run_dir, f"{variant}-ci-selection", selection_out, selection_err)
     if rc != 0:
         refuse("ci-test-selection-failed", f"{variant} exact CTest selection preview failed")
-    try:
-        selection_doc = json.loads(selection_out)
-        displayed_names = [row.get("name") for row in selection_doc.get("tests", [])]
-    except (json.JSONDecodeError, AttributeError) as exc:
-        refuse("ci-test-selection-failed", f"{variant} CTest selection preview malformed: {exc}")
+    displayed_names = verify_ci_test_preview(selection_out)
     if len(displayed_names) != len(set(displayed_names)) or \
             not set(CI_EFFECTIVE_TEST_NAMES).issubset(displayed_names):
         refuse("ci-test-selection-mismatch", f"{variant} registry inventory omits required names: {displayed_names}")
@@ -1258,7 +1396,7 @@ def collect_ci_test_build(benchmark_build: dict[str, Any], variant: str,
     expected_digest = source_identity[variant + "_rows_sha256"]
     compiler_info = {"path": compiler, "version": compiler_version}
     metadata = {"generator": "Ninja", "build_type": cache_fields["CMAKE_BUILD_TYPE"],
-                "architecture": platform.machine(), "system": platform.system(),
+                "architecture": platform.machine(), "system": platform.platform(),
                 "cmake_version": cmake_version, "ninja_version": ninja_version,
                 "compiler": compiler_info, "cache_fields": cache_fields,
                 "compile_commands_sha256": sha_bytes(compile_raw),
@@ -1301,8 +1439,11 @@ def collect_ci_test_build(benchmark_build: dict[str, Any], variant: str,
         refuse("ci-test-junit-invalid", f"{variant} JUnit malformed: {exc}")
     junit_cases = list(junit_root.iter("testcase"))
     junit_names = [case.attrib.get("name") for case in junit_cases]
-    if len(junit_names) != len(CI_EFFECTIVE_TEST_NAMES) or \
-            set(junit_names) != set(CI_EFFECTIVE_TEST_NAMES) or \
+    # CTest expands the selector to its fixture/dependency closure; require that closure
+    # (the previewed set, which contains every required name) to run, pass, and not skip.
+    if len(junit_names) != len(set(junit_names)) or \
+            set(junit_names) != set(selection_record["preview_names"]) or \
+            not set(CI_EFFECTIVE_TEST_NAMES).issubset(junit_names) or \
             any(case.find(tag) is not None for case in junit_cases for tag in ("failure", "error", "skipped")):
         refuse("ci-test-junit-invalid", f"{variant} JUnit is missing, skipped, or has unexpected tests: {junit_names}")
     selection_record["effective_test_names"] = junit_names
@@ -1521,7 +1662,7 @@ def collect_smoke(phase35: Any, phase36: Any) -> Path:
                       "fixture_id": FIXTURE_ID, "fixture_sha256": FIXTURE_SHA256,
                       "smoke_excluded_from_comparison": True},
             "source": source_identity, "preflight_controls": preflight_controls,
-            "host": {"system": platform.system(), "release": platform.release(),
+            "host": {"system": platform.platform(), "release": platform.release(),
                      "architecture": platform.machine(), "clock": "CLOCK_MONOTONIC"},
             "environment": environment_id, "builds": [base_build, cand_build],
             "build_command_comparison": command_comparison,
@@ -1634,6 +1775,15 @@ def validate_route_records(routes: list[dict[str, Any]], run_dir: Path,
         if route.get("argv") != expected_argv or route.get("exit_status") != 0 or \
                 not isinstance(route.get("elapsed_ns"), int) or route["elapsed_ns"] <= 0:
             refuse("route-identity-mismatch", f"{variant} CTest selection/command identity differs")
+        selection_preview = route.get("selection_preview")
+        selection_stdout = safe_regular(
+            run_dir / f"{variant}-route-selection.stdout", max_bytes=1_000_000,
+            label=f"{variant} retained CTest route preview")
+        selection_stderr = safe_regular(
+            run_dir / f"{variant}-route-selection.stderr", max_bytes=1_000_000,
+            label=f"{variant} retained CTest route preview stderr")
+        validate_route_selection_preview(selection_preview, selection_stdout, selection_stderr,
+                                         build_root, variant)
         junit_name = f"{variant}-ctest.xml"
         collection_name = f"{variant}-homebrew-collection.json"
         if route.get("junit_path") != junit_name or route.get("route_collection_path") != collection_name:
@@ -1784,8 +1934,13 @@ def validate_ci_test_builds(records: list[dict[str, Any]], source: dict[str, Any
                 selection.get("selector_file_sha256") != selector_record["sha256"] or \
                 selection.get("argv") != expected_selection_argv:
             refuse("ci-test-selection-mismatch", f"{variant} explicit selector/setup inventory differs")
+        preview_raw = safe_regular(run_dir / f"{variant}-ci-selection.stdout",
+                                  max_bytes=2_000_000,
+                                  label=f"{variant} CTest selection preview")
+        verified_preview = verify_ci_test_preview(preview_raw)
         preview = selection.get("preview_names")
-        if (not isinstance(preview, list) or len(preview) != len(set(preview)) or
+        if (not isinstance(preview, list) or preview != verified_preview or
+                len(preview) != len(set(preview)) or
                 not set(CI_EFFECTIVE_TEST_NAMES).issubset(preview) or
                 selection.get("preview_kind") != "full-registry-inventory" or
                 selection.get("preview_unrelated_registry_names") !=
@@ -1808,8 +1963,9 @@ def validate_ci_test_builds(records: list[dict[str, Any]], source: dict[str, Any
             refuse("ci-test-junit-invalid", f"{variant} JUnit malformed: {exc}")
         cases = list(junit_root.iter("testcase"))
         names = [case.attrib.get("name") for case in cases]
-        expected_prerequisites = sorted(set(CI_EFFECTIVE_TEST_NAMES) - set(CI_EXPLICIT_TEST_NAMES))
-        if len(names) != len(CI_EFFECTIVE_TEST_NAMES) or set(names) != set(CI_EFFECTIVE_TEST_NAMES) or \
+        expected_prerequisites = sorted(set(names) - set(CI_EXPLICIT_TEST_NAMES))
+        if len(names) != len(set(names)) or set(names) != set(preview) or \
+                not set(CI_EFFECTIVE_TEST_NAMES).issubset(names) or \
                 record.get("junit_tests") != names or \
                 selection.get("effective_test_names") != names or \
                 selection.get("automatic_prerequisites") != expected_prerequisites or \
@@ -2089,7 +2245,7 @@ def collect_comparison(phase35: Any, phase36: Any) -> Path:
                 "candidate_rows_sha256": candidate["source"]["candidate_rows_sha256"],
                 "patch_sha256": candidate["patch"]["sha256"]},
             "preflight_controls": controls,
-            "host": {"system": platform.system(), "release": platform.release(),
+            "host": {"system": platform.platform(), "release": platform.release(),
                      "architecture": platform.machine(), "clock": "CLOCK_MONOTONIC"},
             "environment": environment_id, "builds": builds,
             "build_command_comparison": command_comparison,
