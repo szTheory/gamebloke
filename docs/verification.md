@@ -359,3 +359,119 @@ receipt-malformed, receipt-not-passing, receipt-digest-mismatch, stale-digest,
 stale-driver, receipt-ceiling-violated, receipt-path-escape. Retained reports
 that are absent are listed rather than silently skipped. The command is hermetic
 and runs without `private/`.
+
+## Arkanoid menu-to-game witness
+
+Two registered tests carry the witness. `homebrew.rkanoid.witness` builds the
+pinned, patched image in a supervised scratch, derives the oracle addresses from
+the built ELF with the locked `nm` and `objdump`, and runs fresh-process driver
+runs. `homebrew.rkanoid.witness-controls` is offline: synthetic-transcript
+comparator controls, driver refusals, and toolchain and facts controls. Both
+live in the diagnostics ARM group, admitted stage, Release only, and are
+registered but DISABLED in any other arm configuration. The existing
+`homebrew.rkanoid.gameplay` route is unchanged and is not an in-game witness;
+its no-right control also presses START.
+
+### Claim ceiling
+
+On the patched fast-boot build, BIOS-none, ROM-only, headless, from fresh state,
+the timed schedule moves the oracle from MENU to IN_GAME by the named bound;
+both controls stay in MENU; a fresh replay reproduces the oracle result,
+transition cycle and frame digest. The claim is "in-game entry state observed".
+It is not a claim of compatibility, playability, original boot or splash
+timing, audio, real-time speed, RetroArch or controller behavior, or gameplay
+correctness beyond the entry state. Receipt label: direct state oracle (the
+weaker frame-sequence fallback was not needed and is not used).
+
+### Oracle
+
+The pinned source has no menu or in-game variable (state is control flow). The
+oracle uses two IWRAM witnesses read with `gbl_machine_peek`: the gBlocks data
+(all zero until level setup runs, then every block word nonzero) and the
+`C_Entry` return-address word in the user stack window (the return after the
+menu call versus after the game call). MENU is positively observed before the
+press, not inferred from zeros. Samples are taken at frame-completion cycles
+plus the 264-cycle margin and require a VALID capture. Symbols, addresses and
+masks are derived at build time and must equal
+`tests/witness/rkanoid-witness-facts.txt`, which is bound to the image digest.
+Menu input: START (mask 8), edge-triggered, polled once per frame, so the press
+must follow menu entry and be held at least one frame.
+
+### Schedule and bound
+
+The constants live in `tests/gates/rkanoid_witness_oracle.cmake`.
+
+- Press cycle 1100000: about 138000 cycles after menu entry (about 962000) and
+  outside the poll window, so the press is a fresh edge.
+- Hold of 3 frames: at least one poll window sees the press.
+- First sampled epoch 3 and sample count 8: the sampled epochs are 3 to 10.
+- Bound epoch 8: the first IN_GAME epoch is observed at 5, leaving about 4.8
+  frames of slack from the press.
+- WITNESS_MIN_STABLE 3: the minimum stable IN_GAME samples.
+
+First-epoch rule: sampling starts at epoch 3 (deadline 1040072 cycles, after
+menu entry at about 962000 and before the press), so the first sampled frame of
+every run, both controls included, positively reads MENU. Epochs 0 to 2 precede
+menu entry and are not sampled; the oracle keeps BOOT only as a defensive
+classification (a BOOT sample inside the window fails).
+
+Stability rule: WITNESS_MIN_STABLE (3) is the number of IN_GAME samples counted from the first IN_GAME epoch inclusive to the last sampled epoch, and every sample in that span must classify IN_GAME.
+
+Bound arithmetic: the first IN_GAME epoch is observed at 5; a transition at
+epoch 8 leaves the samples 8, 9, 10 (3, passes), a transition at epoch 9 leaves
+2 and fails, so a drift of up to 3 frames in the transition passes and a drift
+of 4 or more frames fails.
+
+Sampling rule: every variant requests the same sample deadlines, compared for
+exact equality, and the actual machine cycle of each sample is compared within a
+small documented tolerance (64 cycles, far below one scanline) because the
+guest may finish the instruction in flight differently. A fresh replay compares
+both exactly and also asserts that the replayed first IN_GAME epoch and cycle
+equal the first run's.
+
+### Controls and negatives
+
+Control A gives no input; control B holds A (mask 1) for the same duration.
+Both use the same bound, deadlines and oracle, and both read MENU at every
+sample. The gate carries six negative controls: bound one frame short of the
+observed transition, press shorter than a frame, wrong bit, shifted state
+address, corrupted replay input (one changed byte of the event list, caught by
+the replay comparison, separate from wrong bit) and corrupted image byte. The
+offline controls test also carries missing toolchain and missing `nm` or
+`objdump` (visible FAIL, never a skip).
+
+Replay policy: fresh process and machine per run; byte-identical output and
+per-field equality. No frame digest or transition cycle is pinned in the repo
+(it would prove repeatability only and break on unrelated PPU changes). The
+local receipt lives under the ignored build directory.
+
+### How to run
+
+Configure and build with the diagnostics-arm preset (`cmake --preset
+diagnostics-arm`, `cmake --build --preset diagnostics-arm`), then run
+`ctest --test-dir build/diagnostics-arm -R "homebrew.rkanoid.witness"` (the
+pattern selects both tests). The whole arm lane runs with `cmake --workflow
+--preset diagnostics-arm`; its post step compares the junit file with
+`tests/inventory/diagnostics-arm.txt`. Requirements: the locked toolchain under
+`build/toolchains` and network access to the pinned source host; a missing
+toolchain fails with `locked-toolchain-missing`. The receipt is written to
+`build/diagnostics-arm/witness/rkanoid-witness-receipt.txt`.
+
+### Trust note
+
+Fetched upstream source is untrusted input. It enters only through the pinned
+importer (size and Git blob id verified per file against the committed lock,
+redirects refused), is compiled and has its own host checks run only inside the
+supervised scratch that is deleted on exit, and never enters the repository.
+Only derived facts (names, addresses, masks, cycle constants) are tracked. The
+ELF text parsed by the gate comes from the locally built, sha-checked image
+build, is matched with anchored patterns that must hit exactly once, is
+range-checked, and reaches the driver only as validated arguments.
+
+### Open limits
+
+The linux-x64 locked toolchain archive is assumed to ship `nm` and `objdump`
+like the arm64 archive; a difference fails visibly with
+`locked-toolchain-tool-missing` (confirmed or not by the hosted job). Phase 41
+measures the workload and triages stop reasons; nothing here is a performance
+claim.
