@@ -36,7 +36,7 @@ fast-boot image; `agb` direct-start, BIOS-none, ROM-only, no saves.
 - [x] **WIT-02**: From fresh state, a fixed timed-input schedule drives the
   patched fixture from menu to in-game, and the oracle observes the transition
   within an explicit cycle bound, ending in a valid frame.
-- [ ] **WIT-03**: A no-transition control (same bounds, no transition input)
+- [x] **WIT-03**: A no-transition control (same bounds, no transition input)
   stays in the menu under the same oracle, and a fresh replay of the transition
   run reproduces the same oracle result and frame digest.
 - [ ] **WIT-04**: Any stop reason, refusal, or unsupported-behavior stop met on
@@ -83,7 +83,7 @@ fast-boot image; `agb` direct-start, BIOS-none, ROM-only, no saves.
 | GATE-03 | Phase 39 | Complete |
 | WIT-01 | Phase 40 | Complete |
 | WIT-02 | Phase 40 | Complete |
-| WIT-03 | Phase 40 | Pending |
+| WIT-03 | Phase 40 | Complete |
 | WIT-04 | Phase 41 | Pending |
 | MEAS-01 | Phase 41 | Pending |
 | MEAS-02 | Phase 41 | Pending |
