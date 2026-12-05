@@ -334,11 +334,44 @@
 ### Cost Observations
 - Model mix and session count were not recorded.
 
+## Milestone: v12.0 — Arkanoid Gameplay Witness
+
+**Shipped:** 2026-12-05
+**Phases:** 3 | **Plans:** 11
+
+### What Was Built
+- Gate hardening: Python gate unit tests registered in CTest and the CI inventory, receipt `validate` subcommands, and a fresh-clone refusal (`private-evidence-missing`).
+- A source-grounded menu-to-gameplay witness for the patched Arkanoid fixture (IWRAM block table and return-address witnesses), with no-input, wrong-input, jitter and replay controls and six negatives.
+- A matched-pair in-game measurement (six ABBA pairs, guest-work equality, capture separation) bound to the witness, with a stop-reason recorder and an owner-decision exit for BIOS-none SWI/IRQ stops (none met).
+
+### What Worked
+- Direct state oracles plus paired negative controls caught real defects (vacuous tests, hollow receipts) in review before merge.
+- Calibrating timeouts as hang detectors (about 1.5x observed maximum, job budget above the lane cap) turned a marginal red CI into a stable one; the fix landed as its own PR.
+- Pre-applying plan-checker lessons (hygiene patterns, baseline notation, one vocabulary block) cut Phase 41 planning to one revision round.
+
+### What Was Inefficient
+- A receipt is bound to the script digest, so each later edit to the measurement script invalidated the previous receipt and forced a re-measure.
+- Exporting `GSD_WS` once replaced tracked symlinks; handlers must get `--ws=` as an argument.
+- PR titles need Conventional Commit form; the first Phase 41 PR failed `title` for that alone.
+
+### Patterns Established
+- Hang-detector timeouts: about 1.5x observed maximum, job budget above lane cap, recalibrate on runner image change, no retry-on-test-failure.
+- Local-only measurement evidence under ignored `private/` with a validator and a hermetic unit test in hosted CI.
+- A BIOS-none stop is an owner decision with a distinct exit code and decision file, never a workaround.
+
+### Key Lessons
+1. Verify a plan against hosted history (observed maxima) before trusting a hand-set cap.
+2. Bind measured workload to the semantic witness (digest cross-check) so an "in-game" label cannot drift.
+3. Keep measured numbers in dated tables that cite a validating receipt.
+
+### Cost Observations
+- Model mix and session count were not recorded.
+
 ---
 
 ## Cross-Milestone Trends
 
-Eight milestone entries are recorded in this retrospective. Each established that evidence must be bound to the exact claim and that missing observations stay open instead of being inferred from adjacent results.
+Nine milestone entries are recorded in this retrospective. Each established that evidence must be bound to the exact claim and that missing observations stay open instead of being inferred from adjacent results.
 
 ### Process Evolution
 
@@ -353,6 +386,7 @@ Eight milestone entries are recorded in this retrospective. Each established tha
 | v7.0 | Unknown | 2 complete | Bounded retail triage and a separate real-module Libretro diagnostic completed without relaxing the commercial route gates. |
 | v10.0 | Not recorded | 4 complete | Candidate promotion now requires distinct evidence, admission, and measured recurring cost; no new fixture was justified. |
 | v11.0 | Not recorded | 4 complete | Verified fixture-specific speedup landed; audit-driven gap closure decoupled the canonical route from unrelated owner edits. |
+| v12.0 | Not recorded | 3 complete | A semantic in-game witness and its matched-pair measurement landed with a fresh-clone-safe gate contract; no BIOS-none stop was met. |
 
 ### Cumulative Quality
 

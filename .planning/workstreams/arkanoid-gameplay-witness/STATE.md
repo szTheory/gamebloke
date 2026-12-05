@@ -2,30 +2,29 @@
 gsd_state_version: "1.0"
 milestone: v12.0
 milestone_name: Arkanoid Gameplay Witness
-current_phase: 41
 current_plan: N/A
-status: completed
+status: Awaiting next milestone
 stopped_at: Phase 41 complete — all phases complete
-last_updated: "2026-12-05T21:55:37.382Z"
+last_updated: "2026-12-05T22:48:20.624Z"
 last_activity: 2026-12-05
-last_activity_desc: Phase 41 complete
-state_head: 4b39446125ede2bf3c853408913276de7878993f
+last_activity_desc: Milestone v12.0 completed and archived
+state_head: 17eea3ff109d03f9974ece4ba39da57f1a31cc63
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 11
   completed_plans: 11
+current_phase: 41
 ---
 
 # Project State
 
 ## Current Position
 
-Phase: 41
-Plan: Not started
-Status: All phases complete
-Last activity: 2026-12-05 — Phase 41 complete
-
+Phase: Milestone v12.0 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-12-05 — Milestone v12.0 completed and archived
 
 ## Progress
 
@@ -63,3 +62,7 @@ Last activity: 2026-12-05 — Phase 41 complete
 - [Phase 41]: 41-01: MEAS-01 left open until the witness cross-check and characterization table land; pair-gap test uses an independent 11 s clock jump
 - [Phase 41]: 41-02: finish_run split from measure_command so exit-code and receipt paths are testable with stub drivers; WIT-04 recording and owner-decision paths delivered
 - [Phase 41]: Receipt is bound to the driver binary digest and the script digest; re-measure after the driver bytes change
+
+## Operator Next Steps
+
+- Start the next milestone with /gsd-new-milestone
