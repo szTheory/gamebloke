@@ -1587,6 +1587,146 @@ def run_preflight() -> None:
           f"live-unchecked: {notes}")
 
 
+RECEIPT_SCHEMAS = {
+    "fast": "gamebloke.phase37-arm-fast/1",
+    "lane": "gamebloke.phase37-arm-lane/1",
+    "cost": "gamebloke.phase37-arm-cost/1",
+}
+PASSING_STATUS = {"fast": "passed", "lane": "passed", "cost": "measured"}
+_NUM = (int, float)
+_NONE = type(None)
+_ANY = object
+RECEIPT_KEYS: dict[str, dict[str, Any]] = {
+    "fast": {
+        "schema": str, "status": str, "created_utc": str, "source": dict, "host": dict,
+        "task_driver_sha256": str, "owner_overlay_hashes": dict, "toolchain_cache": dict,
+        "inherited_seconds": _NUM, "inherited_run": _ANY, "stages": dict, "result": dict,
+        "error": (str, _NONE), "total_elapsed_seconds": _NUM, "canonical_total_seconds": _NUM,
+    },
+    "lane": {
+        "schema": str, "status": str, "created_utc": str, "source": dict, "host": dict,
+        "workflow_steps": list, "stages": dict, "required_test": dict, "junit": dict,
+        "collection": dict, "test_log": dict, "junit_path": str, "collection_path": str,
+        "witnesses": dict, "retained_reports": dict, "error": (str, _NONE),
+        "owner_state": dict, "total_elapsed_seconds": _NUM,
+    },
+    "cost": {
+        "schema": str, "status": str, "created_utc": str, "baseline_ref": str, "records": dict,
+        "cleanup": dict, "owner_state": dict, "retained_reports": dict,
+        "error": (str, _NONE), "total_elapsed_seconds": _NUM,
+    },
+}
+FAST_RESULT_KEYS = {"owner_state": dict, "retained_reports": dict}
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _type_ok(value: Any, spec: Any) -> bool:
+    if spec is _ANY:
+        return True
+    types = spec if isinstance(spec, tuple) else (spec,)
+    if isinstance(value, bool) and bool not in types:
+        return False
+    return isinstance(value, types)
+
+
+def _reject_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            fail("validate", "report-malformed", f"duplicate key {key}")
+        out[key] = value
+    return out
+
+
+def _check_keys(doc: dict[str, Any], table: dict[str, Any], where: str) -> None:
+    for key, spec in table.items():
+        if key not in doc:
+            fail("validate", "receipt-malformed", f"{where}missing key {key}")
+        if not _type_ok(doc[key], spec):
+            fail("validate", "receipt-malformed", f"{where}wrong type for {key}")
+
+
+def receipt_owner_state(kind: str, doc: dict[str, Any]) -> dict[str, Any]:
+    return doc["result"]["owner_state"] if kind == "fast" else doc["owner_state"]
+
+
+def receipt_retained_root(kind: str, doc: dict[str, Any]) -> dict[str, Any]:
+    return doc["result"]["retained_reports"] if kind == "fast" else doc["retained_reports"]
+
+
+def collect_retained(node: Any, prefix: str = "") -> list[tuple[str, dict[str, Any]]]:
+    found: list[tuple[str, dict[str, Any]]] = []
+    if isinstance(node, dict):
+        if "path" in node and "sha256" in node:
+            found.append((prefix or "retained", node))
+        else:
+            for key in sorted(node):
+                found.extend(collect_retained(node[key], f"{prefix}.{key}" if prefix else key))
+    return found
+
+
+def validate_receipt(kind: str, raw: bytes, receipt_dir: Path, *, require_files: bool = False,
+                     expect_sha256: str | None = None, nested: bool = False) -> dict[str, Any]:
+    if kind not in RECEIPT_SCHEMAS:
+        fail("validate", "unknown-kind", kind)
+    try:
+        doc = json.loads(
+            raw, object_pairs_hook=_reject_duplicates,
+            parse_constant=lambda item: (_ for _ in ()).throw(
+                ValueError(f"invalid constant {item}")))
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
+        fail("validate", "report-malformed", str(exc))
+    if not isinstance(doc, dict):
+        fail("validate", "report-malformed", "top level is not an object")
+    if not isinstance(doc.get("schema"), str):
+        fail("validate", "receipt-malformed", "missing or non-string schema")
+    if doc.get("schema") != RECEIPT_SCHEMAS[kind]:
+        fail("validate", "receipt-wrong-schema",
+             f"{doc.get('schema')!r} is not a {kind} receipt ({RECEIPT_SCHEMAS[kind]})")
+    status = doc.get("status")
+    if not isinstance(status, str):
+        fail("validate", "receipt-malformed", "missing or non-string status")
+    if status != PASSING_STATUS[kind]:
+        fail("validate", "receipt-not-passing",
+             f"{kind} receipt status {status!r}, expected {PASSING_STATUS[kind]!r}")
+    _check_keys(doc, RECEIPT_KEYS[kind], "")
+    if kind == "fast":
+        _check_keys(doc["result"], FAST_RESULT_KEYS, "result.")
+    owner_state = receipt_owner_state(kind, doc)
+    if not isinstance(owner_state.get("unchanged"), bool):
+        fail("validate", "receipt-malformed", "owner_state.unchanged missing or not a boolean")
+    if kind == "fast" and not SHA256_RE.match(doc["task_driver_sha256"]):
+        fail("validate", "receipt-malformed", "task_driver_sha256 is not a sha256 digest")
+    for name, entry in collect_retained(receipt_retained_root(kind, doc)):
+        if not isinstance(entry["path"], str) or not isinstance(entry["sha256"], str) or \
+                not SHA256_RE.match(entry["sha256"]):
+            fail("validate", "receipt-malformed", f"retained report {name}: bad path or sha256")
+        if "size" in entry and (not _type_ok(entry["size"], int) or entry["size"] < 0):
+            fail("validate", "receipt-malformed", f"retained report {name}: bad size")
+    return {"kind": kind, "status": status, "sha256": sha_bytes(raw), "absent": []}
+
+
+def validate_receipt_file(kind: str, path: Path | str, *, require_files: bool = False,
+                          expect_sha256: str | None = None) -> dict[str, Any]:
+    path = Path(path)
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        fail("validate", "missing-report", f"{path}: {exc}")
+    if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
+        fail("validate", "unsafe-file", str(path))
+    if info.st_size > MAX_REPORT_BYTES:
+        fail("validate", "file-too-large", str(path))
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        fail("validate", "missing-report", f"{path}: {exc}")
+    summary = validate_receipt(kind, raw, path.parent, require_files=require_files,
+                               expect_sha256=expect_sha256)
+    summary["path"] = str(path)
+    return summary
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
