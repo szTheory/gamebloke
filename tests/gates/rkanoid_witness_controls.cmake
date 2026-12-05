@@ -357,5 +357,65 @@ witness_check_facts(r "${facts_file}"
   "start_mask=${WITNESS_START_MASK}")
 expect_pass(facts-repo-file "${r}")
 
+# Test 9: facts mutation cases (offline, on scratch copies of the facts file).
+file(READ "${facts_file}" facts_text)
+string(REGEX REPLACE "(^|\n)blocks_address=[^\n]*" "\\1blocks_address=0x03000001"
+  facts_bad_address "${facts_text}")
+if(facts_bad_address STREQUAL facts_text)
+  ctl_fail(facts-address-mutation-applied "the blocks_address line was not found")
+endif()
+file(WRITE "${WORK}/facts-bad-address.txt" "${facts_bad_address}")
+witness_check_facts(r "${WORK}/facts-bad-address.txt" "blocks_address=${fact__blocks_address}")
+expect_fail(facts-address-mismatch "${r}" "witness-facts-mismatch: blocks_address")
+
+string(REGEX REPLACE "(^|\n)ret_menu=[^\n]*" "" facts_no_ret_menu "${facts_text}")
+if(facts_no_ret_menu STREQUAL facts_text)
+  ctl_fail(facts-key-mutation-applied "the ret_menu line was not found")
+endif()
+file(WRITE "${WORK}/facts-no-ret-menu.txt" "${facts_no_ret_menu}")
+witness_check_facts(r "${WORK}/facts-no-ret-menu.txt" "ret_menu=${fact__ret_menu}")
+expect_fail(facts-key-missing "${r}" "witness-facts-missing: ret_menu")
+
+# Test 10: the real gate fails visibly, with a stable reason, when the locked
+# toolchain or one of its tools is absent. The gate checks the built driver
+# first, so the real BIN is passed; every case ends in the toolchain stage,
+# before any import, patch or build step.
+function(ctl_gate name toolchain_root reason)
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" "-DBIN=${BIN}" "-DMANIFEST=${MANIFEST}"
+      "-DTOOLCHAIN_ROOT=${toolchain_root}" -P "${SRC}/tests/gates/rkanoid_witness.cmake"
+    RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 40)
+  set(combined "${out}${err}")
+  if("${rc}" STREQUAL "0")
+    ctl_fail("${name}" "the gate passed with an incomplete toolchain")
+  endif()
+  if(NOT combined MATCHES "rkanoid-witness: toolchain: ${reason}")
+    ctl_fail("${name}" "reason '${reason}' not found in: ${combined}")
+  endif()
+  if(combined MATCHES "rkanoid-witness: (source|patch_sha256|image_sha256)")
+    ctl_fail("${name}" "later-stage output after a toolchain failure: ${combined}")
+  endif()
+  ctl_ok("${name}")
+endfunction()
+
+set(empty_root "${WORK}/toolchain-empty")
+file(MAKE_DIRECTORY "${empty_root}")
+ctl_gate(toolchain-missing "${empty_root}" "locked-toolchain-missing")
+
+set(fake_root "${WORK}/fake/arm-none-eabi/linux-x64-15.2.1-1.1")
+file(MAKE_DIRECTORY "${fake_root}/bin")
+file(WRITE "${fake_root}/bin/arm-none-eabi-gcc" "")
+ctl_gate(tool-missing-nm "${fake_root}" "locked-toolchain-tool-missing: nm")
+
+file(WRITE "${fake_root}/bin/arm-none-eabi-nm" "")
+ctl_gate(tool-missing-objdump "${fake_root}" "locked-toolchain-tool-missing: objdump")
+
+# No import, patch or build activity happened: the controls scratch holds no
+# source directory and the gate's own build-directory scratch is gone.
+if(IS_DIRECTORY "${WORK}/source" OR IS_DIRECTORY "${fake_root}/source")
+  ctl_fail(gate-cases-left-source "a source directory exists after the toolchain-stage failures")
+endif()
+ctl_ok(gate-cases-no-import-activity)
+
 get_property(total GLOBAL PROPERTY CTL_CASES)
 message(STATUS "rkanoid-witness-controls: cases=${total}")
