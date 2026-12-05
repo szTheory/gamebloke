@@ -1525,7 +1525,7 @@ def verify_owner_overlays(root: Path, source_root: Path) -> tuple[dict[str, str]
 
 PRIVATE_DEPENDENT_COMMANDS = frozenset({"preflight", "admitted", "fast", "measure-cost"})
 # `lane` stays guard-free: measure-cost re-invokes it inside a private-less clone and it is the CI ARM job.
-PRIVATE_FREE_COMMANDS = frozenset({"self-test", "check-selector", "lane"})
+PRIVATE_FREE_COMMANDS = frozenset({"self-test", "check-selector", "lane", "validate"})
 
 
 def private_evidence_paths(root: Path) -> list[tuple[Path, bool]]:
@@ -1697,13 +1697,67 @@ def validate_receipt(kind: str, raw: bytes, receipt_dir: Path, *, require_files:
         fail("validate", "receipt-malformed", "owner_state.unchanged missing or not a boolean")
     if kind == "fast" and not SHA256_RE.match(doc["task_driver_sha256"]):
         fail("validate", "receipt-malformed", "task_driver_sha256 is not a sha256 digest")
-    for name, entry in collect_retained(receipt_retained_root(kind, doc)):
+    entries = collect_retained(receipt_retained_root(kind, doc))
+    for name, entry in entries:
         if not isinstance(entry["path"], str) or not isinstance(entry["sha256"], str) or \
                 not SHA256_RE.match(entry["sha256"]):
             fail("validate", "receipt-malformed", f"retained report {name}: bad path or sha256")
         if "size" in entry and (not _type_ok(entry["size"], int) or entry["size"] < 0):
             fail("validate", "receipt-malformed", f"retained report {name}: bad size")
-    return {"kind": kind, "status": status, "sha256": sha_bytes(raw), "absent": []}
+    raw_sha = sha_bytes(raw)
+    if expect_sha256 is not None and raw_sha != expect_sha256:
+        fail("validate", "receipt-digest-mismatch",
+             f"receipt sha256 {raw_sha} != pinned {expect_sha256}")
+    if doc["error"] is not None:
+        fail("validate", "receipt-ceiling-violated", f"error is not null: {doc['error']}")
+    if owner_state["unchanged"] is not True:
+        fail("validate", "receipt-ceiling-violated", "owner_state.unchanged is not true")
+    if kind == "cost":
+        records = doc["records"]
+        for field, wanted in (("local_only", True), ("hosted_cost_proven", False),
+                              ("source_match", True)):
+            if records.get(field) is not wanted:
+                fail("validate", "receipt-ceiling-violated", f"records.{field} is not {wanted}")
+    if kind == "fast" and doc["task_driver_sha256"] != sha_file(Path(__file__).resolve()):
+        fail("validate", "stale-driver",
+             "task_driver_sha256 does not match the current phase37_arm.py")
+    absent: list[str] = []
+    roots = [receipt_dir.resolve(), (ROOT / "build").resolve(), (ROOT / "private").resolve()]
+    resolved: list[tuple[str, dict[str, Any], Path]] = []
+    for name, entry in entries:  # containment of every path before any file is hashed
+        candidate = Path(entry["path"])
+        if not candidate.is_absolute():
+            candidate = receipt_dir / candidate
+        candidate = candidate.resolve()
+        if not any(candidate == root or root in candidate.parents for root in roots):
+            fail("validate", "receipt-path-escape",
+                 f"retained report {name}: {entry['path']} resolves outside the receipt "
+                 "directory, build/ and private/")
+        resolved.append((name, entry, candidate))
+    for name, entry, candidate in resolved:
+        if not os.path.lexists(candidate):
+            if require_files:
+                fail("validate", "retained-report-absent", name)
+            absent.append(name)
+            continue
+        try:
+            actual_sha = sha_file(candidate)
+        except ArmError as exc:
+            fail("validate", exc.code, f"retained report {name}: {exc.detail}")
+        recorded_sha = entry["sha256"]
+        if actual_sha != recorded_sha:
+            fail("validate", "stale-digest", f"retained report {name} bytes changed")
+        if "size" in entry:
+            actual_size = candidate.stat().st_size
+            recorded_size = entry["size"]
+            if actual_size != recorded_size:
+                fail("validate", "stale-digest", f"retained report {name} size changed")
+        if kind == "cost" and name.rsplit(".", 1)[-1] == "lane_receipt" and not nested:
+            nested_summary = validate_receipt(
+                "lane", candidate.read_bytes(), candidate.parent, require_files=require_files,
+                nested=True)
+            absent.extend(f"{name}:{item}" for item in nested_summary["absent"])
+    return {"kind": kind, "status": status, "sha256": raw_sha, "absent": absent}
 
 
 def validate_receipt_file(kind: str, path: Path | str, *, require_files: bool = False,
@@ -1727,6 +1781,16 @@ def validate_receipt_file(kind: str, path: Path | str, *, require_files: bool = 
     return summary
 
 
+def run_validate(args: argparse.Namespace) -> None:
+    summary = validate_receipt_file(args.kind, args.receipt, require_files=args.require_files,
+                                    expect_sha256=args.expect_sha256)
+    print(f"phase37-arm: validate ok path={summary['path']} sha256={summary['sha256']} "
+          f"kind={summary['kind']} status={summary['status']} "
+          f"retained-reports-absent={len(summary['absent'])}")
+    for name in summary["absent"]:
+        print(f"retained-report-absent: {name}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
@@ -1748,6 +1812,11 @@ def build_parser() -> argparse.ArgumentParser:
     cost = subs.add_parser("measure-cost")
     cost.add_argument("--baseline-ref", required=True)
     cost.add_argument("--receipt", required=True)
+    validate = subs.add_parser("validate")
+    validate.add_argument("--kind", required=True, choices=("fast", "lane", "cost"))
+    validate.add_argument("--receipt", required=True)
+    validate.add_argument("--expect-sha256")
+    validate.add_argument("--require-files", action="store_true")
     return parser
 
 
@@ -1769,6 +1838,8 @@ def main(argv: list[str] | None = None) -> int:
             run_fast(args)
         elif args.command == "lane":
             run_lane(args)
+        elif args.command == "validate":
+            run_validate(args)
         else:
             measure_cost(args)
     except ArmError as exc:
