@@ -524,6 +524,87 @@ class UnexpectedStopTests(StubCase):
         self.assertEqual(stop["sample_id"], "core-pcm-pair0-a")
 
 
+NO_BIOS_VALUES = (4, 5, 6, 7, 8, 9, 10, 11)
+
+
+class OwnerDecisionTests(StubCase):
+    def decision(self, reason: int) -> Finished:
+        done = self.stub.finish(mutation={"core-pcm-pair0-b": cpu_mutation(reason)})
+        self.assertEqual(done.code, 3, done.err)
+        return done
+
+    def test_every_no_bios_reason_is_an_owner_decision(self):
+        self.assertEqual(self.stub.finish(mutation={}).code, 0)
+        for reason in NO_BIOS_VALUES:
+            with self.subTest(reason=reason):
+                done = self.decision(reason)
+                name = measure.CPU_STOP[reason]
+                receipt = done.receipt
+                self.assertEqual(receipt["status"], "owner-decision")
+                self.assertEqual(len(receipt["stops"]), 1)
+                stop = receipt["stops"][0]
+                self.assertEqual(stop["class"], "bios-none")
+                self.assertEqual(stop["cpu_stop_name"], name)
+                self.assertEqual(stop["cpu_stop_reason"], reason)
+                self.assertEqual(receipt["stops_statement"], measure.STOPS_RECORDED_STATEMENT)
+                self.assertIsNone(receipt["guest_work"])
+                file = done.run_dir / "OWNER-DECISION.md"
+                self.assertTrue(file.is_file())
+                self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
+                self.assertIn(name, file.read_text())
+                seen = {p.stem for p in (done.run_dir / "records").iterdir()}
+                self.assertLessEqual(seen, {"core-pcm-pair0-a", "core-pcm-pair0-b"})
+                self.assertEqual(
+                    done.err,
+                    "phase41-measure: owner-decision bios-none-stop %s (see %s/OWNER-DECISION.md);"
+                    " the GSD run must stop at a blocking-human gate\n" %
+                    (name, done.run_dir.relative_to(self.stub.root).as_posix()))
+                self.assertEqual(done.out, "")
+
+    def test_swi_and_irq_are_told_apart(self):
+        swi = (self.decision(6).run_dir / "OWNER-DECISION.md").read_text()
+        irq = (self.decision(9).run_dir / "OWNER-DECISION.md").read_text()
+        self.assertIn("GBL_CPU_STOP_SWI_NO_BIOS", swi)
+        self.assertNotIn("GBL_CPU_STOP_IRQ_NO_BIOS", swi)
+        self.assertIn("GBL_CPU_STOP_IRQ_NO_BIOS", irq)
+        self.assertNotIn("GBL_CPU_STOP_SWI_NO_BIOS", irq)
+        self.assertNotEqual(swi, irq)
+
+    def test_file_has_template_headings_and_facts(self):
+        done = self.decision(6)
+        text = (done.run_dir / "OWNER-DECISION.md").read_text()
+        lines = text.splitlines()
+        self.assertEqual(lines[0], "# Owner decision required: BIOS-none stop met on the "
+                                   "Arkanoid in-game path")
+        self.assertTrue(lines[2].startswith("Status: OPEN (blocking-human)."))
+        for heading in ("## What was observed (measurement, not inference)",
+                        "## Why this is an owner decision", "## Options",
+                        "## What was NOT done", "## Next action"):
+            self.assertIn(heading, lines)
+        for number in ("1. ", "2. ", "3. "):
+            self.assertTrue(any(l.startswith(number) for l in lines))
+        for fact in ("core-pcm-pair0-b", self.stub.sched["events"], "core-pcm", "GBL_RUN_STOPPED",
+                     "GBL_RUN_REASON_GUEST_STOP", "3006350 cycles", "epoch 4", "300001 retired",
+                     "records/core-pcm-pair0-b.json", "sha256 "):
+            self.assertIn(fact, text)
+        self.assertIn("No HLE, no BIOS bytes, no profile change, no retry", text)
+        self.assertNotIn(str(self.stub.root), text)
+        self.assertIsNone(re.search(r"/Users/|/home/|[A-Za-z]:\\|@", text))
+
+    def test_clean_and_exit_4_runs_never_create_the_file(self):
+        clean = self.stub.finish(mutation={})
+        self.assertEqual(clean.code, 0)
+        self.assertFalse((clean.run_dir / "OWNER-DECISION.md").exists())
+        stopped = self.stub.finish(mutation={"core-pcm-pair0-b": cpu_mutation(12)})
+        self.assertEqual(stopped.code, 4)
+        self.assertFalse((stopped.run_dir / "OWNER-DECISION.md").exists())
+
+    def test_no_continuation_code_names_a_workaround(self):
+        text = SCRIPT_PATH.read_text()
+        for word in ("retry", "hle(", "bios_bytes", "gba_bios"):
+            self.assertNotIn(word, text.lower().replace("no retry", ""), word)
+
+
 class CompatTests(unittest.TestCase):
     def pattern(self) -> "re.Pattern[str]":
         parts = [
