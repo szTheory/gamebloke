@@ -164,4 +164,16 @@ if(GBL_LANE STREQUAL "ci")
         "-DBIN=${CMAKE_BINARY_DIR}"
         -P "${CMAKE_SOURCE_DIR}/tests/ci/ruleset_cases.cmake")
   endforeach()
+
+  # Python gate unit tests (GATE-01). ci lane only: the hygiene lane has no Python
+  # guarantee. Later plans add modules to this one-line list.
+  find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+  foreach(module IN ITEMS arm compare)
+    gbl_add_test(
+      NAME gates.phase37.${module}.unit
+      LABELS gate unit
+      COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase37_${module}
+      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+    set_tests_properties(gates.phase37.${module}.unit PROPERTIES TIMEOUT 60)
+  endforeach()
 endif()
