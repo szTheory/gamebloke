@@ -176,4 +176,21 @@ if(GBL_LANE STREQUAL "ci")
       WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
     set_tests_properties(gates.phase37.${module}.unit PROPERTIES TIMEOUT 60)
   endforeach()
+
+  # Deliberately-broken-gate controls: a mutated copy of the arm or compare gate must
+  # fail its own unit tests for the named reason (driver never touches tracked files).
+  foreach(case IN ITEMS broken_arm broken_compare)
+    gbl_add_test(
+      NAME gates.python.nc.${case}
+      LABELS control gate
+      COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/tests/gates/python_gate_controls.py"
+        --case ${case} --scratch "${CMAKE_BINARY_DIR}/gate-controls")
+    set_tests_properties(gates.python.nc.${case} PROPERTIES TIMEOUT 120)
+  endforeach()
+  gbl_add_test(
+    NAME gates.python.pos.clean_copy
+    LABELS gate positive
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/tests/gates/python_gate_controls.py"
+      --case clean_copy --scratch "${CMAKE_BINARY_DIR}/gate-controls")
+  set_tests_properties(gates.python.pos.clean_copy PROPERTIES TIMEOUT 120)
 endif()
