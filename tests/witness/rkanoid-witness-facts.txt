@@ -1,0 +1,42 @@
+# Derived facts for the menu-to-game witness of the patched Arkanoid image.
+# Facts only (symbol names, addresses, masks); no upstream source text.
+# Every line is key=value. The gate derives the address and return-address
+# values again from the built ELF and refuses on any difference, so this file
+# cannot drift from the image it names.
+#
+# Identity of the image these facts describe.
+image_sha256=b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48
+patch_sha256=dab456eb1e2c3e781c183ed5481dc21db53aebc3197abdab208fa9b99a4bc701
+source_commit=b61cb1e8d6646789c833522a7d3d64adda27581a
+#
+# The block table in internal work RAM (symbol table of the built ELF). The
+# size is decimal bytes: 162 entries of block_size bytes. The 16-bit bonus
+# field sits at bonusx_offset inside each entry; it is zero until a level is
+# loaded, so a non-zero count in every entry means gameplay setup ran.
+blocks_symbol=gBlocks
+blocks_address=0x030003a8
+blocks_size=6480
+block_size=40
+bonusx_offset=34
+#
+# The entry function calls the menu and then the game. The words below are the
+# return addresses pushed by those two calls (disassembly of the entry
+# function): the menu return word is on the stack while the menu runs, the
+# game return word while a game runs.
+entry_symbol=C_Entry
+menu_callee=RunMainMenu
+game_callee=RunGame
+ret_menu=0x0800018c
+ret_game=0x080001a8
+#
+# The stack window searched for those words: the 256 bytes below the user
+# stack top (the Cpu_Stack_USR constant of the start-up assembly, not the
+# linker script).
+stack_window_address=0x03007e00
+stack_window_length=256
+#
+# The menu starts a game on a new press of START (keypad bit 3, mask 8),
+# sampled once per frame near the start of vertical blank.
+start_mask=8
+start_is_edge_triggered=yes
+poll_window=line-160

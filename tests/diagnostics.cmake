@@ -105,6 +105,24 @@ gbl_add_test(NAME diagnostics.dependency.controls LABELS control diagnostics
     "-DBIN=${CMAKE_BINARY_DIR}" -P "${CMAKE_SOURCE_DIR}/tests/gates/diagnostic_dependency.cmake")
 
 if(GBL_LANE STREQUAL "diagnostics" AND GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
+  gbl_add_test(
+    NAME homebrew.rkanoid.witness
+    LABELS core game guest homebrew integration
+    COMMAND "${CMAKE_COMMAND}"
+      "-DBIN=${CMAKE_BINARY_DIR}"
+      "-DMANIFEST=${CMAKE_SOURCE_DIR}/tests/fixtures/manifest.json"
+      "-DTOOLCHAIN_ROOT=${GBL_TOOLCHAIN_ROOT_ABSOLUTE}/arm-none-eabi/${GBL_DIAGNOSTIC_HOST}-15.2.1-1.1"
+      -P "${CMAKE_SOURCE_DIR}/tests/gates/rkanoid_witness.cmake")
+  set_tests_properties(homebrew.rkanoid.witness PROPERTIES TIMEOUT 120)
+  gbl_add_test(
+    NAME homebrew.rkanoid.witness-controls
+    LABELS control homebrew
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSRC=${CMAKE_SOURCE_DIR}"
+      "-DBIN=${CMAKE_BINARY_DIR}"
+      "-DMANIFEST=${CMAKE_SOURCE_DIR}/tests/fixtures/manifest.json"
+      -P "${CMAKE_SOURCE_DIR}/tests/gates/rkanoid_witness_controls.cmake")
+  set_tests_properties(homebrew.rkanoid.witness-controls PROPERTIES TIMEOUT 60)
   if(GBL_DIAGNOSTIC_STAGE STREQUAL "admitted" AND
      CMAKE_BUILD_TYPE STREQUAL "Release")
     add_executable(phase35_rkanoid
@@ -116,13 +134,20 @@ if(GBL_LANE STREQUAL "diagnostics" AND GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
     target_compile_definitions(phase35_rkanoid PRIVATE
       "GBL_LIBRETRO_BUILD_VERSION=\"${GBL_LIBRETRO_BUILD_VERSION}\"")
     target_link_libraries(phase35_rkanoid PRIVATE gamebloke_core gbl_warnings)
+    add_executable(rkanoid_witness
+      tests/witness/rkanoid_witness.c
+      runner/sha256.c)
+    target_include_directories(rkanoid_witness PRIVATE include src runner)
+    target_link_libraries(rkanoid_witness PRIVATE gamebloke_core gbl_warnings)
     set_tests_properties(homebrew.rkanoid.gameplay PROPERTIES
       ENVIRONMENT
         "GBL_PHASE35_OUTPUT=${CMAKE_BINARY_DIR}/phase35-armed/collection.json;GBL_PHASE35_SAMPLES=1")
   else()
-    # The registered route requires this diagnostic-only Release target.
-    # Mark it disabled in non-admitted or non-Release ARM configurations.
+    # The registered routes require diagnostic-only Release targets.
+    # Mark them disabled in non-admitted or non-Release ARM configurations.
     set_tests_properties(homebrew.rkanoid.gameplay PROPERTIES DISABLED TRUE)
+    set_tests_properties(homebrew.rkanoid.witness PROPERTIES DISABLED TRUE)
+    set_tests_properties(homebrew.rkanoid.witness-controls PROPERTIES DISABLED TRUE)
   endif()
 endif()
 # Snapshot actual registration for evidence/review. The checked-in inventories
