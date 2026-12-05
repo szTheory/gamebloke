@@ -45,12 +45,13 @@ string(CONCAT recipe
   "save=${profile_save}; peripherals=${profile_peripherals}")
 
 set(stage admission)
-set(checks_remaining admission toolchain source patch build derive transition)
+set(checks_remaining admission toolchain source patch build derive transition
+  controls replay negatives receipt)
 function(witness_fail reason)
   # The check that failed was attempted. Only later checks were not run.
   list(REMOVE_ITEM checks_remaining "${stage}")
   list(JOIN checks_remaining "," not_run)
-  message(STATUS "rkanoid-witness: route_passes=0 stage=${stage} checks_not_run=${not_run}")
+  message(STATUS "rkanoid-witness: witness_passes=0 stage=${stage} checks_not_run=${not_run}")
   message(FATAL_ERROR "rkanoid-witness: ${stage}: ${reason}")
 endfunction()
 
@@ -414,42 +415,247 @@ set(stage transition)
 
 math(EXPR release_cycle "${WITNESS_PRESS_CYCLE} + ${WITNESS_HOLD_CYCLES}")
 set(schedule "0:0,${WITNESS_PRESS_CYCLE}:${WITNESS_START_MASK},${release_cycle}:0")
-execute_process(
-  COMMAND "${driver}" --rom "${rom}" --image-sha256 "${expected_rom_sha}"
-    --events "${schedule}" --first-epoch "${WITNESS_FIRST_EPOCH}"
-    --epochs "${WITNESS_EPOCHS}" --blocks-address "${blocks_address}"
-    --blocks-size "${blocks_size}" --block-size "${WITNESS_BLOCK_SIZE}"
-    --bonusx-offset "${WITNESS_BONUSX_OFFSET}" --ret-menu "${ret_menu}"
-    --ret-game "${ret_game}" --stack-address "${WITNESS_STACK_ADDRESS}"
-    --stack-length "${WITNESS_STACK_LENGTH}" --label schedule
-  RESULT_VARIABLE result OUTPUT_VARIABLE transcript ERROR_VARIABLE error
-  TIMEOUT 30)
-if(NOT "${result}" STREQUAL "0")
-  witness_fail("driver-refused: ${result} ${error}")
-endif()
-string(JSON schema ERROR_VARIABLE schema_error GET "${transcript}" schema)
-string(JSON transcript_image ERROR_VARIABLE image_error GET "${transcript}" image_sha256)
-string(JSON stop ERROR_VARIABLE stop_error GET "${transcript}" stop)
-if(NOT schema_error STREQUAL "NOTFOUND" OR NOT image_error STREQUAL "NOTFOUND" OR
-   NOT stop_error STREQUAL "NOTFOUND" OR
-   NOT schema STREQUAL "gamebloke.rkanoid-witness-run/1" OR
-   NOT transcript_image STREQUAL expected_rom_sha OR
-   NOT stop STREQUAL "samples-complete")
-  witness_fail("transcript-malformed")
-endif()
 
+# Run the driver once in its own process (fresh machine per run) and return the
+# stdout text. Every variant shares the first epoch, sample count, derived
+# addresses and facts-bound arguments; only the events text, the label and,
+# for one negative control, the blocks address differ.
+function(witness_run_driver out label events)
+  set(addr "${blocks_address}")
+  if(ARGC GREATER 3)
+    set(addr "${ARGV3}")
+  endif()
+  execute_process(
+    COMMAND "${driver}" --rom "${rom}" --image-sha256 "${expected_rom_sha}"
+      --events "${events}" --first-epoch "${WITNESS_FIRST_EPOCH}"
+      --epochs "${WITNESS_EPOCHS}" --blocks-address "${addr}"
+      --blocks-size "${blocks_size}" --block-size "${WITNESS_BLOCK_SIZE}"
+      --bonusx-offset "${WITNESS_BONUSX_OFFSET}" --ret-menu "${ret_menu}"
+      --ret-game "${ret_game}" --stack-address "${WITNESS_STACK_ADDRESS}"
+      --stack-length "${WITNESS_STACK_LENGTH}" --label "${label}"
+    RESULT_VARIABLE run_result OUTPUT_VARIABLE run_text ERROR_VARIABLE run_error
+    TIMEOUT 30)
+  if(NOT "${run_result}" STREQUAL "0")
+    witness_fail("driver-refused: ${label} ${run_result} ${run_error}")
+  endif()
+  string(JSON run_schema ERROR_VARIABLE schema_error GET "${run_text}" schema)
+  string(JSON run_image ERROR_VARIABLE image_error GET "${run_text}" image_sha256)
+  string(JSON run_stop ERROR_VARIABLE stop_error GET "${run_text}" stop)
+  if(NOT schema_error STREQUAL "NOTFOUND" OR NOT image_error STREQUAL "NOTFOUND" OR
+     NOT stop_error STREQUAL "NOTFOUND" OR
+     NOT run_schema STREQUAL "gamebloke.rkanoid-witness-run/1" OR
+     NOT run_image STREQUAL expected_rom_sha OR
+     NOT run_stop STREQUAL "samples-complete")
+    witness_fail("transcript-malformed: ${label}")
+  endif()
+  witness_check_binding(binding "${run_text}" "${expected_rom_sha}")
+  if(NOT binding STREQUAL "PASS")
+    witness_fail("${binding}: ${label}")
+  endif()
+  set(${out} "${run_text}" PARENT_SCOPE)
+endfunction()
+
+# Read one field of a transcript; the empty string and a stage failure when the
+# field is absent.
+function(witness_field out transcript field)
+  string(JSON value ERROR_VARIABLE field_error GET "${transcript}" ${field})
+  if(NOT field_error STREQUAL "NOTFOUND")
+    witness_fail("transcript-malformed: ${field}")
+  endif()
+  set(${out} "${value}" PARENT_SCOPE)
+endfunction()
+
+# Record one guest-level negative control: the verdict must be FAIL with a
+# reason matching the regex. A pass or another reason fails the gate.
+function(witness_negative name verdict reason_regex)
+  if(verdict STREQUAL "PASS")
+    witness_fail("negative-control-unexpectedly-passed: ${name}")
+  endif()
+  if(NOT verdict MATCHES "^FAIL (${reason_regex})$")
+    witness_fail("negative-control-wrong-reason: ${name} got '${verdict}'")
+  endif()
+  string(REGEX REPLACE "^FAIL " "" reason "${verdict}")
+  message(STATUS "rkanoid-witness: negative_control=${name} failed-as-expected=${reason}")
+endfunction()
+
+# Press times and event lists. The release is held for 3 frames; every variant
+# below changes exactly one thing against the schedule.
+set(press_cycle "${WITNESS_PRESS_CYCLE}")
+math(EXPR short_release_cycle "${press_cycle} + 1232")
+set(jitter_cycles 3000)
+math(EXPR jitter_press "${press_cycle} + ${jitter_cycles}")
+math(EXPR jitter_release "${release_cycle} + ${jitter_cycles}")
+math(EXPR bound_cycle "${WITNESS_BOUND_EPOCH} * ${WITNESS_FRAME_CYCLES} + ${WITNESS_SAMPLE_OFFSET}")
+math(EXPR corrupted_release "${release_cycle} + 1")
+
+# --- schedule ---------------------------------------------------------------
+witness_run_driver(transcript schedule "${schedule}")
 witness_evaluate_transition(verdict "${transcript}" "${WITNESS_PRESS_CYCLE}"
   "${WITNESS_BOUND_EPOCH}" "${WITNESS_MIN_STABLE}" "${WITNESS_EPOCHS}"
   "${blocks_total_expected}")
 if(NOT verdict STREQUAL "PASS")
   witness_fail("${verdict}")
 endif()
+set(first_epoch "${verdict_FIRST_EPOCH}")
+set(first_cycle "${verdict_FIRST_CYCLE}")
+set(first_stable "${verdict_STABLE}")
 list(REMOVE_ITEM checks_remaining transition)
+set(stage controls)
 
 message(STATUS "rkanoid-witness: label=direct state oracle")
 message(STATUS "rkanoid-witness: image_sha256=${actual_rom_sha} patch_sha256=${actual_patch_sha} profile=${profile_machine}/${profile_boot}/${profile_bios}/${profile_cart} toolchain_host=${toolchain_host}")
 message(STATUS "rkanoid-witness: blocks_address=${blocks_address} blocks_size=${blocks_size} ret_menu=${ret_menu} ret_game=${ret_game}")
-message(STATUS "rkanoid-witness: schedule=${schedule} first_epoch=${WITNESS_FIRST_EPOCH} epochs=${WITNESS_EPOCHS} bound_epoch=${WITNESS_BOUND_EPOCH} min_stable=${WITNESS_MIN_STABLE}")
-message(STATUS "rkanoid-witness: first_in_game_epoch=${verdict_FIRST_EPOCH} first_in_game_cycle=${verdict_FIRST_CYCLE}")
-message(STATUS "rkanoid-witness: stable_samples=${verdict_STABLE} ceiling=in-game entry state observed (no compatibility, playability, timing, audio, real-time, RetroArch, controller or gameplay-correctness claim)")
-message(STATUS "rkanoid-witness: route_passes=1 stage=complete checks_not_run=controls,replay,negatives,receipt")
+message(STATUS "rkanoid-witness: schedule=${schedule} first_epoch=${WITNESS_FIRST_EPOCH} epochs=${WITNESS_EPOCHS} bound_epoch=${WITNESS_BOUND_EPOCH} bound_cycle=${bound_cycle} min_stable=${WITNESS_MIN_STABLE}")
+message(STATUS "rkanoid-witness: first_in_game_epoch=${first_epoch} first_in_game_cycle=${first_cycle}")
+message(STATUS "rkanoid-witness: stable_samples=${first_stable} ceiling=in-game entry state observed (no compatibility, playability, timing, audio, real-time, RetroArch, controller or gameplay-correctness claim)")
+
+# --- controls A and B (D-04): MENU at every sample, same sampling ----------
+set(control_a_events "0:0")
+set(control_b_events "0:0,${press_cycle}:1,${release_cycle}:0")
+foreach(control IN ITEMS a b)
+  witness_run_driver(control_${control} "control-${control}" "${control_${control}_events}")
+  witness_evaluate_control(control_verdict "${control_${control}}" "${WITNESS_EPOCHS}"
+    "${blocks_total_expected}")
+  if(NOT control_verdict STREQUAL "PASS")
+    witness_fail("control-${control}: ${control_verdict}")
+  endif()
+  witness_check_same_sampling(sampling "${transcript}" "${control_${control}}")
+  if(NOT sampling STREQUAL "PASS")
+    witness_fail("control-${control}: ${sampling}")
+  endif()
+  message(STATUS "rkanoid-witness: scenario=control-${control} first_epoch=${WITNESS_FIRST_EPOCH} samples=${WITNESS_EPOCHS} menu_at_every_sample=yes verdict=PASS")
+endforeach()
+
+# --- jitter: the whole press shifted, result does not hang on one press cycle
+set(jitter_events "0:0,${jitter_press}:${WITNESS_START_MASK},${jitter_release}:0")
+witness_run_driver(jitter_transcript jitter "${jitter_events}")
+witness_evaluate_transition(jitter_verdict "${jitter_transcript}" "${jitter_press}"
+  "${WITNESS_BOUND_EPOCH}" "${WITNESS_MIN_STABLE}" "${WITNESS_EPOCHS}"
+  "${blocks_total_expected}")
+if(NOT jitter_verdict STREQUAL "PASS")
+  witness_fail("jitter: ${jitter_verdict}")
+endif()
+message(STATUS "rkanoid-witness: scenario=jitter shift_cycles=${jitter_cycles} first_in_game_epoch=${jitter_verdict_FIRST_EPOCH} verdict=PASS")
+list(REMOVE_ITEM checks_remaining controls)
+set(stage replay)
+
+# --- replay in a fresh process ---------------------------------------------
+witness_run_driver(replay_transcript schedule "${schedule}")
+if(NOT "${replay_transcript}" STREQUAL "${transcript}")
+  witness_fail("replay-stdout-differs")
+endif()
+witness_compare_replay(replay_compare "${transcript}" "${replay_transcript}")
+if(NOT replay_compare STREQUAL "PASS")
+  witness_fail("${replay_compare}")
+endif()
+witness_evaluate_transition(replay_verdict "${replay_transcript}" "${WITNESS_PRESS_CYCLE}"
+  "${WITNESS_BOUND_EPOCH}" "${WITNESS_MIN_STABLE}" "${WITNESS_EPOCHS}"
+  "${blocks_total_expected}")
+if(NOT replay_verdict STREQUAL "PASS")
+  witness_fail("replay: ${replay_verdict}")
+endif()
+if(NOT replay_verdict_FIRST_EPOCH EQUAL first_epoch)
+  witness_fail("replay-first-in-game-differs: epoch")
+endif()
+if(NOT replay_verdict_FIRST_CYCLE EQUAL first_cycle)
+  witness_fail("replay-first-in-game-differs: cycle")
+endif()
+message(STATUS "rkanoid-witness: replay first_in_game_epoch=${replay_verdict_FIRST_EPOCH} first_in_game_cycle=${replay_verdict_FIRST_CYCLE} equal_to_first=yes")
+message(STATUS "rkanoid-witness: replay=identical stdout=byte-identical fields=compared")
+list(REMOVE_ITEM checks_remaining replay)
+set(stage negatives)
+
+# --- guest-level and gate-level negative controls (D-04) --------------------
+math(EXPR short_bound "${first_epoch} - 1")
+witness_evaluate_transition(negative_verdict "${transcript}" "${WITNESS_PRESS_CYCLE}"
+  "${short_bound}" "${WITNESS_MIN_STABLE}" "${WITNESS_EPOCHS}" "${blocks_total_expected}")
+witness_negative(bound-one-frame-short "${negative_verdict}" "first-in-game-after-bound:[0-9]+")
+
+set(short_events "0:0,${press_cycle}:${WITNESS_START_MASK},${short_release_cycle}:0")
+witness_run_driver(short_transcript short-press "${short_events}")
+witness_evaluate_transition(negative_verdict "${short_transcript}" "${WITNESS_PRESS_CYCLE}"
+  "${WITNESS_BOUND_EPOCH}" "${WITNESS_MIN_STABLE}" "${WITNESS_EPOCHS}" "${blocks_total_expected}")
+witness_negative(short-press "${negative_verdict}" "no-transition-observed")
+
+set(wrong_bit_events "0:0,${press_cycle}:16,${release_cycle}:0")
+witness_run_driver(wrong_bit_transcript wrong-bit "${wrong_bit_events}")
+witness_evaluate_transition(negative_verdict "${wrong_bit_transcript}" "${WITNESS_PRESS_CYCLE}"
+  "${WITNESS_BOUND_EPOCH}" "${WITNESS_MIN_STABLE}" "${WITNESS_EPOCHS}" "${blocks_total_expected}")
+witness_negative(wrong-bit "${negative_verdict}" "no-transition-observed")
+
+set(corrupted_events "0:0,${press_cycle}:${WITNESS_START_MASK},${corrupted_release}:0")
+witness_run_driver(corrupted_transcript corrupted-replay-input "${corrupted_events}")
+witness_compare_replay(negative_verdict "${transcript}" "${corrupted_transcript}")
+witness_negative(corrupted-replay-input "${negative_verdict}" "replay-mismatch: events_sha256")
+
+math(EXPR shifted_value "${blocks_address_value} + 0x2000" OUTPUT_FORMAT HEXADECIMAL)
+witness_hex_pad("${shifted_value}" shifted_address)
+witness_run_driver(shifted_transcript wrong-state-address "${schedule}" "${shifted_address}")
+witness_evaluate_transition(negative_verdict "${shifted_transcript}" "${WITNESS_PRESS_CYCLE}"
+  "${WITNESS_BOUND_EPOCH}" "${WITNESS_MIN_STABLE}" "${WITNESS_EPOCHS}" "${blocks_total_expected}")
+witness_negative(wrong-state-address "${negative_verdict}" "anomalous-sample:[0-9]+")
+
+# One flipped image byte: the driver must refuse on the pinned digest.
+set(bad_rom "${scratch}/corrupted-image.bin")
+execute_process(
+  COMMAND "${PYTHON_EXECUTABLE}" -I -c
+    "import sys; d = bytearray(open(sys.argv[1], 'rb').read()); d[256] ^= 1; open(sys.argv[2], 'wb').write(d)"
+    "${rom}" "${bad_rom}"
+  RESULT_VARIABLE result ERROR_VARIABLE error)
+if(NOT "${result}" STREQUAL "0" OR NOT EXISTS "${bad_rom}")
+  witness_fail("corrupted-image-scratch-failed: ${error}")
+endif()
+execute_process(
+  COMMAND "${driver}" --rom "${bad_rom}" --image-sha256 "${expected_rom_sha}"
+    --events "${schedule}" --first-epoch "${WITNESS_FIRST_EPOCH}"
+    --epochs "${WITNESS_EPOCHS}" --blocks-address "${blocks_address}"
+    --blocks-size "${blocks_size}" --block-size "${WITNESS_BLOCK_SIZE}"
+    --bonusx-offset "${WITNESS_BONUSX_OFFSET}" --ret-menu "${ret_menu}"
+    --ret-game "${ret_game}" --stack-address "${WITNESS_STACK_ADDRESS}"
+    --stack-length "${WITNESS_STACK_LENGTH}" --label corrupted-image
+  RESULT_VARIABLE result OUTPUT_VARIABLE bad_output ERROR_VARIABLE bad_error TIMEOUT 30)
+if("${result}" STREQUAL "0")
+  witness_fail("negative-control-unexpectedly-passed: corrupted-image")
+endif()
+if(NOT "${result}" STREQUAL "1" OR NOT bad_error MATCHES "image-sha-mismatch" OR
+   NOT "${bad_output}" STREQUAL "")
+  witness_fail("negative-control-wrong-reason: corrupted-image exit=${result} '${bad_error}'")
+endif()
+message(STATUS "rkanoid-witness: negative_control=corrupted-image failed-as-expected=image-sha-mismatch")
+file(REMOVE "${bad_rom}")
+list(REMOVE_ITEM checks_remaining negatives)
+set(stage receipt)
+
+# --- local receipt: plain text key=value under the ignored build directory ---
+# Nothing run-derived is committed (D-05); the receipt stays local.
+set(receipt_dir "${BIN}/witness")
+set(receipt_file "${receipt_dir}/rkanoid-witness-receipt.txt")
+file(MAKE_DIRECTORY "${receipt_dir}")
+set(receipt "label=direct state oracle\n")
+string(APPEND receipt "ceiling=in-game entry state observed (no compatibility, playability, timing, audio, real-time, RetroArch, controller or gameplay-correctness claim)\n")
+string(APPEND receipt "image_sha256=${actual_rom_sha}\npatch_sha256=${actual_patch_sha}\n")
+string(APPEND receipt "profile=${profile_machine}/${profile_boot}/${profile_bios}/${profile_cart}\n")
+string(APPEND receipt "toolchain_host=${toolchain_host}\n")
+cmake_host_system_information(RESULT host_platform QUERY OS_PLATFORM)
+string(APPEND receipt "host=${CMAKE_HOST_SYSTEM_NAME}/${host_platform}\n")
+string(APPEND receipt "schedule=${schedule}\n")
+string(APPEND receipt "bound_epoch=${WITNESS_BOUND_EPOCH}\nbound_cycle=${bound_cycle}\n")
+string(APPEND receipt "first_in_game_epoch=${first_epoch}\nfirst_in_game_cycle=${first_cycle}\n")
+foreach(variant IN ITEMS transcript control_a control_b jitter_transcript replay_transcript
+    short_transcript wrong_bit_transcript corrupted_transcript shifted_transcript)
+  witness_field(variant_events_sha "${${variant}}" events_sha256)
+  string(JSON variant_count LENGTH "${${variant}}" samples)
+  math(EXPR variant_last "${variant_count} - 1")
+  string(JSON variant_frame GET "${${variant}}" samples ${variant_last} frame_sha256)
+  string(APPEND receipt "${variant}_events_sha256=${variant_events_sha}\n")
+  string(APPEND receipt "${variant}_frame_sha256_last=${variant_frame}\n")
+endforeach()
+string(APPEND receipt "replay=identical\n")
+file(WRITE "${receipt_file}" "${receipt}")
+if(NOT EXISTS "${receipt_file}")
+  witness_fail("receipt-not-written")
+endif()
+message(STATUS "rkanoid-witness: receipt=written path=witness/rkanoid-witness-receipt.txt replay=identical")
+list(REMOVE_ITEM checks_remaining receipt)
+list(JOIN checks_remaining "," not_run)
+message(STATUS "rkanoid-witness: witness_passes=1 stage=complete checks_not_run=${not_run}")
