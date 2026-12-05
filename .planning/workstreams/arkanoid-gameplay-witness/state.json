@@ -16,13 +16,13 @@
     {
       "number": "41",
       "name": "In-Game Measurement and Stop-Reason Triage",
-      "status": "in_progress"
+      "status": "complete"
     }
   ],
   "next": {
-    "command": "/gsd-progress --next",
-    "label": "Advance to the next step (plan phase 41)",
-    "reason": "Phase 3 of 3 — needs a plan"
+    "command": "/gsd-new-milestone",
+    "label": "Start a new milestone",
+    "reason": "All phases complete — start a new milestone"
   },
-  "updated_at": "2026-12-05T20:06:51.743Z"
+  "updated_at": "2026-12-05T21:55:37.395Z"
 }
