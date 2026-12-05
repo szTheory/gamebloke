@@ -24,6 +24,11 @@ A headless Libretro consumer loads the built `gamebloke_libretro` core, runs the
 - [Control] Q: "Throttled or stalled control?" → Selected: "Stalled control withholds the START press (stays MENU) and a throttled control injects a fixed per-frame sleep; both must fail the validator" — deterministic, no network or timing threshold on the passing run
 - [CI] Q: "Which lane and speed gating?" → Selected: "Same lane as homebrew.rkanoid.gameplay (needs the ARM-built fixture); ratio is recorded, never thresholded (PROF-04, hosted variance unknown)" — a lane move is a CMake edit
 - [Docs] Q: "Where do slow-core semantics go?" → Selected: "docs/retroarch-first-use.md and docs/verify.md sections describing: core runs frames as fast as the host calls retro_run, no internal pacing, audio queue behavior as measured" — docs only, reversible
+- [Research amendment 2026-12-05] Q: "Adapter exposes no memory, so how does the consumer read guest facts?" -> Selected: "Add a read-only retro_get_memory_data/size for RETRO_MEMORY_SYSTEM_RAM returning IWRAM; every other memory id stays NULL/0 (no save access)" - small read-only export, removable in one commit
+- [Research amendment] Q: "Oracle transition judge reuse?" -> Selected: "Reuse oracle constants and witness_classify_sample; write a run-index transition judge because Libretro does not expose master cycles" - validator-local
+- [Research amendment] Q: "Throttled control without an absolute speed threshold?" -> Selected: "Proportional throttle (sleep K=3x measured retro_run time); validator rule is self-relative core_duty_permille >= 500; absolute ratio stays unthresholded" - validator-local, PROF-04 respected
+- [Research amendment] Q: "Audio underrun/overrun semantics for a push core?" -> Selected: "Consumer-defined, reported as derived or lower-bound: overrun when offered equals the 8192-frame queue, underrun when offered is below nominal 548" - documented as derived in the report and docs
+- [Research amendment] Q: "Guest-cycle formula?" -> Selected: "197120 + (frames-1) x 280896 because the first run is a short frame" - reporting formula only
 
 ### Claude's Discretion
 File names, JSON field ordering, and test names follow existing repo conventions.
