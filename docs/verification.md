@@ -506,9 +506,13 @@ timeline is set, so it includes menu time before the press and is not gameplay
 frames only. Each series is matched pairs in ABBA order: the plain `core`
 variant against one capture variant (`core-pcm` or `core-video-hash`), six pairs
 per series, 24 launches. Every launch is a fresh process, and all launches must
-agree exactly on final cycles, retired instructions, frame digest and RAM
-digest. A Phase 40 witness run on the same schedule must report the same final
-cycles, frame digest and RAM digest (the witness cross-check).
+agree exactly on the image digest (equal to the pinned image), the events
+digest (equal to the digest of the canonical events text), the epoch reached,
+final cycles, retired instructions, frame digest and RAM digest. A Phase 40
+witness run on the same schedule must report the same image digest, events
+digest, final cycles, frame digest and RAM digest (the witness cross-check).
+Retired instructions are not compared with the witness, because the witness
+output does not report them; the receipt records that as `not_compared`.
 
 ### How to run
 
@@ -525,23 +529,64 @@ python3 -B tests/gates/phase41_measure.py control-stop
 `measure` builds `rkanoid_measure` and `rkanoid_witness` in `build/diagnostics-arm`
 (locked toolchain under `build/toolchains` and the pinned source host are
 required), runs the series and prints the receipt path. Evidence is written under
-`private/phase41-measurement/evidence/`. `validate` is hermetic and private-free;
-it checks the schema, the ceiling, the stops statement, the driver digest and
-every retained report digest, and refuses with a stable code otherwise.
-`control-stop` runs the real driver on a generated SWI diagnostic to prove the
-stop recorder against a real stop.
+`private/phase41-measurement/evidence/`.
 
-Exit codes: 0 measured; 2 refusal (including `private-evidence-missing`); 3
-owner decision; 4 a stop was recorded and the measurement did not complete. A
-receipt is bound to the driver binary built at measure time and to this script,
-so it must be re-measured after a rebuild; a stale receipt is refused with
-`stale-driver` or `stale-digest`.
+`validate` is hermetic and private-free. For a `measured` receipt it checks, and
+refuses with a stable code otherwise:
+
+- the schema, the exact key set (an unknown key anywhere in the top level,
+  `workload`, `driver` or `guest_work`, including any verdict or claim key, is
+  refused), the types, and the pinned `ceiling` object;
+- that `workload.image_sha256`, `guest_work.image_sha256` and the retained
+  fixture row equal the pinned image digest, and that the schedule, press and
+  release cycles, `last_epoch`, `deadline_cycle`, the events digest and the two
+  schedule-source digests equal what the current oracle and facts files derive
+  (`receipt-workload-mismatch`);
+- that `series` has the exact matched-pair labels, `variants` is not empty and
+  has the four expected variants, and the witness cross-check values equal
+  `guest_work`;
+- that `retained_reports` holds exactly the driver, fixture, oracle, facts,
+  witness driver, witness cross-check and one record row per sample, with no
+  other row, and that every path stays inside the permitted repository roots;
+- `stale-driver`: the receipt matches this script (`task_driver_sha256`) and
+  the driver binary (`driver.sha256` equals the retained driver row and, when
+  the built binary is on disk, its current digest);
+- every retained file that is present still has its recorded digest and size
+  (`stale-digest`), and every present record is re-parsed and must back the
+  receipt numbers for its sample (`receipt-record-mismatch`).
+
+With `--require-files` an absent retained file is refused
+(`retained-report-absent`). Without it, absent files do not pass: the command
+prints `validate partial` with the absent names and exits 5, and only a run that
+found every file prints `validate ok` and exits 0. `validate` re-reads the
+repository files it compares to, so a receipt is also stale after the oracle or
+facts change.
+
+`control-stop` runs the real driver on a generated SWI diagnostic to prove the
+stop recorder against a real stop. Its `--scratch` directory must be a
+subdirectory under `build/` and outside the build tree.
+
+Exit codes: 0 measured (or `validate ok`); 2 refusal (including
+`private-evidence-missing`); 3 owner decision; 4 a stop was recorded and the
+measurement did not complete; 5 `validate partial`. A harness refusal
+(`pair-gap-invalid`, `driver-deadline-mismatch`, `guest-output-mismatch`,
+`witness-crosscheck-mismatch`, a path refusal) exits 2 and writes no receipt.
+Paths are checked before the first launch, so a path refusal never discards a
+finished series. A receipt is bound to the driver binary built at measure time
+and to this script, so it must be re-measured after a rebuild or an edit to the
+script: `stale-driver` means the script digest, the recorded driver digest or
+the built driver binary no longer matches the receipt.
 
 ### Stops and the owner decision
 
-Every stop, refusal or unsupported-behavior event met by a launch is recorded in
-the receipt `stops` list with its cause; an empty list carries the exact
-statement `no stop met; ended at cycle budget`. The CPU stop reason tells SWI
+Every stop met by a launch (a guest or CPU stop, a driver run refusal, a
+timeout, a nonzero driver exit or malformed driver output) is recorded in the
+receipt `stops` list with its cause, and a recorded stop ends the series with
+exit 3 or 4 and a receipt; an empty list carries the exact statement `no stop
+met; ended at cycle budget`. A driver run refusal (`run-refused`, a non-OK run
+status or an audio-capture-begin failure) is reported as such, never as a guest
+stop. Harness-level refusals listed under the exit codes abort with exit 2 and
+write no receipt, so the receipt `error` field is always null. The CPU stop reason tells SWI
 and IRQ stops apart (`GBL_CPU_STOP_SWI_NO_BIOS` versus `GBL_CPU_STOP_IRQ_NO_BIOS`).
 A BIOS-none stop (a CPU stop reason of any of the no-BIOS values) ends the run
 with exit 3 and writes `OWNER-DECISION.md` next to the receipt, naming the stop,
