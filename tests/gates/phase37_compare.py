@@ -838,6 +838,10 @@ def verify_pair(samples: list[dict[str, Any]]) -> dict[str, Any]:
     if len(samples) != 2 or samples[0]["variant"] == samples[1]["variant"]:
         refuse("pair-incomplete", "one adjacent baseline/candidate pair is required")
     a, b = samples
+    if not a.get("sample_id") or not b.get("sample_id") or \
+            not a.get("record_id") or not b.get("record_id") or \
+            a["sample_id"] == b["sample_id"] or a["record_id"] == b["record_id"]:
+        refuse("reused-sample", "paired samples must have distinct nonempty sample and driver record identities")
     left, right = sample_semantics(a), sample_semantics(b)
     if left != right:
         refuse("guest-output-mismatch", "paired revisions differ in complete work/input or applicable output")
