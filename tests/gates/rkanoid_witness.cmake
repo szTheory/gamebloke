@@ -396,6 +396,19 @@ set(ret_menu "${return_RunMainMenu}")
 set(ret_game "${return_RunGame}")
 set(blocks_address "0x${blocks_address_hex}")
 set(blocks_size "0x${blocks_size_hex}")
+# Bind the derived values to the tracked facts file (and so to the image digest).
+math(EXPR blocks_size_decimal "${blocks_size_value}")
+witness_check_facts(facts_verdict "${repo}/tests/witness/rkanoid-witness-facts.txt"
+  "image_sha256=${actual_rom_sha}" "patch_sha256=${actual_patch_sha}"
+  "source_commit=${source_commit}" "blocks_address=${blocks_address}"
+  "blocks_size=${blocks_size_decimal}" "block_size=${WITNESS_BLOCK_SIZE}"
+  "bonusx_offset=${WITNESS_BONUSX_OFFSET}" "ret_menu=${ret_menu}"
+  "ret_game=${ret_game}" "stack_window_address=${WITNESS_STACK_ADDRESS}"
+  "stack_window_length=${WITNESS_STACK_LENGTH}" "start_mask=${WITNESS_START_MASK}")
+if(NOT facts_verdict STREQUAL "PASS")
+  witness_fail("${facts_verdict}")
+endif()
+message(STATUS "rkanoid-witness: facts=bound image_sha256=${actual_rom_sha}")
 list(REMOVE_ITEM checks_remaining derive)
 set(stage transition)
 
@@ -439,4 +452,4 @@ message(STATUS "rkanoid-witness: blocks_address=${blocks_address} blocks_size=${
 message(STATUS "rkanoid-witness: schedule=${schedule} first_epoch=${WITNESS_FIRST_EPOCH} epochs=${WITNESS_EPOCHS} bound_epoch=${WITNESS_BOUND_EPOCH} min_stable=${WITNESS_MIN_STABLE}")
 message(STATUS "rkanoid-witness: first_in_game_epoch=${verdict_FIRST_EPOCH} first_in_game_cycle=${verdict_FIRST_CYCLE}")
 message(STATUS "rkanoid-witness: stable_samples=${verdict_STABLE} ceiling=in-game entry state observed (no compatibility, playability, timing, audio, real-time, RetroArch, controller or gameplay-correctness claim)")
-message(STATUS "rkanoid-witness: route_passes=1 stage=complete checks_not_run=facts,controls,replay,negatives,receipt")
+message(STATUS "rkanoid-witness: route_passes=1 stage=complete checks_not_run=controls,replay,negatives,receipt")
