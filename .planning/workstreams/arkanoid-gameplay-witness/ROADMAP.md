@@ -7,7 +7,7 @@
 
 ## Phases
 
-- [ ] **Phase 39: Gate Hardening** — gate unit tests run in CI, receipts validate, fresh clones fail clearly
+- [x] **Phase 39: Gate Hardening** — gate unit tests run in CI, receipts validate, fresh clones fail clearly (completed 2026-12-05)
 - [ ] **Phase 40: Semantic Menu-to-Gameplay Witness** — source-grounded oracle, timed transition, no-transition control
 - [ ] **Phase 41: In-Game Measurement and Stop-Reason Triage** — matched Release remeasure, recorded stop reasons
 
@@ -47,7 +47,7 @@
 
 | Phase | Plans | Status |
 |---|---|---|
-| 39. Gate Hardening | 0/? | In Progress |
+| 39. Gate Hardening | 0/? | Complete    |
 | 40. Semantic Menu-to-Gameplay Witness | 0/? | Not started |
 | 41. In-Game Measurement and Stop-Reason Triage | 0/? | Not started |
 

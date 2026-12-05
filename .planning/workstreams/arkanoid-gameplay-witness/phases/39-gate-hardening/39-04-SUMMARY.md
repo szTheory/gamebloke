@@ -79,7 +79,7 @@ Skipped or not run:
 
 **1. [Rule 3 - Blocking] Home paths in phase 39 plan files failed hygiene.tree**
 - **Found during:** Task 2, first ci workflow run
-- **Issue:** `@/Users/...` context references in 39-01..04-PLAN.md tripped the home-path hygiene gate
+- **Issue:** absolute home-directory `@` paths context references in 39-01..04-PLAN.md tripped the home-path hygiene gate
 - **Fix:** replaced with repo-relative `@path` references (24 lines across four plan files); no code touched
 - **Files modified:** 39-01-PLAN.md, 39-02-PLAN.md, 39-03-PLAN.md, 39-04-PLAN.md
 - **Commit:** 2a4fe3d
