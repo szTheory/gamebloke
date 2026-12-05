@@ -550,6 +550,7 @@ diagnostics.spike diagnostics,gate,integration
 diagnostics.toolchain diagnostics,gate
 homebrew.rkanoid.admission-controls control,homebrew
 homebrew.rkanoid.gameplay core,game,guest,homebrew,integration
+homebrew.rkanoid.witness core,game,guest,homebrew,integration
 inventory.junit post
 runner.relocation_admitted diagnostics,gate,integration,runner
 toolchain.offline control,diagnostics
