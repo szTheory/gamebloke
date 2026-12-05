@@ -16,13 +16,13 @@
     {
       "number": "37",
       "name": "Verified Improvement and CI Decision",
-      "status": "in_progress"
+      "status": "complete"
     }
   ],
   "next": {
-    "command": "/gsd-progress --next",
-    "label": "Advance to the next step (verify)",
-    "reason": "Phase 3 of 3 · 67% · ready to verify"
+    "command": "/gsd-progress",
+    "label": "Show progress",
+    "reason": "Unsure of state — showing progress"
   },
-  "updated_at": "2026-12-05T04:51:31.031Z"
+  "updated_at": "2026-12-05T14:01:36.488Z"
 }

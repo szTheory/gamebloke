@@ -1,5 +1,15 @@
 # Milestones
 
+## v11.0 GBA Runtime Performance (Shipped: 2026-12-05)
+
+**Phases completed:** 4 phases, 7 plans, 7 tasks
+
+**Key accomplishments:**
+- A source-bound Release receipt now compares five fixed-work modes and hands Phase 36 a verified core/neutral replay and measurement window.
+- Repeated samples of the Phase 35 workload identified the external copy leaf and supported a bounded preview candidate with refusal and replay evidence.
+
+---
+
 ## v10.0 OSS and Homebrew Compatibility Ladder (Shipped: 2026-12-02; internal milestone, not a software release)
 
 **Scope:** Internal evidence milestone under the BIOS-none `agb` v16 direct-start, ROM-only profile. This was not a software release.
