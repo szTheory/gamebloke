@@ -28,18 +28,21 @@ to-valid-raw-frame response, fresh replay, and changed-input comparison. It
 does not establish a semantic menu-to-gameplay witness or estimate the
 commercial compatibility gap ([v10 audit](milestones/ws-oss-compatibility-ladder-2026-12-03/milestones/v10.0-MILESTONE-AUDIT.md)).
 
-v11.0 GBA Runtime Performance is the active workstream in
-[`workstreams/gba-runtime-performance`](workstreams/gba-runtime-performance/ROADMAP.md).
-Phases 35 and 36 are complete and verified; Phase 37 will compare the retained
-candidate against the exact Release baseline and decide whether the existing CI
-lane supports a speed threshold. Phase 36's repeated native samples attributed
-the leading external copy leaf to `gbl_preview_advance_to` and produced one
-bounded preview-copy candidate. No paired unprofiled throughput improvement
-has been established. The workload remains the exact pinned, patched MIT
-Arkanoid title-screen smoke fixture. The earlier 3.75–4.70 FPS result came from
-a headless Libretro probe whose callback and capture work were confounded; it
-identifies neither a root cause nor RetroArch UI performance. See the
-[v11 roadmap](workstreams/gba-runtime-performance/ROADMAP.md).
+v11.0 GBA Runtime Performance shipped 2026-12-05 (merged as 6af8857, no tag;
+[v11 roadmap](workstreams/gba-runtime-performance/ROADMAP.md)). On the exact
+pinned, patched MIT Arkanoid title-screen fixture, six same-session paired
+Release runs measured a median 4.31 to 7.46 FPS (+73%, roughly ten times the
+spread) after the preview-copy patch in `gbl_preview_advance_to`. The claim is
+limited to that fixture, host, and core/neutral profile. It is no gameplay,
+adapter, audio, frontend, or hardware claim, and real time (~59.7 FPS) is still
+far off. The owner's 2026-12-05 RetroArch smoke test saw Golden Sun still black
+(consistent with the BIOS-none SWI stop) and Arkanoid under 7 FPS (owner
+report, not instrumented). CI keeps characterization only, with no speed
+threshold.
+
+v12.0 Arkanoid Gameplay Witness is the active workstream in
+[`workstreams/arkanoid-gameplay-witness`](workstreams/arkanoid-gameplay-witness/ROADMAP.md);
+scope and rationale are in the [v12 scope note](research/V12.0-MILESTONE-SCOPE.md).
 
 v9.0 Drill Dozer was closed/rescoped at the prelaunch boundary with
 `gaps_found`, not completed. No Drill Dozer load, guest progress or stop reason,
@@ -54,28 +57,18 @@ LibFuturo/Playstead reuse, publication, and physical qualification remain
 behind their existing evidence and owner-authority gates. No software release
 or hardware qualification is claimed.
 
-## Active Workstream: v11.0 GBA Runtime Performance
+## Active Workstream: v12.0 Arkanoid Gameplay Witness
 
-**Goal:** Reproduce the pinned MIT Arkanoid title-screen smoke workload in
-Release, isolate measured execution and capture costs, profile the dominant
-path, and verify a targeted improvement on the same host.
+**Goal:** Prove from fresh state, under timed input, that the pinned MIT
+Arkanoid fixture reaches an in-game state (semantic oracle plus a
+no-transition control), then re-measure that exact workload with the v11 loop.
+Gate hardening (Python gate tests in CTest/CI, receipt `validate`, fresh-clone
+behavior) comes first so later gate scripts land inside CI.
 
-**Current scope and status:** The benchmark uses the exact patched
-`rkanoid-fast-smoke.bin` fixture on `agb` v16, direct-start, BIOS-none,
-ROM-only, with no save device or peripherals. Requirements and the Phases
-35–37 roadmap are defined. Phases 35 and 36 completed their baseline,
-attribution, candidate, review, verification, and security gates. The bounded
-candidate removes one helper-local preview copy while preserving caller-owned
-refusal atomicity. Its exact patch and source identity remain in ignored local
-evidence for Phase 37 to reconstruct and compare. No paired unprofiled Release
-improvement has been established, and this fixture-specific result is not a
-gameplay, frontend, compatibility, or hardware-accuracy claim. The owner's
-earlier 3.75–4.70 FPS result remains a headless Libretro probe whose callback
-and capture work were confounded. The v10 [compatibility evidence ceiling](milestones/ws-oss-compatibility-ladder-2026-12-03/milestones/v10.0-MILESTONE-AUDIT.md)
-remains unchanged.
-
-Commercial ROMs, BIOS input or implementation, save access, RetroArch UI,
-hardware qualification, and broad gameplay claims remain outside v11.
+**Boundaries:** patched fast-boot build only; `agb` direct-start, BIOS-none,
+ROM-only, no saves. A BIOS-none SWI/IRQ stop is escalated to the owner, not
+absorbed. Commercial ROMs, BIOS input or implementation, save access, RetroArch
+UI qualification, and hardware claims remain outside v12.
 
 ## Earlier Completed Milestone: v8.0 RetroArch Core Setup and First-Launch Readiness
 
