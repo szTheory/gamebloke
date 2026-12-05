@@ -335,7 +335,7 @@ cases = {
    - Known: cost `retained_reports.*.lane_receipt` records path, sha256, size of a lane-kind receipt that exists beside `cost.json`.
    - Unclear: whether Phase 41 consumes cost and lane separately.
    - Recommendation: hash-check the nested file always; additionally validate it as kind `lane` (cheap, same code path).
-2. **(RESOLVED: out of scope, recorded in docs/verification.md with the observed refusal codes `unsafe-input-path`/`unsafe-path`, none creating `private/` or tracebacking; phase36_profile.py hard-codes private roots but is receipt-bound and not consumed by phases 40-41 gates; decided at planning, 2026-12-05) Do phase35/phase36 validators need the fresh-clone result?**
+2. **(RESOLVED: out of scope, recorded in docs/verification.md with the observed refusal codes `unsafe-input-path`/`unsafe-output-directory`, none creating `private/` or tracebacking; phase36_profile.py hard-codes private roots but is receipt-bound and not consumed by phases 40-41 gates; decided at planning, 2026-12-05) Do phase35/phase36 validators need the fresh-clone result?**
    - They take explicit receipt path arguments, so a fresh clone yields an argparse/path refusal, not a crash or false pass. Recommendation: document as out of scope; do not edit `phase35_benchmark.py` (receipt-bound).
 
 ## Environment Availability
