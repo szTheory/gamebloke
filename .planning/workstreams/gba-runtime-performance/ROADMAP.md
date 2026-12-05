@@ -112,7 +112,9 @@ pending and defer speculative optimization and wider subsystem changes.
 3. The canonical local verification command and bounded ARM diagnostics CI lane exercise the admitted benchmark and reject the intentionally invalid case through the correctness gate. Their receipts separate measured emulator throughput from CI setup, build, tests, and post-processing costs. The CI disposition includes the measured change in critical-path cost.
 4. A CI threshold is enabled only when repeated matched measurements on the intended runner show a margin beyond normal variance, its recurring critical-path cost fits the lane, and a deliberately slowed run fails the threshold. If any prerequisite remains unproven, the lane reports characterization and keeps deterministic correctness gating. A missing, skipped, or malformed required result is visible in either disposition.
 
-**Plans**: TBD
+**Plans**: 2/2 plans executed
+- [x] 37-01-PLAN.md
+- [x] 37-02-PLAN.md
 
 **Verification approach.** Pair baseline and candidate runs closely to limit
 host drift. Compare the per-sample receipts and the affected regression checks
@@ -134,7 +136,7 @@ still permits the CI characterization disposition and cannot satisfy PERF-04.
 |---|---|---|---|
 | 35. Matched Release Baseline | 1/1 | Complete    | 2026-12-04 |
 | 36. Sampled Bottleneck and Targeted Change | 1/1 | Complete    | 2026-12-04 |
-| 37. Verified Improvement and CI Decision | TBD | Not started | - |
+| 37. Verified Improvement and CI Decision | 2/2 | In Progress | - |
 
 ## Rolling Horizon
 

@@ -29,7 +29,7 @@ does not.
   attributes the dominant runtime cost to named code paths before optimization
   targets are selected. Profiled runs are used for attribution; unprofiled
   Release runs determine throughput.
-- [ ] **PERF-04**: At least one profile-confirmed bottleneck is improved. On the
+- [x] **PERF-04**: At least one profile-confirmed bottleneck is improved. On the
   same host and identical Release workload, the measured throughput increase
   exceeds the baseline's observed run-to-run spread. Guest behavior, valid
   frame semantics, deterministic replay, and applicable output invariants
@@ -37,7 +37,7 @@ does not.
 
 ### CI Feedback
 
-- [ ] **PERF-05**: The canonical local verification command and a bounded CI
+- [x] **PERF-05**: The canonical local verification command and a bounded CI
   lane reproduce the admitted benchmark and report emulator throughput
   separately from CI setup/build/test time. A meaningful negative control
   proves the correctness gate detects an invalid or deliberately slowed case.
@@ -75,8 +75,8 @@ does not.
 | PERF-01 | Phase 35 | Complete |
 | PERF-02 | Phase 35 | Complete |
 | PERF-03 | Phase 36 | Complete |
-| PERF-04 | Phase 37 | Pending |
-| PERF-05 | Phase 37 | Pending |
+| PERF-04 | Phase 37 | Complete |
+| PERF-05 | Phase 37 | Complete |
 
 **Coverage:**
 - v1 requirements: 5 total

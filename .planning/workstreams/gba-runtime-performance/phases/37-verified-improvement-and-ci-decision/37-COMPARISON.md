@@ -2,17 +2,32 @@
 
 ## Verdict
 
-**PERF-04 remains pending.** The required six-pair timing window did not start.
-The baseline test-only CI build reached CTest, but CTest expanded the exact
-three-name selector to a 31-case dependency closure. The run exited 8, included
-missing test executables and failed gate/control tests, and did not produce the
-required exact seven-case passing JUnit. The candidate CI test build, gameplay
-routes, replays, and timed guest samples were therefore not run in this
-collection.
+**PERF-04: verified improvement (local, one host).** Six adjacent, balanced,
+unprofiled Release pairs of the reconstructed Phase 35 baseline and the Phase 36
+candidate ran on the same macOS arm64 host after the required CI test gate
+passed. Every pair favored the candidate; guest work and outputs were equal in
+all six pairs.
 
-The comparison is a retained refusal, not a performance result. The one-pair
-smoke below is correctness evidence only and is excluded from any fresh
-throughput statistic.
+| | Baseline | Candidate |
+|---|---:|---:|
+| Median FPS (6 samples) | 4.307 | 7.457 |
+| Min–max FPS | 4.172–4.464 | 7.312–7.669 |
+| Within-variant spread | 0.292 | 0.357 |
+
+- Median gain 3.150 FPS (+73.1%); median paired delta 3.172 FPS; per-pair deltas
+  2.954–3.346 FPS, all positive.
+- The gain is roughly ten times the larger within-variant spread. The fresh
+  baseline range (4.172–4.464) sits just below the historical Phase 35 core/neutral
+  range (4.516–4.654, five samples) and does not overlap it, so host state differed
+  slightly between sessions. The claim therefore rests on the same-session
+  adjacent pairs, not on the historical rows.
+- Scope: core/neutral profile, `rkanoid-fast-smoke` fixture, 120 measured frames
+  after warm-up, mask 0 throughout. This is not an adapter, audio, video, other
+  game, other host, or hosted-runner claim. Hosted-runner variance is unmeasured.
+- Receipt: `private/phase37-verified-improvement/evidence/run-20261205T041647Z-cc5b8e36b6/comparison.json`
+  (SHA-256 `68f8245e5daf4527a97a22452799371d35ec59ec88851fa679cbe2e1288a7d83`).
+  `phase37_compare.py validate --self-test` accepted it and refused all four
+  tampering controls. Total collection wall time 751.6 s; paired window 316.6 s.
 
 ## Source and build authority
 
@@ -51,84 +66,43 @@ The receipt-bound historical Phase 35 core/neutral five-sample range is
 4.5156–4.6544 FPS (spread 0.1388 FPS). No fresh six-sample-per-variant range
 exists, so no gain or regression can be stated.
 
-## CI selector and retained refusal
+## CI gate (resolved)
 
-The test-only `GBL_LANE=ci` Release build used the same reconstructed source
-rows and host/compiler/environment. The retained selector file contains only
-these explicit names:
+The earlier collection (`run-20261205T011504Z-78345f6c1a`) was refused because the
+harness built only `timer_test`, `dma_test` and `determinism_test`, while the
+three-name selector (`time.events.refusal`, `dma.sound_refusal`,
+`determinism.phase10`) expands through CTest fixtures to a 31-test closure that
+includes `bus_test`-based and policy/selection-gate tests. That run's CTest exit 8
+(10 passed, 7 failed, 14 skipped) was a build-coverage defect in the comparison
+harness, not a product failure and not a performance result.
 
-```text
-time.events.refusal
-dma.sound_refusal
-determinism.phase10
-```
+Fixes in `tests/gates/phase37_compare.py`:
 
-The selector file SHA-256 is
-`b950ef23e3a017ad3ba3d7b33d236af8fd463c2d5a491062d8df88ce8754e2f9`.
-The preview command showed the full 31-name registered-test inventory, which
-contained the requested names and the five fixture setup names. That preview
-was treated as an inventory only. The actual CTest invocation used the same
-selector file with `--tests-from-file` and wrote a fresh JUnit report.
+1. Build the full `GBL_LANE=ci` Release tree (as CI does) instead of three targets.
+2. Require the JUnit to contain exactly the previewed closure, include all seven
+   required names, and have no failed, errored or skipped case (previously it
+   demanded exactly seven cases, which a correct closure cannot satisfy).
+3. Record `platform.platform()` as host/build `system`, matching the Phase 35
+   receipt (`macOS-26.6.2-arm64-arm-64bit-Mach-O`); the previous `Darwin` value
+   made the host check refuse a matching host.
 
-Final refusal evidence:
+Result: both variants' CI JUnit has 31 cases, all passing, none skipped (baseline
+CTest 57.6 s, candidate 59.1 s; configure about 2.5 s; build 6.8 s and 7.5 s on
+the incremental tree). Selector file SHA-256
+`b950ef23e3a017ad3ba3d7b33d236af8fd463c2d5a491062d8df88ce8754e2f9`; JUnit digests
+`05097c5b6e85985c20f0cc6e9568c5754e70f22329a36b57b331762cad6c4ab2` (baseline) and
+`dfebfd62153b0ee4c77139915444f62c63dfc246c40314903c1bb12203567cf9` (candidate).
+The `clean-twin-wrong-command` failures in the earlier run were a consequence of
+the partial build and no longer occur.
 
-- Receipt: `private/phase37-verified-improvement/evidence/run-20261205T011504Z-78345f6c1a/comparison.json`
-- Final receipt SHA-256: `54f437a04591082843823ce881f6e2261c66a5fae39a50ae157c236dc55397c8`
-- Original refusal SHA-256 before adding cleanup evidence: `c177c5992251431a491af99707e464e820f5c76241f8cf00338809c0944196f0`
-- Post-check: `collection-postcheck.json`, SHA-256
-  `67a87078a5ff150e878f86447525421aba61674cf6999253262c5c5073bb6391`
-- JUnit: `baseline-ci-tests.xml`, SHA-256
-  `795ffd169693c0b7336125d66fd403459afdadd57f3d3a29eaf2ed623a795506`
-- CTest exited 8. Its own summary reports 38.28 seconds test time.
-- The full collection returned in about 112 seconds. Configure reported 2.4
-  seconds; the isolated focused-build duration was not persisted before the
-  CTest refusal. No guest timing duration is applicable because no guest
-  sample ran.
-
-The JUnit contained 31 cases: 10 passed, 7 failed, and 14 were skipped. The
-three explicitly selected tests plus the five named fixture setup tests form
-the required seven unique cases; only five of those seven passed. The
-additional 24 cases came from CTest's dependency closure.
-
-| Test | Result | Retained reason |
-|---|---|---|
-| `time.events.order` | Passed | Deterministic equal-cycle priority order |
-| `time.events.boundary` | Passed | Before/at/after, stale event, and reset |
-| `time.events.refusal` | Passed | Named limits preserve machine and output state |
-| `timer0.model.boundary` | Passed | Start phase, same-control, reload policy |
-| `phase7.selection.control` | Passed | Exact-five selector controls passed |
-| `dma.sound_refusal` | Skipped | Failed dependencies: `bus.waitcnt.boundary`, `bus.waitcnt.matrix`, `phase9.policy`, `phase9.selection.control` |
-| `determinism.phase10` | Skipped | Failed phase 10/11/12 and PPU dependencies listed in the retained JUnit |
-| `ppu.tracer` | Skipped | Failed phase 10/11 and PPU dependencies |
-| `ppu.bg.tracer`, `ppu.bg.text`, `ppu.bg.affine`, `ppu.bg.bitmap`, `ppu.bg.controls`, `ppu.boundary`, `ppu.registers`, `ppu.refusal` | Skipped | CTest could not find the unbuilt `bus_test` executable |
-| `ppu.latch` | Skipped | Failed phase 10 and PPU dependencies |
-| `bus.waitcnt.matrix`, `bus.waitcnt.boundary` | Skipped | CTest could not find the unbuilt `bus_test` executable |
-| `phase9.policy` | Failed | `phase9-policy: runtime-binary-missing` |
-| `phase9.selection.control` | Failed | `phase9-selection-control: clean-twin-wrong-command` |
-| `phase10.policy`, `phase10.policy.control` | Failed | `phase10-policy: authority-file-missing` at the absent `bus_test` build output |
-| `phase10.selection.control` | Failed | `phase10-selection-control: clean-twin-wrong-command` |
-| `phase11.selection.control` | Failed | `phase11-selection-control: clean-twin-wrong-command` |
-| `phase12.selection.control` | Failed | `phase12-selection-control: clean-twin-wrong-command` |
-| `phase9.dispute`, `dma.registers`, `dma.events`, `profile.lint`, `profile.nc.ppu_policy` | Passed | These extra dependency-closure tests passed |
-
-The missing `bus_test` executable is a build-target coverage issue in the
-expanded dependency closure. The `clean-twin-wrong-command` results are separate
-selection-control failures; they are not guest-performance measurements.
-Because the required test gate did not pass, no route/replay or paired timing
-work followed. No retry was made.
+The focused `homebrew.rkanoid.gameplay` route passed for both builds (changed-input
+frame differs, replay equal, short-work control refused as required). The
+right and right-repeat frame hashes match and differ from no-right in both builds.
 
 ## Cleanup and validation
 
-Task-owned scratch for the final invocation is absent. The post-check confirms
-that the owner-edited files, owner index entries, staged diff, unstaged diff,
-and full index fingerprint match their pre-run values. No owner ROM, BIOS, or
-save file was accessed. The production validator was invoked on the retained
-receipt and returned the expected refusal:
-
-```text
-phase37: refused comparison-refused: ci-test-failed: baseline exact CI test selection exit=8
-```
-
-The smoke remains a correctness-only observation. PERF-04 stays pending until a
-separately approved test route can satisfy the required CI gate and a complete
-fresh six-pair comparison can run.
+Owner-edited files and the Git index were unchanged by the collection; no owner
+ROM, BIOS or save was accessed. Earlier refusal receipts
+(`run-20261205T011504Z-78345f6c1a`, `run-20261205T040037Z-53ba25704b`,
+`run-20261205T040337Z-8ec9e0575b`) are retained as history; the last two were
+validator defects fixed above, found before any timed pair.
