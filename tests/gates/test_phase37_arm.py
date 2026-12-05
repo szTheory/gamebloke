@@ -161,5 +161,30 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(self.refusal().code, "owner-supplement-corrupt")
 
 
+class GuardTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tree = Tree(self._tmp.name)
+
+    def test_guard_passes_on_complete_tree(self):
+        self.assertIsNone(arm.require_private_evidence(self.tree.root))
+
+    def test_guard_names_the_missing_path(self):
+        patch = self.tree.root / "private/phase36-sampled-bottleneck/evidence/candidate/candidate.patch"
+        patch.unlink()
+        with self.assertRaises(arm.ArmError) as ctx:
+            arm.require_private_evidence(self.tree.root)
+        self.assertIn(str(patch), ctx.exception.detail)
+        self.assertEqual(ctx.exception.stage, "preflight")
+
+    def test_arm_guard_refuses_missing_private(self):
+        with tempfile.TemporaryDirectory() as empty:
+            with self.assertRaises(arm.ArmError) as ctx:
+                arm.require_private_evidence(Path(empty))
+        self.assertEqual(ctx.exception.code, "private-evidence-missing")
+        self.assertIn("local-only", ctx.exception.detail)
+
+
 if __name__ == "__main__":
     unittest.main()

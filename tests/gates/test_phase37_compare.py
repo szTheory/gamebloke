@@ -170,5 +170,26 @@ class CTestRoutePreviewTests(unittest.TestCase):
                         altered_record, altered, b"", self.build_root, self.variant)
 
 
+class PrivateGuardTests(unittest.TestCase):
+    def test_compare_guard_refuses_missing_private(self):
+        with tempfile.TemporaryDirectory() as empty:
+            with self.assertRaises(phase37_compare.CompareError) as ctx:
+                phase37_compare.require_private_evidence(Path(empty))
+        self.assertEqual(ctx.exception.code, "private-evidence-missing")
+        self.assertTrue(ctx.exception.detail.startswith("private evidence missing:"))
+        self.assertIn("local-only", ctx.exception.detail)
+
+    def test_compare_guard_passes_on_fixture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for path, is_dir in phase37_compare.private_evidence_paths(root):
+                if is_dir:
+                    path.mkdir(parents=True)
+                else:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("{}")
+            self.assertIsNone(phase37_compare.require_private_evidence(root))
+
+
 if __name__ == "__main__":
     unittest.main()
