@@ -401,6 +401,80 @@ class TestEvidenceBoundValidation(ReceiptValidationBase):
         flip_one_byte(Path(doc["retained_reports"]["before"]["lane_receipt"]["path"]))
         self.assertRefused("stale-digest", arm.validate_receipt_file, "cost", path)
 
+    def test_incomplete_retained_entry_rejected(self):
+        for kind in ("lane", "fast", "cost"):
+            for drop in ("sha256", "path"):
+                with self.subTest(kind=kind, drop=drop):
+                    doc, _path, directory = build(kind)
+                    root = retained_root(kind, doc)
+                    entry = root["junit"] if kind != "cost" else root["before"]["junit"]
+                    del entry[drop]
+                    path = rewrite(kind, doc, directory)
+                    self.assertRefused("receipt-malformed", arm.validate_receipt_file, kind, path)
+
+    def test_malformed_retained_shapes_rejected(self):
+        for shape in ([], "x", None, [{"path": "a", "sha256": "0" * 64}]):
+            with self.subTest(shape=shape):
+                doc, _path, directory = build("lane")
+                doc["retained_reports"]["junit"] = shape
+                path = rewrite("lane", doc, directory)
+                self.assertRefused("receipt-malformed", arm.validate_receipt_file, "lane", path)
+
+    def test_empty_retained_reports_rejected(self):
+        for kind in ("lane", "fast", "cost"):
+            with self.subTest(kind=kind):
+                doc, _path, directory = build(kind)
+                target = doc["result"] if kind == "fast" else doc
+                target["retained_reports"] = {}
+                path = rewrite(kind, doc, directory)
+                self.assertRefused("receipt-malformed", arm.validate_receipt_file, kind, path)
+        for side in ("before", "after"):
+            with self.subTest(empty_side=side):
+                doc, _path, directory = build("cost")
+                doc["retained_reports"][side] = {}
+                path = rewrite("cost", doc, directory)
+                self.assertRefused("receipt-malformed", arm.validate_receipt_file, "cost", path)
+
+    def test_nested_lane_bytes_are_hashed_and_parsed_once(self):
+        doc, path, _dir = build("cost")
+        lane_paths = {Path(doc["retained_reports"][side]["lane_receipt"]["path"]).resolve()
+                      for side in ("before", "after")}
+        original = arm.read_regular_bytes
+
+        def read_then_swap(target):
+            data = original(target)
+            if Path(target).resolve() in lane_paths:
+                Path(target).write_bytes(b"{}")  # tamper after the digest-checked read
+            return data
+
+        with mock.patch.object(arm, "read_regular_bytes", side_effect=read_then_swap):
+            summary = arm.validate_receipt_file("cost", path)
+        self.assertEqual(summary["kind"], "cost")
+
+    def test_nested_lane_applies_size_and_regular_file_checks(self):
+        doc, _path, directory = build("cost")
+        entry = doc["retained_reports"]["after"]["lane_receipt"]
+        lane_path = Path(entry["path"])
+        lane_path.write_bytes(b" " * (arm.MAX_REPORT_BYTES + 1))
+        path = rewrite("cost", doc, directory)
+        self.assertRefused("file-too-large", arm.validate_receipt_file, "cost", path)
+
+    def test_nested_lane_keeps_the_outer_containment_root(self):
+        doc, path, directory = build("cost")
+        seen = []
+        real = arm.validate_receipt
+
+        def spy(kind, raw, receipt_dir, **kwargs):
+            seen.append((kind, receipt_dir, kwargs.get("root_dir")))
+            return real(kind, raw, receipt_dir, **kwargs)
+
+        with mock.patch.object(arm, "validate_receipt", side_effect=spy):
+            arm.validate_receipt_file("cost", path)
+        nested = [item for item in seen if item[0] == "lane"]
+        self.assertTrue(nested)
+        for _kind, _dir, root_dir in nested:
+            self.assertEqual(Path(root_dir).resolve(), directory.resolve())
+
     def test_validate_is_read_only_and_hermetic(self):
         _doc, path, directory = build("cost")
         listing = sorted(str(p.relative_to(directory)) for p in directory.rglob("*"))

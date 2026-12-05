@@ -97,13 +97,20 @@ def sha_bytes(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
 
-def sha_file(path: Path) -> str:
+def read_regular_bytes(path: Path) -> bytes:
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
         fail("evidence", "unsafe-file", str(path))
     if info.st_size > MAX_REPORT_BYTES:
         fail("evidence", "file-too-large", str(path))
-    return sha_bytes(path.read_bytes())
+    data = path.read_bytes()
+    if len(data) > MAX_REPORT_BYTES:
+        fail("evidence", "file-too-large", str(path))
+    return data
+
+
+def sha_file(path: Path) -> str:
+    return sha_bytes(read_regular_bytes(path))
 
 
 def read_json(path: Path, label: str) -> Any:
@@ -1656,17 +1663,25 @@ def receipt_retained_root(kind: str, doc: dict[str, Any]) -> dict[str, Any]:
 
 def collect_retained(node: Any, prefix: str = "") -> list[tuple[str, dict[str, Any]]]:
     found: list[tuple[str, dict[str, Any]]] = []
+    where = prefix or "retained"
     if isinstance(node, dict):
-        if "path" in node and "sha256" in node:
-            found.append((prefix or "retained", node))
+        if "path" in node or "sha256" in node:
+            if not ("path" in node and "sha256" in node):
+                fail("validate", "receipt-malformed",
+                     f"retained report {where}: path/sha256 pair incomplete")
+            found.append((where, node))
         else:
             for key in sorted(node):
                 found.extend(collect_retained(node[key], f"{prefix}.{key}" if prefix else key))
+    else:
+        fail("validate", "receipt-malformed",
+             f"retained report {where}: expected an object, got {type(node).__name__}")
     return found
 
 
 def validate_receipt(kind: str, raw: bytes, receipt_dir: Path, *, require_files: bool = False,
-                     expect_sha256: str | None = None, nested: bool = False) -> dict[str, Any]:
+                     expect_sha256: str | None = None, nested: bool = False,
+                     root_dir: Path | None = None) -> dict[str, Any]:
     if kind not in RECEIPT_SCHEMAS:
         fail("validate", "unknown-kind", kind)
     try:
@@ -1698,6 +1713,12 @@ def validate_receipt(kind: str, raw: bytes, receipt_dir: Path, *, require_files:
     if kind == "fast" and not SHA256_RE.match(doc["task_driver_sha256"]):
         fail("validate", "receipt-malformed", "task_driver_sha256 is not a sha256 digest")
     entries = collect_retained(receipt_retained_root(kind, doc))
+    if not entries:
+        fail("validate", "receipt-malformed", "no retained reports recorded")
+    if kind == "cost":
+        for side in ("before", "after"):
+            if not any(name.split(".", 1)[0] == side for name, _entry in entries):
+                fail("validate", "receipt-malformed", f"no retained reports recorded for {side}")
     for name, entry in entries:
         if not isinstance(entry["path"], str) or not isinstance(entry["sha256"], str) or \
                 not SHA256_RE.match(entry["sha256"]):
@@ -1722,7 +1743,7 @@ def validate_receipt(kind: str, raw: bytes, receipt_dir: Path, *, require_files:
         fail("validate", "stale-driver",
              "task_driver_sha256 does not match the current phase37_arm.py")
     absent: list[str] = []
-    roots = [receipt_dir.resolve(), (ROOT / "build").resolve(), (ROOT / "private").resolve()]
+    roots = [(root_dir or receipt_dir).resolve(), (ROOT / "build").resolve(), (ROOT / "private").resolve()]
     resolved: list[tuple[str, dict[str, Any], Path]] = []
     for name, entry in entries:  # containment of every path before any file is hashed
         candidate = Path(entry["path"])
@@ -1741,21 +1762,22 @@ def validate_receipt(kind: str, raw: bytes, receipt_dir: Path, *, require_files:
             absent.append(name)
             continue
         try:
-            actual_sha = sha_file(candidate)
+            candidate_bytes = read_regular_bytes(candidate)
         except ArmError as exc:
             fail("validate", exc.code, f"retained report {name}: {exc.detail}")
+        actual_sha = sha_bytes(candidate_bytes)
         recorded_sha = entry["sha256"]
         if actual_sha != recorded_sha:
             fail("validate", "stale-digest", f"retained report {name} bytes changed")
         if "size" in entry:
-            actual_size = candidate.stat().st_size
+            actual_size = len(candidate_bytes)
             recorded_size = entry["size"]
             if actual_size != recorded_size:
                 fail("validate", "stale-digest", f"retained report {name} size changed")
         if kind == "cost" and name.rsplit(".", 1)[-1] == "lane_receipt" and not nested:
             nested_summary = validate_receipt(
-                "lane", candidate.read_bytes(), candidate.parent, require_files=require_files,
-                nested=True)
+                "lane", candidate_bytes, candidate.parent, require_files=require_files,
+                nested=True, root_dir=root_dir or receipt_dir)
             absent.extend(f"{name}:{item}" for item in nested_summary["absent"])
     return {"kind": kind, "status": status, "sha256": raw_sha, "absent": absent}
 
