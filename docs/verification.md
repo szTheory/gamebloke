@@ -475,3 +475,134 @@ like the arm64 archive; a difference fails visibly with
 `locked-toolchain-tool-missing` (confirmed or not by the hosted job). Phase 41
 measures the workload and triages stop reasons; nothing here is a performance
 claim.
+
+## In-game measurement
+
+`tests/gates/phase41_measure.py` measures the exact Phase 40 menu-to-game
+workload headlessly with the C driver `rkanoid_measure` (built in the
+diagnostics ARM tree) and records a receipt in ignored storage. It is a local
+characterization. It is not a gate and carries no speed verdict.
+
+### Claim ceiling
+
+The measured subject is the patched fast-boot build (image sha256
+`b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48`), on one
+host, headless, BIOS-none, ROM-only, from fresh machine state. There is no
+frontend, audio, adapter, hardware or real-time claim, and no claim about a
+hosted runner. Any speed number means this workload, this host and this build.
+Throughput far below real time is reported as a fact, not as a pass or a fail;
+the real-time ratio and the guest frame rate are context only. The receipt
+states the same ceiling in a `ceiling` object, and `validate` refuses any
+receipt whose ceiling differs from the pinned text.
+
+### Workload and window
+
+The schedule is derived from the Phase 40 oracle constants in
+`tests/gates/rkanoid_witness_oracle.cmake` and the facts file
+`tests/witness/rkanoid-witness-facts.txt` (the input events are START pressed at
+cycle 1100000, held 3 frames, then released). The window runs from fresh state
+to the epoch-10 sample deadline. The timed region starts after the input
+timeline is set, so it includes menu time before the press and is not gameplay
+frames only. Each series is matched pairs in ABBA order: the plain `core`
+variant against one capture variant (`core-pcm` or `core-video-hash`), six pairs
+per series, 24 launches. Every launch is a fresh process, and all launches must
+agree exactly on final cycles, retired instructions, frame digest and RAM
+digest. A Phase 40 witness run on the same schedule must report the same final
+cycles, frame digest and RAM digest (the witness cross-check).
+
+### How to run
+
+Local only: the fixture is in the ignored `private/` tree, so a fresh clone
+refuses with `private-evidence-missing`.
+
+```sh
+python3 -B tests/gates/phase41_measure.py measure
+python3 -B tests/gates/phase41_measure.py validate --kind measurement \
+  --receipt private/phase41-measurement/evidence/RUN/measurement.json --require-files
+python3 -B tests/gates/phase41_measure.py control-stop
+```
+
+`measure` builds `rkanoid_measure` and `rkanoid_witness` in `build/diagnostics-arm`
+(locked toolchain under `build/toolchains` and the pinned source host are
+required), runs the series and prints the receipt path. Evidence is written under
+`private/phase41-measurement/evidence/`. `validate` is hermetic and private-free;
+it checks the schema, the ceiling, the stops statement, the driver digest and
+every retained report digest, and refuses with a stable code otherwise.
+`control-stop` runs the real driver on a generated SWI diagnostic to prove the
+stop recorder against a real stop.
+
+Exit codes: 0 measured; 2 refusal (including `private-evidence-missing`); 3
+owner decision; 4 a stop was recorded and the measurement did not complete. A
+receipt is bound to the driver binary built at measure time and to this script,
+so it must be re-measured after a rebuild; a stale receipt is refused with
+`stale-driver` or `stale-digest`.
+
+### Stops and the owner decision
+
+Every stop, refusal or unsupported-behavior event met by a launch is recorded in
+the receipt `stops` list with its cause; an empty list carries the exact
+statement `no stop met; ended at cycle budget`. The CPU stop reason tells SWI
+and IRQ stops apart (`GBL_CPU_STOP_SWI_NO_BIOS` versus `GBL_CPU_STOP_IRQ_NO_BIOS`).
+A BIOS-none stop (a CPU stop reason of any of the no-BIOS values) ends the run
+with exit 3 and writes `OWNER-DECISION.md` next to the receipt, naming the stop,
+the schedule and the options. That is a blocking-human decision: no HLE, no BIOS
+bytes, no retry and no schedule change is added to work around it. Phase 41
+observation: no stop was met on the measured path, and no `OWNER-DECISION.md`
+exists.
+
+### Dated characterization
+
+Dated 2026-12-05, Darwin arm64, Release build (`-O3 -DNDEBUG`), one host, one
+run: a characterization of this workload on this host, not a performance claim.
+The window is 3006347 guest cycles (about 10.7 frames), 335358 retired
+instructions. Elapsed is wall time of the timed region over six launches per
+variant; guest FPS is frames of 280896 cycles per wall second.
+
+| Series and variant | Elapsed median (s) | Elapsed min to max (s) | Spread (s) | Guest FPS median | Guest FPS min to max |
+| --- | --- | --- | --- | --- | --- |
+| core-pcm, core | 1.378 | 1.375 to 1.386 | 0.011 | 7.76 | 7.72 to 7.78 |
+| core-pcm, core-pcm | 1.655 | 1.645 to 1.705 | 0.060 | 6.47 | 6.28 to 6.51 |
+| core-video-hash, core | 1.387 | 1.368 to 1.600 | 0.231 | 7.72 | 6.69 to 7.82 |
+| core-video-hash, core-video-hash | 1.374 | 1.366 to 1.380 | 0.015 | 7.79 | 7.75 to 7.84 |
+
+| Series | Paired delta signs (capture minus core) | Median paired delta (ms) | Capture output |
+| --- | --- | --- | --- |
+| core-pcm | + + + + + + | +277.1 | 23484 PCM bytes |
+| core-video-hash | - - - - - - | -15.4 | 11 frame hashes |
+
+Plain reading. PCM capture separates from the plain run: all six pairs are
+slower, by about 20 percent of the plain elapsed time. Video-hash capture does
+not separate as a cost: the capture variant was not slower than its plain pair
+in any of the six pairs, and the median difference (about 1 percent faster) is
+within the spread of the plain runs in the same series, whose slowest launch
+was an outlier; no cause is claimed. The guest runs at roughly 13 percent of
+the real-time rate (a ratio of about 0.13 against 16777216 cycles per second,
+context only). This table is the only place measured numbers are written into
+tracked documentation or code; the receipt holds them in the ignored tree.
+
+### Follow-on, not started
+
+These are recorded only. None is started, and each is promoted only when the
+evidence below shows a leaf above about 20 percent of sampled time on the
+in-game workload with same-runner repeatability.
+
+- Re-profile the in-game workload. Evidence: the retained Phase 36 records and
+  the Phase 37 comparison records cover the title workload only. Defer until a
+  profile of this workload exists; `tests/gates/phase36_profile.py` is
+  owner-pinned and hard-wired to the title workload, so a re-profile needs a new
+  harness and a window of several seconds.
+- Hosted-runner variance study. Evidence: this characterization is one local
+  host. Defer: no speed gate exists, so hosted variance changes no decision;
+  promote before any speed gate is proposed.
+- Real-time throughput toward the hardware frame rate. Evidence: the real-time
+  ratio above is context only. Defer: a future requirement outside this phase.
+- Cost of the PCM and video-hash capture paths. Evidence: the capture
+  separation above. Promote if the PCM cost is the largest leaf in a profile;
+  defer otherwise, since capture cost is reported here as a characterization,
+  not a target.
+
+### CI scope
+
+Hosted CI runs only the hermetic unit tests, registered as
+`gates.phase41.measure.unit`. There is no speed gate, no threshold and no
+private evidence in CI. The measurement and its validation are local.
