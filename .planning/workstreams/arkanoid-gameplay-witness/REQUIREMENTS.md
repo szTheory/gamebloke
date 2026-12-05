@@ -21,7 +21,7 @@ fast-boot image; `agb` direct-start, BIOS-none, ROM-only, no saves.
 - [ ] **GATE-02**: Each gate receipt kind that later phases consume (fast,
   lane, measure-cost) has a `validate` subcommand that rejects a malformed,
   stale-digest, or wrong-schema receipt, with a negative control.
-- [ ] **GATE-03**: On a fresh clone without ignored `private/` evidence, every
+- [x] **GATE-03**: On a fresh clone without ignored `private/` evidence, every
   Phase 37 arm/compare gate and the `verify-phase37-fast.sh` route that later
   phases consume (the Phase 35/36 receipt validators are out of scope) exits with a documented, tested "local-only evidence
   missing" result rather than a crash or a false pass.
@@ -80,7 +80,7 @@ fast-boot image; `agb` direct-start, BIOS-none, ROM-only, no saves.
 |---|---|---|
 | GATE-01 | Phase 39 | Complete |
 | GATE-02 | Phase 39 | Pending |
-| GATE-03 | Phase 39 | Pending |
+| GATE-03 | Phase 39 | Complete |
 | WIT-01 | Phase 40 | Pending |
 | WIT-02 | Phase 40 | Pending |
 | WIT-03 | Phase 40 | Pending |
