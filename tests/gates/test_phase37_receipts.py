@@ -226,5 +226,228 @@ class TestCoreValidation(ReceiptValidationBase):
                                        arm.validate_receipt_file, kind, path)
 
 
+def flip_one_byte(path):
+    data = bytearray(path.read_bytes())
+    data[0] = (data[0] + 1) % 256
+    path.write_bytes(bytes(data))
+
+
+def retained_root(kind, doc):
+    return doc["result"]["retained_reports"] if kind == "fast" else doc["retained_reports"]
+
+
+class TestEvidenceBoundValidation(ReceiptValidationBase):
+    def test_stale_retained_report_bytes_rejected(self):
+        for kind in ("fast", "lane"):
+            with self.subTest(kind=kind):
+                doc, path, _dir = build(kind)
+                target = Path(retained_root(kind, doc)["junit"]["path"])
+                size_before = target.stat().st_size
+                flip_one_byte(target)  # same length: only the sha256 comparison can see it
+                self.assertEqual(target.stat().st_size, size_before)
+                err = self.assertRefused("stale-digest", arm.validate_receipt_file, kind, path)
+                self.assertIn("junit", str(err))
+
+    def test_stale_size_rejected(self):
+        doc, _path, directory = build("cost")
+        doc["retained_reports"]["before"]["junit"]["size"] += 1
+        path = rewrite("cost", doc, directory)
+        self.assertRefused("stale-digest", arm.validate_receipt_file, "cost", path)
+
+    def test_stale_driver_rejected(self):
+        doc, _path, directory = build("fast")
+        doc["task_driver_sha256"] = "0" * 64
+        path = rewrite("fast", doc, directory)
+        self.assertRefused("stale-driver", arm.validate_receipt_file, "fast", path)
+
+    def test_expect_sha256_pin(self):
+        _doc, path, _dir = build("lane")
+        digest = arm.sha_bytes(path.read_bytes())
+        self.assertEqual(arm.validate_receipt_file("lane", path, expect_sha256=digest)["sha256"],
+                         digest)
+        self.assertRefused("receipt-digest-mismatch", arm.validate_receipt_file, "lane", path,
+                           expect_sha256="1" * 64)
+
+    def test_malformed_digest_field_rejected(self):
+        for bad in ("zz" * 32, "abc123", "A" * 64):
+            with self.subTest(digest=bad):
+                doc, _path, directory = build("lane")
+                doc["retained_reports"]["junit"]["sha256"] = bad
+                path = rewrite("lane", doc, directory)
+                self.assertRefused("receipt-malformed", arm.validate_receipt_file, "lane", path)
+        with self.subTest(field="task_driver_sha256"):
+            doc, _path, directory = build("fast")
+            doc["task_driver_sha256"] = "short"
+            path = rewrite("fast", doc, directory)
+            self.assertRefused("receipt-malformed", arm.validate_receipt_file, "fast", path)
+
+    def test_absent_report_visible_and_require_files(self):
+        for kind in ("fast", "cost"):
+            with self.subTest(kind=kind):
+                doc, path, _dir = build(kind)
+                root = retained_root(kind, doc)
+                entry = root["junit"] if kind == "fast" else root["before"]["junit"]
+                Path(entry["path"]).unlink()
+                summary = arm.validate_receipt_file(kind, path)
+                self.assertTrue(any("junit" in name for name in summary["absent"]), summary)
+                self.assertRefused("retained-report-absent", arm.validate_receipt_file, kind,
+                                   path, require_files=True)
+
+    def test_path_escape_rejected_before_hashing(self):
+        with tempfile.TemporaryDirectory() as other:
+            outside = Path(other) / "outside.log"
+            outside.write_bytes(b"secret\n")
+            link_target = outside
+            for label in ("absolute", "dotdot", "symlink"):
+                with self.subTest(case=label):
+                    doc, _path, directory = build("lane")
+                    entry = doc["retained_reports"]["junit"]
+                    if label == "absolute":
+                        entry["path"] = str(outside)
+                    elif label == "dotdot":
+                        (directory / "sub").mkdir()
+                        entry["path"] = str(directory / "sub" / ".." / ".." / outside.parent.name
+                                            / outside.name)
+                    else:
+                        link = directory / "inside-link.log"
+                        os.symlink(link_target, link)
+                        entry["path"] = str(link)
+                    entry["sha256"] = arm.sha_bytes(outside.read_bytes())
+                    path = rewrite("lane", doc, directory)
+                    with mock.patch.object(arm, "sha_file", side_effect=AssertionError("hashed")), \
+                            mock.patch.object(arm, "sha_bytes", wraps=arm.sha_bytes) as hasher:
+                        err = self.assertRefused("receipt-path-escape",
+                                                 arm.validate_receipt_file, "lane", path)
+                    self.assertNotIn(b"secret", b"".join(
+                        str(call).encode() for call in hasher.call_args_list))
+                    self.assertIn("junit", str(err))
+
+    def test_containment_resolves_both_sides_tmp_alias(self):
+        with tempfile.TemporaryDirectory() as base:
+            real = Path(base).resolve() / "real"
+            real.mkdir()
+            alias = Path(base) / "alias"
+            os.symlink(real, alias)
+            doc, _path, _dir = build("lane", real)
+            resolved_entries = copy.deepcopy(doc["retained_reports"])
+            aliased_entries = {name: {**entry, "path": str(alias / Path(entry["path"]).name)}
+                               for name, entry in resolved_entries.items()}
+            relative_entries = {name: {**entry, "path": Path(entry["path"]).name}
+                                for name, entry in resolved_entries.items()}
+            passes = [("alias-dir-resolved-paths", alias, resolved_entries),
+                      ("resolved-dir-alias-paths", real, aliased_entries),
+                      ("relative-paths", real, relative_entries)]
+            for label, receipt_dir, entries in passes:
+                with self.subTest(case=label):
+                    variant = copy.deepcopy(doc)
+                    variant["retained_reports"] = entries
+                    path = write_json(receipt_dir / "lane.json", variant)
+                    self.assertEqual(arm.validate_receipt_file("lane", path)["status"], "passed")
+            sibling = Path(base).resolve() / "sibling"
+            sibling.mkdir()
+            sibling_file = sibling / "x.junit.xml"
+            data = b"sibling\n"
+            sibling_file.write_bytes(data)
+            with tempfile.TemporaryDirectory() as elsewhere:
+                far = Path(elsewhere) / "far.junit.xml"
+                far.write_bytes(data)
+                link = real / "to-sibling.xml"
+                os.symlink(sibling_file, link)
+                for label, target in (("sibling", sibling_file), ("different-temp", far),
+                                      ("symlink-out", link)):
+                    with self.subTest(case=label):
+                        variant = copy.deepcopy(doc)
+                        variant["retained_reports"]["junit"] = {
+                            "path": str(target), "sha256": arm.sha_bytes(data)}
+                        path = write_json(real / "lane.json", variant)
+                        self.assertRefused("receipt-path-escape",
+                                           arm.validate_receipt_file, "lane", path)
+
+    def test_ceiling_violations_rejected(self):
+        for field, value in (("hosted_cost_proven", True), ("local_only", False),
+                             ("source_match", False)):
+            with self.subTest(field=field):
+                doc, _path, directory = build("cost")
+                doc["records"][field] = value
+                path = rewrite("cost", doc, directory)
+                self.assertRefused("receipt-ceiling-violated",
+                                   arm.validate_receipt_file, "cost", path)
+        for kind in ("fast", "lane", "cost"):
+            with self.subTest(kind=kind, field="owner_state.unchanged"):
+                doc, _path, directory = build(kind)
+                owner_state_of(kind, doc)["owner_state"]["unchanged"] = False
+                path = rewrite(kind, doc, directory)
+                self.assertRefused("receipt-ceiling-violated",
+                                   arm.validate_receipt_file, kind, path)
+            with self.subTest(kind=kind, field="error"):
+                doc, _path, directory = build(kind)
+                doc["error"] = "boom"
+                path = rewrite(kind, doc, directory)
+                self.assertRefused("receipt-ceiling-violated",
+                                   arm.validate_receipt_file, kind, path)
+
+    def test_cost_recurses_into_lane_receipt(self):
+        doc, _path, directory = build("cost")
+        entry = doc["retained_reports"]["after"]["lane_receipt"]
+        lane_path = Path(entry["path"])
+        lane = json.loads(lane_path.read_bytes())
+        lane["schema"] = SCHEMAS["fast"]
+        write_json(lane_path, lane)
+        data = lane_path.read_bytes()
+        entry["sha256"], entry["size"] = arm.sha_bytes(data), len(data)
+        path = rewrite("cost", doc, directory)
+        self.assertRefused("receipt-wrong-schema", arm.validate_receipt_file, "cost", path)
+        doc, path, _dir = build("cost")
+        flip_one_byte(Path(doc["retained_reports"]["before"]["lane_receipt"]["path"]))
+        self.assertRefused("stale-digest", arm.validate_receipt_file, "cost", path)
+
+    def test_validate_is_read_only_and_hermetic(self):
+        _doc, path, directory = build("cost")
+        listing = sorted(str(p.relative_to(directory)) for p in directory.rglob("*"))
+        stamps = {p: p.stat().st_mtime_ns for p in directory.rglob("*") if p.is_file()}
+        previous = Path.cwd()
+        with tempfile.TemporaryDirectory() as elsewhere:
+            os.chdir(elsewhere)
+            try:
+                with mock.patch.object(arm, "modules", side_effect=AssertionError("modules")), \
+                        mock.patch.object(arm.subprocess, "run",
+                                          side_effect=AssertionError("subprocess")), \
+                        mock.patch.object(arm.subprocess, "Popen",
+                                          side_effect=AssertionError("subprocess")):
+                    arm.validate_receipt_file("cost", path)
+            finally:
+                os.chdir(previous)
+        self.assertEqual(listing, sorted(str(p.relative_to(directory))
+                                         for p in directory.rglob("*")))
+        self.assertEqual(stamps, {p: p.stat().st_mtime_ns for p in stamps})
+
+    def test_cli_exit_codes(self):
+        doc, path, directory = build("fast")
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = arm.main(["validate", "--kind", "fast", "--receipt", str(path)])
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertEqual(len(out.getvalue().splitlines()), 1, out.getvalue())
+        self.assertIn(arm.sha_bytes(path.read_bytes()), out.getvalue())
+        Path(doc["result"]["retained_reports"]["junit"]["path"]).unlink()
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = arm.main(["validate", "--kind", "fast", "--receipt", str(path)])
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertIn("retained-report-absent: junit", out.getvalue().splitlines())
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = arm.main(["validate", "--kind", "lane", "--receipt", str(path)])
+        self.assertEqual(code, 2)
+        self.assertTrue(err.getvalue().startswith("phase37-arm: refused validate:"),
+                        err.getvalue())
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = arm.main(["validate", "--kind", "fast", "--receipt", str(path),
+                             "--require-files"])
+        self.assertEqual(code, 2)
+        self.assertIn("retained-report-absent", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
