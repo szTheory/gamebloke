@@ -63,9 +63,9 @@ The measurement now ends the way the phase promised: a real 24-launch matched-pa
 
 ## Real measurement (2026-12-05, this host)
 
-- Receipt (ignored, repository-relative): `private/phase41-measurement/evidence/run-20261205T212906Z-baa56163/measurement.json`, sha256 `e43797d35c23de6ed129071ca34fdd76e1870c7f9f21b70407bf859d04ce399f`.
+- Receipt (ignored, repository-relative): `private/phase41-measurement/evidence/run-20261205T223514Z-dd749276/measurement.json`, sha256 `37d083435c461d46a781ca5a35b4eb1619f350306f15809ecb64cc8d969ef5e9` (re-pointed in the v12.0 audit cleanup: the receipt first cited here, `run-20261205T212906Z-baa56163`, no longer passes `validate --require-files`, and the intermediate `run-20261205T214915Z-de901d7c` went stale when `tests/gates/phase41_measure.py` changed the script digest; this run validates at the cleanup HEAD).
 - `measure` exit 0 in about 38 s: `phase41-measure: measured receipt=... samples=24 unique_guest_work=1 witness_crosscheck=equal`.
-- Validate line: `phase41-measure: validate ok path=private/phase41-measurement/evidence/run-20261205T212906Z-baa56163/measurement.json sha256=e43797d3...399f kind=measurement status=measured retained-reports-absent=0`.
+- Validate line: `phase41-measure: validate ok path=private/phase41-measurement/evidence/run-20261205T223514Z-dd749276/measurement.json sha256=37d08343...f5e9 kind=measurement status=measured retained-reports-absent=0`.
 - Stops: empty list with the statement `no stop met; ended at cycle budget`. No `OWNER-DECISION.md` exists under `private/phase41-measurement` (count 0). Witness cross-check: performed true, equal true, final cycles 3006347, RAM digest `08bea45a...3e46` (same as the plan 01 and 02 values).
 - Guest work: 3006347 cycles, 335358 retired instructions, one frame digest, one RAM digest across all 24 launches.
 
@@ -73,12 +73,12 @@ Dated characterization (2026-12-05, Darwin arm64, Release `-O3 -DNDEBUG`, one ho
 
 | Series and variant | Elapsed median (s) | Min to max (s) | Spread (s) | Guest FPS median |
 | --- | --- | --- | --- | --- |
-| core-pcm, core | 1.378 | 1.375 to 1.386 | 0.011 | 7.76 |
-| core-pcm, core-pcm | 1.655 | 1.645 to 1.705 | 0.060 | 6.47 |
-| core-video-hash, core | 1.387 | 1.368 to 1.600 | 0.231 | 7.72 |
-| core-video-hash, core-video-hash | 1.374 | 1.366 to 1.380 | 0.015 | 7.79 |
+| core-pcm, core | 1.710 | 1.390 to 2.320 | 0.929 | 6.29 |
+| core-pcm, core-pcm | 1.952 | 1.660 to 2.769 | 1.109 | 5.49 |
+| core-video-hash, core | 1.388 | 1.377 to 2.116 | 0.739 | 7.71 |
+| core-video-hash, core-video-hash | 1.391 | 1.375 to 1.526 | 0.151 | 7.69 |
 
-Paired signs: core-pcm all six `+`, median delta +277.1 ms (about 20 percent of plain), 23484 PCM bytes. core-video-hash all six `-`, median delta -15.4 ms (about 1 percent, within the spread of the plain runs in that series, which contained one slow outlier), 11 frame hashes; no capture cost is separable for video hashing and no cause is claimed. Real-time ratio about 0.13, context only.
+Paired signs: core-pcm all six `+`, median delta +296.2 ms (about 17 percent of the plain median in this noisy run, about 20 percent in earlier runs), 23484 PCM bytes. core-video-hash `+ + - + - -`, median delta -1.4 ms, 11 frame hashes; the video-hash series is not separable (median paired delta across the three runs of the day: -15.4, +3.3 and -1.4 ms, so the observed range is -15.4 to +3.3 ms; no verdict and no cause is claimed). Real-time ratio about 0.13 (video-hash plain variant), context only. Run id `run-20261205T223514Z-dd749276`.
 
 ## FINAL GATE results
 

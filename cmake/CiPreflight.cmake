@@ -76,7 +76,7 @@ function(gbl_ci_workflow source workflow)
   set(expected_rows
     "build|runner=ubuntu-26.04,cc=gcc,id=GNU,minutes=12"
     "build|runner=macos-26,cc=cc,id=AppleClang,minutes=14"
-    "diagnostics|runner=ubuntu-26.04,host=linux-x64,group=arm,cc=gcc,id=GNU,minutes=9"
+    "diagnostics|runner=ubuntu-26.04,host=linux-x64,group=arm,cc=gcc,id=GNU,minutes=15"
     "diagnostics|runner=macos-26,host=darwin-arm64,group=arm,cc=cc,id=AppleClang,minutes=15"
     "diagnostics|runner=ubuntu-26.04,host=linux-x64,group=thumb,cc=gcc,id=GNU,minutes=6"
     "diagnostics|runner=macos-26,host=darwin-arm64,group=thumb,cc=cc,id=AppleClang,minutes=9")

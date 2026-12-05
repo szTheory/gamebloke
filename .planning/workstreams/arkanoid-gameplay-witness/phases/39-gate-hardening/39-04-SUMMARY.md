@@ -22,7 +22,7 @@ actuals:
   commits: 3
 plan_head_before: e9d7349
 plan_head_after: ccc4798c76299b8f73d247b3a7e8625086309a13
-requirements: [GATE-02, GATE-01, GATE-03]
+requirements-completed: [GATE-02, GATE-01, GATE-03]
 ---
 
 # Phase 39 Plan 04: Controls registration and phase gate Summary

@@ -23,7 +23,7 @@ actuals:
   commits: 4
 plan_head_before: f627e91ec766e6cd21ffd21be6034561d538e3b0
 plan_head_after: b0b9f4a9fae7f888e07cceed985102aca17cba02
-requirements: [GATE-02]
+requirements-completed: [GATE-02]
 ---
 
 # Phase 39 Plan 03: Receipt validate subcommand Summary

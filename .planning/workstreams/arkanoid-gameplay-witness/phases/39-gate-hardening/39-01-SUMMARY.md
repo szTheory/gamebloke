@@ -25,7 +25,7 @@ actuals:
   commits: 2
 plan_head_before: 2a0f8ff
 plan_head_after: 95526604198098949a5b72719a7f62846f5abffb
-requirements: [GATE-01]
+requirements-completed: [GATE-01]
 ---
 
 # Phase 39 Plan 01: Gate unit tests in CTest with broken-gate controls Summary

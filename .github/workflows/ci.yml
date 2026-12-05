@@ -157,7 +157,7 @@ jobs:
             group: arm
             cc: gcc
             id: GNU
-            minutes: 9
+            minutes: 15
           - runner: macos-26
             host: darwin-arm64
             group: arm

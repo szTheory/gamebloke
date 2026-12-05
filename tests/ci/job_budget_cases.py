@@ -58,6 +58,8 @@ def main():
         ("typed-linux-native-policy", lambda doc: doc["jobs"][5].update(seconds="720"), "unauthorized-job-budget"),
         ("raised-macos-native-policy", lambda doc: doc["jobs"][6].update(seconds=900), "unauthorized-job-budget"),
         ("old-macos-native-policy", lambda doc: doc["jobs"][6].update(seconds=480), "unauthorized-job-budget"),
+        ("raised-linux-arm-policy", lambda doc: doc["jobs"][7].update(seconds=960), "unauthorized-job-budget"),
+        ("old-linux-arm-policy", lambda doc: doc["jobs"][7].update(seconds=540), "unauthorized-job-budget"),
         ("raised-macos-arm-policy", lambda doc: doc["jobs"][9].update(seconds=960), "unauthorized-job-budget"),
         ("old-macos-arm-policy", lambda doc: doc["jobs"][9].update(seconds=600), "unauthorized-job-budget"),
         ("raised-macos-thumb-policy", lambda doc: doc["jobs"][10].update(seconds=600), "unauthorized-job-budget"),

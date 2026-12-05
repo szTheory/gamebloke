@@ -335,7 +335,9 @@ Some Phase 37 gates read receipts and evidence under ignored `private/`, which a
 fresh clone does not have. The gates covered here are the Phase 37 arm commands
 (preflight, admitted, fast, measure-cost), the Phase 37 compare commands
 (preflight, collect, ci-selector-check, validate) and
-`scripts/verify-phase37-fast.sh`, which Phases 40-41 consume. On a fresh clone
+`scripts/verify-phase37-fast.sh`. Phase 41 does not consume that script: it
+imports read-only helpers from `phase35_benchmark.py` and carries its own
+private-evidence guard (see the In-game measurement section). On a fresh clone
 each of them exits 2 with the reason `private-evidence-missing` and a message
 saying the route is local-only. They create no directory and run no subprocess.
 The unit tests build synthetic trees and never need `private/`, so CI proves the
@@ -357,8 +359,11 @@ re-invokes it inside a clone that has no `private/`.
 exit 2 with one of these reason codes: report-malformed, receipt-wrong-schema,
 receipt-malformed, receipt-not-passing, receipt-digest-mismatch, stale-digest,
 stale-driver, receipt-ceiling-violated, receipt-path-escape. Retained reports
-that are absent are listed rather than silently skipped. The command is hermetic
-and runs without `private/`.
+that are absent are listed rather than silently skipped, and the command still
+exits 0. Phase 41 `validate` differs: without `--require-files` an absent
+retained report is not listed as acceptable but reported as `validate partial`
+with exit 5. This is a recorded difference between the two validators, not
+reconciled. The command is hermetic and runs without `private/`.
 
 ## Arkanoid menu-to-game witness
 
@@ -470,9 +475,10 @@ range-checked, and reaches the driver only as validated arguments.
 
 ### Open limits
 
-The linux-x64 locked toolchain archive is assumed to ship `nm` and `objdump`
-like the arm64 archive; a difference fails visibly with
-`locked-toolchain-tool-missing` (confirmed or not by the hosted job). Phase 41
+The linux-x64 locked toolchain archive ships `nm` and `objdump` like the arm64
+archive: this is confirmed by the hosted linux arm lanes that passed on PRs
+#16-#18 (2026-12-05). A difference in a future archive still fails visibly with
+`locked-toolchain-tool-missing`. Phase 41
 measures the workload and triages stop reasons; nothing here is a performance
 claim.
 
@@ -566,6 +572,10 @@ facts change.
 stop recorder against a real stop. Its `--scratch` directory must be a
 subdirectory under `build/` and outside the build tree.
 
+Phase 41 `validate` reports `partial` (exit 5) when retained reports are absent
+and `--require-files` is not given, while Phase 37 `validate` lists absent
+retained reports and exits 0; the difference is recorded, not reconciled.
+
 Exit codes: 0 measured (or `validate ok`); 2 refusal (including
 `private-evidence-missing`); 3 owner decision; 4 a stop was recorded and the
 measurement did not complete; 5 `validate partial`. A harness refusal
@@ -598,32 +608,40 @@ exists.
 ### Dated characterization
 
 Dated 2026-12-05, Darwin arm64, Release build (`-O3 -DNDEBUG`), one host, one
-run: a characterization of this workload on this host, not a performance claim.
+run (`run-20261205T223514Z-dd749276`, receipt
+`private/phase41-measurement/evidence/run-20261205T223514Z-dd749276/measurement.json`,
+accepted by `validate --kind measurement --require-files`): a characterization
+of this workload on this host, not a performance claim.
 The window is 3006347 guest cycles (about 10.7 frames), 335358 retired
 instructions. Elapsed is wall time of the timed region over six launches per
 variant; guest FPS is frames of 280896 cycles per wall second.
 
 | Series and variant | Elapsed median (s) | Elapsed min to max (s) | Spread (s) | Guest FPS median | Guest FPS min to max |
 | --- | --- | --- | --- | --- | --- |
-| core-pcm, core | 1.378 | 1.375 to 1.386 | 0.011 | 7.76 | 7.72 to 7.78 |
-| core-pcm, core-pcm | 1.655 | 1.645 to 1.705 | 0.060 | 6.47 | 6.28 to 6.51 |
-| core-video-hash, core | 1.387 | 1.368 to 1.600 | 0.231 | 7.72 | 6.69 to 7.82 |
-| core-video-hash, core-video-hash | 1.374 | 1.366 to 1.380 | 0.015 | 7.79 | 7.75 to 7.84 |
+| core-pcm, core | 1.710 | 1.390 to 2.320 | 0.929 | 6.29 | 4.61 to 7.70 |
+| core-pcm, core-pcm | 1.952 | 1.660 to 2.769 | 1.109 | 5.49 | 3.87 to 6.45 |
+| core-video-hash, core | 1.388 | 1.377 to 2.116 | 0.739 | 7.71 | 5.06 to 7.77 |
+| core-video-hash, core-video-hash | 1.391 | 1.375 to 1.526 | 0.151 | 7.69 | 7.01 to 7.78 |
 
 | Series | Paired delta signs (capture minus core) | Median paired delta (ms) | Capture output |
 | --- | --- | --- | --- |
-| core-pcm | + + + + + + | +277.1 | 23484 PCM bytes |
-| core-video-hash | - - - - - - | -15.4 | 11 frame hashes |
+| core-pcm | + + + + + + | +296.2 | 23484 PCM bytes |
+| core-video-hash | + + - + - - | -1.4 | 11 frame hashes |
 
 Plain reading. PCM capture separates from the plain run: all six pairs are
-slower, by about 20 percent of the plain elapsed time. Video-hash capture does
-not separate as a cost: the capture variant was not slower than its plain pair
-in any of the six pairs, and the median difference (about 1 percent faster) is
-within the spread of the plain runs in the same series, whose slowest launch
-was an outlier; no cause is claimed. The guest runs at roughly 13 percent of
-the real-time rate (a ratio of about 0.13 against 16777216 cycles per second,
-context only). This table is the only place measured numbers are written into
-tracked documentation or code; the receipt holds them in the ignored tree.
+slower, by about 17 percent of the plain median elapsed time in this run (about
+20 percent in the two earlier runs of the same day). The plain runs in this run
+are much noisier than in those runs (spreads up to 0.9 s); no cause is claimed.
+The video-hash series is not separable: the signs are mixed and the median
+paired delta (-1.4 ms) is far smaller than the spread of the plain runs in the
+same series. Across the three measured runs of this day the video-hash median
+paired delta was -15.4 ms (six of six pairs negative), +3.3 ms (five of six
+positive) and -1.4 ms (three of six positive); the series is not separable and
+no verdict and no cause is claimed. The guest runs at roughly 13 percent of
+the real-time rate on the video-hash plain variant (a ratio of about 0.13
+against 16777216 cycles per second, context only). This table is the only place
+measured numbers are written into tracked documentation or code; the receipt
+holds them in the ignored tree.
 
 ### Follow-on, not started
 
