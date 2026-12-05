@@ -164,4 +164,34 @@ if(GBL_LANE STREQUAL "ci")
         "-DBIN=${CMAKE_BINARY_DIR}"
         -P "${CMAKE_SOURCE_DIR}/tests/ci/ruleset_cases.cmake")
   endforeach()
+
+  # Python gate unit tests (GATE-01). ci lane only: the hygiene lane has no Python
+  # guarantee. Later plans add modules to this one-line list.
+  find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+  foreach(module IN ITEMS arm compare fresh_clone receipts)
+    gbl_add_test(
+      NAME gates.phase37.${module}.unit
+      LABELS gate unit
+      COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase37_${module}
+      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+    set_tests_properties(gates.phase37.${module}.unit PROPERTIES TIMEOUT 60)
+  endforeach()
+
+  # Deliberately-broken-gate controls: a mutated copy of the arm or compare gate must
+  # fail its own unit tests for the named reason (driver never touches tracked files).
+  foreach(case IN ITEMS broken_arm broken_compare broken_compare_guard broken_guard
+      broken_validate_schema broken_validate_stale)
+    gbl_add_test(
+      NAME gates.python.nc.${case}
+      LABELS control gate
+      COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/tests/gates/python_gate_controls.py"
+        --case ${case} --scratch "${CMAKE_BINARY_DIR}/gate-controls")
+    set_tests_properties(gates.python.nc.${case} PROPERTIES TIMEOUT 120)
+  endforeach()
+  gbl_add_test(
+    NAME gates.python.pos.clean_copy
+    LABELS gate positive
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/tests/gates/python_gate_controls.py"
+      --case clean_copy --scratch "${CMAKE_BINARY_DIR}/gate-controls")
+  set_tests_properties(gates.python.pos.clean_copy PROPERTIES TIMEOUT 120)
 endif()

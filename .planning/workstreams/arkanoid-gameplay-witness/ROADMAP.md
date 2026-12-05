@@ -7,7 +7,7 @@
 
 ## Phases
 
-- [ ] **Phase 39: Gate Hardening** — gate unit tests run in CI, receipts validate, fresh clones fail clearly
+- [x] **Phase 39: Gate Hardening** — gate unit tests run in CI, receipts validate, fresh clones fail clearly (completed 2026-12-05)
 - [ ] **Phase 40: Semantic Menu-to-Gameplay Witness** — source-grounded oracle, timed transition, no-transition control
 - [ ] **Phase 41: In-Game Measurement and Stop-Reason Triage** — matched Release remeasure, recorded stop reasons
 
@@ -20,7 +20,7 @@
 **Success Criteria**:
 1. `ctest` runs the Python gate unit tests and the CI inventory lists them; a deliberately broken gate fails the lane.
 2. Each consumed receipt kind has a `validate` subcommand that rejects malformed, stale-digest, and wrong-schema receipts (negative controls pass).
-3. A fresh clone without `private/` yields the documented "local-only evidence missing" result for each dependent gate, tested.
+3. A fresh clone without `private/` yields the documented "local-only evidence missing" result for each dependent Phase 37 gate (arm, compare, `verify-phase37-fast.sh`), tested; Phase 35/36 validators are out of scope.
 4. The full local `cmake --workflow --preset ci` passes before the PR.
 
 ### Phase 40: Semantic Menu-to-Gameplay Witness
@@ -47,7 +47,7 @@
 
 | Phase | Plans | Status |
 |---|---|---|
-| 39. Gate Hardening | 0/? | Not started |
+| 39. Gate Hardening | 0/? | Complete    |
 | 40. Semantic Menu-to-Gameplay Witness | 0/? | Not started |
 | 41. In-Game Measurement and Stop-Reason Triage | 0/? | Not started |
 

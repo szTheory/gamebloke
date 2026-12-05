@@ -1,8 +1,12 @@
+import contextlib
 import copy
+import io
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import phase37_compare
 
@@ -168,6 +172,54 @@ class CTestRoutePreviewTests(unittest.TestCase):
                 with self.assertRaises(phase37_compare.CompareError):
                     phase37_compare.validate_route_selection_preview(
                         altered_record, altered, b"", self.build_root, self.variant)
+
+
+class PrivateGuardTests(unittest.TestCase):
+    def test_compare_guard_refuses_missing_private(self):
+        with tempfile.TemporaryDirectory() as empty:
+            with self.assertRaises(phase37_compare.CompareError) as ctx:
+                phase37_compare.require_private_evidence(Path(empty))
+        self.assertEqual(ctx.exception.code, "private-evidence-missing")
+        self.assertTrue(ctx.exception.detail.startswith("private evidence missing:"))
+        self.assertIn("local-only", ctx.exception.detail)
+
+    def test_compare_guard_passes_on_fixture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for path, is_dir in phase37_compare.private_evidence_paths(root):
+                if is_dir:
+                    path.mkdir(parents=True)
+                else:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("{}")
+            self.assertIsNone(phase37_compare.require_private_evidence(root))
+
+    def test_main_guard_precedes_module_load(self):
+        with tempfile.TemporaryDirectory() as empty, \
+                mock.patch.object(phase37_compare, "ROOT", Path(empty)), \
+                mock.patch.object(phase37_compare, "modules",
+                                  side_effect=AssertionError("modules loaded before guard")) as mods, \
+                mock.patch.object(sys, "argv", ["phase37_compare.py", "collect"]), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(phase37_compare.main(), 2)
+        mods.assert_not_called()
+        self.assertIn("private-evidence-missing", err.getvalue())
+
+    def test_main_module_load_failure_is_a_refusal_not_a_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for path, is_dir in phase37_compare.private_evidence_paths(root):
+                if is_dir:
+                    path.mkdir(parents=True)
+                else:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("{}")
+            with mock.patch.object(phase37_compare, "ROOT", root), \
+                    mock.patch.object(phase37_compare, "modules", side_effect=RuntimeError("boom")), \
+                    mock.patch.object(sys, "argv", ["phase37_compare.py", "collect"]), \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(phase37_compare.main(), 2)
+        self.assertIn("boom", err.getvalue())
 
 
 if __name__ == "__main__":

@@ -47,7 +47,10 @@ OWNER_FILES = (
 )
 # Nothing builds from AGENTS.md and reconstruction takes it from the supplement,
 # where it is still covered by candidate_rows_sha256; live drift is recorded, not refused.
-LIVE_UNCHECKED = frozenset({"AGENTS.md"})
+# tests/inventory/ci.txt only enumerates ci-lane tests: the ARM route builds the
+# diagnostics lane and rebuilds baseline/candidate from supplement bytes (never live
+# ci.txt), so live drift is recorded, not refused.
+LIVE_UNCHECKED = frozenset({"AGENTS.md", "tests/inventory/ci.txt"})
 TASK_FILES = (
     ".planning/config.json", "scripts/verify-phase37-fast.sh",
     "scripts/check-workflow.sh", "tests/gates/phase37_arm.py",
@@ -94,13 +97,20 @@ def sha_bytes(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
 
-def sha_file(path: Path) -> str:
+def read_regular_bytes(path: Path) -> bytes:
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
         fail("evidence", "unsafe-file", str(path))
     if info.st_size > MAX_REPORT_BYTES:
         fail("evidence", "file-too-large", str(path))
-    return sha_bytes(path.read_bytes())
+    data = path.read_bytes()
+    if len(data) > MAX_REPORT_BYTES:
+        fail("evidence", "file-too-large", str(path))
+    return data
+
+
+def sha_file(path: Path) -> str:
+    return sha_bytes(read_regular_bytes(path))
 
 
 def read_json(path: Path, label: str) -> Any:
@@ -1520,22 +1530,35 @@ def verify_owner_overlays(root: Path, source_root: Path) -> tuple[dict[str, str]
     return overlays, live_unchecked
 
 
-def owner_preflight(root: Path) -> dict[str, Any]:
+PRIVATE_DEPENDENT_COMMANDS = frozenset({"preflight", "admitted", "fast", "measure-cost"})
+# `lane` stays guard-free: measure-cost re-invokes it inside a private-less clone and it is the CI ARM job.
+PRIVATE_FREE_COMMANDS = frozenset({"self-test", "check-selector", "lane", "validate"})
+
+
+def private_evidence_paths(root: Path) -> list[tuple[Path, bool]]:
     evidence = root / "private/phase35-matched-release-baseline/evidence"
-    supplement = evidence / "source-supplement"
-    manifest_path = evidence / "source-supplement-manifest.json"
-    required = (
+    return [
         (evidence / "phase35-release-receipt.json", False),
-        (manifest_path, False),
-        (supplement, True),
+        (evidence / "source-supplement-manifest.json", False),
+        (evidence / "source-supplement", True),
         (root / "private/phase36-sampled-bottleneck/evidence/candidate/candidate.patch", False),
-    )
-    for path, is_dir in required:
+    ]
+
+
+def require_private_evidence(root: Path) -> None:
+    for path, is_dir in private_evidence_paths(root):
         ok = path.is_dir() if is_dir else path.is_file()
         if not ok:
             fail("preflight", "private-evidence-missing",
                  f"private evidence missing: {path} (private/ is gitignored, so this route is "
                  "local-only and cannot run from a fresh clone)")
+
+
+def owner_preflight(root: Path) -> dict[str, Any]:
+    evidence = root / "private/phase35-matched-release-baseline/evidence"
+    supplement = evidence / "source-supplement"
+    manifest_path = evidence / "source-supplement-manifest.json"
+    require_private_evidence(root)
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         rows = {row["path"]: row for row in manifest["files"]}
@@ -1571,7 +1594,226 @@ def run_preflight() -> None:
           f"live-unchecked: {notes}")
 
 
-def main(argv: list[str] | None = None) -> int:
+RECEIPT_SCHEMAS = {
+    "fast": "gamebloke.phase37-arm-fast/1",
+    "lane": "gamebloke.phase37-arm-lane/1",
+    "cost": "gamebloke.phase37-arm-cost/1",
+}
+PASSING_STATUS = {"fast": "passed", "lane": "passed", "cost": "measured"}
+_NUM = (int, float)
+_NONE = type(None)
+_ANY = object
+RECEIPT_KEYS: dict[str, dict[str, Any]] = {
+    "fast": {
+        "schema": str, "status": str, "created_utc": str, "source": dict, "host": dict,
+        "task_driver_sha256": str, "owner_overlay_hashes": dict, "toolchain_cache": dict,
+        "inherited_seconds": _NUM, "inherited_run": _ANY, "stages": dict, "result": dict,
+        "error": (str, _NONE), "total_elapsed_seconds": _NUM, "canonical_total_seconds": _NUM,
+    },
+    "lane": {
+        "schema": str, "status": str, "created_utc": str, "source": dict, "host": dict,
+        "workflow_steps": list, "stages": dict, "required_test": dict, "junit": dict,
+        "collection": dict, "test_log": dict, "junit_path": str, "collection_path": str,
+        "witnesses": dict, "retained_reports": dict, "error": (str, _NONE),
+        "owner_state": dict, "total_elapsed_seconds": _NUM,
+    },
+    "cost": {
+        "schema": str, "status": str, "created_utc": str, "baseline_ref": str, "records": dict,
+        "cleanup": dict, "owner_state": dict, "retained_reports": dict,
+        "error": (str, _NONE), "total_elapsed_seconds": _NUM,
+    },
+}
+FAST_RESULT_KEYS = {"owner_state": dict, "retained_reports": dict}
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _type_ok(value: Any, spec: Any) -> bool:
+    if spec is _ANY:
+        return True
+    types = spec if isinstance(spec, tuple) else (spec,)
+    if isinstance(value, bool) and bool not in types:
+        return False
+    return isinstance(value, types)
+
+
+def _reject_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            fail("validate", "report-malformed", f"duplicate key {key}")
+        out[key] = value
+    return out
+
+
+def _check_keys(doc: dict[str, Any], table: dict[str, Any], where: str) -> None:
+    for key, spec in table.items():
+        if key not in doc:
+            fail("validate", "receipt-malformed", f"{where}missing key {key}")
+        if not _type_ok(doc[key], spec):
+            fail("validate", "receipt-malformed", f"{where}wrong type for {key}")
+
+
+def receipt_owner_state(kind: str, doc: dict[str, Any]) -> dict[str, Any]:
+    return doc["result"]["owner_state"] if kind == "fast" else doc["owner_state"]
+
+
+def receipt_retained_root(kind: str, doc: dict[str, Any]) -> dict[str, Any]:
+    return doc["result"]["retained_reports"] if kind == "fast" else doc["retained_reports"]
+
+
+def collect_retained(node: Any, prefix: str = "") -> list[tuple[str, dict[str, Any]]]:
+    found: list[tuple[str, dict[str, Any]]] = []
+    where = prefix or "retained"
+    if isinstance(node, dict):
+        if "path" in node or "sha256" in node:
+            if not ("path" in node and "sha256" in node):
+                fail("validate", "receipt-malformed",
+                     f"retained report {where}: path/sha256 pair incomplete")
+            found.append((where, node))
+        else:
+            for key in sorted(node):
+                found.extend(collect_retained(node[key], f"{prefix}.{key}" if prefix else key))
+    else:
+        fail("validate", "receipt-malformed",
+             f"retained report {where}: expected an object, got {type(node).__name__}")
+    return found
+
+
+def validate_receipt(kind: str, raw: bytes, receipt_dir: Path, *, require_files: bool = False,
+                     expect_sha256: str | None = None, nested: bool = False,
+                     root_dir: Path | None = None) -> dict[str, Any]:
+    if kind not in RECEIPT_SCHEMAS:
+        fail("validate", "unknown-kind", kind)
+    try:
+        doc = json.loads(
+            raw, object_pairs_hook=_reject_duplicates,
+            parse_constant=lambda item: (_ for _ in ()).throw(
+                ValueError(f"invalid constant {item}")))
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
+        fail("validate", "report-malformed", str(exc))
+    if not isinstance(doc, dict):
+        fail("validate", "report-malformed", "top level is not an object")
+    if not isinstance(doc.get("schema"), str):
+        fail("validate", "receipt-malformed", "missing or non-string schema")
+    if doc.get("schema") != RECEIPT_SCHEMAS[kind]:
+        fail("validate", "receipt-wrong-schema",
+             f"{doc.get('schema')!r} is not a {kind} receipt ({RECEIPT_SCHEMAS[kind]})")
+    status = doc.get("status")
+    if not isinstance(status, str):
+        fail("validate", "receipt-malformed", "missing or non-string status")
+    if status != PASSING_STATUS[kind]:
+        fail("validate", "receipt-not-passing",
+             f"{kind} receipt status {status!r}, expected {PASSING_STATUS[kind]!r}")
+    _check_keys(doc, RECEIPT_KEYS[kind], "")
+    if kind == "fast":
+        _check_keys(doc["result"], FAST_RESULT_KEYS, "result.")
+    owner_state = receipt_owner_state(kind, doc)
+    if not isinstance(owner_state.get("unchanged"), bool):
+        fail("validate", "receipt-malformed", "owner_state.unchanged missing or not a boolean")
+    if kind == "fast" and not SHA256_RE.match(doc["task_driver_sha256"]):
+        fail("validate", "receipt-malformed", "task_driver_sha256 is not a sha256 digest")
+    entries = collect_retained(receipt_retained_root(kind, doc))
+    if not entries:
+        fail("validate", "receipt-malformed", "no retained reports recorded")
+    if kind == "cost":
+        for side in ("before", "after"):
+            if not any(name.split(".", 1)[0] == side for name, _entry in entries):
+                fail("validate", "receipt-malformed", f"no retained reports recorded for {side}")
+    for name, entry in entries:
+        if not isinstance(entry["path"], str) or not isinstance(entry["sha256"], str) or \
+                not SHA256_RE.match(entry["sha256"]):
+            fail("validate", "receipt-malformed", f"retained report {name}: bad path or sha256")
+        if "size" in entry and (not _type_ok(entry["size"], int) or entry["size"] < 0):
+            fail("validate", "receipt-malformed", f"retained report {name}: bad size")
+    raw_sha = sha_bytes(raw)
+    if expect_sha256 is not None and raw_sha != expect_sha256:
+        fail("validate", "receipt-digest-mismatch",
+             f"receipt sha256 {raw_sha} != pinned {expect_sha256}")
+    if doc["error"] is not None:
+        fail("validate", "receipt-ceiling-violated", f"error is not null: {doc['error']}")
+    if owner_state["unchanged"] is not True:
+        fail("validate", "receipt-ceiling-violated", "owner_state.unchanged is not true")
+    if kind == "cost":
+        records = doc["records"]
+        for field, wanted in (("local_only", True), ("hosted_cost_proven", False),
+                              ("source_match", True)):
+            if records.get(field) is not wanted:
+                fail("validate", "receipt-ceiling-violated", f"records.{field} is not {wanted}")
+    if kind == "fast" and doc["task_driver_sha256"] != sha_file(Path(__file__).resolve()):
+        fail("validate", "stale-driver",
+             "task_driver_sha256 does not match the current phase37_arm.py")
+    absent: list[str] = []
+    roots = [(root_dir or receipt_dir).resolve(), (ROOT / "build").resolve(), (ROOT / "private").resolve()]
+    resolved: list[tuple[str, dict[str, Any], Path]] = []
+    for name, entry in entries:  # containment of every path before any file is hashed
+        candidate = Path(entry["path"])
+        if not candidate.is_absolute():
+            candidate = receipt_dir / candidate
+        candidate = candidate.resolve()
+        if not any(candidate == root or root in candidate.parents for root in roots):
+            fail("validate", "receipt-path-escape",
+                 f"retained report {name}: {entry['path']} resolves outside the receipt "
+                 "directory, build/ and private/")
+        resolved.append((name, entry, candidate))
+    for name, entry, candidate in resolved:
+        if not os.path.lexists(candidate):
+            if require_files:
+                fail("validate", "retained-report-absent", name)
+            absent.append(name)
+            continue
+        try:
+            candidate_bytes = read_regular_bytes(candidate)
+        except ArmError as exc:
+            fail("validate", exc.code, f"retained report {name}: {exc.detail}")
+        actual_sha = sha_bytes(candidate_bytes)
+        recorded_sha = entry["sha256"]
+        if actual_sha != recorded_sha:
+            fail("validate", "stale-digest", f"retained report {name} bytes changed")
+        if "size" in entry:
+            actual_size = len(candidate_bytes)
+            recorded_size = entry["size"]
+            if actual_size != recorded_size:
+                fail("validate", "stale-digest", f"retained report {name} size changed")
+        if kind == "cost" and name.rsplit(".", 1)[-1] == "lane_receipt" and not nested:
+            nested_summary = validate_receipt(
+                "lane", candidate_bytes, candidate.parent, require_files=require_files,
+                nested=True, root_dir=root_dir or receipt_dir)
+            absent.extend(f"{name}:{item}" for item in nested_summary["absent"])
+    return {"kind": kind, "status": status, "sha256": raw_sha, "absent": absent}
+
+
+def validate_receipt_file(kind: str, path: Path | str, *, require_files: bool = False,
+                          expect_sha256: str | None = None) -> dict[str, Any]:
+    path = Path(path)
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        fail("validate", "missing-report", f"{path}: {exc}")
+    if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
+        fail("validate", "unsafe-file", str(path))
+    if info.st_size > MAX_REPORT_BYTES:
+        fail("validate", "file-too-large", str(path))
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        fail("validate", "missing-report", f"{path}: {exc}")
+    summary = validate_receipt(kind, raw, path.parent, require_files=require_files,
+                               expect_sha256=expect_sha256)
+    summary["path"] = str(path)
+    return summary
+
+
+def run_validate(args: argparse.Namespace) -> None:
+    summary = validate_receipt_file(args.kind, args.receipt, require_files=args.require_files,
+                                    expect_sha256=args.expect_sha256)
+    print(f"phase37-arm: validate ok path={summary['path']} sha256={summary['sha256']} "
+          f"kind={summary['kind']} status={summary['status']} "
+          f"retained-reports-absent={len(summary['absent'])}")
+    for name in summary["absent"]:
+        print(f"retained-report-absent: {name}")
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
     subs.add_parser("self-test")
@@ -1592,8 +1834,20 @@ def main(argv: list[str] | None = None) -> int:
     cost = subs.add_parser("measure-cost")
     cost.add_argument("--baseline-ref", required=True)
     cost.add_argument("--receipt", required=True)
+    validate = subs.add_parser("validate")
+    validate.add_argument("--kind", required=True, choices=("fast", "lane", "cost"))
+    validate.add_argument("--receipt", required=True)
+    validate.add_argument("--expect-sha256")
+    validate.add_argument("--require-files", action="store_true")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        if args.command in PRIVATE_DEPENDENT_COMMANDS and args.command != "preflight":
+            require_private_evidence(ROOT)
         if args.command == "self-test":
             test_self()
         elif args.command == "preflight":
@@ -1606,6 +1860,8 @@ def main(argv: list[str] | None = None) -> int:
             run_fast(args)
         elif args.command == "lane":
             run_lane(args)
+        elif args.command == "validate":
+            run_validate(args)
         else:
             measure_cost(args)
     except ArmError as exc:
@@ -1614,6 +1870,11 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, subprocess.SubprocessError) as exc:
         print(f"phase37-arm: refused io-error: {exc}", file=sys.stderr)
         return 2
+    except Exception as exc:
+        if isinstance(getattr(exc, "code", None), str) and isinstance(getattr(exc, "detail", None), str):
+            print(f"phase37-arm: refused {exc}", file=sys.stderr)
+            return 2
+        raise
     return 0
 
 

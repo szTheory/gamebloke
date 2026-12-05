@@ -967,6 +967,17 @@ fetch.nc.usage control,fetch
 fetch.pos.fetch_ok fetch,positive
 fetch.pos.idempotent fetch,positive
 fetch.untracked fetch,gate
+gates.phase37.arm.unit gate,unit
+gates.phase37.compare.unit gate,unit
+gates.phase37.fresh_clone.unit gate,unit
+gates.phase37.receipts.unit gate,unit
+gates.python.nc.broken_arm control,gate
+gates.python.nc.broken_compare control,gate
+gates.python.nc.broken_compare_guard control,gate
+gates.python.nc.broken_guard control,gate
+gates.python.nc.broken_validate_schema control,gate
+gates.python.nc.broken_validate_stale control,gate
+gates.python.pos.clean_copy gate,positive
 hygiene.hook hygiene,unit
 hygiene.nc.credential control,hygiene
 hygiene.nc.credential_upper control,hygiene

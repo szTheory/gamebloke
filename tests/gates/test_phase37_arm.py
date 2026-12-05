@@ -45,13 +45,13 @@ class OverlayTests(unittest.TestCase):
         self.tree = Tree(self._tmp.name)
 
     def test_widening_guard(self):
-        self.assertEqual(arm.LIVE_UNCHECKED, frozenset({"AGENTS.md"}))
+        self.assertEqual(arm.LIVE_UNCHECKED, frozenset({"AGENTS.md", "tests/inventory/ci.txt"}))
 
     def test_identical_tree_passes(self):
         overlays, unchecked = arm.verify_owner_overlays(self.tree.root, self.tree.supplement)
         self.assertEqual(set(overlays), set(arm.OWNER_FILES))
-        self.assertEqual(set(unchecked), {"AGENTS.md"})
-        self.assertTrue(unchecked["AGENTS.md"]["matches"])
+        self.assertEqual(set(unchecked), {"AGENTS.md", "tests/inventory/ci.txt"})
+        self.assertTrue(all(info["matches"] for info in unchecked.values()))
 
     def test_agents_drift_passes_and_is_recorded(self):
         self.tree.drift_live("AGENTS.md")
@@ -64,9 +64,21 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(info["supplement_sha256"], pinned)
         self.assertEqual(overlays["AGENTS.md"], live)
 
+    def test_ci_inventory_drift_passes_and_is_recorded(self):
+        rel = "tests/inventory/ci.txt"
+        self.tree.drift_live(rel)
+        overlays, unchecked = arm.verify_owner_overlays(self.tree.root, self.tree.supplement)
+        info = unchecked[rel]
+        self.assertFalse(info["matches"])
+        live = hashlib.sha256(content(rel, "drift")).hexdigest()
+        pinned = hashlib.sha256(content(rel)).hexdigest()
+        self.assertEqual(info["live_sha256"], live)
+        self.assertEqual(info["supplement_sha256"], pinned)
+        self.assertEqual(overlays[rel], live)
+
     def test_every_other_owner_file_still_refuses(self):
         for rel in arm.OWNER_FILES:
-            if rel == "AGENTS.md":
+            if rel in arm.LIVE_UNCHECKED:
                 continue
             with self.subTest(rel=rel):
                 self.tree.drift_live(rel)
@@ -90,9 +102,16 @@ class OverlayTests(unittest.TestCase):
             arm.verify_owner_overlays(self.tree.root, self.tree.supplement)
         self.assertEqual(caught.exception.detail, "CMakeLists.txt")
 
+    def test_combined_ci_inventory_and_cmakelists_drift_names_cmakelists(self):
+        self.tree.drift_live("tests/inventory/ci.txt")
+        self.tree.drift_live("CMakeLists.txt")
+        with self.assertRaises(arm.ArmError) as caught:
+            arm.verify_owner_overlays(self.tree.root, self.tree.supplement)
+        self.assertEqual(caught.exception.detail, "CMakeLists.txt")
+
     def test_mutation_control_widened_set_accepts_cmakelists(self):
         self.tree.drift_live("CMakeLists.txt")
-        with mock.patch.object(arm, "LIVE_UNCHECKED", frozenset({"AGENTS.md", "CMakeLists.txt"})):
+        with mock.patch.object(arm, "LIVE_UNCHECKED", arm.LIVE_UNCHECKED | {"CMakeLists.txt"}):
             _overlays, unchecked = arm.verify_owner_overlays(self.tree.root, self.tree.supplement)
         self.assertFalse(unchecked["CMakeLists.txt"]["matches"])
 
@@ -114,6 +133,12 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(result["owner_files"], len(arm.OWNER_FILES))
         self.assertFalse(result["live_unchecked"]["AGENTS.md"]["matches"])
 
+    def test_ci_inventory_drift_passes(self):
+        self.tree.drift_live("tests/inventory/ci.txt")
+        result = arm.owner_preflight(self.tree.root)
+        self.assertEqual(result["owner_files"], len(arm.OWNER_FILES))
+        self.assertFalse(result["live_unchecked"]["tests/inventory/ci.txt"]["matches"])
+
     def test_build_file_drift_refuses(self):
         self.tree.drift_live("CMakeLists.txt")
         error = self.refusal()
@@ -134,6 +159,31 @@ class PreflightTests(unittest.TestCase):
     def test_altered_supplement_bytes_are_corrupt(self):
         (self.tree.supplement / "CMakeLists.txt").write_bytes(b"tampered\n")
         self.assertEqual(self.refusal().code, "owner-supplement-corrupt")
+
+
+class GuardTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tree = Tree(self._tmp.name)
+
+    def test_guard_passes_on_complete_tree(self):
+        self.assertIsNone(arm.require_private_evidence(self.tree.root))
+
+    def test_guard_names_the_missing_path(self):
+        patch = self.tree.root / "private/phase36-sampled-bottleneck/evidence/candidate/candidate.patch"
+        patch.unlink()
+        with self.assertRaises(arm.ArmError) as ctx:
+            arm.require_private_evidence(self.tree.root)
+        self.assertIn(str(patch), ctx.exception.detail)
+        self.assertEqual(ctx.exception.stage, "preflight")
+
+    def test_arm_guard_refuses_missing_private(self):
+        with tempfile.TemporaryDirectory() as empty:
+            with self.assertRaises(arm.ArmError) as ctx:
+                arm.require_private_evidence(Path(empty))
+        self.assertEqual(ctx.exception.code, "private-evidence-missing")
+        self.assertIn("local-only", ctx.exception.detail)
 
 
 if __name__ == "__main__":

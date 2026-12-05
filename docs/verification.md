@@ -328,3 +328,34 @@ That acceptance does not expand what the automated checks establish. The guest
 stays project-authored, BIOS-free, and local-only; redistribution remains
 unknown and unapproved. This does not establish retail compatibility, hardware
 accuracy, or redistribution rights.
+
+## Local-only gate evidence
+
+Some Phase 37 gates read receipts and evidence under ignored `private/`, which a
+fresh clone does not have. The gates covered here are the Phase 37 arm commands
+(preflight, admitted, fast, measure-cost), the Phase 37 compare commands
+(preflight, collect, ci-selector-check, validate) and
+`scripts/verify-phase37-fast.sh`, which Phases 40-41 consume. On a fresh clone
+each of them exits 2 with the reason `private-evidence-missing` and a message
+saying the route is local-only. They create no directory and run no subprocess.
+The unit tests build synthetic trees and never need `private/`, so CI proves the
+refusal, not the measurement.
+
+`tests/gates/phase35_benchmark.py` (owner-pinned) and
+`tests/gates/phase36_profile.py` are deliberately outside this guard: they are
+receipt-bound and not consumed by the Phase 40-41 gates. Observed on a fresh
+clone, `phase36_profile.py` candidate and preflight exit 2 with
+`unsafe-input-path`, and `phase35_benchmark.py validate` exits 2 with
+`unsafe-output-directory`. None creates `private/` or prints a traceback.
+`phase36_profile.py` hard-codes private roots (the receipt default and the
+evidence directory) but creates directories there only in its capture paths.
+`phase37_arm.py lane` is not private-dependent: CI runs it, and measure-cost
+re-invokes it inside a clone that has no `private/`.
+
+`phase37_arm.py validate` checks a retained receipt. It needs `--kind` and a
+`--receipt` path, and accepts `--expect-sha256` and `--require-files`. Failures
+exit 2 with one of these reason codes: report-malformed, receipt-wrong-schema,
+receipt-malformed, receipt-not-passing, receipt-digest-mismatch, stale-digest,
+stale-driver, receipt-ceiling-violated, receipt-path-escape. Retained reports
+that are absent are listed rather than silently skipped. The command is hermetic
+and runs without `private/`.
