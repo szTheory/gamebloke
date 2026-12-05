@@ -34,7 +34,7 @@ and presentation, and hardware qualification are outside v11.
 
 - [x] **Phase 35: Matched Release Baseline** - Reproduce the admitted workload locally and in the existing ARM diagnostics lane, isolate timing boundaries, and prove the correctness check catches a bad run. (completed 2026-12-04)
 - [x] **Phase 36: Sampled Bottleneck and Targeted Change** - Attribute the dominant cost on the fixed workload and make one bounded change supported by the profile. (completed 2026-12-04)
-- [ ] **Phase 37: Verified Improvement and CI Decision** - Verify a same-host Release improvement with replay and decide whether runner evidence supports a CI speed threshold.
+- [x] **Phase 37: Verified Improvement and CI Decision** - Verify a same-host Release improvement with replay and decide whether runner evidence supports a CI speed threshold. (completed 2026-12-05)
 
 ## Phase Details
 
@@ -112,7 +112,7 @@ pending and defer speculative optimization and wider subsystem changes.
 3. The canonical local verification command and bounded ARM diagnostics CI lane exercise the admitted benchmark and reject the intentionally invalid case through the correctness gate. Their receipts separate measured emulator throughput from CI setup, build, tests, and post-processing costs. The CI disposition includes the measured change in critical-path cost.
 4. A CI threshold is enabled only when repeated matched measurements on the intended runner show a margin beyond normal variance, its recurring critical-path cost fits the lane, and a deliberately slowed run fails the threshold. If any prerequisite remains unproven, the lane reports characterization and keeps deterministic correctness gating. A missing, skipped, or malformed required result is visible in either disposition.
 
-**Plans**: 2/2 plans executed
+**Plans**: 2/2 plans complete
 - [x] 37-01-PLAN.md
 - [x] 37-02-PLAN.md
 
@@ -136,7 +136,7 @@ still permits the CI characterization disposition and cannot satisfy PERF-04.
 |---|---|---|---|
 | 35. Matched Release Baseline | 1/1 | Complete    | 2026-12-04 |
 | 36. Sampled Bottleneck and Targeted Change | 1/1 | Complete    | 2026-12-04 |
-| 37. Verified Improvement and CI Decision | 2/2 | In Progress | - |
+| 37. Verified Improvement and CI Decision | 2/2 | Complete    | 2026-12-05 |
 
 ## Rolling Horizon
 
