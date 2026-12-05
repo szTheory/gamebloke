@@ -454,3 +454,7 @@ New rows go between `...gameplay` and `inventory.junit`, in byte order: `homebre
 **Valid until:** until the pinned source lock, the patch, or the PPU capture/sample semantics change (stable; about 30 days).
 
 **Scratch artifacts left outside the repo (may be deleted):** `/private/tmp/claude-501/s/598475269132/scratchpad/work/` (fetched source, patched, built ELF/map/bin) and `/private/tmp/claude-501/s/598475269132/scratchpad/drv/` (probe programs `wit.c`, `fine.c`, `probe.c`, `stk.c`, `dbg.c`). Repo `git status --short` unchanged: `?? .planning/sessions/`.
+
+## Erratum (orchestrator, plan iteration 2)
+
+The sampling window is epochs 3..10 (8 samples) per 40-CONTEXT.md and the plans; earlier mentions of 10 samples, 9-10 epochs or epochs 0..N in this file predate that decision. The plans and CONTEXT are authoritative.
