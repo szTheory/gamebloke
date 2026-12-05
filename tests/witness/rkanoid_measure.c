@@ -21,8 +21,6 @@
 #include "audio_internal.h"
 #include "sha256.h"
 
-#include <ctype.h>
-#include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
 #include <stdbool.h>
@@ -353,11 +351,14 @@ static void measure_json_string(const char *text)
     putchar('"');
 }
 
-static uint64_t measure_now_ns(void)
+/* A clock failure is a refusal: a zero timestamp would be indistinguishable
+ * from a real one and would wrap elapsed_ns. */
+static bool measure_now_ns(uint64_t *out)
 {
     struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0u;
-    return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return false;
+    *out = (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
+    return true;
 }
 
 static void measure_finish(gbl_machine *machine, uint8_t *pcm)
@@ -402,6 +403,10 @@ int main(int argc, char **argv)
     unsigned epoch_reached = 0u;
     unsigned video_hashes = 0u;
     bool stopped = false;
+    bool refused = false;
+    unsigned run_status = 0u;
+    unsigned capture_status = 0u;
+    bool output_failed = false;
 
     pcm_sha[0] = '\0';
     memset(&last_result, 0, sizeof(last_result));
@@ -463,8 +468,12 @@ int main(int argc, char **argv)
     last_deadline = (uint64_t)args.last_epoch * GBL_PPU_FRAME_CYCLES +
                     MEASURE_COMPLETION_OFFSET + MEASURE_SAMPLE_MARGIN;
     /* The timed window starts here: the input timeline is set. */
-    start_ns = measure_now_ns();
-    for (epoch = 0u; epoch <= args.last_epoch && !stopped; ++epoch) {
+    if (!measure_now_ns(&start_ns)) {
+        free(staging);
+        measure_finish(machine, pcm);
+        return measure_refuse("clock-failed");
+    }
+    for (epoch = 0u; epoch <= args.last_epoch && !stopped && !refused; ++epoch) {
         uint64_t slack = 0u;
         gbl_audio_capture capture = { 0 };
         uint64_t audio_end;
@@ -473,18 +482,23 @@ int main(int argc, char **argv)
                    MEASURE_COMPLETION_OFFSET + MEASURE_SAMPLE_MARGIN;
         audio_end = deadline + MEASURE_SLACK_MAX;
         epoch_reached = epoch;
-        if (args.variant == MEASURE_VARIANT_PCM &&
-            gbl_audio_capture_begin(machine, &capture,
-                                    pcm + pcm_length,
-                                    GBL_AUDIO_MAX_CAPTURE_BYTES) !=
-                GBL_TIME_STATUS_OK) {
-            stopped = true;
-            break;
+        if (args.variant == MEASURE_VARIANT_PCM) {
+            const gbl_time_status begun =
+                gbl_audio_capture_begin(machine, &capture, pcm + pcm_length,
+                                        GBL_AUDIO_MAX_CAPTURE_BYTES);
+            if (begun != GBL_TIME_STATUS_OK) {
+                /* A capture refusal is not a guest stop. */
+                capture_status = (unsigned)begun;
+                refused = true;
+                break;
+            }
         }
         while (machine->master_cycles < deadline) {
             gbl_run_options options = { 0 };
             gbl_run_status status;
             options.cycle_budget = deadline - machine->master_cycles + slack;
+            /* No stale result may survive a call that reports a refusal. */
+            memset(&last_result, 0, sizeof(last_result));
             if (args.variant == MEASURE_VARIANT_PCM) {
                 status = gbl_cpu_run_audio(machine, &options, &last_result,
                                            &capture, staging,
@@ -492,8 +506,13 @@ int main(int argc, char **argv)
             } else {
                 status = gbl_cpu_run(machine, &options, &last_result);
             }
-            if (status != GBL_RUN_STATUS_OK ||
-                last_result.termination == GBL_RUN_STOPPED) {
+            if (status != GBL_RUN_STATUS_OK) {
+                /* A non-OK run status is a refusal of the call, not a guest stop. */
+                run_status = (unsigned)status;
+                refused = true;
+                break;
+            }
+            if (last_result.termination == GBL_RUN_STOPPED) {
                 stopped = true;
                 break;
             }
@@ -515,10 +534,10 @@ int main(int argc, char **argv)
             measure_finish(machine, pcm);
             return measure_refuse(failure);
         }
-        if (args.variant == MEASURE_VARIANT_PCM) {
+        if (args.variant == MEASURE_VARIANT_PCM && !refused) {
             pcm_length += capture.bytes_written;
         }
-        if (!stopped && args.variant == MEASURE_VARIANT_VIDEO_HASH) {
+        if (!stopped && !refused && args.variant == MEASURE_VARIANT_VIDEO_HASH) {
             if (!gbl_sha256_span(machine->video_frame,
                                  sizeof(machine->video_frame), scratch_sha)) {
                 free(staging);
@@ -528,7 +547,11 @@ int main(int argc, char **argv)
             ++video_hashes;
         }
     }
-    end_ns = measure_now_ns();
+    if (!measure_now_ns(&end_ns)) {
+        free(staging);
+        measure_finish(machine, pcm);
+        return measure_refuse("clock-failed");
+    }
 
     if (gbl_machine_peek(machine, args.blocks_address, blocks,
                          args.blocks_size) != GBL_PEEK_STATUS_OK ||
@@ -550,7 +573,7 @@ int main(int argc, char **argv)
         return measure_refuse("run-failed");
     }
 
-    printf("{\"schema\":\"gamebloke.rkanoid-measure-run/1\",\"label\":\"%s\","
+    if (printf("{\"schema\":\"gamebloke.rkanoid-measure-run/1\",\"label\":\"%s\","
            "\"variant\":\"%s\",\"image_sha256\":\"%s\",\"events_sha256\":\"%s\","
            "\"last_epoch\":%u,\"epoch_reached\":%u,\"deadline_cycle\":%" PRIu64
            ",\"stop\":\"%s\",\"final_cycles\":%" PRIu64
@@ -558,23 +581,29 @@ int main(int argc, char **argv)
            ",\"frame_sha256\":\"%s\",\"ram_sha256\":\"%s\","
            "\"cpu_stopped\":%u,\"cpu_stop_reason\":%u,"
            "\"last_termination\":%u,\"last_reason\":%u,"
+           "\"run_status\":%u,\"capture_status\":%u,"
            "\"clock\":\"CLOCK_MONOTONIC\",\"start_ns\":%" PRIu64
            ",\"end_ns\":%" PRIu64 ",\"elapsed_ns\":%" PRIu64
            ",\"pcm_bytes\":%zu,\"pcm_sha256\":",
            args.label, args.variant_text, rom_sha, events_sha, args.last_epoch,
-           epoch_reached, last_deadline, stopped ? "guest-stopped" : "window-complete",
+           epoch_reached, last_deadline,
+           refused ? "run-refused" : (stopped ? "guest-stopped" : "window-complete"),
            machine->master_cycles, machine->cpu.retired_instructions, frame_sha,
            ram_sha, machine->cpu.stopped ? 1u : 0u,
            (unsigned)machine->cpu.stop_reason,
            (unsigned)last_result.termination, (unsigned)last_result.reason,
-           start_ns, end_ns, end_ns - start_ns, pcm_length);
+           run_status, capture_status,
+           start_ns, end_ns, end_ns - start_ns, pcm_length) < 0) {
+        output_failed = true;
+    }
     if (args.variant == MEASURE_VARIANT_PCM) {
         measure_json_string(pcm_sha);
-    } else {
-        fputs("null", stdout);
+    } else if (fputs("null", stdout) < 0) {
+        output_failed = true;
     }
-    printf(",\"video_hashes\":%u}\n", video_hashes);
+    if (printf(",\"video_hashes\":%u}\n", video_hashes) < 0) output_failed = true;
+    if (fflush(stdout) != 0 || ferror(stdout)) output_failed = true;
     free(staging);
     measure_finish(machine, pcm);
-    return 0;
+    return output_failed ? measure_refuse("output-failed") : 0;
 }
