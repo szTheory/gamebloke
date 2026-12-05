@@ -7,6 +7,7 @@ import argparse
 import copy
 import hashlib
 import importlib.util
+import math
 import json
 import os
 import platform
@@ -14,6 +15,7 @@ import re
 import shutil
 import signal
 import shlex
+import statistics
 import stat
 import subprocess
 import sys
@@ -22,6 +24,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
+from xml.etree import ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,6 +49,7 @@ MAX_FILE = 32_000_000
 MAX_DRIVER_SECONDS = 180.0
 MAX_SMOKE_SECONDS = 720.0
 MAX_COMPARISON_SECONDS = 1500.0
+MAX_CI_SELECTOR_SECONDS = 600.0
 BUILD_ENV_KEYS = (
     "PATH", "CC", "CXX", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS",
     "CMAKE_PREFIX_PATH", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET",
@@ -615,9 +619,10 @@ def _commands_with_fingerprint_tokens(commands: list[str], source_head: str,
 
 
 def compare_build_command_sets(baseline: dict[str, Any], candidate: dict[str, Any],
-                               source_head: str) -> dict[str, Any]:
+                               source_head: str, *, require_macro_presence: bool = True) -> dict[str, Any]:
     """Allow only the Phase 36 validated source-build fingerprint value to differ."""
     evidence: dict[str, Any] = {"allowed_difference": "GBL_LIBRETRO_BUILD_VERSION fingerprint value",
+                                "macro_presence_required": require_macro_presence,
                                 "source_head_short": source_head[:12], "sets": {}}
     for field in ("compile_commands", "effective_target_commands"):
         left = baseline.get(field)
@@ -644,7 +649,8 @@ def compare_build_command_sets(baseline: dict[str, Any], candidate: dict[str, An
             left_rows, source_head, "baseline " + field)
         right_tokens, right_values, right_positions = _commands_with_fingerprint_tokens(
             right_rows, source_head, "candidate " + field)
-        if not left_values or not right_values or len(left_values) != len(right_values) or \
+        if (require_macro_presence and (not left_values or not right_values)) or \
+                len(left_values) != len(right_values) or \
                 left_positions != right_positions:
             refuse("build-command-mismatch", f"{field} fingerprint macro presence/count differs")
         if left_tokens != right_tokens:
@@ -698,6 +704,17 @@ def build_command_self_test(source_head: str) -> dict[str, str]:
     other_flag = copy.deepcopy(cand)
     other_flag["effective_target_commands"][0] += " -fno-inline"
     expect("other flag change", lambda: compare_build_command_sets(base, other_flag, source_head))
+    ci_base = {"compile_commands": [{"directory": "<build>", "file": "<source>/timer.c",
+                                      "output": "<build>/timer.o",
+                                      "command": "/usr/bin/cc -O3 -DNDEBUG -c <source>/timer.c"}],
+               "effective_target_commands": ["/usr/bin/cc -O3 -DNDEBUG -o <build>/timer_test"]}
+    ci_candidate = copy.deepcopy(ci_base)
+    compare_build_command_sets(ci_base, ci_candidate, source_head,
+                               require_macro_presence=False)
+    evidence["CI commands without fingerprint"] = "accepted exact comparison"
+    ci_candidate["effective_target_commands"][0] += " -fno-inline"
+    expect("CI other flag change", lambda: compare_build_command_sets(
+        ci_base, ci_candidate, source_head, require_macro_presence=False))
     return evidence
 
 
@@ -853,6 +870,588 @@ def verify_pair(samples: list[dict[str, Any]]) -> dict[str, Any]:
             "guest_work_equal": True, "outputs_equal": True}
 
 
+ADMITTED_ROUTE_NAMES = ("homebrew.rkanoid.gameplay",)
+CI_EXPLICIT_TEST_NAMES = ("time.events.refusal", "dma.sound_refusal", "determinism.phase10")
+CI_FIXTURE_SETUP_NAMES = ("time.events.order", "time.events.boundary", "time.events.refusal",
+                          "timer0.model.boundary", "phase7.selection.control")
+CI_EFFECTIVE_TEST_NAMES = tuple(sorted(set(CI_EXPLICIT_TEST_NAMES) | set(CI_FIXTURE_SETUP_NAMES)))
+CI_TEST_TARGETS = ("timer_test", "dma_test", "determinism_test")
+EXPECTED_VARIANT_ORDER = ("baseline", "candidate", "candidate", "baseline",
+                          "baseline", "candidate", "candidate", "baseline",
+                          "baseline", "candidate", "candidate", "baseline")
+
+
+def ci_test_configure_argv(source: Path, build: Path, compiler: str) -> list[str]:
+    return ["cmake", "-S", str(source), "-B", str(build), "-G", "Ninja",
+            "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON",
+            "-DGBL_LANE=ci", "-DGBL_DIAGNOSTIC_STAGE=admitted",
+            "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DCMAKE_C_COMPILER=" + compiler]
+
+
+def ci_test_build_argv(build: Path) -> list[str]:
+    return ["cmake", "--build", str(build), "--target", *CI_TEST_TARGETS]
+
+
+def ci_test_selection_pattern() -> str:
+    return "^(" + "|".join(re.escape(name) for name in CI_EXPLICIT_TEST_NAMES) + ")$"
+
+
+def write_ci_selector_file(run_dir: Path) -> dict[str, Any]:
+    path = run_dir / "ci-explicit-tests.txt"
+    raw = ("\n".join(CI_EXPLICIT_TEST_NAMES) + "\n").encode("utf-8")
+    if path.exists() or path.is_symlink():
+        refuse("stale-output", f"CI selector file already exists: {path}")
+    try:
+        with path.open("xb") as stream:
+            stream.write(raw)
+        os.chmod(path, 0o600)
+    except OSError as exc:
+        refuse("ci-test-selector-failed", f"cannot write exact CI selector file: {exc}")
+    return {"path": path.name, "sha256": sha_bytes(raw),
+            "explicit_tests": list(CI_EXPLICIT_TEST_NAMES)}
+
+
+def ci_test_preview_argv(build: Path, selector: Path) -> list[str]:
+    return ["ctest", "--test-dir", str(build), "--tests-from-file", str(selector),
+            "--show-only=json-v1"]
+
+
+def ci_test_execution_argv(build: Path, selector: Path, junit: Path) -> list[str]:
+    return ["ctest", "--test-dir", str(build), "--tests-from-file", str(selector),
+            "--output-on-failure", "--verbose", "--output-junit", str(junit)]
+
+
+def checked_command_version(phase35: Any, argv: list[str], label: str,
+                            deadline: float) -> str:
+    rc, stdout, stderr, _elapsed = phase35.run_bounded(
+        argv, timeout=min(10.0, max(0.1, deadline - time.monotonic())),
+        output_limit=100_000, check=False, absolute_deadline=deadline)
+    if rc != 0:
+        refuse("ci-test-build-identity", f"{label} version probe exit={rc}: "
+               f"{stderr.decode('utf-8', 'replace')[-1000:]}")
+    lines = stdout.decode("utf-8", "replace").splitlines()
+    if not lines or not lines[0].strip():
+        refuse("ci-test-build-identity", f"{label} version probe produced no version")
+    return lines[0].strip()
+
+
+def validate_sample_population(samples: list[dict[str, Any]], builds: list[dict[str, Any]],
+                               source: dict[str, Any], receipt: dict[str, Any],
+                               phase35: Any) -> list[dict[str, Any]]:
+    if len(samples) != 12 or len(builds) != 2:
+        refuse("missing-samples", "comparison requires exactly twelve timed records and two builds")
+    build_by_variant = {build.get("variant"): build for build in builds}
+    if set(build_by_variant) != {"baseline", "candidate"}:
+        refuse("build-pair-incomplete", "baseline/candidate build identities are required")
+    baseline_record = next((row["record"] for row in receipt.get("samples", [])
+                            if row.get("mode") == "core" and row.get("scenario") == "neutral"), None)
+    if not isinstance(baseline_record, dict):
+        refuse("wrong-receipt-identity", "Phase 35 core/neutral semantic record is missing")
+    expected_guest = phase35.sample_guest_identity(baseline_record)
+    expected_output = phase35.output_identity(baseline_record)
+    ids: set[str] = set()
+    record_ids: set[str] = set()
+    previous_completion = 0
+    pairs: list[dict[str, Any]] = []
+    for index, sample in enumerate(samples):
+        variant = EXPECTED_VARIANT_ORDER[index]
+        if sample.get("variant") != variant or sample.get("launch_order") != index + 1:
+            refuse("pair-order-invalid", f"sample {index + 1} must be {variant} in the fixed balanced schedule")
+        sample_id, record_id = sample.get("sample_id"), sample.get("record_id")
+        if not isinstance(sample_id, str) or not sample_id or sample_id in ids or \
+                not isinstance(record_id, str) or not record_id or record_id in record_ids:
+            refuse("reused-sample", f"sample {index + 1} reuses or omits an identity")
+        if sample_id != f"{variant}-{index + 1:02d}":
+            refuse("reused-sample", f"sample {index + 1} identifier is not bound to its ordered invocation slot")
+        ids.add(sample_id)
+        record_ids.add(record_id)
+        start, complete = sample.get("launch_start_mono_ns"), sample.get("completion_mono_ns")
+        if not isinstance(start, int) or not isinstance(complete, int) or start <= 0 or complete <= start:
+            refuse("invalid-timing", f"sample {sample_id} has an invalid host launch interval")
+        if start < previous_completion:
+            refuse("pair-order-invalid", f"sample {sample_id} overlaps its predecessor")
+        previous_completion = complete
+        build = build_by_variant[variant]
+        exe = build.get("metadata", {}).get("executable", {}).get("path")
+        expected_argv = [exe, "--rom", str(receipt["fixture"]["image"]["path"]),
+                         "--mode", "core", "--scenario", "neutral"]
+        if sample.get("argv") != expected_argv or sample.get("exit_status") != 0:
+            refuse("wrong-launch-argv", f"sample {sample_id} did not use the exact fresh unprofiled route")
+        if sample.get("source_rows_sha256") != source.get(variant + "_rows_sha256") or \
+                sample.get("build_executable_sha256") != build.get("executable_sha256") or \
+                sample.get("build_root") != build.get("build_root"):
+            refuse("wrong-build-identity", f"sample {sample_id} is not bound to its selected build")
+        for field, expected in (("executable_sha256_before", build.get("executable_sha256")),
+                                ("executable_sha256_after", build.get("executable_sha256")),
+                                ("fixture_sha256_before", FIXTURE_SHA256),
+                                ("fixture_sha256_after", FIXTURE_SHA256)):
+            if sample.get(field) != expected:
+                refuse("launch-identity-mismatch", f"sample {sample_id} {field} differs")
+        record = sample.get("raw_record")
+        if not isinstance(record, dict) or record.get("id") != record_id:
+            refuse("reused-sample", f"sample {sample_id} does not bind its raw driver record")
+        try:
+            work = phase35.guest_work_or_refusal(record, mode="core", scenario="neutral", timed=True)
+            video = phase35.valid_video(record)
+            mode_output = phase35.validate_mode_output(record, "core")
+        except Exception as exc:
+            refuse("guest-or-output-invalid", f"{sample_id}: {exc}")
+        if sample.get("guest_work") != work or sample.get("guest_work_raw") != record.get("work") or \
+                sample.get("video") != video or sample.get("audio") != mode_output["audio"] or \
+                sample.get("callbacks") != mode_output["callbacks"]:
+            refuse("work-record-mismatch", f"sample {sample_id} stored validation differs from raw work/output")
+        if phase35.sample_guest_identity(record) != expected_guest or \
+                phase35.output_identity(record) != expected_output:
+            refuse("guest-output-mismatch", f"sample {sample_id} differs from Phase 35 semantics")
+        window = record.get("window", {})
+        elapsed = window.get("elapsed_ns")
+        if not isinstance(elapsed, int) or elapsed <= 0 or \
+                window.get("end_ns", 0) - window.get("start_ns", 0) != elapsed or \
+                sample.get("elapsed_ns") != elapsed:
+            refuse("invalid-timing", f"sample {sample_id} has an invalid guest timing interval")
+        expected_fps = MEASURED_FRAMES * 1_000_000_000 / elapsed
+        if not isinstance(sample.get("throughput_fps"), (int, float)) or \
+                not math.isclose(sample["throughput_fps"], expected_fps, rel_tol=1e-12, abs_tol=1e-12):
+            refuse("invalid-timing", f"sample {sample_id} throughput does not match accepted work/window")
+    for pair_index in range(6):
+        pair_samples = samples[pair_index * 2:pair_index * 2 + 2]
+        pair = verify_pair(pair_samples)
+        expected_order = ["baseline", "candidate"] if pair_index % 2 == 0 else ["candidate", "baseline"]
+        if pair["order"] != expected_order:
+            refuse("pair-order-invalid", f"pair {pair_index + 1} order differs")
+        pairs.append(pair)
+    return pairs
+
+
+def collect_replays(build: dict[str, Any], fixture: Path, variant: str,
+                    phase35: Any, receipt: dict[str, Any], deadline: float,
+                    used_ids: set[str]) -> list[dict[str, Any]]:
+    exe = Path(build["metadata"]["executable"]["path"])
+    expected = next(row["record"] for row in receipt["samples"]
+                    if row.get("mode") == "core" and row.get("scenario") == "neutral")
+    expected_guest = phase35.sample_guest_identity(expected)
+    expected_output = phase35.output_identity(expected)
+    result: list[dict[str, Any]] = []
+    for replay_number in (1, 2):
+        if time.monotonic() >= deadline:
+            refuse("comparison-deadline", "deadline reached during untimed replay")
+        record, argv, rc = phase35.invoke_driver(
+            exe, fixture, "core", "neutral", untimed=True,
+            timeout=min(MAX_DRIVER_SECONDS, max(0.1, deadline - time.monotonic())),
+            absolute_deadline=deadline)
+        replay_id = record.get("id")
+        if rc != 0 or not isinstance(replay_id, str) or not replay_id or replay_id in used_ids:
+            refuse("reused-sample", f"{variant} replay identity is missing or reused")
+        used_ids.add(replay_id)
+        try:
+            work = phase35.guest_work_or_refusal(record, mode="core", scenario="neutral", timed=False)
+            video = phase35.valid_video(record)
+            output = phase35.validate_mode_output(record, "core")
+        except Exception as exc:
+            refuse("replay-mismatch", f"{variant} neutral replay: {exc}")
+        if phase35.sample_guest_identity(record) != expected_guest or \
+                phase35.output_identity(record) != expected_output:
+            refuse("replay-mismatch", f"{variant} replay differs from Phase 35 semantics")
+        result.append({"variant": variant, "replay_number": replay_number,
+                       "id": replay_id, "exit_status": rc, "argv": argv,
+                       "work_validated": work, "video_validated": video,
+                       "audio": output["audio"], "callbacks": output["callbacks"],
+                       "raw_record": record})
+    return result
+
+
+def collect_route(build: dict[str, Any], variant: str, phase35: Any,
+                  run_dir: Path, deadline: float) -> dict[str, Any]:
+    build_root = Path(build["build_root"])
+    junit = run_dir / f"{variant}-ctest.xml"
+    collection_source = build_root / "phase35-armed/collection.json"
+    if junit.exists() or junit.is_symlink() or collection_source.exists() or collection_source.is_symlink():
+        refuse("stale-output", f"{variant} route outputs already exist")
+    pattern = "^(" + "|".join(re.escape(name) for name in ADMITTED_ROUTE_NAMES) + ")$"
+    argv = ["ctest", "--test-dir", str(build_root), "-R", pattern,
+            "--output-on-failure", "--verbose", "--output-junit", str(junit)]
+    rc, out, err, elapsed = phase35.run_bounded(
+        argv, timeout=min(240.0, max(0.1, deadline - time.monotonic())),
+        output_limit=6_000_000, check=False, absolute_deadline=deadline)
+    logs = persist_command_log(run_dir, f"{variant}-ctest", out, err)
+    if rc != 0:
+        refuse("ctest-route-failed", f"{variant} selected route exit={rc}")
+    junit_raw = safe_regular(junit, max_bytes=1_000_000, label=f"{variant} CTest JUnit")
+    try:
+        root = ET.fromstring(junit_raw)
+    except ET.ParseError as exc:
+        refuse("junit-malformed", f"{variant}: {exc}")
+    cases = list(root.iter("testcase"))
+    names = [case.attrib.get("name") for case in cases]
+    if len(names) != len(ADMITTED_ROUTE_NAMES) or set(names) != set(ADMITTED_ROUTE_NAMES):
+        refuse("ctest-selection-mismatch", f"{variant} selected test names differ: {names}")
+    if any(case.find(tag) is not None for case in cases for tag in ("failure", "error", "skipped")):
+        refuse("ctest-route-failed", f"{variant} required route failed or skipped")
+    expected_summary = ("homebrew-rkanoid: replay_equal=true" in out.decode("utf-8", "replace") and
+                        "homebrew-rkanoid: changed_input_differs=true" in out.decode("utf-8", "replace") and
+                        "short-work=invalid-guest-work" in out.decode("utf-8", "replace"))
+    route_text = out.decode("utf-8", "replace")
+    frame_hashes: dict[str, str] = {}
+    for scenario in ("right", "right-repeat", "no-right"):
+        match = re.search(rf"homebrew-rkanoid: scenario={re.escape(scenario)} semantic=\S+ frame=\S+ emitted=true byte_length=76800 sha256=([0-9a-f]{{64}})", route_text)
+        if match is None:
+            refuse("ctest-route-evidence-missing", f"{variant} {scenario} frame witness missing")
+        frame_hashes[scenario] = match.group(1)
+    if not expected_summary or frame_hashes["right"] != frame_hashes["right-repeat"] or \
+            frame_hashes["right"] == frame_hashes["no-right"]:
+        refuse("ctest-route-evidence-mismatch", f"{variant} route replay/input witness differs")
+    collection_raw = safe_regular(collection_source, max_bytes=8_000_000,
+                                  label=f"{variant} route collection")
+    try:
+        collection = json.loads(collection_raw)
+    except json.JSONDecodeError as exc:
+        refuse("collection-malformed", f"{variant}: {exc}")
+    phase35.check_collection(collection, require_matrix=False)
+    retained_name = f"{variant}-homebrew-collection.json"
+    retained_path = run_dir / retained_name
+    retained_sha = write_atomic_json(retained_path, collection)
+    return {"variant": variant, "status": "passed", "selected_tests": list(ADMITTED_ROUTE_NAMES),
+            "argv": argv, "exit_status": rc, "elapsed_ns": int(elapsed * 1e9),
+            "junit_path": junit.name, "junit_sha256": sha_bytes(junit_raw),
+            "ctest_logs": logs, "route_collection_path": retained_name,
+            "route_collection_sha256": retained_sha, "frame_witness_sha256": frame_hashes,
+            "checks": {"replay_equal": True, "changed_input_differs": True,
+                       "short_work_refused": True}}
+
+
+def collect_ci_test_build(benchmark_build: dict[str, Any], variant: str,
+                          source_identity: dict[str, Any], receipt: dict[str, Any],
+                          candidate: dict[str, Any], toolchain_root: Path,
+                          run_dir: Path, env: dict[str, str], environment_id: dict[str, Any],
+                          phase35: Any, phase36: Any, deadline: float,
+                          selector_record: dict[str, Any], *,
+                          preview_only: bool = False) -> dict[str, Any]:
+    source = Path(source_identity[variant + "_source"]).resolve(strict=True)
+    build_root = source / "build/phase37-ci-tests"
+    if build_root.exists() or build_root.is_symlink():
+        refuse("stale-scratch", f"{variant} CI test build already exists")
+    compiler = receipt["build"]["compiler"]["path"]
+    configure_argv = ["cmake", "-S", str(source), "-B", str(build_root), "-G", "Ninja",
+                      "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON",
+                      "-DGBL_LANE=ci", "-DGBL_DIAGNOSTIC_STAGE=admitted",
+                      "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+                      "-DCMAKE_C_COMPILER=" + compiler]
+    configure_start = time.monotonic_ns()
+    rc, out, err, configure_elapsed = phase35.run_bounded(
+        configure_argv, cwd=source,
+        timeout=min(240.0, max(0.1, deadline - time.monotonic())),
+        output_limit=5_000_000, env=env, check=False, absolute_deadline=deadline)
+    configure_log = persist_command_log(run_dir, f"{variant}-ci-configure", out, err)
+    if rc != 0:
+        refuse("ci-test-configure-failed", f"{variant} CI test configure exit={rc}")
+    configure_ns = time.monotonic_ns() - configure_start
+
+    cache_path = build_root / "CMakeCache.txt"
+    cache_text = safe_regular(cache_path, max_bytes=2_000_000,
+                              label=f"{variant} CI CMake cache").decode("utf-8", "strict")
+    cache_fields: dict[str, str] = {}
+    for key in ("CMAKE_C_COMPILER", "CMAKE_BUILD_TYPE", "CMAKE_C_FLAGS",
+                "CMAKE_C_FLAGS_RELEASE", "CMAKE_COMPILE_WARNING_AS_ERROR",
+                "CMAKE_EXPORT_COMPILE_COMMANDS", "GBL_LANE", "GBL_DIAGNOSTIC_STAGE"):
+        match = re.search(rf"^{re.escape(key)}:[^=]+=([^\n]*)$", cache_text, re.M)
+        if match is None:
+            refuse("ci-test-build-identity", f"{variant} cache missing {key}")
+        cache_fields[key] = match.group(1)
+    if cache_fields != {
+            "CMAKE_C_COMPILER": compiler,
+            "CMAKE_BUILD_TYPE": "Release",
+            "CMAKE_C_FLAGS": "",
+            "CMAKE_C_FLAGS_RELEASE": "-O3 -DNDEBUG",
+            "CMAKE_COMPILE_WARNING_AS_ERROR": "ON",
+            "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+            "GBL_LANE": "ci",
+            "GBL_DIAGNOSTIC_STAGE": "admitted"}:
+        refuse("ci-test-build-identity", f"{variant} cache differs from pinned CI Release profile: {cache_fields}")
+
+    build_argv = ["cmake", "--build", str(build_root), "--target", *CI_TEST_TARGETS]
+    build_start = time.monotonic_ns()
+    rc, out, err, build_elapsed = phase35.run_bounded(
+        build_argv, cwd=source,
+        timeout=min(480.0, max(0.1, deadline - time.monotonic())),
+        output_limit=8_000_000, env=env, check=False, absolute_deadline=deadline)
+    build_log = persist_command_log(run_dir, f"{variant}-ci-build", out, err)
+    if rc != 0:
+        refuse("ci-test-build-failed", f"{variant} focused CI test targets build exit={rc}")
+    build_ns = time.monotonic_ns() - build_start
+
+    compiler_version = checked_command_version(phase35, [compiler, "--version"],
+                                               "compiler", deadline)
+    if {"path": compiler, "version": compiler_version} != receipt["build"]["compiler"]:
+        refuse("ci-test-build-identity", f"{variant} host compiler differs from the receipt")
+    cmake_version = checked_command_version(phase35, ["cmake", "--version"], "CMake", deadline)
+    ninja_version = checked_command_version(phase35, ["ninja", "--version"], "Ninja", deadline)
+    if cmake_version != receipt["build"]["cmake_version"] or \
+            ninja_version != receipt["build"]["ninja_version"]:
+        refuse("ci-test-build-identity", f"{variant} CMake/Ninja identity differs from the receipt")
+
+    for target in CI_TEST_TARGETS:
+        executable = build_root / target
+        if executable.is_symlink() or not executable.is_file() or not os.access(executable, os.X_OK):
+            refuse("ci-test-build-identity", f"{variant} test target is missing: {target}")
+    compile_path = build_root / "compile_commands.json"
+    compile_raw = safe_regular(compile_path, max_bytes=16_000_000,
+                               label=f"{variant} CI compile commands")
+    try:
+        compile_commands = json.loads(compile_raw)
+    except json.JSONDecodeError as exc:
+        refuse("ci-test-build-identity", f"{variant} compile commands malformed: {exc}")
+    if not isinstance(compile_commands, list) or not compile_commands:
+        refuse("ci-test-build-identity", f"{variant} CI compile command set is empty")
+    rc, target_out, target_err, _elapsed = phase35.run_bounded(
+        ["ninja", "-C", str(build_root), "-t", "commands", *CI_TEST_TARGETS],
+        timeout=30, output_limit=4_000_000, check=False, absolute_deadline=deadline)
+    if rc != 0 or target_err:
+        refuse("ci-test-build-identity", f"{variant} CI target commands unavailable")
+    target_commands = [line for line in target_out.decode("utf-8", "strict").splitlines() if line.strip()]
+    command_metadata = {"compile_commands": compile_commands,
+                        "effective_target_commands": target_commands}
+    normalized = normalized_commands(command_metadata, source, build_root)
+    command_digest = sha_bytes(canonical(normalized))
+    for command in target_commands:
+        if any(flag in command for flag in (" -pg", " -finstrument", " -fprofile", " --coverage", " -fsanitize")):
+            refuse("ci-test-profiled-build", f"{variant} focused test build has a profiling flag")
+
+    rows_after, source_rows_sha256, source_head_after = phase35.current_source_manifest(source)
+    if source_head_after != source_identity["source_head"] or \
+            source_rows_sha256 != source_identity[variant + "_rows_sha256"]:
+        refuse("source-identity-mismatch", f"{variant} CI test source rows differ")
+    wrap_error(variant + " CI test source tree",
+               lambda: phase36.verify_manifest_tree(source, rows_after))
+    selector_path = run_dir / selector_record.get("path", "")
+    selector_raw = safe_regular(selector_path, max_bytes=10_000,
+                                label="exact CI test selector")
+    expected_selector = ("\n".join(CI_EXPLICIT_TEST_NAMES) + "\n").encode("utf-8")
+    if selector_path.parent != run_dir or sha_bytes(selector_raw) != selector_record.get("sha256") or \
+            selector_raw != expected_selector or selector_record.get("explicit_tests") != list(CI_EXPLICIT_TEST_NAMES):
+        refuse("ci-test-selector-failed", "test selector file differs from the exact three explicit names")
+
+    selection_argv = ci_test_preview_argv(build_root, selector_path)
+    rc, selection_out, selection_err, _elapsed = phase35.run_bounded(
+        selection_argv, timeout=30, output_limit=2_000_000,
+        check=False, absolute_deadline=deadline)
+    selection_logs = persist_command_log(run_dir, f"{variant}-ci-selection", selection_out, selection_err)
+    if rc != 0:
+        refuse("ci-test-selection-failed", f"{variant} exact CTest selection preview failed")
+    try:
+        selection_doc = json.loads(selection_out)
+        displayed_names = [row.get("name") for row in selection_doc.get("tests", [])]
+    except (json.JSONDecodeError, AttributeError) as exc:
+        refuse("ci-test-selection-failed", f"{variant} CTest selection preview malformed: {exc}")
+    if len(displayed_names) != len(set(displayed_names)) or \
+            not set(CI_EFFECTIVE_TEST_NAMES).issubset(displayed_names):
+        refuse("ci-test-selection-mismatch", f"{variant} registry inventory omits required names: {displayed_names}")
+
+    selection_record = {"explicit_tests": list(CI_EXPLICIT_TEST_NAMES),
+                        "fixture_setup_tests": list(CI_FIXTURE_SETUP_NAMES),
+                        "selector_file": selector_record["path"],
+                        "selector_file_sha256": selector_record["sha256"],
+                        "preview_kind": "full-registry-inventory",
+                        "preview_names": displayed_names,
+                        "preview_unrelated_registry_names": sorted(
+                            set(displayed_names) - set(CI_EFFECTIVE_TEST_NAMES)),
+                        "argv": selection_argv, "logs": selection_logs}
+    expected_digest = source_identity[variant + "_rows_sha256"]
+    compiler_info = {"path": compiler, "version": compiler_version}
+    metadata = {"generator": "Ninja", "build_type": cache_fields["CMAKE_BUILD_TYPE"],
+                "architecture": platform.machine(), "system": platform.system(),
+                "cmake_version": cmake_version, "ninja_version": ninja_version,
+                "compiler": compiler_info, "cache_fields": cache_fields,
+                "compile_commands_sha256": sha_bytes(compile_raw),
+                "effective_target_commands_sha256": sha_bytes(canonical(target_commands))}
+    result = {"variant": variant, "source_root": str(source),
+              "source_rows_sha256": expected_digest, "build_root": str(build_root),
+              "configure_argv": configure_argv, "configure_status": 0,
+              "build_argv": build_argv, "build_status": 0,
+              "selection": selection_record, "metadata": metadata,
+              "toolchain": benchmark_build["toolchain"],
+              "environment": environment_id, "normalized_commands": normalized,
+              "normalized_commands_sha256": command_digest,
+              "executables": {target: {"path": str(build_root / target),
+                                         "sha256": phase35.sha_file(build_root / target)}
+                              for target in CI_TEST_TARGETS},
+              "logs": {"configure": configure_log, "build": build_log,
+                       "selection": selection_logs},
+              "durations_ns": {"configure": configure_ns,
+                               "configure_wall": int(configure_elapsed * 1e9),
+                               "build": build_ns,
+                               "build_wall": int(build_elapsed * 1e9)}}
+    if preview_only:
+        return result
+
+    junit_path = run_dir / f"{variant}-ci-tests.xml"
+    ctest_argv = ci_test_execution_argv(build_root, selector_path, junit_path)
+    ctest_start = time.monotonic_ns()
+    rc, out, err, ctest_elapsed = phase35.run_bounded(
+        ctest_argv, timeout=min(300.0, max(0.1, deadline - time.monotonic())),
+        output_limit=6_000_000, check=False, absolute_deadline=deadline)
+    ctest_log = persist_command_log(run_dir, f"{variant}-ci-tests", out, err)
+    ctest_ns = time.monotonic_ns() - ctest_start
+    if rc != 0:
+        refuse("ci-test-failed", f"{variant} exact CI test selection exit={rc}")
+    junit_raw = safe_regular(junit_path, max_bytes=1_000_000,
+                             label=f"{variant} focused CI JUnit")
+    try:
+        junit_root = ET.fromstring(junit_raw)
+    except ET.ParseError as exc:
+        refuse("ci-test-junit-invalid", f"{variant} JUnit malformed: {exc}")
+    junit_cases = list(junit_root.iter("testcase"))
+    junit_names = [case.attrib.get("name") for case in junit_cases]
+    if len(junit_names) != len(CI_EFFECTIVE_TEST_NAMES) or \
+            set(junit_names) != set(CI_EFFECTIVE_TEST_NAMES) or \
+            any(case.find(tag) is not None for case in junit_cases for tag in ("failure", "error", "skipped")):
+        refuse("ci-test-junit-invalid", f"{variant} JUnit is missing, skipped, or has unexpected tests: {junit_names}")
+    selection_record["effective_test_names"] = junit_names
+    selection_record["automatic_prerequisites"] = sorted(
+        set(junit_names) - set(CI_EXPLICIT_TEST_NAMES))
+
+    result.update({"ctest_argv": ctest_argv, "ctest_status": 0,
+                   "ctest_logs": ctest_log, "junit_path": junit_path.name,
+                   "junit_sha256": sha_bytes(junit_raw), "junit_tests": junit_names})
+    result["logs"]["ctest"] = ctest_log
+    result["durations_ns"].update({"ctest": ctest_ns,
+                                    "ctest_wall": int(ctest_elapsed * 1e9)})
+    return result
+
+
+def collect_ci_selection_check(phase35: Any, phase36: Any) -> Path:
+    invocation, run_dir = new_run_directory()
+    scratch = new_scratch(invocation)
+    owner_before = owner_fingerprint(phase35)
+    env, environment_id = build_environment()
+    started = time.monotonic()
+    deadline = started + MAX_CI_SELECTOR_SECONDS
+    attempted = ["strict receipt/patch preflight and source reconstruction"]
+    selector_record: dict[str, Any] | None = None
+    source: dict[str, Any] | None = None
+    test_build: dict[str, Any] | None = None
+    controls: dict[str, str] | None = None
+    final_error: Exception | None = None
+    try:
+        receipt, candidate, profile = load_authorities(phase35, phase36)
+        source = reconstruct_pair(scratch, deadline, phase35, phase36, receipt, candidate)
+        controls = preflight_self_test(receipt, candidate, profile,
+                                       Path(source["baseline_source"]),
+                                       Path(source["candidate_source"]), phase35, phase36)
+        toolchain_root = phase35.trusted_toolchain_root(Path(receipt["toolchain"]["root"]))
+        selector_record = write_ci_selector_file(run_dir)
+        attempted.append("baseline-only test CI Release configure/build and CTest JSON preview")
+        test_build = collect_ci_test_build(
+            {"toolchain": receipt["toolchain"]}, "baseline", source, receipt,
+            candidate, toolchain_root, run_dir, env, environment_id, phase35,
+            phase36, deadline, selector_record, preview_only=True)
+        preview_names = test_build["selection"].get("preview_names", [])
+        if not set(CI_EFFECTIVE_TEST_NAMES).issubset(preview_names):
+            refuse("ci-test-selection-mismatch", "registry inventory omits one of the seven required names")
+    except Exception as exc:
+        final_error = exc
+    finally:
+        try:
+            shutil.rmtree(scratch)
+        except OSError as exc:
+            if final_error is None:
+                final_error = CompareError("scratch-cleanup-failed", str(exc))
+        scratch_absent = not scratch.exists()
+        if not scratch_absent:
+            final_error = CompareError("scratch-cleanup-failed", str(scratch))
+        try:
+            owner_after = verify_owner_fingerprint(owner_before, phase35)
+        except Exception as exc:
+            owner_after = owner_fingerprint(phase35)
+            if final_error is None:
+                final_error = exc
+
+        preview_names: list[str] = []
+        preview_path = run_dir / "baseline-ci-selection.stdout"
+        if preview_path.is_file() and not preview_path.is_symlink():
+            try:
+                preview_doc = json.loads(safe_regular(
+                    preview_path, max_bytes=2_000_000, label="CI selector preview"))
+                preview_names = [row.get("name") for row in preview_doc.get("tests", [])]
+            except Exception:
+                preview_names = []
+        receipt = {
+            "schema": "gamebloke.phase37-ci-selector-check/1",
+            "invocation_id": invocation,
+            "status": "passed" if final_error is None else "refused",
+            "created_utc": datetime.now(timezone.utc).isoformat(),
+            "attempted": attempted,
+            "reason": str(final_error) if final_error is not None else None,
+            "source": source,
+            "selector": selector_record,
+            "explicit_tests": list(CI_EXPLICIT_TEST_NAMES),
+            "fixture_setup_tests": list(CI_FIXTURE_SETUP_NAMES),
+            "preview_names": preview_names,
+            "expected_effective_names": sorted(CI_EFFECTIVE_TEST_NAMES),
+            "ctest_execution_launched": False,
+            "test_build": test_build,
+            "preflight_controls": controls,
+            "environment": environment_id,
+            "durations_ns": {"total": int((time.monotonic() - started) * 1e9)},
+            "owner_state": {"before": owner_before, "after": owner_after,
+                            "unchanged": owner_before == owner_after},
+            "scratch_cleanup": {"path": str(scratch), "absent": scratch_absent},
+            "evidence_files": evidence_file_inventory(
+                run_dir, exclude=("ci-selector-check.json",)),
+        }
+        write_atomic_json(run_dir / "ci-selector-check.json", receipt)
+
+    check_path = run_dir / "ci-selector-check.json"
+    if final_error is not None:
+        print(f"phase37: CI selector check refused receipt={check_path} reason={final_error}",
+              file=sys.stderr)
+        raise final_error
+    print(f"phase37: CI selector check passed receipt={check_path} "
+          f"sha256={sha_bytes(safe_regular(check_path, max_bytes=4_000_000))}")
+    return check_path
+
+
+def summarize_comparison(samples: list[dict[str, Any]], pairs: list[dict[str, Any]],
+                         receipt: dict[str, Any]) -> dict[str, Any]:
+    rates = {variant: [float(sample["throughput_fps"]) for sample in samples
+                       if sample["variant"] == variant]
+             for variant in ("baseline", "candidate")}
+    historical = [MEASURED_FRAMES * 1_000_000_000 /
+                  row["record"]["window"]["elapsed_ns"]
+                  for row in receipt["samples"] if row.get("mode") == "core"]
+    if any(len(values) != 6 for values in rates.values()) or len(historical) != 5:
+        refuse("missing-samples", "fresh six-pair or historical five-sample population is incomplete")
+    baseline_median = statistics.median(rates["baseline"])
+    candidate_median = statistics.median(rates["candidate"])
+    historical_spread = max(historical) - min(historical)
+    fresh_baseline_spread = max(rates["baseline"]) - min(rates["baseline"])
+    pair_deltas = []
+    for pair in pairs:
+        first_id, second_id = pair["sample_ids"]
+        first = next(row for row in samples if row["sample_id"] == first_id)
+        second = next(row for row in samples if row["sample_id"] == second_id)
+        by_variant = {first["variant"]: first, second["variant"]: second}
+        pair_deltas.append(by_variant["candidate"]["throughput_fps"] -
+                           by_variant["baseline"]["throughput_fps"])
+    median_pair_delta = statistics.median(pair_deltas)
+    gain = candidate_median - baseline_median
+    verified = median_pair_delta > 0 and gain > fresh_baseline_spread
+    return {"fresh": {variant: {"count": len(rates[variant]),
+                               "min_fps": min(rates[variant]),
+                               "median_fps": statistics.median(rates[variant]),
+                               "max_fps": max(rates[variant]),
+                               "spread_fps": max(rates[variant]) - min(rates[variant])}
+                      for variant in rates},
+            "historical_phase35_core_range_fps": {"min": min(historical), "max": max(historical),
+                                                  "spread": historical_spread,
+                                                  "receipt_source_head": receipt["source"]["head"],
+                                                  "sample_count": len(historical)},
+            "fresh_baseline_range_spread_fps": fresh_baseline_spread,
+            "paired_delta_fps": pair_deltas, "median_paired_delta_fps": median_pair_delta,
+            "median_gain_fps": gain,
+            "median_gain_percent": (gain / baseline_median * 100.0) if baseline_median else None,
+            "perf04": "verified improvement" if verified else "pending: gain does not clear historical spread"}
+
+
 def write_atomic_json(path: Path, data: Any) -> str:
     if path.exists() or path.is_symlink():
         refuse("stale-output", str(path))
@@ -1005,6 +1604,579 @@ def run_preflight_self_test(phase35: Any, phase36: Any) -> None:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def evidence_file_inventory(run_dir: Path, *,
+                            exclude: tuple[str, ...] = ("comparison.json",)) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for path in sorted(run_dir.iterdir()):
+        if path.is_symlink() or not path.is_file():
+            refuse("unsafe-evidence-file", str(path))
+        if path.name in exclude:
+            continue
+        result[path.name] = sha_bytes(safe_regular(path, max_bytes=8_000_000,
+                                                  label="retained Phase 37 evidence"))
+    return result
+
+
+def validate_route_records(routes: list[dict[str, Any]], run_dir: Path,
+                           phase35: Any) -> None:
+    if len(routes) != 2 or {route.get("variant") for route in routes} != {"baseline", "candidate"}:
+        refuse("missing-route", "both baseline and candidate focused routes are required")
+    for route in routes:
+        variant = route["variant"]
+        if route.get("status") != "passed" or route.get("selected_tests") != list(ADMITTED_ROUTE_NAMES):
+            refuse("missing-route", f"{variant} focused route is failed, skipped, or incomplete")
+        scratch = Path("/private/tmp") / f"gamebloke-phase37-{run_dir.name.removeprefix('run-')}" / variant
+        build_root = scratch / "build/phase35-release"
+        expected_pattern = "^(" + "|".join(re.escape(name) for name in ADMITTED_ROUTE_NAMES) + ")$"
+        expected_argv = ["ctest", "--test-dir", str(build_root), "-R", expected_pattern,
+                         "--output-on-failure", "--verbose", "--output-junit",
+                         str(run_dir / f"{variant}-ctest.xml")]
+        if route.get("argv") != expected_argv or route.get("exit_status") != 0 or \
+                not isinstance(route.get("elapsed_ns"), int) or route["elapsed_ns"] <= 0:
+            refuse("route-identity-mismatch", f"{variant} CTest selection/command identity differs")
+        junit_name = f"{variant}-ctest.xml"
+        collection_name = f"{variant}-homebrew-collection.json"
+        if route.get("junit_path") != junit_name or route.get("route_collection_path") != collection_name:
+            refuse("route-identity-mismatch", f"{variant} route evidence path differs")
+        junit = safe_regular(run_dir / junit_name, max_bytes=1_000_000, label=f"{variant} CTest JUnit")
+        if sha_bytes(junit) != route.get("junit_sha256"):
+            refuse("route-identity-mismatch", f"{variant} CTest JUnit digest differs")
+        try:
+            root = ET.fromstring(junit)
+        except ET.ParseError as exc:
+            refuse("junit-malformed", f"{variant}: {exc}")
+        cases = list(root.iter("testcase"))
+        names = [case.attrib.get("name") for case in cases]
+        if len(names) != len(ADMITTED_ROUTE_NAMES) or set(names) != set(ADMITTED_ROUTE_NAMES) or \
+                any(case.find(tag) is not None for case in cases for tag in ("failure", "error", "skipped")):
+            refuse("missing-route", f"{variant} required CTest selection is missing, failed, or skipped")
+        collection_raw = safe_regular(run_dir / collection_name, max_bytes=8_000_000,
+                                      label=f"{variant} homebrew collection")
+        if sha_bytes(collection_raw) != route.get("route_collection_sha256"):
+            refuse("route-identity-mismatch", f"{variant} route collection digest differs")
+        try:
+            phase35.check_collection(json.loads(collection_raw), require_matrix=False)
+        except Exception as exc:
+            refuse("missing-route", f"{variant} homebrew route collection: {exc}")
+        logs = route.get("ctest_logs")
+        if not isinstance(logs, dict):
+            refuse("missing-route", f"{variant} CTest log identities missing")
+        if logs.get("stdout_path") != f"{variant}-ctest.stdout" or \
+                logs.get("stderr_path") != f"{variant}-ctest.stderr":
+            refuse("route-identity-mismatch", f"{variant} CTest log path is not the task-owned artifact")
+        stdout_bytes = safe_regular(run_dir / logs["stdout_path"], max_bytes=8_000_000,
+                                    label=f"{variant} CTest stdout")
+        stdout_raw = stdout_bytes.decode("utf-8", "replace")
+        err = safe_regular(run_dir / logs["stderr_path"], max_bytes=8_000_000,
+                           label=f"{variant} CTest stderr")
+        if sha_bytes(stdout_bytes) != logs.get("stdout_sha256") or \
+                sha_bytes(err) != logs.get("stderr_sha256"):
+            refuse("route-identity-mismatch", f"{variant} CTest log digest differs")
+        out = stdout_raw
+        hashes: dict[str, str] = {}
+        for scenario in ("right", "right-repeat", "no-right"):
+            match = re.search(rf"homebrew-rkanoid: scenario={re.escape(scenario)} semantic=\S+ frame=\S+ emitted=true byte_length=76800 sha256=([0-9a-f]{{64}})", out)
+            if match is None:
+                refuse("missing-route", f"{variant} {scenario} frame witness missing")
+            hashes[scenario] = match.group(1)
+        if route.get("frame_witness_sha256") != hashes or \
+                hashes["right"] != hashes["right-repeat"] or hashes["right"] == hashes["no-right"] or \
+                route.get("checks") != {"replay_equal": True, "changed_input_differs": True,
+                                         "short_work_refused": True}:
+            refuse("route-evidence-mismatch", f"{variant} homebrew witness or negative control differs")
+
+
+def validate_ci_test_builds(records: list[dict[str, Any]], source: dict[str, Any],
+                            receipt: dict[str, Any], host: dict[str, Any],
+                            environment: dict[str, Any], run_dir: Path,
+                            selector_record: dict[str, Any],
+                            phase35: Any) -> dict[str, Any]:
+    if len(records) != 2 or [row.get("variant") for row in records] != ["baseline", "candidate"]:
+        refuse("ci-test-build-incomplete", "both receipt-bound CI test builds are required in order")
+    selector_path = run_dir / "ci-explicit-tests.txt"
+    selector_raw = safe_regular(selector_path, max_bytes=10_000,
+                                label="exact CI test selector")
+    expected_selector = ("\n".join(CI_EXPLICIT_TEST_NAMES) + "\n").encode("utf-8")
+    if selector_record != {"path": selector_path.name,
+                           "sha256": sha_bytes(expected_selector),
+                           "explicit_tests": list(CI_EXPLICIT_TEST_NAMES)} or \
+            selector_raw != expected_selector:
+        refuse("ci-test-selector-failed", "retained selector file is not the exact three-name list")
+
+    def verify_log(log: Any, label: str, expected_prefix: str) -> None:
+        if not isinstance(log, dict):
+            refuse("ci-test-evidence-invalid", f"{label} log identity is missing")
+        stdout_name = expected_prefix + ".stdout"
+        stderr_name = expected_prefix + ".stderr"
+        if log.get("stdout_path") != stdout_name or log.get("stderr_path") != stderr_name:
+            refuse("ci-test-evidence-invalid", f"{label} log paths differ")
+        for key, name, digest_key, size_key in (
+                ("stdout", stdout_name, "stdout_sha256", "stdout_size"),
+                ("stderr", stderr_name, "stderr_sha256", "stderr_size")):
+            raw = safe_regular(run_dir / name, max_bytes=8_000_000,
+                               label=f"{label} {key}")
+            if sha_bytes(raw) != log.get(digest_key) or len(raw) != log.get(size_key):
+                refuse("ci-test-evidence-invalid", f"{label} {key} digest/size differs")
+
+    for record in records:
+        variant = record["variant"]
+        scratch = Path("/private/tmp") / f"gamebloke-phase37-{run_dir.name.removeprefix('run-')}" / variant
+        source_root = scratch
+        build_root = source_root / "build/phase37-ci-tests"
+        expected_compiler = receipt["build"]["compiler"]["path"]
+        expected_configure = ci_test_configure_argv(source_root, build_root, expected_compiler)
+        expected_build = ci_test_build_argv(build_root)
+        if record.get("source_root") != str(source_root) or \
+                record.get("build_root") != str(build_root) or \
+                record.get("source_rows_sha256") != source.get(variant + "_rows_sha256"):
+            refuse("source-identity-mismatch", f"{variant} CI test build source rows/path differ")
+        if record.get("configure_argv") != expected_configure or record.get("configure_status") != 0 or \
+                record.get("build_argv") != expected_build or record.get("build_status") != 0:
+            refuse("ci-test-build-identity", f"{variant} CI test configure/build argv differs")
+        metadata = record.get("metadata")
+        expected_cache = {
+            "CMAKE_C_COMPILER": expected_compiler,
+            "CMAKE_BUILD_TYPE": "Release",
+            "CMAKE_C_FLAGS": "",
+            "CMAKE_C_FLAGS_RELEASE": "-O3 -DNDEBUG",
+            "CMAKE_COMPILE_WARNING_AS_ERROR": "ON",
+            "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+            "GBL_LANE": "ci",
+            "GBL_DIAGNOSTIC_STAGE": "admitted",
+        }
+        if not isinstance(metadata, dict) or metadata.get("cache_fields") != expected_cache or \
+                metadata.get("generator") != "Ninja" or metadata.get("build_type") != "Release" or \
+                metadata.get("system") != host.get("system") or \
+                metadata.get("architecture") != host.get("architecture") or \
+                metadata.get("compiler") != receipt["build"].get("compiler") or \
+                metadata.get("cmake_version") != receipt["build"].get("cmake_version") or \
+                metadata.get("ninja_version") != receipt["build"].get("ninja_version"):
+            refuse("ci-test-build-identity", f"{variant} CI test host/compiler/Release identity differs")
+        if record.get("toolchain") != receipt.get("toolchain") or \
+                record.get("environment") != environment:
+            refuse("ci-test-build-identity", f"{variant} CI test toolchain/environment differs")
+        executables = record.get("executables")
+        if not isinstance(executables, dict) or set(executables) != set(CI_TEST_TARGETS):
+            refuse("ci-test-build-identity", f"{variant} CI test executables are incomplete")
+        for target, executable in executables.items():
+            expected_path = str(build_root / target)
+            if not isinstance(executable, dict) or executable.get("path") != expected_path or \
+                    not re.fullmatch(r"[0-9a-f]{64}", str(executable.get("sha256", ""))):
+                refuse("ci-test-build-identity", f"{variant} {target} executable identity is malformed")
+        normalized = record.get("normalized_commands")
+        if not isinstance(normalized, dict) or \
+                sha_bytes(canonical(normalized)) != record.get("normalized_commands_sha256"):
+            refuse("ci-test-build-identity", f"{variant} normalized CI commands digest differs")
+        if metadata.get("compile_commands_sha256") is None or \
+                not re.fullmatch(r"[0-9a-f]{64}", str(metadata["compile_commands_sha256"])) or \
+                metadata.get("effective_target_commands_sha256") is None or \
+                not re.fullmatch(r"[0-9a-f]{64}", str(metadata["effective_target_commands_sha256"])):
+            refuse("ci-test-build-identity", f"{variant} raw CI command digests are malformed")
+        for command in normalized.get("effective_target_commands", []):
+            if any(flag in command for flag in (" -pg", " -finstrument", " -fprofile", " --coverage", " -fsanitize")):
+                refuse("ci-test-profiled-build", f"{variant} focused test build has a profiling flag")
+
+        selection = record.get("selection")
+        expected_selection_argv = ci_test_preview_argv(build_root, selector_path)
+        if not isinstance(selection, dict) or selection.get("explicit_tests") != list(CI_EXPLICIT_TEST_NAMES) or \
+                selection.get("fixture_setup_tests") != list(CI_FIXTURE_SETUP_NAMES) or \
+                selection.get("selector_file") != selector_path.name or \
+                selection.get("selector_file_sha256") != selector_record["sha256"] or \
+                selection.get("argv") != expected_selection_argv:
+            refuse("ci-test-selection-mismatch", f"{variant} explicit selector/setup inventory differs")
+        preview = selection.get("preview_names")
+        if (not isinstance(preview, list) or len(preview) != len(set(preview)) or
+                not set(CI_EFFECTIVE_TEST_NAMES).issubset(preview) or
+                selection.get("preview_kind") != "full-registry-inventory" or
+                selection.get("preview_unrelated_registry_names") !=
+                sorted(set(preview) - set(CI_EFFECTIVE_TEST_NAMES))):
+            refuse("ci-test-selection-mismatch", f"{variant} CTest registry inventory differs")
+        expected_ctest = ci_test_execution_argv(build_root, selector_path,
+                                                run_dir / f"{variant}-ci-tests.xml")
+        if record.get("ctest_argv") != expected_ctest or record.get("ctest_status") != 0:
+            refuse("ci-test-selection-mismatch", f"{variant} executed CTest selector differs")
+        junit_name = f"{variant}-ci-tests.xml"
+        if record.get("junit_path") != junit_name:
+            refuse("ci-test-junit-invalid", f"{variant} JUnit path differs")
+        junit_raw = safe_regular(run_dir / junit_name, max_bytes=1_000_000,
+                                 label=f"{variant} CI test JUnit")
+        if sha_bytes(junit_raw) != record.get("junit_sha256"):
+            refuse("ci-test-junit-invalid", f"{variant} JUnit digest differs")
+        try:
+            junit_root = ET.fromstring(junit_raw)
+        except ET.ParseError as exc:
+            refuse("ci-test-junit-invalid", f"{variant} JUnit malformed: {exc}")
+        cases = list(junit_root.iter("testcase"))
+        names = [case.attrib.get("name") for case in cases]
+        expected_prerequisites = sorted(set(CI_EFFECTIVE_TEST_NAMES) - set(CI_EXPLICIT_TEST_NAMES))
+        if len(names) != len(CI_EFFECTIVE_TEST_NAMES) or set(names) != set(CI_EFFECTIVE_TEST_NAMES) or \
+                record.get("junit_tests") != names or \
+                selection.get("effective_test_names") != names or \
+                selection.get("automatic_prerequisites") != expected_prerequisites or \
+                any(case.find(tag) is not None for case in cases for tag in ("failure", "error", "skipped")):
+            refuse("ci-test-junit-invalid", f"{variant} JUnit missing/skipped/unexpected tests: {names}")
+
+        logs = record.get("logs")
+        if not isinstance(logs, dict):
+            refuse("ci-test-evidence-invalid", f"{variant} CI command logs are missing")
+        log_prefixes = {"configure": "configure", "build": "build",
+                        "selection": "selection", "ctest": "tests"}
+        for kind, suffix in log_prefixes.items():
+            log = logs.get(kind)
+            expected_prefix = f"{variant}-ci-{suffix}"
+            verify_log(log, f"{variant} CI {kind}", expected_prefix)
+        if selection.get("logs") != logs.get("selection") or record.get("ctest_logs") != logs.get("ctest"):
+            refuse("ci-test-evidence-invalid", f"{variant} selector/CTest log references differ")
+        durations = record.get("durations_ns")
+        if not isinstance(durations, dict) or any(not isinstance(durations.get(key), int) or durations[key] <= 0
+                for key in ("configure", "build", "ctest")):
+            refuse("ci-test-evidence-invalid", f"{variant} CI configure/build/CTest durations are missing")
+
+    return compare_build_command_sets(
+        records[0]["normalized_commands"], records[1]["normalized_commands"],
+        receipt["source"]["head"], require_macro_presence=False)
+
+
+def validate_comparison_payload(doc: dict[str, Any], receipt: dict[str, Any], candidate: dict[str, Any],
+                                phase35: Any, run_dir: Path) -> None:
+    if doc.get("schema") != "gamebloke.phase37-comparison/1" or doc.get("status") != "passed":
+        refuse("comparison-schema-mismatch", "comparison receipt is not a complete passed record")
+    invocation = doc.get("invocation_id")
+    if not isinstance(invocation, str) or run_dir.name != "run-" + invocation:
+        refuse("wrong-invocation", "receipt does not identify its exact evidence directory")
+    source = doc.get("source")
+    candidate_source = candidate.get("source", {})
+    if not isinstance(source, dict) or source.get("source_head") != receipt["source"]["head"] or \
+            source.get("baseline_rows_sha256") != candidate_source.get("base_rows_sha256") or \
+            source.get("candidate_rows_sha256") != candidate_source.get("candidate_rows_sha256") or \
+            source.get("patch_sha256") != candidate.get("patch", {}).get("sha256"):
+        refuse("source-identity-mismatch", "comparison source/patch fingerprints differ from validated authorities")
+    scratch_root = Path("/private/tmp") / f"gamebloke-phase37-{invocation}"
+    if source.get("baseline_source") != str(scratch_root / "baseline") or \
+            source.get("candidate_source") != str(scratch_root / "candidate") or \
+            source.get("changed_paths") != ["src/machine.c"] or source.get("reverse_check") != "passed":
+        refuse("source-identity-mismatch", "comparison source reconstruction evidence differs")
+    if doc.get("candidate_authority") != {
+            "base_rows_sha256": candidate_source.get("base_rows_sha256"),
+            "candidate_rows_sha256": candidate_source.get("candidate_rows_sha256"),
+            "patch_sha256": candidate.get("patch", {}).get("sha256")}:
+        refuse("source-identity-mismatch", "comparison candidate authority binding differs")
+    expected_scope = {"profile": PROFILE, "mode": "core/neutral", "fixture_id": FIXTURE_ID,
+                      "fixture_sha256": FIXTURE_SHA256, "warmup_frames": WARMUP_FRAMES,
+                      "measured_frames": MEASURED_FRAMES, "smoke_excluded": True}
+    if doc.get("scope") != expected_scope:
+        refuse("wrong-profile", "comparison workload/profile scope differs")
+    host = doc.get("host")
+    if not isinstance(host, dict) or host.get("system") != receipt["build"].get("system") or \
+            host.get("architecture") != receipt["build"].get("architecture") or \
+            host.get("clock") != "CLOCK_MONOTONIC":
+        refuse("wrong-profile-host", "comparison host/clock differs from the validated receipt")
+    environment = doc.get("environment")
+    if not isinstance(environment, dict) or environment.get("keys") != sorted(BUILD_ENV_KEYS) or \
+            not isinstance(environment.get("sha256"), str) or \
+            not re.fullmatch(r"[0-9a-f]{64}", environment["sha256"]):
+        refuse("wrong-build-environment", "build environment identity is malformed")
+    builds = doc.get("builds")
+    if not isinstance(builds, list) or len(builds) != 2:
+        refuse("build-pair-incomplete", "both build identities are required")
+    for index, build in enumerate(builds):
+        variant = "baseline" if index == 0 else "candidate"
+        scratch = Path("/private/tmp") / f"gamebloke-phase37-{invocation}" / variant
+        if build.get("variant") != variant or build.get("source_root") != str(scratch) or \
+                build.get("build_root") != str(scratch / "build/phase35-release"):
+            refuse("wrong-build-identity", f"{variant} scratch/build identity differs")
+        if build.get("source_rows_sha256") != source.get(variant + "_rows_sha256"):
+            refuse("source-identity-mismatch", f"{variant} source row digest differs")
+        for digest in (build.get("executable_sha256"), build.get("runner_sha256")):
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                refuse("wrong-build-identity", f"{variant} executable digest is malformed")
+    if builds[0].get("toolchain") != builds[1].get("toolchain"):
+        refuse("toolchain-mismatch", "retained build toolchain identities differ")
+    if builds[0].get("toolchain") != receipt.get("toolchain"):
+        refuse("toolchain-mismatch", "retained build toolchain differs from the receipt")
+    for field in ("generator", "build_type", "architecture", "system", "cmake_version", "ninja_version", "compiler"):
+        if builds[0].get("metadata", {}).get(field) != builds[1].get("metadata", {}).get(field):
+            refuse("build-identity-mismatch", f"retained build metadata differs: {field}")
+    if builds[0].get("metadata", {}).get("build_type") != "Release" or \
+            builds[0].get("metadata", {}).get("generator") != receipt["build"].get("generator") or \
+            builds[0].get("metadata", {}).get("compiler") != receipt["build"].get("compiler") or \
+            builds[0].get("metadata", {}).get("system") != receipt["build"].get("system") or \
+            builds[0].get("metadata", {}).get("architecture") != receipt["build"].get("architecture"):
+        refuse("build-identity-mismatch", "retained build metadata differs from Phase 35 receipt")
+    commands = compare_build_command_sets(builds[0].get("normalized_commands", {}),
+                                          builds[1].get("normalized_commands", {}),
+                                          receipt["source"]["head"])
+    if commands != doc.get("build_command_comparison"):
+        refuse("build-command-mismatch", "retained command comparison does not recompute")
+    ci_test_builds = doc.get("ci_test_builds")
+    if not isinstance(ci_test_builds, list):
+        refuse("ci-test-build-incomplete", "separate CI test-build evidence is missing")
+    ci_test_selector = doc.get("ci_test_selector")
+    if not isinstance(ci_test_selector, dict):
+        refuse("ci-test-selector-failed", "retained exact selector-file identity is missing")
+    ci_test_commands = validate_ci_test_builds(ci_test_builds, source, receipt, host,
+                                               environment, run_dir, ci_test_selector, phase35)
+    if ci_test_commands != doc.get("ci_test_command_comparison"):
+        refuse("ci-test-build-identity", "retained CI test command comparison does not recompute")
+    samples = doc.get("samples")
+    if not isinstance(samples, list):
+        refuse("missing-samples", "timed sample list is missing")
+    pairs = validate_sample_population(samples, builds, source, receipt, phase35)
+    if pairs != doc.get("pairs"):
+        refuse("pair-evidence-mismatch", "stored pair schedule/gaps differ from recomputed pairs")
+    replays = doc.get("replays")
+    if not isinstance(replays, list) or len(replays) != 4:
+        refuse("missing-replay", "exactly two untimed neutral replays per variant are required")
+    replay_ids = {sample["record_id"] for sample in samples}
+    replay_keys: set[tuple[str, int]] = set()
+    baseline_record = next(row["record"] for row in receipt["samples"]
+                           if row.get("mode") == "core" and row.get("scenario") == "neutral")
+    expected_guest, expected_output = phase35.sample_guest_identity(baseline_record), phase35.output_identity(baseline_record)
+    for replay in replays:
+        variant, number = replay.get("variant"), replay.get("replay_number")
+        key = (variant, number)
+        record = replay.get("raw_record")
+        if variant not in ("baseline", "candidate") or number not in (1, 2) or key in replay_keys or \
+                not isinstance(record, dict) or replay.get("id") != record.get("id") or record.get("id") in replay_ids:
+            refuse("reused-sample", "neutral replay identity is missing or reused")
+        replay_keys.add(key)
+        replay_ids.add(record["id"])
+        expected_argv = [builds[0 if variant == "baseline" else 1]["metadata"]["executable"]["path"],
+                         "--rom", str(receipt["fixture"]["image"]["path"]), "--mode", "core",
+                         "--scenario", "neutral", "--untimed"]
+        if replay.get("argv") != expected_argv or replay.get("exit_status") != 0:
+            refuse("replay-mismatch", f"{variant} replay argv/status differs")
+        try:
+            work = phase35.guest_work_or_refusal(record, mode="core", scenario="neutral", timed=False)
+            video = phase35.valid_video(record)
+            output = phase35.validate_mode_output(record, "core")
+        except Exception as exc:
+            refuse("replay-mismatch", str(exc))
+        if phase35.sample_guest_identity(record) != expected_guest or phase35.output_identity(record) != expected_output or \
+                replay.get("work_validated") != work or replay.get("video_validated") != video or \
+                replay.get("audio") != output["audio"] or replay.get("callbacks") != output["callbacks"]:
+            refuse("replay-mismatch", f"{variant} replay work/output differs from receipt")
+    if replay_keys != {(variant, number) for variant in ("baseline", "candidate") for number in (1, 2)}:
+        refuse("missing-replay", "neutral replay variant/number set differs")
+    if replay_ids != {sample["record_id"] for sample in samples} | {replay["id"] for replay in replays}:
+        refuse("reused-sample", "timed and replay identity inventory differs")
+    routes = doc.get("routes")
+    if not isinstance(routes, list):
+        refuse("missing-route", "focused route evidence is missing")
+    validate_route_records(routes, run_dir, phase35)
+    summary = summarize_comparison(samples, pairs, receipt)
+    if summary != doc.get("summary"):
+        refuse("comparison-result-mismatch", "stored comparison result does not recompute")
+    paired_window = doc.get("paired_window_ns")
+    if not isinstance(paired_window, dict) or not all(isinstance(paired_window.get(key), int)
+            for key in ("start", "end", "duration")) or \
+            paired_window["start"] > samples[0]["launch_start_mono_ns"] or \
+            paired_window["end"] < samples[-1]["completion_mono_ns"] or \
+            paired_window["duration"] != paired_window["end"] - paired_window["start"]:
+        refuse("invalid-timing", "paired collection window does not enclose the ordered samples")
+    owner = doc.get("owner_state")
+    if not isinstance(owner, dict) or owner.get("before") != owner.get("after"):
+        refuse("owner-worktree-changed", "owner/index fingerprint changed during comparison")
+    before = owner["before"]
+    if any(before.get(field) != owner["after"].get(field) for field in (
+            "owner_index_entries_sha256", "owner_staged_diff_sha256",
+            "owner_unstaged_diff_sha256", "owner_working_files")):
+        refuse("owner-worktree-changed", "owner-owned source files or index projection changed")
+    inventory = evidence_file_inventory(run_dir)
+    if inventory != doc.get("evidence_files"):
+        refuse("comparison-evidence-mismatch", "retained evidence file set/digest differs")
+
+
+def comparison_validator_self_test(doc: dict[str, Any], receipt: dict[str, Any],
+                                   candidate: dict[str, Any], phase35: Any,
+                                   run_dir: Path) -> dict[str, str]:
+    controls: dict[str, str] = {}
+    def expect(label: str, action: Any) -> None:
+        try:
+            action()
+        except CompareError as exc:
+            if exc.code not in ("guest-or-output-invalid", "work-record-mismatch", "guest-output-mismatch",
+                                "missing-route", "route-identity-mismatch", "ci-test-junit-invalid"):
+                refuse("validator-self-test-failed", f"{label}: unexpected refusal {exc.code}")
+            controls[label] = "refused " + exc.code
+        else:
+            refuse("validator-self-test-failed", f"{label}: tampering was accepted")
+    altered = copy.deepcopy(doc)
+    altered["samples"][0]["raw_record"]["work"]["end_epoch"] += 1
+    expect("changed work with plausible timing", lambda: validate_comparison_payload(altered, receipt, candidate, phase35, run_dir))
+    skipped = copy.deepcopy(doc)
+    skipped["routes"].pop()
+    expect("missing focused route", lambda: validate_comparison_payload(skipped, receipt, candidate, phase35, run_dir))
+    route_skipped = copy.deepcopy(doc)
+    route_skipped["routes"][0]["status"] = "skipped"
+    expect("skipped focused route", lambda: validate_comparison_payload(route_skipped, receipt, candidate, phase35, run_dir))
+    ci_missing_prerequisite = copy.deepcopy(doc)
+    ci_missing_prerequisite["ci_test_builds"][0]["selection"]["automatic_prerequisites"].pop()
+    expect("missing automatic CI fixture prerequisite",
+           lambda: validate_comparison_payload(ci_missing_prerequisite, receipt, candidate, phase35, run_dir))
+    return controls
+
+
+def collect_comparison(phase35: Any, phase36: Any) -> Path:
+    invocation, run_dir = new_run_directory()
+    scratch = new_scratch(invocation)
+    owner_before = owner_fingerprint(phase35)
+    env, environment_id = build_environment()
+    started = time.monotonic()
+    deadline = started + MAX_COMPARISON_SECONDS
+    attempted: list[str] = []
+    skipped: list[str] = []
+    receipt_path = run_dir / "comparison.json"
+    succeeded = False
+    final_error: Exception | None = None
+    try:
+        attempted.append("strict receipt/profile/candidate/patch preflight and source reconstruction")
+        receipt, candidate, profile = load_authorities(phase35, phase36)
+        source = reconstruct_pair(scratch, deadline, phase35, phase36, receipt, candidate)
+        controls = preflight_self_test(receipt, candidate, profile,
+                                       Path(source["baseline_source"]), Path(source["candidate_source"]),
+                                       phase35, phase36)
+        toolchain_root = phase35.trusted_toolchain_root(Path(receipt["toolchain"]["root"]))
+        templates = build_templates(receipt, candidate, toolchain_root)
+        attempted.append("two matched unprofiled Release builds")
+        builds = []
+        for variant in ("baseline", "candidate"):
+            build = configure_and_build(variant, Path(source[variant + "_source"]), templates,
+                                        run_dir, env, deadline, phase35, toolchain_root)
+            build["source_rows_sha256"] = source[variant + "_rows_sha256"]
+            builds.append(build)
+        command_comparison = compare_builds(builds, phase35, receipt)
+        fixture = check_fixture(phase35, receipt)
+        attempted.append("separate Release CI test builds and exact three-test CTest selector per source")
+        ci_test_selector = write_ci_selector_file(run_dir)
+        ci_test_builds = [collect_ci_test_build(
+            builds[index], variant, source, receipt, candidate, toolchain_root,
+            run_dir, env, environment_id, phase35, phase36, deadline,
+            ci_test_selector)
+            for index, variant in enumerate(("baseline", "candidate"))]
+        ci_test_command_comparison = compare_build_command_sets(
+            ci_test_builds[0]["normalized_commands"], ci_test_builds[1]["normalized_commands"],
+            receipt["source"]["head"], require_macro_presence=False)
+        attempted.append("focused CTest route, right/repeat/no-right witness, and short-work control per build")
+        routes = [collect_route(build, build["variant"], phase35, run_dir, deadline)
+                  for build in builds]
+        attempted.append("two fresh untimed neutral replays per build")
+        replay_ids: set[str] = set()
+        replays: list[dict[str, Any]] = []
+        for build in builds:
+            replays.extend(collect_replays(build, fixture, build["variant"], phase35,
+                                           receipt, deadline, replay_ids))
+        attempted.append("six fresh adjacent balanced unprofiled Release pairs")
+        paired_start = time.monotonic_ns()
+        samples: list[dict[str, Any]] = []
+        for index, variant in enumerate(EXPECTED_VARIANT_ORDER, start=1):
+            if time.monotonic() >= deadline:
+                refuse("comparison-deadline", "25-minute deadline reached during six-pair schedule")
+            build = next(item for item in builds if item["variant"] == variant)
+            samples.append(collect_one(variant, build, fixture, index, phase35, deadline))
+        paired_end = time.monotonic_ns()
+        pairs = validate_sample_population(samples, builds, source, receipt, phase35)
+        summary = summarize_comparison(samples, pairs, receipt)
+        owner_after = verify_owner_fingerprint(owner_before, phase35)
+        doc = {
+            "schema": "gamebloke.phase37-comparison/1", "invocation_id": invocation,
+            "status": "passed", "created_utc": datetime.now(timezone.utc).isoformat(),
+            "scope": {"profile": PROFILE, "mode": "core/neutral", "fixture_id": FIXTURE_ID,
+                      "fixture_sha256": FIXTURE_SHA256, "warmup_frames": WARMUP_FRAMES,
+                      "measured_frames": MEASURED_FRAMES, "smoke_excluded": True},
+            "source": source, "candidate_authority": {
+                "base_rows_sha256": candidate["source"]["base_rows_sha256"],
+                "candidate_rows_sha256": candidate["source"]["candidate_rows_sha256"],
+                "patch_sha256": candidate["patch"]["sha256"]},
+            "preflight_controls": controls,
+            "host": {"system": platform.system(), "release": platform.release(),
+                     "architecture": platform.machine(), "clock": "CLOCK_MONOTONIC"},
+            "environment": environment_id, "builds": builds,
+            "build_command_comparison": command_comparison,
+            "ci_test_selector": ci_test_selector,
+            "ci_test_builds": ci_test_builds,
+            "ci_test_command_comparison": ci_test_command_comparison,
+            "routes": routes, "replays": replays,
+            "samples": samples, "pairs": pairs, "summary": summary,
+            "paired_window_ns": {"start": paired_start, "end": paired_end,
+                                 "duration": paired_end - paired_start},
+            "durations_ns": {"total": int((time.monotonic() - started) * 1e9)},
+            "owner_state": {"before": owner_before, "after": owner_after},
+            "evidence_files": evidence_file_inventory(run_dir),
+        }
+        validate_comparison_payload(doc, receipt,
+                                    {"source": {"candidate_rows_sha256": candidate["source"]["candidate_rows_sha256"],
+                                                 "base_rows_sha256": candidate["source"]["base_rows_sha256"]},
+                                     "patch": {"sha256": candidate["patch"]["sha256"]}},
+                                    phase35, run_dir)
+        write_atomic_json(receipt_path, doc)
+        succeeded = True
+    except Exception as exc:
+        final_error = exc
+        skipped.extend(item for item in ("remaining scheduled pairs", "final comparison validation")
+                       if item not in skipped)
+        if not receipt_path.exists():
+            refusal_doc = {"schema": "gamebloke.phase37-comparison-refusal/1",
+                           "invocation_id": invocation, "status": "refused",
+                           "created_utc": datetime.now(timezone.utc).isoformat(),
+                           "attempted": attempted, "skipped": skipped, "reason": str(exc),
+                           "owner_state_before": owner_before,
+                           "evidence_files": evidence_file_inventory(run_dir)}
+            try:
+                write_atomic_json(receipt_path, refusal_doc)
+            except Exception as write_exc:
+                final_error = write_exc
+    finally:
+        try:
+            shutil.rmtree(scratch)
+        except OSError as exc:
+            if final_error is None:
+                final_error = CompareError("scratch-cleanup-failed", str(exc))
+        if scratch.exists():
+            final_error = CompareError("scratch-cleanup-failed", str(scratch))
+    if final_error is None:
+        try:
+            verify_owner_fingerprint(owner_before, phase35)
+            if not succeeded:
+                refuse("comparison-refused", "full collection was refused; see retained refusal receipt")
+            print(f"phase37: comparison ok receipt={receipt_path} sha256={phase35.sha_file(receipt_path)}")
+        except Exception as exc:
+            final_error = exc
+    if final_error is not None:
+        print(f"phase37: comparison refused receipt={receipt_path} reason={final_error}", file=sys.stderr)
+        raise final_error
+    return receipt_path
+
+
+def validate_comparison_receipt(path: Path, phase35: Any, phase36: Any,
+                                *, self_test: bool) -> None:
+    if path.is_symlink() or not path.is_file():
+        refuse("unsafe-receipt", "comparison receipt must be a regular file")
+    resolved = path.resolve(strict=True)
+    if not resolved.is_relative_to(PHASE37_EVIDENCE.resolve(strict=True)) or resolved.name != "comparison.json":
+        refuse("unsafe-receipt", "comparison receipt must be inside its exact Phase 37 evidence run")
+    run_dir = resolved.parent
+    invocation = run_dir.name.removeprefix("run-")
+    if run_dir.name != "run-" + invocation or not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}", invocation):
+        refuse("wrong-invocation", "evidence directory name is malformed")
+    raw = safe_regular(resolved, max_bytes=32_000_000, label="comparison receipt")
+    try:
+        doc = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        refuse("comparison-malformed", str(exc))
+    receipt, candidate, _profile = load_authorities(phase35, phase36)
+    if doc.get("schema") == "gamebloke.phase37-comparison-refusal/1":
+        refuse("comparison-refused", str(doc.get("reason", "incomplete comparison")))
+    validate_comparison_payload(doc, receipt, candidate, phase35, run_dir)
+    controls = comparison_validator_self_test(doc, receipt, candidate, phase35, run_dir) if self_test else {}
+    digest = sha_bytes(raw)
+    print("phase37: comparison receipt valid " + json.dumps({
+        "path": str(resolved), "sha256": digest,
+        "invocation_id": invocation, "perf04": doc["summary"]["perf04"],
+        "self_test": controls,
+    }, sort_keys=True))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1012,6 +2184,11 @@ def build_parser() -> argparse.ArgumentParser:
     preflight.add_argument("--self-test", action="store_true", required=True)
     collect = sub.add_parser("collect")
     collect.add_argument("--smoke", action="store_true")
+    sub.add_parser("ci-selector-check",
+                   help="build the baseline CI test targets and preview the exact selector file")
+    validate = sub.add_parser("validate")
+    validate.add_argument("--receipt", required=True, type=Path)
+    validate.add_argument("--self-test", action="store_true")
     return parser
 
 
@@ -1024,8 +2201,15 @@ def main() -> int:
             run_preflight_self_test(phase35, phase36)
         elif args.command == "collect" and args.smoke:
             collect_smoke(phase35, phase36)
+        elif args.command == "collect":
+            collect_comparison(phase35, phase36)
+        elif args.command == "ci-selector-check":
+            collect_ci_selection_check(phase35, phase36)
+        elif args.command == "validate":
+            validate_comparison_receipt(args.receipt, phase35, phase36,
+                                        self_test=args.self_test)
         else:
-            refuse("full-collection-not-implemented", "full paired collection is added by the next plan task")
+            refuse("unsupported-command", str(args.command))
         return 0
     except Exception as exc:
         print(f"phase37: refused {exc}", file=sys.stderr)

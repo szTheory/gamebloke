@@ -1,4 +1,6 @@
 import unittest
+import tempfile
+from pathlib import Path
 
 import phase37_compare
 
@@ -22,6 +24,47 @@ class PairIdentityTests(unittest.TestCase):
             phase37_compare.verify_pair(samples)
 
         self.assertEqual("reused-sample", caught.exception.code)
+
+
+class VersionProbeTests(unittest.TestCase):
+    class Runner:
+        def __init__(self, result):
+            self.result = result
+
+        def run_bounded(self, *_args, **_kwargs):
+            return self.result
+
+    def test_version_probe_reads_stdout_after_return_code(self):
+        runner = self.Runner((0, b"cmake version 4.4.3\n", b"", 0.01))
+        version = phase37_compare.checked_command_version(
+            runner, ["cmake", "--version"], "CMake", float("inf"))
+        self.assertEqual("cmake version 4.4.3", version)
+
+    def test_version_probe_rejects_nonzero_exit(self):
+        runner = self.Runner((1, b"", b"missing tool", 0.01))
+        with self.assertRaises(phase37_compare.CompareError) as caught:
+            phase37_compare.checked_command_version(
+                runner, ["cmake", "--version"], "CMake", float("inf"))
+        self.assertEqual("ci-test-build-identity", caught.exception.code)
+
+
+class CTestSelectorFileTests(unittest.TestCase):
+    def test_selector_file_is_exact_and_shared_by_preview_and_execution(self):
+        with tempfile.TemporaryDirectory(prefix="gamebloke-phase37-selector-") as tmp:
+            run_dir = Path(tmp)
+            selector = phase37_compare.write_ci_selector_file(run_dir)
+            selector_path = run_dir / selector["path"]
+            expected = ("\n".join(phase37_compare.CI_EXPLICIT_TEST_NAMES) + "\n").encode()
+            self.assertEqual(expected, selector_path.read_bytes())
+            self.assertEqual(phase37_compare.sha_bytes(expected), selector["sha256"])
+            build = Path("/private/tmp/gamebloke-phase37-selector/build")
+            preview = phase37_compare.ci_test_preview_argv(build, selector_path)
+            execution = phase37_compare.ci_test_execution_argv(
+                build, selector_path, run_dir / "ci-tests.xml")
+            self.assertEqual(preview[preview.index("--tests-from-file") + 1],
+                             execution[execution.index("--tests-from-file") + 1])
+            self.assertEqual(selector_path.as_posix(),
+                             preview[preview.index("--tests-from-file") + 1])
 
 
 if __name__ == "__main__":

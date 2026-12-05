@@ -39,6 +39,50 @@ count, and command positions. The actual values remain recorded. Every other
 token and metadata field stays exact and ordered; no command sorting or other
 normalization is allowed.
 
+## Focused CTest lane deviation (2026-12-05)
+
+**Measured evidence:** The first complete Phase 37 collection attempt retained
+`private/phase37-verified-improvement/evidence/run-20261205T003155Z-b2f44fc2a3/comparison.json`
+with refusal `ctest-selection-mismatch`. Its exact selected CTest names were
+only `homebrew.rkanoid.gameplay` (JUnit SHA-256
+`08a567dfd6347796ab9f47e4b862824b6b8afc573a109226fbe21d8dd9b3fada`); that
+admitted route passed and recorded right/repeat equality, changed-input
+difference, and the Phase 35 short-work refusal. No six-pair timed samples ran.
+At receipt source head `98cc58281fca4d1689003b52029343ed4a8cc150`,
+`tests/inventory/diagnostics-arm.txt` lists only `homebrew.rkanoid.gameplay`.
+The three requested unit/integration test names are present in the source but
+are registered by the `ci`/`asan` lanes, not the receipt-selected admitted
+diagnostics lane.
+
+**Selector preview measurement:** Focused dry-run receipt
+`private/phase37-verified-improvement/evidence/run-20261205T011102Z-ef7ee91fbf/ci-selector-check.json`
+retains selector file `ci-explicit-tests.txt` with SHA-256
+`b950ef23e3a017ad3ba3d7b33d236af8fd463c2d5a491062d8df88ce8754e2f9`. CTest
+4.4.3's `--show-only=json-v1` returned a 31-name registry inventory despite
+the exact selector file; that inventory included all three explicit tests and
+all five fixture setup names. The dry-run did not execute CTest. It completed
+in 10.30 seconds total, including source reconstruction, configure, build, and
+preview; CMake reported 2.3 seconds for configure. The receipt records that
+owner/index state was unchanged and task scratch was removed.
+
+**Narrow remedy:** Preserve the receipt-bound `diagnostics-arm` benchmark
+builds and their exact command comparison. Add one test-only Release
+`GBL_LANE=ci` configuration for each reconstructed baseline/candidate source,
+write a retained selector file with only `time.events.refusal`,
+`dma.sound_refusal`, and `determinism.phase10`, and execute with CTest's
+`--tests-from-file` option. The pinned CTest's `--show-only=json-v1` output is a
+full 31-name registry inventory even with the selector; use it only to confirm
+the seven required names are registered and record unrelated names as
+inventory. Require fresh JUnit with exactly the three selected names plus the
+fixture results. CTest also runs five named fixture setup cases;
+require the seven unique cases in the combined JUnit to pass without skips and
+record the four automatically added names separately (the explicit
+`time.events.refusal` is also one of the setup cases). Bind test builds to the
+same source rows, host compiler, environment, and Release flags. Keep these
+builds and tests before the timed window and report their cost separately. This
+is a local evidence-path change; it does not add a hosted lane or relax the
+required test set.
+
 ## Matched Release comparison
 
 | Question | Alternatives considered | Selected | Why |
