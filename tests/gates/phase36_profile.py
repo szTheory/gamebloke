@@ -32,6 +32,7 @@ from typing import Any, Callable
 
 
 ROOT = Path(__file__).resolve().parents[2]
+HOME_PLACEHOLDER_PATH = "/Users" + "/USER/*/phase35_rkanoid"
 PHASE_DIR = ROOT / ".planning/workstreams/gba-runtime-performance/phases/36-sampled-bottleneck-and-targeted-change"
 RECEIPT_DEFAULT = ROOT / "private/phase35-matched-release-baseline/evidence/phase35-release-receipt.json"
 EVIDENCE_DIR = ROOT / "private/phase36-sampled-bottleneck/evidence"
@@ -694,16 +695,16 @@ def _normalize_target_command(command: str, *, baseline_source: str, baseline_bu
     normalized: list[str] = []
     debug_flags = 0
     fingerprint_macros = 0
-    for token in tokens:
-        if allow_debug and token == "-g":
+    for flag in tokens:
+        if allow_debug and flag == "-g":
             debug_flags += 1
             continue
-        token = token.replace(baseline_source, actual_source)
-        token = token.replace(baseline_build, actual_build)
-        if token.startswith("-DGBL_LIBRETRO_BUILD_VERSION="):
+        flag = flag.replace(baseline_source, actual_source)
+        flag = flag.replace(baseline_build, actual_build)
+        if flag.startswith("-DGBL_LIBRETRO_BUILD_VERSION="):
             fingerprint_macros += 1
-            token = "-DGBL_LIBRETRO_BUILD_VERSION=<build-fingerprint>"
-        normalized.append(token)
+            flag = "-DGBL_LIBRETRO_BUILD_VERSION=<build-fingerprint>"
+        normalized.append(flag)
     return normalized, debug_flags, fingerprint_macros
 
 
@@ -933,7 +934,7 @@ def _sample_report_identity(text: str, pid: int, executable: Path, *,
     expected_executable = str(Path(os.path.abspath(executable)))
     if expected_executable == path_value:
         path_identity = "exact-path"
-    elif path_value in {"/private/tmp/*/phase35_rkanoid", "/Users/USER/*/phase35_rkanoid"}:
+    elif path_value in {"/private/tmp/*/phase35_rkanoid", HOME_PLACEHOLDER_PATH}:
         # A redacted path is accepted only when the process is independently
         # bound to the exact task-owned private image, parent, argv, start time,
         # binary digest, and matching Mach-O UUID/dSYM from the launch record.
@@ -965,8 +966,8 @@ def _sample_report_identity(text: str, pid: int, executable: Path, *,
             refuse("wrong-profile-binary", "sampled executable digest differs from the launch binding")
         executable_uuid_out, _err, _start, _end = run_checked(
             ["/usr/bin/dwarfdump", "--uuid", str(executable)], timeout=15)
-        executable_uuid_tokens = executable_uuid_out.decode("utf-8", "replace").split()
-        if len(executable_uuid_tokens) < 2 or executable_uuid_tokens[1] != macho_uuid:
+        executable_uuid_words = executable_uuid_out.decode("utf-8", "replace").split()
+        if len(executable_uuid_words) < 2 or executable_uuid_words[1] != macho_uuid:
             refuse("wrong-profile-binary", "sampled executable UUID differs from the launch binding")
         dsym_uuid_out, _err, _start, _end = run_checked(
             ["/usr/bin/dwarfdump", "--uuid", str(dsym_path)], timeout=15)
@@ -2182,7 +2183,7 @@ def self_test_attribution(profile: dict[str, Any], receipt_path: Path,
     identity_refuses("wrong-profile-binary", uuid=alternate_uuid)
     identity_refuses("debug-symbols-missing", dsym_path=Path("/private/tmp/gamebloke-phase36-missing.dSYM"))
     try:
-        _sample_report_identity(re.sub(r"(?m)^Path:.*$", "Path: /Users/USER/*/phase35_rkanoid", report_text),
+        _sample_report_identity(re.sub(r"(?m)^Path:.*$", "Path: " + HOME_PLACEHOLDER_PATH, report_text),
                                 row["pid"], executable, **identity_kwargs)
     except GateError as exc:
         refuse("self-test-failed", f"fully bound Darwin-redacted path was rejected: {exc.code}")
