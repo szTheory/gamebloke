@@ -21,10 +21,10 @@ runs the repository-wide shell signal-handler scan, so missing HUP/INT/TERM exit
 paths stop before compiler discovery. It reconciles
 the seven workflow definitions (11 expanded required jobs), their stable names,
 platform/group routing and exact budgets with `cmake/CiJobBudgets.json`.
-Fast jobs use 180 seconds; ASan, Linux ARM diagnostics, and macOS Thumb
-diagnostics use 540 seconds; Linux Thumb diagnostics use 360 seconds; Linux/GCC
-build uses 720 seconds; macOS ARM diagnostics use 900 seconds; and the AppleClang
-build uses 840 seconds. These whole-job allowances
+Fast jobs use 180 seconds; ASan and macOS Thumb diagnostics use 540 seconds;
+Linux Thumb diagnostics use 360 seconds; Linux/GCC build uses 720 seconds; Linux
+and macOS ARM diagnostics use 900 seconds; and the AppleClang build uses 840
+seconds. These whole-job allowances
 include setup and cleanup; they are not emulator performance targets. The existing
 CI routing test includes missing/misbound-budget, renamed/duplicate-job and
 source-pin refusal controls. It also checks explicit admitted stages for all five
@@ -53,8 +53,23 @@ took about 407-430 s: setup 11-19 s, configure 12-14 s, build 113-120 s, and CTe
 CTest stage at 450 s and the lane at 780 s, inside a 900 s job budget. Other jobs
 with under 10% headroom over their slowest observed run were raised to about 1.5x:
 ASan 359 s observed, now 540 s; macOS Thumb 354 s, now 540 s; Linux ARM 338 s, now
-540 s; Linux Thumb 221 s, now 360 s. Native builds (653 s and 557 s observed) keep
+540 s (see the 2026-12-05 follow-up below); Linux Thumb 221 s, now 360 s. Native builds (653 s and 557 s observed) keep
 their 22% headroom. Recalibrate whenever the hosted runner image changes.
+
+Follow-up, 2026-12-05 (v12.0 audit). The hosted darwin ARM CTest stage later
+reached 390 s, only 1.15x below the 450 s stage cap, so the cap was recalibrated
+to 585 s (1.5x of 390 s). The lane cap stays at 780 s: it exceeds the 585 s stage
+cap plus the observed configure and build time (about 14 s and 120 s). The
+`diagnostics (darwin-arm64, arm)` job budget stays at 900 s, above the lane cap.
+The Linux ARM job budget was 540 s, below the 780 s lane cap, so the lane cap
+could never fire on Linux and a slow run would be cancelled by GitHub before the
+receipt was written. Linux ARM now uses the same 900 s (15 minute) budget as
+macOS ARM, restoring the rule that every job budget exceeds the lane cap. These
+values move together: `MAX_STAGE_SECONDS` in `tests/gates/phase37_arm.py`,
+`minutes` matrix in `.github/workflows/ci.yml`,
+`cmake/CiJobBudgets.json` and `.cmake`, `cmake/CiPreflight.cmake`,
+`tests/ci/preflight_cases.cmake` and `tests/ci/job_budget_cases.py`. This is a
+hang-detector change, not a performance target.
 
 The pre-admission producer pin remains
 `85c361edfd6b56640e68e64c5e32527f85408836`, with input digest

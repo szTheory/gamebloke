@@ -28,10 +28,10 @@ function(gbl_ci_policy source)
       set(approved 720)
     elseif(name STREQUAL "build (macos-26, cc, AppleClang)")
       set(approved 840)
-    elseif(name STREQUAL "asan" OR
-       name STREQUAL "diagnostics (linux-x64, arm)")
+    elseif(name STREQUAL "asan")
       set(approved 540)
-    elseif(name STREQUAL "diagnostics (darwin-arm64, arm)")
+    elseif(name STREQUAL "diagnostics (linux-x64, arm)" OR
+       name STREQUAL "diagnostics (darwin-arm64, arm)")
       set(approved 900)
     elseif(name STREQUAL "diagnostics (linux-x64, thumb)")
       set(approved 360)
