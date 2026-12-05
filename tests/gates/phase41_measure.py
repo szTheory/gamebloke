@@ -501,15 +501,34 @@ def guest_fps(cycles: int, elapsed_ns: int, frame_cycles: int) -> float:
     return cycles / frame_cycles * 1e9 / elapsed_ns
 
 
-def check_guest_work_equal(records: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+def events_digest(events: str) -> str:
+    """SHA-256 of the canonical events text the driver digests: one 'cycle mask' line each."""
+    text = "".join("%d %d\n" % tuple(int(part) for part in item.split(":"))
+                   for item in events.split(","))
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+def check_guest_work_equal(records: Sequence[Dict[str, Any]],
+                           image_sha256: Optional[str] = None,
+                           events_sha256: Optional[str] = None) -> Dict[str, Any]:
+    """All records must agree on the guest work and on the identity of the work done.
+
+    When the pinned image digest or the expected events digest is given, every record must
+    also equal it, not only agree with the first record."""
     if not records:
         raise MeasureError("equality", "guest-output-mismatch", "no records")
     first = records[0]
-    for field in ("final_cycles", "retired_instructions", "frame_sha256", "ram_sha256"):
+    for field in ("image_sha256", "events_sha256", "epoch_reached", "final_cycles",
+                  "retired_instructions", "frame_sha256", "ram_sha256"):
         for record in records:
             if record[field] != first[field]:
                 raise MeasureError("equality", "guest-output-mismatch",
                                    "%s differs at %s" % (field, record.get("sample_id", "?")))
+    for field, expected in (("image_sha256", image_sha256), ("events_sha256", events_sha256)):
+        if expected is not None and first[field] != expected:
+            raise MeasureError("equality", "guest-output-mismatch",
+                               "%s differs from the pinned value at %s" %
+                               (field, first.get("sample_id", "?")))
     pcm_records = [r for r in records if r["variant"] == "core-pcm"]
     for record in pcm_records:
         if record["pcm_bytes"] <= 0:
@@ -528,7 +547,9 @@ def check_guest_work_equal(records: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         if record["video_hashes"] != expected:
             raise MeasureError("equality", "capture-count-mismatch",
                                "video_hashes at %s" % name)
-    return {"equal": True, "final_cycles": first["final_cycles"],
+    return {"equal": True, "image_sha256": first["image_sha256"],
+            "events_sha256": first["events_sha256"], "epoch_reached": first["epoch_reached"],
+            "final_cycles": first["final_cycles"],
             "retired_instructions": first["retired_instructions"],
             "frame_sha256": first["frame_sha256"], "ram_sha256": first["ram_sha256"]}
 
@@ -650,7 +671,7 @@ def run_measurement(root: Path, *, driver: Path, fixture: Path, fixture_sha256: 
                 record["launch_start_ns"] = began
                 record["launch_end_ns"] = ended
                 records.append(record)
-    guest_work = check_guest_work_equal(records)
+    guest_work = check_guest_work_equal(records, fixture_sha256, events_digest(sched["events"]))
     series_out, variants, deltas, separation = summarize(records, sched, pairs)
     return {"status": "measured", "records": records, "stops": [], "stop_sample_id": None,
             "series": series_out, "variants": variants, "paired_deltas": deltas,
@@ -698,16 +719,21 @@ def witness_crosscheck(root: Path, sched: Dict[str, Any], witness_driver: Path, 
         raise MeasureError("witness", "witness-crosscheck-mismatch", "samples missing")
     last = samples[-1]
     seen = {"final_cycles": value.get("final_cycles"), "frame_sha256": last.get("frame_sha256"),
-            "ram_sha256": last.get("ram_sha256")}
+            "ram_sha256": last.get("ram_sha256"), "events_sha256": value.get("events_sha256"),
+            "image_sha256": value.get("image_sha256")}
     if last.get("epoch") != sched["last_epoch"]:
         raise MeasureError("witness", "witness-crosscheck-mismatch",
                            "epoch: last sample %r, derived %d" % (last.get("epoch"),
                                                                    sched["last_epoch"]))
-    for field in ("final_cycles", "frame_sha256", "ram_sha256"):
+    if seen["image_sha256"] != image_sha256:
+        raise MeasureError("witness", "witness-crosscheck-mismatch", "image_sha256")
+    for field in ("events_sha256", "final_cycles", "frame_sha256", "ram_sha256"):
         if seen[field] != measured[field]:
             raise MeasureError("witness", "witness-crosscheck-mismatch", field)
     return {"performed": True, "equal": True, "final_cycles": seen["final_cycles"],
             "frame_sha256": seen["frame_sha256"], "ram_sha256": seen["ram_sha256"],
+            "events_sha256": seen["events_sha256"],
+            "not_compared": "retired_instructions (the witness output does not report it)",
             "record": "records/witness-crosscheck.json"}
 
 

@@ -442,6 +442,34 @@ class EqualityTests(StubCase):
         self.refuses(sample, {"frame_sha256": "9" * 64}, "guest-output-mismatch", "frame_sha256")
         self.refuses(sample, {"ram_sha256": "9" * 64}, "guest-output-mismatch", "ram_sha256")
 
+    def test_identity_fields_are_compared_across_records_and_to_the_pins(self):
+        self.assertEqual(self.stub.run(mutation={}, pairs=2)["status"], "measured")
+        sample = "core-pcm-pair1-b"
+        self.refuses(sample, {"events_sha256": "9" * 64}, "guest-output-mismatch",
+                     "events_sha256")
+        self.refuses(sample, {"image_sha256": "9" * 64}, "guest-output-mismatch",
+                     "image_sha256")
+        result = self.stub.run(mutation={}, pairs=1)
+        records = [dict(r) for r in result["records"]]
+        pinned_events = measure.events_digest(self.stub.sched["events"])
+        self.assertTrue(measure.check_guest_work_equal(records, "c" * 64, pinned_events)["equal"])
+        for field, kwargs in (("image_sha256", {"image_sha256": "d" * 64}),
+                              ("events_sha256", {"events_sha256": "d" * 64})):
+            with self.subTest(pin=field):
+                with self.assertRaises(measure.MeasureError) as caught:
+                    measure.check_guest_work_equal(records, **kwargs)
+                self.assertEqual(caught.exception.code, "guest-output-mismatch")
+                self.assertIn(field, caught.exception.detail)
+        records[2]["epoch_reached"] += 1
+        with self.assertRaises(measure.MeasureError) as caught:
+            measure.check_guest_work_equal(records)
+        self.assertIn("epoch_reached", caught.exception.detail)
+
+    def test_events_digest_matches_the_canonical_text(self):
+        text = "0 0\n1100000 8\n1942688 0\n"
+        self.assertEqual(measure.events_digest("0:0,1100000:8,1942688:0"),
+                         measure.hashlib.sha256(text.encode()).hexdigest())
+
     def test_pcm_digest_and_capture_count_mismatch(self):
         self.assertEqual(self.stub.run(mutation={}, pairs=2)["status"], "measured")
         self.refuses("core-pcm-pair1-b", {"pcm_sha256": "9" * 64}, "guest-output-mismatch",
@@ -731,7 +759,9 @@ class WitnessCrosscheckTests(StubCase):
         self.assertTrue(done.out.rstrip().endswith("witness_crosscheck=equal"), done.out)
         check = done.receipt["workload"]["witness_crosscheck"]
         self.assertEqual(sorted(check), sorted(["performed", "equal", "final_cycles",
-                                                "frame_sha256", "ram_sha256", "record"]))
+                                                "frame_sha256", "ram_sha256", "events_sha256",
+                                                "not_compared", "record"]))
+        self.assertIn("retired_instructions", check["not_compared"])
         self.assertTrue(check["performed"] and check["equal"])
         self.assertEqual(check["final_cycles"], 3006350)
         retained = done.receipt["retained_reports"]
@@ -741,7 +771,8 @@ class WitnessCrosscheckTests(StubCase):
 
     def test_each_guest_field_mismatch_refuses_without_a_receipt(self):
         self.assertEqual(self.with_witness().code, 0)
-        cases = (("final_cycles", 3006351), ("frame_sha256", "9" * 64), ("ram_sha256", "9" * 64))
+        cases = (("final_cycles", 3006351), ("frame_sha256", "9" * 64), ("ram_sha256", "9" * 64),
+                 ("events_sha256", "9" * 64), ("image_sha256", "9" * 64))
         for field, value in cases:
             with self.subTest(field=field):
                 with self.assertRaises(measure.MeasureError) as caught:
@@ -786,10 +817,11 @@ class WitnessCrosscheckTests(StubCase):
         self.assertEqual(value("--blocks-size"), "0x1950")
         self.assertEqual(value("--label"), "witness-crosscheck")
 
-    def test_crosscheck_function_compares_three_fields_not_two(self):
+    def test_crosscheck_function_compares_every_exposed_field(self):
         run_dir = self.stub.root / "direct"
         (run_dir / "records").mkdir(parents=True)
-        measured = {"final_cycles": 3006350, "frame_sha256": "f" * 64, "ram_sha256": "9" * 64}
+        measured = {"final_cycles": 3006350, "frame_sha256": "f" * 64, "ram_sha256": "9" * 64,
+                    "events_sha256": measure.events_digest(self.stub.sched["events"])}
         with self.stub.patched({}), self.assertRaises(measure.MeasureError) as caught:
             measure.witness_crosscheck(self.stub.root, self.stub.sched, self.stub.witness,
                                        self.stub.fixture, "c" * 64, measured, run_dir, 30.0)
