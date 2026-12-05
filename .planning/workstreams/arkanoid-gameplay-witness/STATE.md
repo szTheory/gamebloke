@@ -6,16 +6,16 @@ current_phase: 40
 current_phase_name: Semantic Menu-to-Gameplay Witness
 current_plan: N/A
 status: planning
-stopped_at: Completed 40-01-PLAN.md
-last_updated: "2026-12-05T19:36:59.107Z"
+stopped_at: Completed 40-02-PLAN.md
+last_updated: "2026-12-05T19:42:11.357Z"
 last_activity: 2026-12-05
 last_activity_desc: Phase 39 complete, transitioned to Phase 40
-state_head: 0e0f2cce44e38a814fc8fba8e920af9a1fffac10
+state_head: 2176da7dc31f56f80ca5b4f7e5a2c6275bde5d37
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 8
-  completed_plans: 5
+  completed_plans: 6
 ---
 
 # Project State
@@ -35,8 +35,8 @@ Last activity: 2026-12-05 — Phase 39 complete, transitioned to Phase 40
 
 ## Session Continuity
 
-**Last session:** 2026-12-05T19:36:59.072Z
-**Stopped At:** Completed 40-01-PLAN.md
+**Last session:** 2026-12-05T19:42:11.323Z
+**Stopped At:** Completed 40-02-PLAN.md
 **Resume File:** None
 
 ## Performance Metrics
@@ -48,8 +48,10 @@ Last activity: 2026-12-05 — Phase 39 complete, transitioned to Phase 40
 | Phase 39 P03 | 25min | 2 tasks | 2 files |
 | Phase 39 P04 | 40min | 2 tasks | 4 files |
 | Phase 40 P01 | 40min | 2 tasks | 5 files |
+| Phase 40 P02 | 20min | 2 tasks | 6 files |
 
 ## Decisions
 
 - [Phase 39]: LIVE_UNCHECKED gains tests/inventory/ci.txt; OWNER_FILES unchanged
 - [Phase 39]: Phase 39 plan files use repo-relative @refs so hygiene home-path gate passes
+- [Phase 40]: Comparator reasons: epoch-bearing use reason:EPOCH, name-bearing use 'reason: NAME'
