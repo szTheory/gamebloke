@@ -18,7 +18,11 @@ findings:
   necessity: 0
 status: clean
 resolution_status: all_fixed
+superseded_by: 38-DRIVER-REVIEW.md
+superseded_at: 2026-12-05T05:40:47Z
 ---
+
+Superseded: this review predates commit 4206a67 and the Plan 38-01 harness fixes; `38-DRIVER-REVIEW.md` replaces it for the final driver.
 
 # Phase 37: Code Review Report
 
