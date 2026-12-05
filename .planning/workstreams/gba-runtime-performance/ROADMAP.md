@@ -35,6 +35,7 @@ and presentation, and hardware qualification are outside v11.
 - [x] **Phase 35: Matched Release Baseline** - Reproduce the admitted workload locally and in the existing ARM diagnostics lane, isolate timing boundaries, and prove the correctness check catches a bad run. (completed 2026-12-04)
 - [x] **Phase 36: Sampled Bottleneck and Targeted Change** - Attribute the dominant cost on the fixed workload and make one bounded change supported by the profile. (completed 2026-12-04)
 - [x] **Phase 37: Verified Improvement and CI Decision** - Verify a same-host Release improvement with replay and decide whether runner evidence supports a CI speed threshold. (completed 2026-12-05)
+- [ ] **Phase 38: Close v11.0 Audit Gaps**
 
 ## Phase Details
 
@@ -148,3 +149,20 @@ still permits the CI characterization disposition and cannot satisfy PERF-04.
 | Long term | Evaluate LibFuturo Player and then Playstead reuse through LibFuturo, or continue with the existing Libretro route. | Follow the commercial Libretro checkpoint with a real Gamebloke GBA session in LibFuturo Player once the core and consumer support the same named profile and persistence behavior. Carry forward exact timed input, cycle bounds, raw media, and refusal evidence. Defer adoption, contract extension, and Playstead reuse until the matching consumer route demonstrates the required behavior. |
 
 [v9 prelaunch audit](../../milestones/ws-drill-dozer-startup-route-2026-12-03/v9.0-MILESTONE-AUDIT.md) · [Milestone history](../../MILESTONES.md)
+
+### Phase 38: Close v11.0 Audit Gaps
+
+**Goal:** The v11.0 audit blocker INT-1 and cheap tech debt are closed: the canonical PERF-05 local command runs regardless of unrelated owner edits to AGENTS.md, the verified PERF-04 candidate is landed in tracked source, and receipts and review cover the final driver.
+**Requirements**: PERF-04, PERF-05
+**Depends on:** Phase 37
+**Success Criteria** (what must be TRUE):
+  1. `scripts/verify-phase37-fast.sh` passes on the current dirty tree and in a clean worktree of HEAD; live AGENTS.md drift no longer refuses it (recorded in the receipt), while perturbing a build-relevant owner file (e.g. CMakeLists.txt) still refuses with owner-overlay-mismatch (negative control).
+  2. The route has a seconds-fast preflight that reports missing private evidence or owner-file drift before the long suite.
+  3. The Phase 36 candidate patch (digest 9fc42481...) is applied to `src/machine.c` (gbl_preview_advance_to works in place) with a test proving a refused/failed mid-span advance leaves the live machine state unchanged; the full diagnostics-arm CTest passes.
+  4. Receipts (fast.json etc.) record the committed driver sha; 37-COMPARISON/37-CI-DISPOSITION digests and PERF-04/05 wording are updated (landed patch, scoped to one host/fixture/core-neutral); 37-REVIEW is refreshed or marked superseded for the final driver.
+  5. Commits are path-scoped; the owner's uncommitted files (AGENTS.md, CMakeLists.txt, adapters/libretro, cmake/CheckContract.cmake, contracts/evidence.json, docs/*, tests/gates/contract_case.cmake, tests/inventory/ci.txt, tests/libretro_frontend_test.c) are never staged or reverted.
+Deferred (recorded debt): wiring unit tests into CTest/inventory (touches owner-dirty files), receipt validate subcommand, hosted ARM lane run, fresh-clone reproducibility of private/ evidence.
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 38 to break down)
