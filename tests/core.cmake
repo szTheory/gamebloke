@@ -86,6 +86,25 @@ gbl_add_test(
     -DMODE=missing-executable
     -P "${CMAKE_SOURCE_DIR}/tests/gates/runner_relocation.cmake")
 
+if(GBL_LANE STREQUAL "ci")
+  find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+  gbl_add_test(
+    NAME retroarch.setup.preflight
+    LABELS gate integration libretro
+    COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_SOURCE_DIR}/tests/retroarch_preflight_test.py")
+  set_tests_properties(retroarch.setup.preflight PROPERTIES TIMEOUT 5)
+
+  gbl_add_test(
+    NAME libretro.package.layout
+    LABELS gate integration libretro
+    COMMAND "${CMAKE_COMMAND}"
+      "-DBIN=${CMAKE_BINARY_DIR}" "-DCONFIG=$<CONFIG>"
+      "-DBUILD_MODULE=$<TARGET_FILE:gamebloke_libretro>"
+      "-DMETADATA_SOURCE=${CMAKE_SOURCE_DIR}/adapters/libretro/gamebloke_libretro.info"
+      -P "${CMAKE_SOURCE_DIR}/tests/gates/libretro_package.cmake")
+endif()
+
 add_executable(version_test tests/version_test.c)
 target_link_libraries(version_test PRIVATE gamebloke_core gbl_warnings)
 gbl_add_test(

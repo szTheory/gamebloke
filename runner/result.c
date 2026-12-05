@@ -389,8 +389,49 @@ static bool gbl_runner_write_phase10_capabilities(FILE *output)
                  output) != EOF;
 }
 
-static bool gbl_runner_trace_record_write(FILE *output,
-                                          const gbl_trace_record *record)
+static bool gbl_runner_trace_swi0b_context_write(
+    FILE *output, const gbl_runner_swi0b_context_observation *observation)
+{
+    const uint64_t unit_count =
+        (uint64_t)(observation->r2 & UINT32_C(0x001FFFFF));
+    const uint64_t unit_width_bytes =
+        (observation->r2 & UINT32_C(0x04000000)) != 0u ? UINT64_C(4)
+                                                       : UINT64_C(2);
+    const bool source_fixed =
+        (observation->r2 & UINT32_C(0x01000000)) != 0u;
+    const uint64_t destination_length = unit_count * unit_width_bytes;
+    const uint64_t source_length =
+        source_fixed && unit_count != 0u ? unit_width_bytes
+                                        : destination_length;
+    const uint64_t source_end =
+        (uint64_t)observation->r0 + source_length;
+    const uint64_t destination_end =
+        (uint64_t)observation->r1 + destination_length;
+
+    return fprintf(
+               output,
+               ",\"swi0b_context\":{\"capture_point\":\"pre-exception\","
+               "\"interpretation\":\"secondary-cpuset-reference\","
+               "\"registers\":{\"r0_source\":\"0x%08" PRIx32
+               "\",\"r1_destination\":\"0x%08" PRIx32
+               "\",\"r2_control\":\"0x%08" PRIx32
+               "\"},\"candidate_transfer\":{\"unit_count\":\"%" PRIu64
+               "\",\"unit_width_bytes\":%" PRIu64
+               ",\"source_fixed\":%s,\"source\":{\"start\":\"0x%08"
+               PRIx32 "\",\"end_exclusive\":\"0x%016" PRIx64
+               "\",\"length_bytes\":\"%" PRIu64
+               "\"},\"destination\":{\"start\":\"0x%08" PRIx32
+               "\",\"end_exclusive\":\"0x%016" PRIx64
+               "\",\"length_bytes\":\"%" PRIu64 "\"}}}",
+               observation->r0, observation->r1, observation->r2,
+               unit_count, unit_width_bytes, source_fixed ? "true" : "false",
+               observation->r0, source_end, source_length, observation->r1,
+               destination_end, destination_length) >= 0;
+}
+
+static bool gbl_runner_trace_record_write(
+    FILE *output, const gbl_trace_record *record,
+    const gbl_runner_result *result)
 {
     const char *dma_status = gbl_runner_dma_status_name(record->dma_status);
     const char *owner = gbl_runner_bus_owner_name(record->bus_owner);
@@ -464,6 +505,15 @@ static bool gbl_runner_trace_record_write(FILE *output,
             return false;
         }
     }
+    if (result->swi0b_context.present &&
+        record->sequence == result->swi0b_context.trace_sequence &&
+        record->category == GBL_TRACE_EXCEPTION &&
+        record->exception_kind == GBL_EXCEPTION_SWI &&
+        record->opcode == UINT32_C(0x0000DF0B) &&
+        !gbl_runner_trace_swi0b_context_write(
+            output, &result->swi0b_context)) {
+        return false;
+    }
     return fputs("}\n", output) != EOF;
 }
 
@@ -484,8 +534,8 @@ bool gbl_runner_write_trace(const char *path,
         return false;
     }
     for (index = 0u; index < result->trace_count; ++index) {
-        if (!gbl_runner_trace_record_write(output,
-                                           &result->trace_records[index])) {
+        if (!gbl_runner_trace_record_write(
+                output, &result->trace_records[index], result)) {
             okay = false;
             break;
         }

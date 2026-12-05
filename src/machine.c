@@ -3230,7 +3230,8 @@ static gbl_time_status gbl_preview_advance_to(
     gbl_audio_sample_provider provider, void *provider_context,
     uint64_t capture_end_cycle)
 {
-    gbl_machine_time_preview candidate;
+    /* Callers own this preview candidate and discard it on every refusal. */
+    gbl_machine_time_preview *candidate = preview;
     size_t index;
 
     if (preview == NULL || dispatched == NULL || staged_bytes == NULL ||
@@ -3244,53 +3245,52 @@ static gbl_time_status gbl_preview_advance_to(
     if (target < preview->master_cycles) {
         return GBL_TIME_STATUS_BACKWARD;
     }
-    candidate = *preview;
 
-    while (candidate.event_count > 0u) {
+    while (candidate->event_count > 0u) {
         size_t next_index = 0u;
         uint64_t event_cycle;
 
-        for (index = 1u; index < candidate.event_count; ++index) {
-            if (gbl_event_precedes(&candidate.events[index],
-                                  &candidate.events[next_index])) {
+        for (index = 1u; index < candidate->event_count; ++index) {
+            if (gbl_event_precedes(&candidate->events[index],
+                                  &candidate->events[next_index])) {
                 next_index = index;
             }
         }
-        if (candidate.events[next_index].cycle > target) {
+        if (candidate->events[next_index].cycle > target) {
             break;
         }
-        event_cycle = candidate.events[next_index].cycle;
-        if (event_cycle > candidate.master_cycles) {
+        event_cycle = candidate->events[next_index].cycle;
+        if (event_cycle > candidate->master_cycles) {
             const uint64_t before_event = event_cycle - 1u;
             gbl_time_status status = gbl_audio_advance_span_until(
-                &candidate, before_event, staging, staging_capacity,
+                candidate, before_event, staging, staging_capacity,
                 staged_bytes, provider, provider_context, capture_end_cycle);
 
             if (status != GBL_TIME_STATUS_OK) {
                 return status;
             }
-            candidate.master_cycles = before_event;
+            candidate->master_cycles = before_event;
         }
         for (;;) {
             gbl_event event;
             gbl_time_status status;
 
             next_index = 0u;
-            for (index = 1u; index < candidate.event_count; ++index) {
-                if (gbl_event_precedes(&candidate.events[index],
-                                       &candidate.events[next_index])) {
+            for (index = 1u; index < candidate->event_count; ++index) {
+                if (gbl_event_precedes(&candidate->events[index],
+                                       &candidate->events[next_index])) {
                     next_index = index;
                 }
             }
-            if (candidate.event_count == 0u ||
-                candidate.events[next_index].cycle != event_cycle) {
+            if (candidate->event_count == 0u ||
+                candidate->events[next_index].cycle != event_cycle) {
                 break;
             }
             if (*dispatched >= GBL_MACHINE_MAX_EVENT_DISPATCH) {
                 return GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT;
             }
-            event = candidate.events[next_index];
-            gbl_preview_remove_event(&candidate, next_index);
+            event = candidate->events[next_index];
+            gbl_preview_remove_event(candidate, next_index);
             if (event.kind == (uint8_t)GBL_EVENT_KIND_TIMER_OVERFLOW) {
                 if (event.timer_index >= GBL_TIMER_COUNT) {
                     return GBL_TIME_STATUS_INVALID_ARGUMENT;
@@ -3305,40 +3305,40 @@ static gbl_time_status gbl_preview_advance_to(
                            (uint8_t)GBL_EVENT_KIND_PPU_BOUNDARY) {
                 return GBL_TIME_STATUS_INVALID_ARGUMENT;
             }
-            if (event.cycle < candidate.master_cycles) {
+            if (event.cycle < candidate->master_cycles) {
                 const uint64_t generation =
                     event.kind == (uint8_t)GBL_EVENT_KIND_TIMER_OVERFLOW
-                        ? candidate.timers[event.timer_index].generation
+                        ? candidate->timers[event.timer_index].generation
                         : event.kind == (uint8_t)GBL_EVENT_KIND_DMA_READY
-                              ? candidate.dma_channels[event.dma_channel]
+                              ? candidate->dma_channels[event.dma_channel]
                                     .generation
                               : event.kind ==
                                         (uint8_t)GBL_EVENT_KIND_PPU_BOUNDARY
-                                    ? candidate.ppu.generation
-                                    : candidate.input_generation;
+                                    ? candidate->ppu.generation
+                                    : candidate->input_generation;
 
                 if (event.generation == generation) {
                     return GBL_TIME_STATUS_INVALID_ARGUMENT;
                 }
             }
-            if (event.cycle > candidate.master_cycles) {
-                candidate.master_cycles = event.cycle;
+            if (event.cycle > candidate->master_cycles) {
+                candidate->master_cycles = event.cycle;
             }
-            status = gbl_preview_dispatch_event(machine, &candidate, &event);
+            status = gbl_preview_dispatch_event(machine, candidate, &event);
             if (status != GBL_TIME_STATUS_OK) {
                 return status;
             }
             ++(*dispatched);
         }
-        if (event_cycle > candidate.master_cycles) {
-            candidate.master_cycles = event_cycle;
+        if (event_cycle > candidate->master_cycles) {
+            candidate->master_cycles = event_cycle;
         }
         {
-            const uint64_t audio_target = candidate.master_cycles > event_cycle
-                                              ? candidate.master_cycles
+            const uint64_t audio_target = candidate->master_cycles > event_cycle
+                                              ? candidate->master_cycles
                                               : event_cycle;
             gbl_time_status status = gbl_audio_advance_span_until(
-                &candidate, audio_target, staging, staging_capacity,
+                candidate, audio_target, staging, staging_capacity,
                 staged_bytes, provider, provider_context, capture_end_cycle);
 
             if (status != GBL_TIME_STATUS_OK) {
@@ -3348,23 +3348,22 @@ static gbl_time_status gbl_preview_advance_to(
     }
     {
         gbl_time_status status = gbl_audio_advance_span_until(
-            &candidate, target, staging, staging_capacity, staged_bytes,
+            candidate, target, staging, staging_capacity, staged_bytes,
             provider, provider_context, capture_end_cycle);
 
         if (status != GBL_TIME_STATUS_OK) {
             return status;
         }
     }
-    candidate.master_cycles = target;
-    if (candidate.dma_transaction_active) {
-        candidate.dma_transaction_dispatched = *dispatched;
+    candidate->master_cycles = target;
+    if (candidate->dma_transaction_active) {
+        candidate->dma_transaction_dispatched = *dispatched;
     }
-    candidate.dma_transaction_active_prepared =
-        candidate.dma_transaction_active;
-    candidate.dma_transaction_dispatched_prepared =
-        candidate.dma_transaction_dispatched;
-    gbl_dma_bind_sound_channels(&candidate);
-    *preview = candidate;
+    candidate->dma_transaction_active_prepared =
+        candidate->dma_transaction_active;
+    candidate->dma_transaction_dispatched_prepared =
+        candidate->dma_transaction_dispatched;
+    gbl_dma_bind_sound_channels(candidate);
     return GBL_TIME_STATUS_OK;
 }
 

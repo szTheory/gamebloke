@@ -533,7 +533,44 @@ static bool gbl_runner_trace_options_valid(const gbl_runner_options *options)
         options->trace_capacity > SIZE_MAX / sizeof(gbl_trace_record)) {
         return false;
     }
+    if (options->capture_swi0b_context &&
+        (options->trace_mask != (uint32_t)GBL_TRACE_EXCEPTION ||
+         options->trace_capacity == 0u ||
+         options->trace_output_path == NULL ||
+         options->video_output_path != NULL ||
+         options->audio_output_path != NULL)) {
+        return false;
+    }
     return true;
+}
+
+static void gbl_runner_capture_swi0b_context(
+    const gbl_runner_options *options, gbl_runner_result *result,
+    size_t first_record, size_t record_count, uint32_t r0, uint32_t r1,
+    uint32_t r2)
+{
+    size_t index;
+
+    if (options == NULL || result == NULL ||
+        !options->capture_swi0b_context || result->swi0b_context.present ||
+        first_record > record_count || record_count > result->trace_capacity ||
+        result->trace_records == NULL) {
+        return;
+    }
+    for (index = first_record; index < record_count; ++index) {
+        const gbl_trace_record *record = &result->trace_records[index];
+
+        if (record->category == GBL_TRACE_EXCEPTION &&
+            record->exception_kind == GBL_EXCEPTION_SWI &&
+            record->opcode == UINT32_C(0x0000DF0B)) {
+            result->swi0b_context.present = true;
+            result->swi0b_context.trace_sequence = record->sequence;
+            result->swi0b_context.r0 = r0;
+            result->swi0b_context.r1 = r1;
+            result->swi0b_context.r2 = r2;
+            return;
+        }
+    }
 }
 
 static bool gbl_runner_semantic_terminal(gbl_mailbox_result mailbox)
@@ -1464,6 +1501,10 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
         gbl_run_options run_options;
         gbl_run_result run_result;
         gbl_trace_buffer trace_buffer;
+        size_t first_trace_record;
+        uint32_t pre_run_r0;
+        uint32_t pre_run_r1;
+        uint32_t pre_run_r2;
         uint64_t remaining;
         uint64_t cpu_bus_cycles;
         uint64_t cpu_internal_cycles;
@@ -1500,6 +1541,10 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
         trace_buffer.capacity = result->trace_capacity;
         trace_buffer.count = result->trace_count;
         trace_buffer.next_sequence = (uint64_t)result->trace_count;
+        first_trace_record = trace_buffer.count;
+        pre_run_r0 = machine->cpu.r0_7[0];
+        pre_run_r1 = machine->cpu.r0_7[1];
+        pre_run_r2 = machine->cpu.r0_7[2];
         run_options.cycle_budget = remaining;
         run_options.unit_limit = UINT64_C(1);
         run_options.category_mask = result->trace_mask;
@@ -1564,6 +1609,9 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
         if (result->trace_mask != 0u) {
             result->trace_count = trace_buffer.count;
         }
+        gbl_runner_capture_swi0b_context(
+            options, result, first_trace_record, trace_buffer.count,
+            pre_run_r0, pre_run_r1, pre_run_r2);
         result->semantic = gbl_mailbox_read(machine);
 
         if (run_result.termination == GBL_RUN_TRACE_OUTPUT_FULL) {

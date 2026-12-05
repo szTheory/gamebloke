@@ -48,7 +48,7 @@ shift 2
 shift 2
 [ "$1" = -e ] && [ "$2" = GBL_PRESET=ci ] || fail preset
 shift 2
-[ "$1" = -e ] && [ "$2" = GBL_PACKAGES=gcc ] || fail packages
+[ "$1" = -e ] && [ "$2" = 'GBL_PACKAGES=gcc python3' ] || fail packages
 shift 2
 [ "$1" = -e ] && [ "$2" = CC=gcc ] || fail compiler
 shift 2

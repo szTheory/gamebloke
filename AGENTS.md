@@ -2,10 +2,9 @@
 
 ## Start here
 
-This is a pre-GSD setup. Read .planning/bootstrap/START-HERE.md before changing
-planning state. The bootstrap seed and research are kickoff input, not a frozen
-specification. Let the installed GSD workflow create and validate
-.planning/PROJECT.md, REQUIREMENTS.md, ROADMAP.md, and STATE.md.
+Resume from `.planning/STATE.md` and `.planning/ROADMAP.md`. Read
+`.planning/bootstrap/START-HERE.md` before changing planning state. Use the
+installed OpenGSD workflows to create and validate the current planning files.
 
 The owner selected **Gamebloke** as the working name for a Game Boy Advance
 emulator. A small old project uses the same name for a handheld Apple IIe
@@ -18,10 +17,9 @@ question without materially new collision evidence.
 - Aim for an accurate, useful, portable GBA emulator. Keep the long-term
   capability goal ambitious while making the first profile and delivery
   sequence explicit.
-- Identify what Gamebloke should add beyond the existing managed mGBA GBA route
-  in Playstead. The owner has chosen to start this project; that question should
-  shape product requirements and integration priorities, not become a reason to
-  undo the project start.
+- Qualify commercial-game play through Gamebloke's Libretro core in RetroArch
+  first, then a GBA session in LibFuturo Player. Evaluate Playstead reuse through
+  LibFuturo after both sides support the matching profile.
 - Keep deterministic machine behavior separate from host clocks, files,
   physical controller discovery and mapping, windowing, audio/video presentation,
   persistent file writes, and multiplayer transport.
@@ -44,10 +42,16 @@ question without materially new collision evidence.
 
 ## GSD discussion and project learning
 
-Use Codex for OpenGSD until the owner explicitly switches runtimes. The owner
-switches between Codex and Claude regularly; preserve both runtime model mappings
-in `.planning/config.json`, which is the source of truth for model and effort
-routing. Resolve each agent's model and effort together before dispatch.
+Use the interactive `$gsd-new-milestone` workflow for milestone kickoff. A
+selected product direction informs discovery. Preserve the workflow's scope,
+research, requirements, and roadmap reviews before advancing to a phase.
+
+Use Claude for OpenGSD (owner switched from Codex on 2026-12-04) until the
+owner explicitly switches runtimes again. The owner switches between Codex and
+Claude regularly; preserve both runtime model mappings in
+`.planning/config.json`, which is the source of truth for model and effort
+routing (`runtime` selects the active one). Resolve each agent's model and
+effort together before dispatch.
 
 At each new-milestone boundary, first refresh the rolling roadmap across near-,
 mid-, and long-term horizons, with concrete next-scope alternatives and the
@@ -87,6 +91,17 @@ or an irreversible action. Preserve external publication, copyrighted content,
 physical hardware qualification, and subjective judgment as explicit human
 gates. Do not turn routine plan steps or useful local verification into
 approval requests.
+
+### Commercial compatibility evidence
+
+Distinguish generic ROM loading from game compatibility. Treat a black screen
+as an observation, then report loader admission, guest progress or stop reason,
+valid-frame status, and frontend presentation separately. Advance from the
+first confirmed blocker and replay the same route after each material fix;
+expand to video, timing, save-device, or other machine work only when evidence
+identifies that need. Keep a small, rights-reviewed test-ROM ladder: component
+tests support only their named behavior, while a bounded commercial route is
+required for a commercial-compatibility claim.
 
 ## Verification, CI, and releases
 
@@ -159,3 +174,36 @@ and agent-run logo-digest extraction/verification. Keep them under the existing
 ignored `/private/owner-roms/` directory. This local permission supersedes the
 earlier owner-must-run-the-helper procedure for these files; it grants no
 permission to commit or upload their bytes or use them in public CI.
+
+Owner clarification (2026-11-26): local gameplay inspection and bounded runs may
+use regular `.gba` files directly inside `private/owner-roms/gameplay-test/`.
+Do not inspect subdirectories or other file extensions, including `.agb`. The
+Phase 24 probe scope remains limited to its three approved candidate roles.
+This authorization does not extend to BIOS or save files, public CI use,
+committing or uploading content, or redistribution.
+
+Owner clarification (2026-12-02): the owner states they own the GBA games
+represented by the regular `.gba` files directly inside
+`private/owner-roms/gameplay-test/` and authorizes a local, bounded RetroArch
+boot smoke test of those files to establish a per-title baseline. This expands
+the earlier three-role limit only for this smoke-test scope. Keep game data in
+ignored local storage; do not use public CI, commit or upload game bytes, or
+redistribute them. Use the BIOS-none profile and do not read or write save
+files; prove the selected host prevents save access before launching. If that
+cannot be established, keep the test blocked. This baseline does not establish
+interactive playability, broad compatibility, or hardware accuracy.
+
+Owner correction (2026-11-29): locating an authorized manifest and checking its
+receipt metadata are agent-owned tasks. Search the already authorized project
+storage and continue when the manifest matches the approved scope; do not ask
+the owner to find files or perform artifact forensics. This does not widen the
+approved candidate, extension, BIOS, save, or redistribution boundaries above.
+
+Owner correction (2026-11-30): the owner authorized local inspection and use
+of exactly `private/owner-roms/gba_bios.bin` as a GBA BIOS runtime input after
+identity verification. Keep it under the ignored `private/` tree; never stage,
+commit, upload, use in public CI, or redistribute it. The matching fingerprint
+establishes file identity only, not acquisition provenance or broader rights.
+This file-specific authorization does not change the current `agb` profile,
+authorize BIOS support/profile implementation, or clear G4's separate gate on
+authored BIOS-stub code. It does not extend to other BIOS or save files.

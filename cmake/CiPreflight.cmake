@@ -77,7 +77,7 @@ function(gbl_ci_workflow source workflow)
     "build|runner=ubuntu-26.04,cc=gcc,id=GNU,minutes=12"
     "build|runner=macos-26,cc=cc,id=AppleClang,minutes=14"
     "diagnostics|runner=ubuntu-26.04,host=linux-x64,group=arm,cc=gcc,id=GNU,minutes=6"
-    "diagnostics|runner=macos-26,host=darwin-arm64,group=arm,cc=cc,id=AppleClang,minutes=8"
+    "diagnostics|runner=macos-26,host=darwin-arm64,group=arm,cc=cc,id=AppleClang,minutes=10"
     "diagnostics|runner=ubuntu-26.04,host=linux-x64,group=thumb,cc=gcc,id=GNU,minutes=4"
     "diagnostics|runner=macos-26,host=darwin-arm64,group=thumb,cc=cc,id=AppleClang,minutes=6")
   if(NOT rows STREQUAL expected_rows)

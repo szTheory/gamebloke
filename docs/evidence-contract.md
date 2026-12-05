@@ -607,8 +607,11 @@ https `url` and a 64-hex `sha256`. An `in-tree` row carries a relative `path` an
 `sha256`, and has no `fetch`. A `disputed` provenance class needs a dispute id, and a
 dispute id under any other class is rejected.
 
-The provenance classes are `project-authored`, `hardware-observed`,
-`reference-emulator`, `suite-self-checking`, and `disputed`.
+The provenance classes are `project-authored`, `third-party-homebrew`,
+`hardware-observed`, `reference-emulator`, `suite-self-checking`, and
+`disputed`. `third-party-homebrew` identifies an independently authored GBA
+homebrew program used as a fixture; it says where the content came from, not
+whether its observed behavior is correct or broadly compatible.
 
 ## Pins and fetch
 

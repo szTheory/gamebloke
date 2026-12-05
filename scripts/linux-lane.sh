@@ -45,6 +45,9 @@ case "$compiler" in
     clang) packages="clang-21 libclang-rt-21-dev"; cc_name=clang-21; cc_id=Clang ;;
     *) usage ;;
 esac
+case "$preset" in
+    ci | compile | runner-audio) packages="$packages python3" ;;
+esac
 
 root=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 

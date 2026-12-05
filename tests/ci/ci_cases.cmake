@@ -39,7 +39,7 @@ function(check_diagnostic_groups text)
   endif()
   foreach(required IN ITEMS
       [=[name: diagnostics (${{ matrix.host }}, ${{ matrix.group }})]=]
-      "if: matrix.group == 'arm'\n        run: cmake --workflow --preset diagnostics-arm"
+      "if: matrix.group == 'arm'\n        run: python3 -B tests/gates/phase37_arm.py lane --receipt build/phase37-arm/arm-lane.json"
       "if: matrix.group == 'thumb'\n        run: cmake --workflow --preset diagnostics-thumb")
     string(FIND "${text}" "${required}" found)
     if(found EQUAL -1)
@@ -57,8 +57,13 @@ endif()
 function(check_diagnostics_route source_root)
   include("${source_root}/cmake/CiPreflight.cmake")
   gbl_ci_workflow("${source_root}" "${source_root}/.github/workflows/ci.yml")
+  if(DEFINED BIN AND NOT "${BIN}" STREQUAL "")
+    set(preflight_control_root "${BIN}/ci-preflight-controls")
+  else()
+    set(preflight_control_root "${source_root}/build/phase05-spike/ci-preflight-controls")
+  endif()
   execute_process(COMMAND "${CMAKE_COMMAND}" "-DSRC=${source_root}"
-    "-DBIN=${source_root}/build/phase05-spike/ci-preflight-controls"
+    "-DBIN=${preflight_control_root}"
     -P "${source_root}/tests/ci/preflight_cases.cmake"
     RESULT_VARIABLE preflight_rc OUTPUT_VARIABLE preflight_out ERROR_VARIABLE preflight_err)
   if(NOT preflight_rc STREQUAL "0")
@@ -94,7 +99,7 @@ function(check_diagnostics_route source_root)
       "persist-credentials: false"
       [=[ref: ${{ github.event.pull_request.head.sha || github.sha }}]=]
       "sh scripts/fetch-toolchain.sh"
-      "cmake --workflow --preset diagnostics-arm"
+      "python3 -B tests/gates/phase37_arm.py lane --receipt build/phase37-arm/arm-lane.json"
       "cmake --workflow --preset diagnostics-thumb")
     string(FIND "${diagnostics_block}" "${expected}" found)
     if(found EQUAL -1)
@@ -107,7 +112,11 @@ function(check_diagnostics_route source_root)
 
   # The static checker must catch a diagnostic job that is removed from the
   # required needs list, even though no job result then reaches CiRequired.cmake.
-  set(needs_control_root "${source_root}/build/phase05-spike/ci-needs-control")
+  if(DEFINED BIN AND NOT "${BIN}" STREQUAL "")
+    set(needs_control_root "${BIN}/ci-needs-control")
+  else()
+    set(needs_control_root "${source_root}/build/phase05-spike/ci-needs-control")
+  endif()
   file(MAKE_DIRECTORY "${needs_control_root}")
   string(REPLACE "${required_needs}"
     "needs: [changes, hygiene, title, build, asan]" missing_diagnostic_need
@@ -126,6 +135,19 @@ function(check_diagnostics_route source_root)
       message(FATAL_ERROR "ci-routing: diagnostic-group-control-missed")
     endif()
   endforeach()
+  string(REPLACE
+    "if: matrix.group == 'arm'\n        run: python3 -B tests/gates/phase37_arm.py lane --receipt build/phase37-arm/arm-lane.json"
+    "if: matrix.group == 'arm'\n        run: echo ARM lane bypassed"
+    omitted_arm_gate "${diagnostics_block}")
+  file(WRITE "${control_workflow}" "${omitted_arm_gate}")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -DCASE=diagnostic-route-control
+    "-DSRC=${source_root}" "-DWORKFLOW=${control_workflow}"
+    -P "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
+    RESULT_VARIABLE gate_rc OUTPUT_VARIABLE gate_out ERROR_VARIABLE gate_error)
+  if("${gate_rc}" STREQUAL "0" OR
+     NOT "${gate_out}${gate_error}" MATCHES "diagnostic-group-command-mismatch")
+    message(FATAL_ERROR "ci-routing: arm-lane-bypass-control-missed")
+  endif()
   file(WRITE "${control_workflow}" "${missing_diagnostic_need}")
   execute_process(
     COMMAND sh "${source_root}/scripts/check-workflow.sh" "${control_workflow}"

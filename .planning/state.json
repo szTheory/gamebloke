@@ -1,23 +1,28 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v6.0 — Public API Host Session Readiness",
+  "milestone": "v9.0 — Drill Dozer Startup Route",
   "phases": [
     {
-      "number": "22",
-      "name": "Archived Installed-Consumer Evidence",
-      "status": "complete"
+      "number": "28",
+      "name": "Drill Dozer Startup Diagnosis",
+      "status": "in_progress"
     },
     {
-      "number": "23",
-      "name": "Public API Host Session and Playstead Fit",
-      "status": "complete"
+      "number": "29",
+      "name": "Confirmed Blocker and Replay",
+      "status": "pending"
+    },
+    {
+      "number": "30",
+      "name": "Drill Dozer Interactive Checkpoint",
+      "status": "pending"
     }
   ],
   "next": {
-    "command": "$gsd-progress",
-    "label": "Show progress",
-    "reason": "Unsure of state — showing progress"
+    "command": "$gsd-progress --next",
+    "label": "Advance to the next step",
+    "reason": "Phase 1 of 3 · 0% · executing"
   },
-  "updated_at": "2026-11-25T16:53:27.658Z"
+  "updated_at": "2026-12-02T00:48:15.735Z"
 }

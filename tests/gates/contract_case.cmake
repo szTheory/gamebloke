@@ -151,14 +151,14 @@ elseif(CASE STREQUAL "weakened_state_rule")
   expect_code(bad-state-rule "${f}" "REFUSED: refusal must be required")
 
 elseif(CASE STREQUAL "semicolon_item")
-  # One JSON string that holds the whole pinned set joined by `;` would split into five
+  # One JSON string that holds the whole pinned set joined by `;` would split into six
   # list elements and fake it; every vocabulary array and the state names reject it.
   vocab_copy(f labels)
   gbl_json_mutate_set("${f}" "[\"REF;SRC;IMPL;INF;UNK\"]" source_labels)
   expect_code(missing-field "${f}" "source_labels\\[0\\]: contains a semicolon")
   vocab_copy(f classes)
   gbl_json_mutate_set("${f}"
-    "[\"project-authored;hardware-observed;reference-emulator;suite-self-checking;disputed\"]"
+    "[\"project-authored;third-party-homebrew;hardware-observed;reference-emulator;suite-self-checking;disputed\"]"
     provenance_classes)
   expect_code(missing-field "${f}" "provenance_classes\\[0\\]: contains a semicolon")
   vocab_copy(f claims)

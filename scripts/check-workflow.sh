@@ -252,7 +252,10 @@ END {
         name = s
         sub(/^cmake --workflow --preset /, "", name)
         if (!in_list(name, presets)) report("workflow: unknown-preset: " name)
-      } else if (s !~ setup_re && !(rl_job[r] == "diagnostics" && s == toolchain_setup)) {
+      } else if (s !~ setup_re &&
+          !(rl_job[r] == "diagnostics" && s == toolchain_setup) &&
+          !(rl_job[r] == "diagnostics" &&
+            s == "python3 -B tests/gates/phase37_arm.py lane --receipt build/phase37-arm/arm-lane.json")) {
         report("workflow: non-preset-run: " rl_job[r])
       }
     }

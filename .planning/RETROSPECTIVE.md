@@ -196,9 +196,149 @@
 
 ---
 
+## Milestone: v6.0 — Public API Host Session Readiness
+
+**Closeout:** Completed locally 2026-11-25; the integration PR merged and required hosted CI passed on 2026-11-26. No software release or hardware qualification claimed.
+**Phases:** 2 complete | **Plans:** 3 | **Tasks:** 7 | **Requirements:** 6/6 verified
+
+### What Was Built
+- A fixture-free preflight checks the archived Phase 21 witness metadata before fixture setup.
+- A relocated C17 consumer verifies a bounded public API session, guest progress, literal raw A/V, refusal-safe retry, and teardown.
+- A source-cited report records LibFuturo fit against one exact Playstead snapshot and preserves unsupported behavior as unknown.
+
+### What Worked
+- The relocated consumer exercised the installed boundary without reaching into private machine structures.
+- The report tied fit claims to a fixed source snapshot, making later checkout drift visible.
+- Both required end-to-end flows and hosted CI passed after the follow-up fixes.
+
+### What Was Inefficient
+- Hosted macOS jobs hit time limits and required follow-up CI fixes before the final required run passed.
+- The local closeout did not have a separate retrospective entry until this milestone; details remain in the archived v6.0 evidence.
+
+### Patterns Established
+- Keep a relocated consumer separate from internal unit tests when validating a public installation boundary.
+- Bind integration reports to exact source identities and keep a historical result distinct from the live checkout.
+- A GSD milestone closeout and a software release are separate events.
+
+### Key Lessons
+1. Test installed behavior through the installed artifact and consumer, not only through internal calls.
+2. Keep product-fit observations tied to the exact source snapshot they describe.
+3. Preserve local verification and hosted qualification as separate evidence.
+
+### Cost Observations
+- The archived canonical workflow selected 1,277 checks: 551 ran and 726 were explicitly skipped for the absent optional toolchain. The audit records zero failures.
+- Model mix and session count were not reliably recorded.
+
+---
+
+## Milestone: v7.0 — Retail Route Triage and Diagnostic Libretro Foundation
+
+**Closeout:** Completed locally 2026-11-30 after the owner-approved scope revision. No commercial gameplay, software release, or hardware qualification claimed.
+**Phases:** 2 complete | **Plans:** 4 | **Tasks:** 9 | **Requirements:** 6/6 satisfied
+
+### What Was Built
+- A local admission and bounded-runner path binds permitted candidate roles, exact inputs, and result evidence before execution.
+- Route and independent scene policies separate a confirmed first blocker from a claim of playable progress.
+- A generated diagnostic and dynamic consumer verify lifecycle, input, video, and audio through the real Libretro module.
+- The milestone audit checks both phase paths, all six requirements, and Nyquist validation.
+
+### What Worked
+- Diagnostic Libretro work proceeded independently while the retail route stayed stopped.
+- Generated controls exercised role binding, stale evidence rejection, route policy, and safe handoff without using a game.
+- The final canonical local CMake workflow passed with 551 tests run, 726 allowed skips, and no failures; 30 Phase 24 generated-only controls also passed.
+
+### What Was Inefficient
+- The primary route stopped at a BIOS-dependent SWI, and no accessible first-party per-call reference was found. The alternate had no verified endpoint, so the expected gameplay deliverable could not proceed under the existing authority.
+- An early discovery step crossed the approved three-role boundary by listing filenames under private subdirectories and reading header metadata from additional direct `.gba` files. No subdirectory contents were opened, and those extra files were not hashed or run. The incident is recorded in the archived Phase 24 review and validation reports.
+- The first canonical workflow attempt found task-created Python bytecode caches during the hygiene check; removing those exact caches allowed the full rerun to pass.
+
+### Patterns Established
+- Keep local permission separate from identity hashes, and bind each role to its own expected image metadata and private receipt.
+- Revalidate saved refusal and route evidence before using it to unlock later work.
+- Test the real Libretro ABI with a generated diagnostic when the commercial route is not ready.
+- A scope boundary mistake must be reported and recorded; it does not grant wider access.
+
+### Key Lessons
+1. Stop at the first evidenced prerequisite when the next action would need new authority; do not invent a handler or claim a later game checkpoint.
+2. Keep exact-path and extension restrictions at discovery time; never broaden authorized local content access through recursive listing.
+3. Separate the GSD milestone number from a software release and keep rights, host, and playability gates visible.
+
+### Cost Observations
+- Final canonical local workflow: 551 tests ran, 726 declared skips, and zero failures. The generated Phase 24 controls passed 30/30.
+- No hosted CI/CD, public release, game replay, BIOS use, or hardware check was part of this closeout refresh.
+- Model mix and session count were not reliably recorded.
+
+---
+
+## Milestone: v10.0 — OSS and Homebrew Compatibility Ladder
+
+**Closeout:** Completed 2026-12-02 as an internal workstream milestone; no software release.
+**Phases:** 4 complete | **Plans:** 4 | **Tasks:** 6 | **Requirements:** 6/6 verified
+
+### What Was Built
+- An admitted source-built modern rkanoid route with bounded input-to-frame and replay evidence in the existing ARM diagnostics lane.
+- Source-reviewed decisions that defer Solar Guard and Ghost Capture with their exact build, rights, save-access, and reopening conditions.
+- A no-case decision for the external test candidate, followed by a measured value assessment that justifies no additional fixture or CI job.
+
+### What Worked
+- Fixture admission and profile constraints were checked before adding another candidate.
+- The stopping rule included both distinct evidence and recurring CI cost, making the no-case outcome actionable.
+- Independent phase verification and a final integration pass preserved clear handoffs between evidence decisions.
+
+### What Was Inefficient
+- The Phase 33 summary still described its independent handoff as pending after the handoff had completed. The final integration audit caught this; the summary and verifier were reconciled before closeout. Add the handoff status check to the phase-to-phase review so this mismatch is found earlier.
+
+### Patterns Established
+- A refusal, deferral, or incomplete route contributes zero fixture passes.
+- A candidate needs a distinct observable behavior, accepted provenance, and a measured recurring-cost case before promotion to CI.
+- Compatibility claims stay bound to the exact profile and observed result; this milestone makes no estimate of the commercial compatibility gap.
+
+### Key Lessons
+1. Resolve source, rights, build, profile, and persistence prerequisites before running or promoting a candidate.
+2. Use a negative control and semantic guest witness when claiming behavior; deterministic hashes establish repeatability only.
+3. Reconcile summary handoff status with the final verification report during integration review.
+
+### Cost Observations
+- Model mix and session count were not recorded.
+- The workstream state records 49 minutes of GSD plan execution time; this is not emulator, CI, or hosted wait time.
+- No additional fixture or CI lane was justified by the measured evidence and cost recorded in the assessment.
+
+---
+
+## Milestone: v11.0 — GBA Runtime Performance
+
+**Shipped:** 2026-12-05
+**Phases:** 4 | **Plans:** 7
+
+### What Was Built
+- A source-bound Release receipt comparing five fixed-work modes, handing Phase 36 a verified core/neutral replay and measurement window.
+- A symbolized sampling profile identified the external copy leaf; a bounded in-place preview candidate raised median FPS 4.307 to 7.457 (one host, `rkanoid-fast-smoke`, core/neutral) and is landed in `src/machine.c` with refusal-postcondition tests.
+- A canonical local route and ARM CI lane with a characterization-only CI disposition (no speed threshold).
+
+### What Worked
+- Digest-bound receipts made every claim re-checkable; the milestone audit's integration pass caught a real broken route that per-phase verification missed.
+- Fan-out research with adversarial lenses converged quickly on a small, scoped gap-closure phase.
+
+### What Was Inefficient
+- The canonical route was coupled to byte-exact uncommitted owner files (INT-1), and the improvement was left as a scratch-only gitignored patch until Phase 38.
+- Receipts were produced from an uncommitted driver; review predated the final driver commit.
+
+### Patterns Established
+- Narrow live-tree guards to build-relevant files and record excluded live hashes in the receipt; keep negative controls.
+- Never archive phase directories that tracked gate scripts read by fixed path.
+
+### Key Lessons
+- Run the audit's integration check before declaring a perf route "canonical"; commit the driver before generating receipts.
+- Evidence under gitignored `private/` is locally verifiable only; a fresh clone should fail fast with a clear message.
+
+### Cost Observations
+- Model mix and session count were not recorded.
+
+---
+
 ## Cross-Milestone Trends
 
-Four milestones are recorded. Each established that evidence must be bound to the exact claim and that missing observations stay open instead of being inferred from adjacent results.
+Eight milestone entries are recorded in this retrospective. Each established that evidence must be bound to the exact claim and that missing observations stay open instead of being inferred from adjacent results.
 
 ### Process Evolution
 
@@ -209,6 +349,10 @@ Four milestones are recorded. Each established that evidence must be bound to th
 | v3.0 | Unknown | 5 complete | Semantic raw-pixel behavior now spans modes 0–5 and composition, with timing disputes and qualification limits still explicit. |
 | v4.0 | Unknown | 4 complete | Guest-time audio and bounded raw capture now integrate through the canonical runner, with critical-path measurements and local-only rights limits retained. |
 | v5.0 | Unknown | 2 complete | A versioned opaque API and relocated public consumer provide measurable integration evidence; adoption remains separate from fit. |
+| v6.0 | Unknown | 2 complete | A relocated installed consumer and source-bound host-fit report preserve the exact integration boundary and its unknowns. |
+| v7.0 | Unknown | 2 complete | Bounded retail triage and a separate real-module Libretro diagnostic completed without relaxing the commercial route gates. |
+| v10.0 | Not recorded | 4 complete | Candidate promotion now requires distinct evidence, admission, and measured recurring cost; no new fixture was justified. |
+| v11.0 | Not recorded | 4 complete | Verified fixture-specific speedup landed; audit-driven gap closure decoupled the canonical route from unrelated owner edits. |
 
 ### Cumulative Quality
 
@@ -219,6 +363,9 @@ Four milestones are recorded. Each established that evidence must be bound to th
 | v3.0 | 1,238 passed; one allowed local-only skip | 18/18 requirements; 5/5 phase verifications | None |
 | v4.0 | 547 passed; 726 explicitly allowed skips; zero failures | 13/13 requirements; 4/4 phase verifications; 5/5 integration flows | None |
 | v5.0 | 551 passed; 726 explicitly allowed skips; zero failures | 9/9 requirements; 2/2 phase verifications; 1/1 E2E flow | None |
+| v6.0 | See archived audit: 551 ran; 726 allowed skips; zero failures | 6/6 requirements; 2/2 phase verifications; 2/2 E2E flows | None |
+| v7.0 | 551 ran; 726 allowed skips; zero failures; plus 30 generated Phase 24 controls | 6/6 requirements; 2/2 phase verifications; 2/2 local flows; 2/2 Nyquist-compliant | None |
+| v10.0 | Existing bounded Phase 31 route; no new fixture case in Phases 32–34 | 6/6 requirements; 4/4 phase verifications; 3/3 handoffs | None |
 
 ### Top Lessons (Verified Across Milestones)
 
@@ -227,3 +374,5 @@ Four milestones are recorded. Each established that evidence must be bound to th
 3. Separate local project-model results from hosted, hardware, rights, and compatibility claims.
 4. Measure long-run bottlenecks before changing concurrency; keep all distinct required controls and use focused reruns after fixes.
 5. Measure required integration semantics through the real consumer before inferring that another library's frame-level contract preserves timed input or a strict caller-selected cycle budget.
+6. Keep a blocked commercial route separate from machine-checkable adapter work so one unresolved authority gate does not stop independent progress.
+7. Enforce local-content path and extension limits before discovery; a review cannot undo an access that already exceeded the owner's boundary.

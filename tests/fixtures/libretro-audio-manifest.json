@@ -1,0 +1,35 @@
+{
+  "schema": "gamebloke.manifest/1",
+  "fixtures": [
+    {
+      "id": "libretro-audio-diagnostic",
+      "source": {
+        "kind": "repository-file",
+        "path": "tests/fixtures/libretro_audio_diagnostic.c",
+        "revision": "sha256:9ec630eb02184fcec9325b46685bee11f8859c41c126efb6dcff5c7ad8297527"
+      },
+      "license": {
+        "spdx": "LicenseRef-Gamebloke-Libretro-Diagnostic-Local-Use",
+        "notices": ["tests/fixtures/libretro-audio-NOTICE.md"],
+        "redistributable": "no"
+      },
+      "build": {
+        "recipe": "CMake GBL_LANE=local-libretro on POSIX hosts with openat/O_NOFOLLOW support; compile tests/fixtures/libretro_audio_diagnostic.c as C17; name the image with the full source SHA-256 and the toolchain record with the configured compiler/CMake/C-standard identity SHA-256; generation and provenance preflight bind the canonical root to the exact path compiled into the generator and verify ignored output paths; the generator traverses from that root with no-follow directory handles, accepts exact existing bytes without rewriting them, and exclusively creates absent image and toolchain leaves; output stays in ignored build storage",
+        "toolchain": {
+          "identity": "written by the generator from configured C compiler and CMake identity; filename is generated/local-libretro-toolchain-<identity-sha256>.txt and the provenance gate checks the exact record",
+          "sha256": null
+        },
+        "artifact": {
+          "path": "generated/fixtures/libretro-audio-diagnostic-9ec630eb02184fcec9325b46685bee11f8859c41c126efb6dcff5c7ad8297527.gba",
+          "sha256": "24d8ba2497dbf765f179ad1474a1c496e4175ee4d2a43f86225cd92f283dae98"
+        }
+      },
+      "bios_requirement": "none",
+      "expected": {
+        "provenance_class": "project-authored",
+        "dispute": null
+      },
+      "permitted_use": ["local-only"]
+    }
+  ]
+}

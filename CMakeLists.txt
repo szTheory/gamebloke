@@ -8,6 +8,46 @@ endif()
 gbl_ci_preflight("${CMAKE_CURRENT_SOURCE_DIR}" "${gbl_require_source_authority}")
 project(gamebloke VERSION 0.0.0 LANGUAGES C)
 
+# Keep the public API version stable while making each Libretro build
+# distinguishable in frontend core information. The source fingerprint covers
+# the canonical core, adapter, Libretro declarations, selected profile, and
+# their build rules; the revision correlates the binary with a checkout.
+file(GLOB GBL_LIBRETRO_ID_FILES CONFIGURE_DEPENDS
+  "${CMAKE_SOURCE_DIR}/src/*.c"
+  "${CMAKE_SOURCE_DIR}/src/*.h"
+  "${CMAKE_SOURCE_DIR}/include/gamebloke/*.h"
+  "${CMAKE_SOURCE_DIR}/adapters/libretro/*"
+  "${CMAKE_SOURCE_DIR}/third_party/libretro/*.h"
+  "${CMAKE_SOURCE_DIR}/profiles/agb.json"
+  "${CMAKE_SOURCE_DIR}/CMakeLists.txt")
+list(SORT GBL_LIBRETRO_ID_FILES)
+set(GBL_LIBRETRO_ID_INPUT
+  "${PROJECT_VERSION}|CMake-${CMAKE_VERSION}|${CMAKE_C_COMPILER_ID}-${CMAKE_C_COMPILER_VERSION}|${CMAKE_BUILD_TYPE}|${CMAKE_C_FLAGS}")
+string(TOUPPER "${CMAKE_BUILD_TYPE}" gbl_identity_build_type_upper)
+set(gbl_identity_config_flags "CMAKE_C_FLAGS_${gbl_identity_build_type_upper}")
+string(APPEND GBL_LIBRETRO_ID_INPUT "|${${gbl_identity_config_flags}}")
+foreach(gbl_identity_file IN LISTS GBL_LIBRETRO_ID_FILES)
+  file(SHA256 "${gbl_identity_file}" gbl_identity_file_sha256)
+  file(RELATIVE_PATH gbl_identity_relative "${CMAKE_SOURCE_DIR}" "${gbl_identity_file}")
+  string(APPEND GBL_LIBRETRO_ID_INPUT
+    "|${gbl_identity_relative}:${gbl_identity_file_sha256}")
+endforeach()
+string(SHA256 GBL_LIBRETRO_SOURCE_FINGERPRINT "${GBL_LIBRETRO_ID_INPUT}")
+string(SUBSTRING "${GBL_LIBRETRO_SOURCE_FINGERPRINT}" 0 12
+  GBL_LIBRETRO_SOURCE_FINGERPRINT_SHORT)
+execute_process(
+  COMMAND git -C "${CMAKE_SOURCE_DIR}" rev-parse --short=12 HEAD
+  RESULT_VARIABLE gbl_revision_result
+  OUTPUT_VARIABLE GBL_LIBRETRO_SOURCE_REVISION
+  OUTPUT_STRIP_TRAILING_WHITESPACE
+  ERROR_QUIET)
+if(NOT "${gbl_revision_result}" STREQUAL "0" OR
+   "${GBL_LIBRETRO_SOURCE_REVISION}" STREQUAL "")
+  set(GBL_LIBRETRO_SOURCE_REVISION "nogit")
+endif()
+set(GBL_LIBRETRO_BUILD_VERSION
+  "${PROJECT_VERSION}+g${GBL_LIBRETRO_SOURCE_REVISION}.s${GBL_LIBRETRO_SOURCE_FINGERPRINT_SHORT}")
+
 # Compiler identity guard. CI sets GBL_EXPECT_C_ID (GNU, Clang, AppleClang) so
 # "Linux GCC" and "macOS arm64" are proven by configure, not assumed from a
 # runner label. Unset or empty means no expectation (local builds).
@@ -24,14 +64,14 @@ set(CMAKE_C_EXTENSIONS OFF)
 # Lane selection. Each lane has its own sorted test inventory under
 # tests/inventory/<lane>.txt. Later plans add each lane's content.
 set(GBL_LANE "ci" CACHE STRING
-  "Verification lane: ci | asan | hygiene | diagnostics | local-timer0 | local-playable0 | local-audio")
+  "Verification lane: ci | asan | hygiene | diagnostics | local-timer0 | local-playable0 | local-audio | local-libretro")
 set_property(CACHE GBL_LANE PROPERTY STRINGS
-  ci asan hygiene diagnostics local-timer0 local-playable0 local-audio)
-if(NOT GBL_LANE MATCHES "^(ci|asan|hygiene|diagnostics|local-timer0|local-playable0|local-audio)$")
+  ci asan hygiene diagnostics local-timer0 local-playable0 local-audio local-libretro)
+if(NOT GBL_LANE MATCHES "^(ci|asan|hygiene|diagnostics|local-timer0|local-playable0|local-audio|local-libretro)$")
   message(FATAL_ERROR
-    "gamebloke: unknown-lane: '${GBL_LANE}' (expected ci, asan, hygiene, diagnostics, local-timer0, local-playable0, or local-audio)")
+    "gamebloke: unknown-lane: '${GBL_LANE}' (expected ci, asan, hygiene, diagnostics, local-timer0, local-playable0, local-audio, or local-libretro)")
 endif()
-if(GBL_LANE MATCHES "^local-(timer0|playable0|audio)$" AND "$ENV{CI}")
+if(GBL_LANE MATCHES "^local-(timer0|playable0|audio|libretro)$" AND "$ENV{CI}")
   message(FATAL_ERROR
     "gamebloke: ${GBL_LANE} lane is prohibited when CI=true")
 endif()
@@ -125,7 +165,11 @@ enable_testing()
 # which reconfigures (deleting any stale junit.xml), builds, runs the tests, and
 # then runs the post step that checks the junit inventory.
 # A stale junit.xml must never satisfy the post step (Pitfall 5).
-file(REMOVE "${CMAKE_BINARY_DIR}/junit.xml")
+# The local diagnostic lane defers this deletion until its build-root preflight
+# has confirmed the configured path is contained in ignored build storage.
+if(NOT GBL_LANE STREQUAL "local-libretro")
+  file(REMOVE "${CMAKE_BINARY_DIR}/junit.xml")
+endif()
 
 include(cmake/GblTests.cmake)
 
@@ -133,25 +177,28 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
    GBL_LANE STREQUAL "diagnostics" OR
    GBL_LANE STREQUAL "local-timer0" OR
    GBL_LANE STREQUAL "local-playable0" OR
-   GBL_LANE STREQUAL "local-audio")
+   GBL_LANE STREQUAL "local-audio" OR
+   GBL_LANE STREQUAL "local-libretro")
   include(cmake/ReadLogoDigest.cmake)
   set(GBL_LOGO_AUTHORITY "${CMAKE_SOURCE_DIR}/tests/signatures/logo.sha256")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${GBL_LOGO_AUTHORITY}")
   gbl_read_logo_digest("${GBL_LOGO_AUTHORITY}" GBL_LOGO_EXPECTED_SHA256)
 
-  set(GBL_LOGO_PATTERN_FILE "${CMAKE_BINARY_DIR}/logo-digest/pattern1through156.bin")
-  file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/logo-digest")
-  set(GBL_LOGO_PATTERN_BYTES "")
-  foreach(value RANGE 1 156)
-    string(ASCII ${value} character)
-    string(APPEND GBL_LOGO_PATTERN_BYTES "${character}")
-  endforeach()
-  file(WRITE "${GBL_LOGO_PATTERN_FILE}" "${GBL_LOGO_PATTERN_BYTES}")
-  file(SHA256 "${GBL_LOGO_PATTERN_FILE}" GBL_LOGO_SYNTHETIC_SHA256)
-  if(NOT GBL_LOGO_SYNTHETIC_SHA256 STREQUAL
-      "8ec8d30af0acb1e6ff15d8ea332a0e6b60ab60ab41cef968e07c7706b349d9d1")
-    message(FATAL_ERROR "gamebloke: logo-digest: synthetic-vector-mismatch")
+  if(NOT GBL_LANE STREQUAL "local-libretro")
+    set(GBL_LOGO_PATTERN_FILE "${CMAKE_BINARY_DIR}/logo-digest/pattern1through156.bin")
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/logo-digest")
+    set(GBL_LOGO_PATTERN_BYTES "")
+    foreach(value RANGE 1 156)
+      string(ASCII ${value} character)
+      string(APPEND GBL_LOGO_PATTERN_BYTES "${character}")
+    endforeach()
+    file(WRITE "${GBL_LOGO_PATTERN_FILE}" "${GBL_LOGO_PATTERN_BYTES}")
+    file(SHA256 "${GBL_LOGO_PATTERN_FILE}" GBL_LOGO_SYNTHETIC_SHA256)
+    if(NOT GBL_LOGO_SYNTHETIC_SHA256 STREQUAL
+        "8ec8d30af0acb1e6ff15d8ea332a0e6b60ab60ab41cef968e07c7706b349d9d1")
+      message(FATAL_ERROR "gamebloke: logo-digest: synthetic-vector-mismatch")
+    endif()
   endif()
 
   # Both targets compile the same host-independent core sources and options;
@@ -188,7 +235,8 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
   endif()
   target_compile_definitions(gamebloke_core PRIVATE
     "GBL_AGB_PROFILE_VERSION=${GBL_AGB_PROFILE_VERSION}")
-  if(NOT GBL_LANE STREQUAL "asan")
+  if(NOT GBL_LANE STREQUAL "asan" AND
+     NOT GBL_LANE STREQUAL "local-libretro")
     install(TARGETS gamebloke_core EXPORT GameblokeCoreApiTargets
       ARCHIVE DESTINATION lib COMPONENT GameblokeCoreApi EXCLUDE_FROM_ALL)
     install(FILES include/gamebloke/gamebloke_v1.h
@@ -205,8 +253,10 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
       DESTINATION lib/cmake/gamebloke COMPONENT GameblokeCoreApi
       EXCLUDE_FROM_ALL)
   endif()
-  gbl__add_core_target(gamebloke_core_logo_synthetic
-    "${GBL_LOGO_SYNTHETIC_SHA256}")
+  if(NOT GBL_LANE STREQUAL "local-libretro")
+    gbl__add_core_target(gamebloke_core_logo_synthetic
+      "${GBL_LOGO_SYNTHETIC_SHA256}")
+  endif()
 
   # The Libretro target is a thin dynamic adapter over the one canonical
   # machine. Local guest execution remains opt-in and is never registered in
@@ -214,7 +264,9 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
   set_target_properties(gamebloke_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
   add_library(gamebloke_libretro MODULE adapters/libretro/gamebloke_libretro.c)
   target_include_directories(gamebloke_libretro PRIVATE
-    include third_party/libretro)
+    include src third_party/libretro)
+  target_compile_definitions(gamebloke_libretro PRIVATE
+    "GBL_LIBRETRO_BUILD_VERSION=\"${GBL_LIBRETRO_BUILD_VERSION}\"")
   target_compile_options(gamebloke_libretro PRIVATE
     "$<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-fvisibility=hidden>")
   target_link_libraries(gamebloke_libretro PRIVATE gamebloke_core gbl_warnings)
@@ -224,10 +276,29 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
   else()
     set_target_properties(gamebloke_libretro PROPERTIES SUFFIX ".so")
   endif()
+  install(TARGETS gamebloke_libretro
+    LIBRARY DESTINATION lib/libretro COMPONENT GameblokeLibretro EXCLUDE_FROM_ALL)
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/adapters/libretro/gamebloke_libretro.info"
+    DESTINATION share/libretro/info COMPONENT GameblokeLibretro EXCLUDE_FROM_ALL)
 
   add_executable(libretro_frontend_test tests/libretro_frontend_test.c)
   target_include_directories(libretro_frontend_test PRIVATE third_party/libretro)
   target_link_libraries(libretro_frontend_test PRIVATE gbl_warnings ${CMAKE_DL_LIBS})
+  if(GBL_LANE STREQUAL "ci")
+    gbl_add_test(
+      NAME libretro.core.identity
+      LABELS core integration libretro
+      COMMAND "$<TARGET_FILE:libretro_frontend_test>" identity
+        "$<TARGET_FILE:gamebloke_libretro>" "${GBL_LIBRETRO_BUILD_VERSION}")
+    gbl_add_test(
+      NAME libretro.core.identity.nc.stale
+      LABELS control libretro
+      COMMAND "${CMAKE_COMMAND}"
+        "-DCMD=$<TARGET_FILE:libretro_frontend_test>"
+        "-DARGS=identity|$<TARGET_FILE:gamebloke_libretro>|stale-build"
+        "-DREGEX=libretro-test: core identity mismatch"
+        -P "${CMAKE_SOURCE_DIR}/cmake/ExpectFail.cmake")
+  endif()
 
   add_executable(gamebloke-terminal frontends/terminal/main.c)
   target_include_directories(gamebloke-terminal PRIVATE third_party/libretro)
@@ -246,370 +317,376 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
 
   # Both runners compile the same producer and canonical core. Their only
   # distinction is the private immutable fixture-index include directory.
-  set(GBL_RUNNER_SOURCES runner/main.c runner/run.c runner/result.c
-    runner/sha256.c)
-  set(GBL_GENERATED_ROOT "${CMAKE_BINARY_DIR}/generated")
-  file(MAKE_DIRECTORY "${GBL_GENERATED_ROOT}")
-  set(GBL_FIXTURE_DIR "${GBL_GENERATED_ROOT}/fixtures")
-  set(GBL_PRODUCTION_INDEX_DIR "${GBL_GENERATED_ROOT}/production")
-  set(GBL_CONTROL_INDEX_DIR "${GBL_GENERATED_ROOT}/control")
-  set(GBL_PRODUCTION_INDEX "${GBL_PRODUCTION_INDEX_DIR}/fixture_index.h")
-  set(GBL_CONTROL_INDEX "${GBL_CONTROL_INDEX_DIR}/fixture_index.h")
-  set(GBL_CONTROL_MANIFEST "${GBL_CONTROL_INDEX_DIR}/manifest.json")
-  set(GBL_MANIFEST_INPUT "${CMAKE_SOURCE_DIR}/tests/fixtures/manifest.json")
-  set(GBL_FIXTURE_INDEX_EXTRA_DEPENDS "")
-  if(GBL_LANE STREQUAL "local-audio")
-    set(GBL_AUDIO_MANIFEST
-      "${CMAKE_SOURCE_DIR}/tests/fixtures/audio-manifest.json")
-    set(GBL_AUDIO_NOTICE "${CMAKE_SOURCE_DIR}/tests/fixtures/audio-NOTICE.md")
-    set(GBL_AUDIO_MERGED_MANIFEST
-      "${GBL_PRODUCTION_INDEX_DIR}/audio-manifest.json")
-    set(GBL_LOCAL_AUDIO_IMAGE
-      "${GBL_FIXTURE_DIR}/owned-audio-mix.gba")
-    file(READ "${CMAKE_SOURCE_DIR}/tests/fixtures/manifest.json"
-      GBL_STANDARD_MANIFEST_TEXT)
-    file(READ "${GBL_AUDIO_MANIFEST}" GBL_AUDIO_MANIFEST_TEXT)
-    string(JSON GBL_AUDIO_SCHEMA ERROR_VARIABLE GBL_AUDIO_SCHEMA_ERROR
-      GET "${GBL_AUDIO_MANIFEST_TEXT}" schema)
-    string(JSON GBL_AUDIO_ROW_COUNT ERROR_VARIABLE GBL_AUDIO_ROWS_ERROR
-      LENGTH "${GBL_AUDIO_MANIFEST_TEXT}" fixtures)
-    if(NOT "${GBL_AUDIO_SCHEMA_ERROR}" STREQUAL "NOTFOUND" OR
-        NOT GBL_AUDIO_SCHEMA STREQUAL "gamebloke.manifest/1" OR
-        NOT "${GBL_AUDIO_ROWS_ERROR}" STREQUAL "NOTFOUND" OR
-        NOT GBL_AUDIO_ROW_COUNT EQUAL 1)
-      message(FATAL_ERROR "gamebloke: audio-manifest: invalid local row shape")
-    endif()
-    string(JSON GBL_AUDIO_ROW GET "${GBL_AUDIO_MANIFEST_TEXT}" fixtures 0)
-    string(JSON GBL_AUDIO_ID GET "${GBL_AUDIO_ROW}" id)
-    string(JSON GBL_STANDARD_ROW_COUNT LENGTH
-      "${GBL_STANDARD_MANIFEST_TEXT}" fixtures)
-    if(GBL_STANDARD_ROW_COUNT GREATER 0)
-      math(EXPR GBL_STANDARD_ROW_LAST "${GBL_STANDARD_ROW_COUNT}-1")
-      foreach(index RANGE 0 ${GBL_STANDARD_ROW_LAST})
-        string(JSON GBL_STANDARD_ID GET
-          "${GBL_STANDARD_MANIFEST_TEXT}" fixtures ${index} id)
-        if(GBL_STANDARD_ID STREQUAL GBL_AUDIO_ID)
-          message(FATAL_ERROR
-            "gamebloke: audio-manifest: duplicate id ${GBL_AUDIO_ID}")
-        endif()
-      endforeach()
-    endif()
-    string(JSON GBL_AUDIO_MERGED_TEXT SET "${GBL_STANDARD_MANIFEST_TEXT}"
-      fixtures ${GBL_STANDARD_ROW_COUNT} "${GBL_AUDIO_ROW}")
-    file(WRITE "${GBL_AUDIO_MERGED_MANIFEST}" "${GBL_AUDIO_MERGED_TEXT}\n")
-    set(GBL_MANIFEST_INPUT "${GBL_AUDIO_MERGED_MANIFEST}")
-    set(GBL_AUDIO_TOOLCHAIN_IDENTITY
-      "${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}; CMake ${CMAKE_VERSION}; C${CMAKE_C_STANDARD} host generator")
-    file(WRITE "${GBL_GENERATED_ROOT}/local-audio-toolchain.txt"
-      "${GBL_AUDIO_TOOLCHAIN_IDENTITY}\n")
+  if(NOT GBL_LANE STREQUAL "local-libretro")
+    set(GBL_RUNNER_SOURCES runner/main.c runner/run.c runner/result.c
+      runner/sha256.c)
+    set(GBL_GENERATED_ROOT "${CMAKE_BINARY_DIR}/generated")
+    file(MAKE_DIRECTORY "${GBL_GENERATED_ROOT}")
+    set(GBL_FIXTURE_DIR "${GBL_GENERATED_ROOT}/fixtures")
+    file(MAKE_DIRECTORY "${GBL_FIXTURE_DIR}")
+    set(GBL_PRODUCTION_INDEX_DIR "${GBL_GENERATED_ROOT}/production")
+    set(GBL_CONTROL_INDEX_DIR "${GBL_GENERATED_ROOT}/control")
+    set(GBL_PRODUCTION_INDEX "${GBL_PRODUCTION_INDEX_DIR}/fixture_index.h")
+    set(GBL_CONTROL_INDEX "${GBL_CONTROL_INDEX_DIR}/fixture_index.h")
+    set(GBL_CONTROL_MANIFEST "${GBL_CONTROL_INDEX_DIR}/manifest.json")
+    set(GBL_MANIFEST_INPUT "${CMAKE_SOURCE_DIR}/tests/fixtures/manifest.json")
+    set(GBL_FIXTURE_INDEX_EXTRA_DEPENDS "")
     list(APPEND GBL_FIXTURE_INDEX_EXTRA_DEPENDS
-      "${GBL_AUDIO_MANIFEST}" "${GBL_AUDIO_NOTICE}"
-      "${CMAKE_SOURCE_DIR}/tests/fixtures/audio_image.c"
-      "${GBL_LOCAL_AUDIO_IMAGE}")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-      "${GBL_AUDIO_MANIFEST}" "${GBL_AUDIO_NOTICE}"
-      "${CMAKE_SOURCE_DIR}/tests/fixtures/audio_image.c")
-  endif()
-
-  add_executable(gbl_instruction_image tests/fixtures/instruction_image.c)
-  target_link_libraries(gbl_instruction_image PRIVATE gbl_warnings)
-
-  if(GBL_LANE STREQUAL "local-audio")
-    add_executable(gbl_audio_guest_image tests/fixtures/audio_image.c)
-    target_link_libraries(gbl_audio_guest_image PRIVATE gbl_warnings)
-    target_compile_definitions(gbl_audio_guest_image PRIVATE
-      "GBL_AUDIO_GUEST_OUTPUT_DIR=\"${GBL_FIXTURE_DIR}\"")
-    add_custom_command(
-      OUTPUT "${GBL_LOCAL_AUDIO_IMAGE}"
-      COMMAND "${CMAKE_COMMAND}" -E make_directory "${GBL_FIXTURE_DIR}"
-      COMMAND "$<TARGET_FILE:gbl_audio_guest_image>" "${GBL_FIXTURE_DIR}"
-      DEPENDS gbl_audio_guest_image
+      "${CMAKE_SOURCE_DIR}/tests/fixtures/rkanoid-homebrew-NOTICE.md"
+      "${CMAKE_SOURCE_DIR}/tests/fixtures/rkanoid-MIT-LICENSE.txt")
+    if(GBL_LANE STREQUAL "local-audio")
+      set(GBL_AUDIO_MANIFEST
+        "${CMAKE_SOURCE_DIR}/tests/fixtures/audio-manifest.json")
+      set(GBL_AUDIO_NOTICE "${CMAKE_SOURCE_DIR}/tests/fixtures/audio-NOTICE.md")
+      set(GBL_AUDIO_MERGED_MANIFEST
+        "${GBL_PRODUCTION_INDEX_DIR}/audio-manifest.json")
+      set(GBL_LOCAL_AUDIO_IMAGE
+        "${GBL_FIXTURE_DIR}/owned-audio-mix.gba")
+      file(READ "${CMAKE_SOURCE_DIR}/tests/fixtures/manifest.json"
+        GBL_STANDARD_MANIFEST_TEXT)
+      file(READ "${GBL_AUDIO_MANIFEST}" GBL_AUDIO_MANIFEST_TEXT)
+      string(JSON GBL_AUDIO_SCHEMA ERROR_VARIABLE GBL_AUDIO_SCHEMA_ERROR
+        GET "${GBL_AUDIO_MANIFEST_TEXT}" schema)
+      string(JSON GBL_AUDIO_ROW_COUNT ERROR_VARIABLE GBL_AUDIO_ROWS_ERROR
+        LENGTH "${GBL_AUDIO_MANIFEST_TEXT}" fixtures)
+      if(NOT "${GBL_AUDIO_SCHEMA_ERROR}" STREQUAL "NOTFOUND" OR
+          NOT GBL_AUDIO_SCHEMA STREQUAL "gamebloke.manifest/1" OR
+          NOT "${GBL_AUDIO_ROWS_ERROR}" STREQUAL "NOTFOUND" OR
+          NOT GBL_AUDIO_ROW_COUNT EQUAL 1)
+        message(FATAL_ERROR "gamebloke: audio-manifest: invalid local row shape")
+      endif()
+      string(JSON GBL_AUDIO_ROW GET "${GBL_AUDIO_MANIFEST_TEXT}" fixtures 0)
+      string(JSON GBL_AUDIO_ID GET "${GBL_AUDIO_ROW}" id)
+      string(JSON GBL_STANDARD_ROW_COUNT LENGTH
+        "${GBL_STANDARD_MANIFEST_TEXT}" fixtures)
+      if(GBL_STANDARD_ROW_COUNT GREATER 0)
+        math(EXPR GBL_STANDARD_ROW_LAST "${GBL_STANDARD_ROW_COUNT}-1")
+        foreach(index RANGE 0 ${GBL_STANDARD_ROW_LAST})
+          string(JSON GBL_STANDARD_ID GET
+            "${GBL_STANDARD_MANIFEST_TEXT}" fixtures ${index} id)
+          if(GBL_STANDARD_ID STREQUAL GBL_AUDIO_ID)
+            message(FATAL_ERROR
+              "gamebloke: audio-manifest: duplicate id ${GBL_AUDIO_ID}")
+          endif()
+        endforeach()
+      endif()
+      string(JSON GBL_AUDIO_MERGED_TEXT SET "${GBL_STANDARD_MANIFEST_TEXT}"
+        fixtures ${GBL_STANDARD_ROW_COUNT} "${GBL_AUDIO_ROW}")
+      file(WRITE "${GBL_AUDIO_MERGED_MANIFEST}" "${GBL_AUDIO_MERGED_TEXT}\n")
+      set(GBL_MANIFEST_INPUT "${GBL_AUDIO_MERGED_MANIFEST}")
+      set(GBL_AUDIO_TOOLCHAIN_IDENTITY
+        "${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}; CMake ${CMAKE_VERSION}; C${CMAKE_C_STANDARD} host generator")
+      file(WRITE "${GBL_GENERATED_ROOT}/local-audio-toolchain.txt"
+        "${GBL_AUDIO_TOOLCHAIN_IDENTITY}\n")
+      list(APPEND GBL_FIXTURE_INDEX_EXTRA_DEPENDS
+        "${GBL_AUDIO_MANIFEST}" "${GBL_AUDIO_NOTICE}"
         "${CMAKE_SOURCE_DIR}/tests/fixtures/audio_image.c"
-      COMMENT "Generating the original local audio guest under the build tree"
-      VERBATIM)
-    add_custom_target(gbl_local_audio_image DEPENDS "${GBL_LOCAL_AUDIO_IMAGE}")
-  endif()
-
-  set(GBL_OWNED_FIXTURE_NAMES
-    owned-arm-pass.gba
-    owned-arm-pass-zero-case.gba
-    owned-arm-fail.gba
-    owned-arm-partial.gba
-    owned-arm-loop.gba
-    owned-arm-swi.gba
-    owned-arm-undefined.gba
-    owned-arm-coprocessor.gba
-    owned-register-arm-zero.gba
-    owned-register-arm-fail.gba
-    owned-register-arm-stop.gba
-    owned-register-thumb-zero.gba
-    owned-register-thumb-fail.gba
-    owned-arm-thumb-bx-pass.gba
-    owned-arm-pass-mutated.gba)
-  if(GBL_LANE STREQUAL "local-timer0")
-    list(APPEND GBL_OWNED_FIXTURE_NAMES
-      owned-timer0-pass.gba
-      owned-timer0-disabled.gba)
-    set(GBL_LOCAL_GUEST_GENERATOR_ARGS --include-local-timer0)
-  elseif(GBL_LANE STREQUAL "local-playable0")
-    list(APPEND GBL_OWNED_FIXTURE_NAMES
-      owned-playable0.gba
-      owned-playable0-input-disabled.gba
-      owned-playable0-wrong-color.gba
-      owned-playable0-wrong-address.gba)
-    set(GBL_LOCAL_GUEST_GENERATOR_ARGS --include-local-playable0)
-  endif()
-  set(GBL_OWNED_FIXTURE_FILES "")
-  foreach(fixture IN LISTS GBL_OWNED_FIXTURE_NAMES)
-    list(APPEND GBL_OWNED_FIXTURE_FILES "${GBL_FIXTURE_DIR}/${fixture}")
-  endforeach()
-  add_custom_command(
-    OUTPUT ${GBL_OWNED_FIXTURE_FILES}
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${GBL_FIXTURE_DIR}"
-    COMMAND "$<TARGET_FILE:gbl_instruction_image>" "${GBL_FIXTURE_DIR}"
-      ${GBL_LOCAL_GUEST_GENERATOR_ARGS}
-    DEPENDS gbl_instruction_image
-    COMMENT "Generating original owned instruction images under the build tree"
-    VERBATIM)
-  add_custom_target(gbl_owned_instruction_images
-    DEPENDS ${GBL_OWNED_FIXTURE_FILES})
-
-  set(GBL_DIAGNOSTIC_INDEX_DEPENDS "")
-  set(GBL_DIAGNOSTIC_INDEX_EXTRA_OUTPUTS "")
-  if(GBL_LANE STREQUAL "diagnostics")
-    set(GBL_DIAGNOSTIC_OUTPUT_ROOT
-      "${CMAKE_SOURCE_DIR}/build/phase05-spike/${GBL_DIAGNOSTIC_OUTPUT_LEAF}")
-    if(GBL_DIAGNOSTIC_STAGE STREQUAL "proof")
-      set(GBL_DIAGNOSTIC_OUTPUT_ROOT
-        "${CMAKE_SOURCE_DIR}/build/phase05-spike/final-smoke")
-    else()
-      set(GBL_DIAGNOSTIC_OUTPUT_ROOT
-        "${CMAKE_SOURCE_DIR}/build/phase05-spike/admission-smoke")
+        "${GBL_LOCAL_AUDIO_IMAGE}")
+      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${GBL_AUDIO_MANIFEST}" "${GBL_AUDIO_NOTICE}"
+        "${CMAKE_SOURCE_DIR}/tests/fixtures/audio_image.c")
     endif()
-    set(GBL_DIAGNOSTIC_RAW_ROMS
-      "${GBL_DIAGNOSTIC_OUTPUT_ROOT}/roms/smoke.gba"
-      "${GBL_DIAGNOSTIC_OUTPUT_ROOT}/roms/smoke-broken.gba")
-    set(GBL_DIAGNOSTIC_SOURCE_DEPENDS
-      "${CMAKE_SOURCE_DIR}/diagnostics/armv4t/startup.S"
-      "${CMAKE_SOURCE_DIR}/diagnostics/armv4t/smoke.S"
-      "${CMAKE_SOURCE_DIR}/diagnostics/armv4t/linker.ld"
-      "${CMAKE_SOURCE_DIR}/diagnostics/armv4t/inputs.txt"
-      "${CMAKE_SOURCE_DIR}/diagnostics/armv4t/NOTICE"
-      "${CMAKE_SOURCE_DIR}/cmake/BuildArmDiagnostics.cmake"
-      "${CMAKE_SOURCE_DIR}/cmake/FixGbaHeader.cmake"
-      "${CMAKE_SOURCE_DIR}/scripts/fetch-toolchain.sh"
-      "${CMAKE_SOURCE_DIR}/scripts/signature-scan.sh"
-      "${CMAKE_SOURCE_DIR}/scripts/lib/signature-common.sh"
-      "${CMAKE_SOURCE_DIR}/tests/signatures/allowlist.txt"
-      "${CMAKE_SOURCE_DIR}/tests/signatures/bios.sha256"
-      "${CMAKE_SOURCE_DIR}/tests/signatures/logo.sha256"
-      "${CMAKE_SOURCE_DIR}/toolchain/arm-none-eabi.lock")
-    if(EXISTS "${CMAKE_SOURCE_DIR}/diagnostics/armv4t/cases.json")
-      list(APPEND GBL_DIAGNOSTIC_SOURCE_DEPENDS
-        "${CMAKE_SOURCE_DIR}/diagnostics/armv4t/cases.json")
-    endif()
-    if(GBL_DIAGNOSTIC_STAGE STREQUAL "proof")
-      file(STRINGS "${CMAKE_SOURCE_DIR}/diagnostics/armv4t/inputs.txt"
-        GBL_FINAL_PRODUCER_INPUTS REGEX "^[A-Za-z0-9]")
-      list(TRANSFORM GBL_FINAL_PRODUCER_INPUTS PREPEND "${CMAKE_SOURCE_DIR}/")
-      set(GBL_FINAL_PROOF_ROOT "${CMAKE_SOURCE_DIR}/build/final-proof")
-      if(NOT GBL_DIAGNOSTIC_GROUP STREQUAL "all")
-        set(GBL_FINAL_PROOF_ROOT "${CMAKE_SOURCE_DIR}/build/final-proof-${GBL_DIAGNOSTIC_GROUP}")
-      endif()
-      set(GBL_FINAL_PROOF_RECEIPT "${GBL_FINAL_PROOF_ROOT}/complete-host.json")
+
+    add_executable(gbl_instruction_image tests/fixtures/instruction_image.c)
+    target_link_libraries(gbl_instruction_image PRIVATE gbl_warnings)
+
+    if(GBL_LANE STREQUAL "local-audio")
+      add_executable(gbl_audio_guest_image tests/fixtures/audio_image.c)
+      target_link_libraries(gbl_audio_guest_image PRIVATE gbl_warnings)
+      target_compile_definitions(gbl_audio_guest_image PRIVATE
+        "GBL_AUDIO_GUEST_OUTPUT_DIR=\"${GBL_FIXTURE_DIR}\"")
       add_custom_command(
-        OUTPUT "${GBL_FINAL_PROOF_RECEIPT}"
-        COMMAND "${CMAKE_COMMAND}" -DCASE=final-host-build
-          "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${GBL_FINAL_PROOF_ROOT}"
-          "-DPROOF_GROUP=${GBL_DIAGNOSTIC_GROUP}"
-          "-DTOOLCHAIN_ROOT=${GBL_TOOLCHAIN_ROOT_ABSOLUTE}"
-          -P "${CMAKE_SOURCE_DIR}/tests/gates/toolchain_spike.cmake"
-        DEPENDS ${GBL_FINAL_PRODUCER_INPUTS}
-          "${CMAKE_SOURCE_DIR}/tests/gates/toolchain_spike.cmake"
-          "${CMAKE_SOURCE_DIR}/tests/gates/final_diagnostic_proof.cmake"
-        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-        COMMENT "Proving every final original diagnostic output before admission"
+        OUTPUT "${GBL_LOCAL_AUDIO_IMAGE}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${GBL_FIXTURE_DIR}"
+        COMMAND "$<TARGET_FILE:gbl_audio_guest_image>" "${GBL_FIXTURE_DIR}"
+        DEPENDS gbl_audio_guest_image
+          "${CMAKE_SOURCE_DIR}/tests/fixtures/audio_image.c"
+        COMMENT "Generating the original local audio guest under the build tree"
         VERBATIM)
-      add_custom_target(gbl_diagnostics ALL DEPENDS "${GBL_FINAL_PROOF_RECEIPT}")
-    else()
-      file(STRINGS "${CMAKE_SOURCE_DIR}/diagnostics/armv4t/inputs.txt"
-        GBL_ADMITTED_PRODUCER_INPUTS REGEX "^[A-Za-z0-9]")
-      list(TRANSFORM GBL_ADMITTED_PRODUCER_INPUTS PREPEND "${CMAKE_SOURCE_DIR}/")
-      gbl_ci_policy("${CMAKE_SOURCE_DIR}")
-      set(GBL_ADMITTED_SMOKE_DEPENDS "")
-      if(NOT GBL_DIAGNOSTIC_GROUP STREQUAL "thumb")
-        set(GBL_ADMITTED_SMOKE_DEPENDS
-          "${GBL_DIAGNOSTIC_OUTPUT_ROOT}/proof/build-receipt.json")
-        add_custom_command(
-          OUTPUT "${GBL_ADMITTED_SMOKE_DEPENDS}"
-          COMMAND "${CMAKE_COMMAND}" "-DSRC=${CMAKE_SOURCE_DIR}"
-            "-DOUT=${GBL_DIAGNOSTIC_OUTPUT_ROOT}"
-            "-DTOOLCHAIN_ROOT=${GBL_TOOLCHAIN_ROOT_ABSOLUTE}"
-            "-DSOURCE_COMMIT=${GBL_CI_PRODUCER_HEAD}" -DMODE=smoke
-            -P "${CMAKE_SOURCE_DIR}/cmake/BuildArmDiagnostics.cmake"
-          DEPENDS ${GBL_ADMITTED_PRODUCER_INPUTS}
-          COMMENT "Building the required admitted smoke prerequisite"
-          VERBATIM)
-        add_custom_target(gbl_diagnostic_smoke
-          DEPENDS "${GBL_ADMITTED_SMOKE_DEPENDS}")
-        set(GBL_SMOKE_PREREQUISITE_CHECK
-          "${CMAKE_BINARY_DIR}/generated/diagnostics/smoke-prerequisite.stamp")
-        add_custom_command(
-          OUTPUT "${GBL_SMOKE_PREREQUISITE_CHECK}"
-          COMMAND "${CMAKE_COMMAND}" -DCASE=preset-contract
-            "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
-            -DSTAGE=admitted -DWRITE_PREREQUISITE_STAMP=ON
-            -P "${CMAKE_SOURCE_DIR}/tests/toolchain.cmake"
-          DEPENDS "${CMAKE_SOURCE_DIR}/tests/toolchain.cmake"
-            "${CMAKE_SOURCE_DIR}/CMakeLists.txt"
-            "${CMAKE_BINARY_DIR}/CTestTestfile.cmake"
-          COMMENT "Checking the exact smoke dependency before the full corpus"
-          VERBATIM)
-        add_custom_target(gbl_diagnostic_prerequisite_check
-          DEPENDS "${GBL_SMOKE_PREREQUISITE_CHECK}")
-        # Recheck current registration first without making a fresh execution
-        # token force an otherwise unchanged immutable index to be regenerated.
-        list(APPEND GBL_DIAGNOSTIC_INDEX_DEPENDS gbl_diagnostic_prerequisite_check)
-      endif()
-      set(GBL_DIAGNOSTIC_PREPARED
-        "${CMAKE_BINARY_DIR}/generated/diagnostics/prepared-${GBL_DIAGNOSTIC_GROUP}.stamp")
-      set(GBL_DIAGNOSTIC_INDEX_EXTRA_OUTPUTS "${GBL_DIAGNOSTIC_PREPARED}")
-      list(APPEND GBL_DIAGNOSTIC_INDEX_DEPENDS
-        ${GBL_ADMITTED_PRODUCER_INPUTS} ${GBL_ADMITTED_SMOKE_DEPENDS}
-        "${CMAKE_SOURCE_DIR}/tests/gates/prepare_diagnostic_artifacts.cmake"
-        "${CMAKE_SOURCE_DIR}/tests/gates/admitted_index_generation.cmake"
-        "${CMAKE_SOURCE_DIR}/tests/gates/diagnostic_admission.cmake"
-        "${CMAKE_SOURCE_DIR}/tests/gates/diagnostics_case.cmake")
-      add_custom_target(gbl_diagnostics ALL DEPENDS "${GBL_DIAGNOSTIC_PREPARED}")
+      add_custom_target(gbl_local_audio_image DEPENDS "${GBL_LOCAL_AUDIO_IMAGE}")
     endif()
-  endif()
 
-  set(GBL_LOCAL_TIMER0_INDEX_ARGS "")
-  if(GBL_LANE STREQUAL "local-timer0")
-    set(GBL_LOCAL_TIMER0_INDEX_ARGS
-      "-DGBL_CONTROL_TIMER0_IMAGE=${GBL_FIXTURE_DIR}/owned-timer0-pass.gba"
-      "-DGBL_CONTROL_TIMER0_DISABLED_IMAGE=${GBL_FIXTURE_DIR}/owned-timer0-disabled.gba"
-      "-DGBL_CONTROL_TIMER0_GENERATOR_COMPILER=${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}")
-  endif()
-  set(GBL_FIXTURE_INDEX_COMMAND "${CMAKE_COMMAND}"
-      "-DGBL_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
-      "-DGBL_PROOF_METADATA=$<IF:$<STREQUAL:${GBL_DIAGNOSTIC_STAGE},proof>,ON,OFF>"
-      "-DGBL_OUTPUT_ROOT=${CMAKE_BINARY_DIR}"
-      "-DGBL_ARTIFACT_ROOT=${CMAKE_BINARY_DIR}"
-      "-DGBL_CONTROL_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-pass.gba"
-      "-DGBL_CONTROL_FAIL_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-fail.gba"
-      "-DGBL_CONTROL_SKIP_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-pass.gba"
-      "-DGBL_CONTROL_ZERO_CASE_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-pass-zero-case.gba"
-      "-DGBL_CONTROL_REGISTER_ARM_ZERO_IMAGE=${GBL_FIXTURE_DIR}/owned-register-arm-zero.gba"
-      "-DGBL_CONTROL_REGISTER_ARM_FAIL_IMAGE=${GBL_FIXTURE_DIR}/owned-register-arm-fail.gba"
-      "-DGBL_CONTROL_REGISTER_ARM_STOP_IMAGE=${GBL_FIXTURE_DIR}/owned-register-arm-stop.gba"
-      "-DGBL_CONTROL_REGISTER_THUMB_ZERO_IMAGE=${GBL_FIXTURE_DIR}/owned-register-thumb-zero.gba"
-      "-DGBL_CONTROL_REGISTER_THUMB_FAIL_IMAGE=${GBL_FIXTURE_DIR}/owned-register-thumb-fail.gba"
-      "-DGBL_CONTROL_MANIFEST_OUTPUT=${GBL_CONTROL_MANIFEST}"
-      "-DGBL_MANIFEST=${GBL_MANIFEST_INPUT}"
-      "-DGBL_REGISTRY=${CMAKE_SOURCE_DIR}/registry/disputes.json"
-      "-DGBL_VOCAB=${CMAKE_SOURCE_DIR}/contracts/evidence.json"
-      "-DGBL_OUT_PRODUCTION=${GBL_PRODUCTION_INDEX}"
-      "-DGBL_OUT_CONTROL=${GBL_CONTROL_INDEX}"
-      ${GBL_LOCAL_TIMER0_INDEX_ARGS}
-      -P "${CMAKE_SOURCE_DIR}/cmake/GenerateFixtureIndex.cmake")
-  if(GBL_LANE STREQUAL "diagnostics" AND GBL_DIAGNOSTIC_STAGE STREQUAL "admitted")
-    set(GBL_FIXTURE_INDEX_COMMAND "${CMAKE_COMMAND}"
-      -DCASE=prepare-admitted-indexes "-DSRC=${CMAKE_SOURCE_DIR}"
-      "-DBIN=${CMAKE_BINARY_DIR}" "-DGROUP=${GBL_DIAGNOSTIC_GROUP}"
-      "-DTOOLCHAIN_ROOT=${GBL_TOOLCHAIN_ROOT_ABSOLUTE}"
-      -P "${CMAKE_SOURCE_DIR}/tests/gates/diagnostics_case.cmake")
-  endif()
-  add_custom_command(
-    OUTPUT "${GBL_PRODUCTION_INDEX}" "${GBL_CONTROL_INDEX}"
-      "${GBL_CONTROL_MANIFEST}" ${GBL_DIAGNOSTIC_INDEX_EXTRA_OUTPUTS}
-    COMMAND ${GBL_FIXTURE_INDEX_COMMAND}
-    DEPENDS ${GBL_OWNED_FIXTURE_FILES} ${GBL_DIAGNOSTIC_INDEX_DEPENDS}
-      ${GBL_FIXTURE_INDEX_EXTRA_DEPENDS}
-      "${CMAKE_SOURCE_DIR}/tests/fixtures/manifest.json"
-      "${CMAKE_SOURCE_DIR}/tests/fixtures/timer0-NOTICE.md"
-      "${CMAKE_SOURCE_DIR}/tests/fixtures/playable0-NOTICE.md"
-      "${CMAKE_SOURCE_DIR}/cmake/CheckDiagnosticAuthority.cmake"
-      "${CMAKE_SOURCE_DIR}/cmake/PathContainment.cmake"
-      "${CMAKE_SOURCE_DIR}/registry/disputes.json"
-      "${CMAKE_SOURCE_DIR}/contracts/evidence.json"
-      "${CMAKE_SOURCE_DIR}/cmake/GenerateFixtureIndex.cmake"
-      "${CMAKE_SOURCE_DIR}/cmake/FixtureIndexRender.cmake"
-      "${CMAKE_SOURCE_DIR}/cmake/CheckManifest.cmake"
-      "${CMAKE_SOURCE_DIR}/cmake/CheckRegistry.cmake"
-      "${CMAKE_SOURCE_DIR}/cmake/CheckContract.cmake"
-      "${CMAKE_SOURCE_DIR}/cmake/GblJson.cmake"
-    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-    COMMENT "Validating fixture manifests and generating immutable build indexes"
-    VERBATIM)
-  add_custom_target(gbl_fixture_indexes
-    DEPENDS "${GBL_PRODUCTION_INDEX}" "${GBL_CONTROL_INDEX}"
-      "${GBL_CONTROL_MANIFEST}")
-
-  add_executable(gamebloke-run ${GBL_RUNNER_SOURCES})
-  target_include_directories(gamebloke-run PRIVATE src "${GBL_PRODUCTION_INDEX_DIR}")
-  target_link_libraries(gamebloke-run PRIVATE gamebloke_core gbl_warnings)
-  add_dependencies(gamebloke-run gbl_fixture_indexes)
-  if(GBL_LANE STREQUAL "local-audio")
-    add_dependencies(gamebloke-run gbl_local_audio_image)
-  endif()
-  install(TARGETS gamebloke-run RUNTIME DESTINATION bin)
-
-  add_executable(gamebloke-run-control ${GBL_RUNNER_SOURCES})
-  target_include_directories(gamebloke-run-control PRIVATE src "${GBL_CONTROL_INDEX_DIR}")
-  target_link_libraries(gamebloke-run-control PRIVATE gamebloke_core gbl_warnings)
-  add_dependencies(gamebloke-run-control gbl_fixture_indexes)
-
-  # Exercise the actual host runner modules against the build-only synthetic
-  # index, except for the separately selected local Playable 0 CLI mode.
-  add_executable(runner_test tests/runner_test.c runner/run.c runner/result.c
-    runner/sha256.c)
-  target_include_directories(runner_test PRIVATE runner src
-    "${GBL_CONTROL_INDEX_DIR}")
-  if(GBL_LANE STREQUAL "local-playable0")
-    # Keep ordinary runner_test on its synthetic index. The explicit local
-    # guest mode exercises the production runner, which owns the local row.
-    target_compile_definitions(runner_test PRIVATE
-      GBL_RUNNER_TEST_LOCAL_PLAYABLE0=1
-      "GBL_RUNNER_TEST_PLAYABLE_CLI=\"$<TARGET_FILE:gamebloke-run>\"")
-    add_dependencies(runner_test gamebloke-run)
-  endif()
-  target_compile_definitions(runner_test PRIVATE
-    GBL_RUNNER_TESTING=1
-    "GBL_RUNNER_TEST_FIXTURE_DIR=\"${GBL_FIXTURE_DIR}\""
-    "GBL_RUNNER_TEST_SCRATCH_DIR=\"${CMAKE_BINARY_DIR}/runner-test\""
-    "GBL_RUNNER_TEST_CLI=\"$<TARGET_FILE:gamebloke-run-control>\"")
-  target_link_libraries(runner_test PRIVATE gamebloke_core gbl_warnings)
-  add_dependencies(runner_test gbl_fixture_indexes)
-
-  # Store actual target properties for the hermetic metadata gate. Target
-  # properties also make accidental detached producer wiring visible in tests.
-  function(gbl__runner_property out target property)
-    get_target_property(value "${target}" "${property}")
-    if(NOT value OR "${value}" MATCHES "-NOTFOUND$")
-      set(value "")
+    set(GBL_OWNED_FIXTURE_NAMES
+      owned-arm-pass.gba
+      owned-arm-pass-zero-case.gba
+      owned-arm-fail.gba
+      owned-arm-partial.gba
+      owned-arm-loop.gba
+      owned-arm-swi.gba
+      owned-arm-undefined.gba
+      owned-arm-coprocessor.gba
+      owned-register-arm-zero.gba
+      owned-register-arm-fail.gba
+      owned-register-arm-stop.gba
+      owned-register-thumb-zero.gba
+      owned-register-thumb-fail.gba
+      owned-arm-thumb-bx-pass.gba
+      owned-arm-pass-mutated.gba)
+    if(GBL_LANE STREQUAL "local-timer0")
+      list(APPEND GBL_OWNED_FIXTURE_NAMES
+        owned-timer0-pass.gba
+        owned-timer0-disabled.gba)
+      set(GBL_LOCAL_GUEST_GENERATOR_ARGS --include-local-timer0)
+    elseif(GBL_LANE STREQUAL "local-playable0")
+      list(APPEND GBL_OWNED_FIXTURE_NAMES
+        owned-playable0.gba
+        owned-playable0-input-disabled.gba
+        owned-playable0-wrong-color.gba
+        owned-playable0-wrong-address.gba)
+      set(GBL_LOCAL_GUEST_GENERATOR_ARGS --include-local-playable0)
     endif()
-    list(JOIN value ";" joined)
-    set(${out} "${joined}" PARENT_SCOPE)
-  endfunction()
-  file(WRITE "${GBL_GENERATED_ROOT}/runner-target-wiring.txt" "")
-  foreach(target IN ITEMS gamebloke-run gamebloke-run-control)
-    if(target STREQUAL "gamebloke-run")
-      set(prefix production)
-    else()
-      set(prefix control)
-    endif()
-    foreach(property IN ITEMS SOURCES COMPILE_OPTIONS COMPILE_DEFINITIONS
-        LINK_OPTIONS LINK_LIBRARIES INCLUDE_DIRECTORIES)
-      gbl__runner_property(value "${target}" "${property}")
-      file(APPEND "${GBL_GENERATED_ROOT}/runner-target-wiring.txt"
-        "${prefix}.${property}=${value}\n")
+    set(GBL_OWNED_FIXTURE_FILES "")
+    foreach(fixture IN LISTS GBL_OWNED_FIXTURE_NAMES)
+      list(APPEND GBL_OWNED_FIXTURE_FILES "${GBL_FIXTURE_DIR}/${fixture}")
     endforeach()
-  endforeach()
-  file(APPEND "${GBL_GENERATED_ROOT}/runner-target-wiring.txt"
-    "common.c_standard=${CMAKE_C_STANDARD}\n"
-    "common.c_flags=${CMAKE_C_FLAGS}\n"
-    "common.exe_linker_flags=${CMAKE_EXE_LINKER_FLAGS}\n")
+    add_custom_command(
+      OUTPUT ${GBL_OWNED_FIXTURE_FILES}
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "${GBL_FIXTURE_DIR}"
+      COMMAND "$<TARGET_FILE:gbl_instruction_image>" "${GBL_FIXTURE_DIR}"
+        ${GBL_LOCAL_GUEST_GENERATOR_ARGS}
+      DEPENDS gbl_instruction_image
+      COMMENT "Generating original owned instruction images under the build tree"
+      VERBATIM)
+    add_custom_target(gbl_owned_instruction_images
+      DEPENDS ${GBL_OWNED_FIXTURE_FILES})
+
+    set(GBL_DIAGNOSTIC_INDEX_DEPENDS "")
+    set(GBL_DIAGNOSTIC_INDEX_EXTRA_OUTPUTS "")
+    if(GBL_LANE STREQUAL "diagnostics")
+      set(GBL_DIAGNOSTIC_OUTPUT_ROOT
+        "${CMAKE_SOURCE_DIR}/build/phase05-spike/${GBL_DIAGNOSTIC_OUTPUT_LEAF}")
+      if(GBL_DIAGNOSTIC_STAGE STREQUAL "proof")
+        set(GBL_DIAGNOSTIC_OUTPUT_ROOT
+          "${CMAKE_SOURCE_DIR}/build/phase05-spike/final-smoke")
+      else()
+        set(GBL_DIAGNOSTIC_OUTPUT_ROOT
+          "${CMAKE_SOURCE_DIR}/build/phase05-spike/admission-smoke")
+      endif()
+      set(GBL_DIAGNOSTIC_RAW_ROMS
+        "${GBL_DIAGNOSTIC_OUTPUT_ROOT}/roms/smoke.gba"
+        "${GBL_DIAGNOSTIC_OUTPUT_ROOT}/roms/smoke-broken.gba")
+      set(GBL_DIAGNOSTIC_SOURCE_DEPENDS
+        "${CMAKE_SOURCE_DIR}/diagnostics/armv4t/startup.S"
+        "${CMAKE_SOURCE_DIR}/diagnostics/armv4t/smoke.S"
+        "${CMAKE_SOURCE_DIR}/diagnostics/armv4t/linker.ld"
+        "${CMAKE_SOURCE_DIR}/diagnostics/armv4t/inputs.txt"
+        "${CMAKE_SOURCE_DIR}/diagnostics/armv4t/NOTICE"
+        "${CMAKE_SOURCE_DIR}/cmake/BuildArmDiagnostics.cmake"
+        "${CMAKE_SOURCE_DIR}/cmake/FixGbaHeader.cmake"
+        "${CMAKE_SOURCE_DIR}/scripts/fetch-toolchain.sh"
+        "${CMAKE_SOURCE_DIR}/scripts/signature-scan.sh"
+        "${CMAKE_SOURCE_DIR}/scripts/lib/signature-common.sh"
+        "${CMAKE_SOURCE_DIR}/tests/signatures/allowlist.txt"
+        "${CMAKE_SOURCE_DIR}/tests/signatures/bios.sha256"
+        "${CMAKE_SOURCE_DIR}/tests/signatures/logo.sha256"
+        "${CMAKE_SOURCE_DIR}/toolchain/arm-none-eabi.lock")
+      if(EXISTS "${CMAKE_SOURCE_DIR}/diagnostics/armv4t/cases.json")
+        list(APPEND GBL_DIAGNOSTIC_SOURCE_DEPENDS
+          "${CMAKE_SOURCE_DIR}/diagnostics/armv4t/cases.json")
+      endif()
+      if(GBL_DIAGNOSTIC_STAGE STREQUAL "proof")
+        file(STRINGS "${CMAKE_SOURCE_DIR}/diagnostics/armv4t/inputs.txt"
+          GBL_FINAL_PRODUCER_INPUTS REGEX "^[A-Za-z0-9]")
+        list(TRANSFORM GBL_FINAL_PRODUCER_INPUTS PREPEND "${CMAKE_SOURCE_DIR}/")
+        set(GBL_FINAL_PROOF_ROOT "${CMAKE_SOURCE_DIR}/build/final-proof")
+        if(NOT GBL_DIAGNOSTIC_GROUP STREQUAL "all")
+          set(GBL_FINAL_PROOF_ROOT "${CMAKE_SOURCE_DIR}/build/final-proof-${GBL_DIAGNOSTIC_GROUP}")
+        endif()
+        set(GBL_FINAL_PROOF_RECEIPT "${GBL_FINAL_PROOF_ROOT}/complete-host.json")
+        add_custom_command(
+          OUTPUT "${GBL_FINAL_PROOF_RECEIPT}"
+          COMMAND "${CMAKE_COMMAND}" -DCASE=final-host-build
+            "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${GBL_FINAL_PROOF_ROOT}"
+            "-DPROOF_GROUP=${GBL_DIAGNOSTIC_GROUP}"
+            "-DTOOLCHAIN_ROOT=${GBL_TOOLCHAIN_ROOT_ABSOLUTE}"
+            -P "${CMAKE_SOURCE_DIR}/tests/gates/toolchain_spike.cmake"
+          DEPENDS ${GBL_FINAL_PRODUCER_INPUTS}
+            "${CMAKE_SOURCE_DIR}/tests/gates/toolchain_spike.cmake"
+            "${CMAKE_SOURCE_DIR}/tests/gates/final_diagnostic_proof.cmake"
+          WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+          COMMENT "Proving every final original diagnostic output before admission"
+          VERBATIM)
+        add_custom_target(gbl_diagnostics ALL DEPENDS "${GBL_FINAL_PROOF_RECEIPT}")
+      else()
+        file(STRINGS "${CMAKE_SOURCE_DIR}/diagnostics/armv4t/inputs.txt"
+          GBL_ADMITTED_PRODUCER_INPUTS REGEX "^[A-Za-z0-9]")
+        list(TRANSFORM GBL_ADMITTED_PRODUCER_INPUTS PREPEND "${CMAKE_SOURCE_DIR}/")
+        gbl_ci_policy("${CMAKE_SOURCE_DIR}")
+        set(GBL_ADMITTED_SMOKE_DEPENDS "")
+        if(NOT GBL_DIAGNOSTIC_GROUP STREQUAL "thumb")
+          set(GBL_ADMITTED_SMOKE_DEPENDS
+            "${GBL_DIAGNOSTIC_OUTPUT_ROOT}/proof/build-receipt.json")
+          add_custom_command(
+            OUTPUT "${GBL_ADMITTED_SMOKE_DEPENDS}"
+            COMMAND "${CMAKE_COMMAND}" "-DSRC=${CMAKE_SOURCE_DIR}"
+              "-DOUT=${GBL_DIAGNOSTIC_OUTPUT_ROOT}"
+              "-DTOOLCHAIN_ROOT=${GBL_TOOLCHAIN_ROOT_ABSOLUTE}"
+              "-DSOURCE_COMMIT=${GBL_CI_PRODUCER_HEAD}" -DMODE=smoke
+              -P "${CMAKE_SOURCE_DIR}/cmake/BuildArmDiagnostics.cmake"
+            DEPENDS ${GBL_ADMITTED_PRODUCER_INPUTS}
+            COMMENT "Building the required admitted smoke prerequisite"
+            VERBATIM)
+          add_custom_target(gbl_diagnostic_smoke
+            DEPENDS "${GBL_ADMITTED_SMOKE_DEPENDS}")
+          set(GBL_SMOKE_PREREQUISITE_CHECK
+            "${CMAKE_BINARY_DIR}/generated/diagnostics/smoke-prerequisite.stamp")
+          add_custom_command(
+            OUTPUT "${GBL_SMOKE_PREREQUISITE_CHECK}"
+            COMMAND "${CMAKE_COMMAND}" -DCASE=preset-contract
+              "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+              -DSTAGE=admitted -DWRITE_PREREQUISITE_STAMP=ON
+              -P "${CMAKE_SOURCE_DIR}/tests/toolchain.cmake"
+            DEPENDS "${CMAKE_SOURCE_DIR}/tests/toolchain.cmake"
+              "${CMAKE_SOURCE_DIR}/CMakeLists.txt"
+              "${CMAKE_BINARY_DIR}/CTestTestfile.cmake"
+            COMMENT "Checking the exact smoke dependency before the full corpus"
+            VERBATIM)
+          add_custom_target(gbl_diagnostic_prerequisite_check
+            DEPENDS "${GBL_SMOKE_PREREQUISITE_CHECK}")
+          # Recheck current registration first without making a fresh execution
+          # token force an otherwise unchanged immutable index to be regenerated.
+          list(APPEND GBL_DIAGNOSTIC_INDEX_DEPENDS gbl_diagnostic_prerequisite_check)
+        endif()
+        set(GBL_DIAGNOSTIC_PREPARED
+          "${CMAKE_BINARY_DIR}/generated/diagnostics/prepared-${GBL_DIAGNOSTIC_GROUP}.stamp")
+        set(GBL_DIAGNOSTIC_INDEX_EXTRA_OUTPUTS "${GBL_DIAGNOSTIC_PREPARED}")
+        list(APPEND GBL_DIAGNOSTIC_INDEX_DEPENDS
+          ${GBL_ADMITTED_PRODUCER_INPUTS} ${GBL_ADMITTED_SMOKE_DEPENDS}
+          "${CMAKE_SOURCE_DIR}/tests/gates/prepare_diagnostic_artifacts.cmake"
+          "${CMAKE_SOURCE_DIR}/tests/gates/admitted_index_generation.cmake"
+          "${CMAKE_SOURCE_DIR}/tests/gates/diagnostic_admission.cmake"
+          "${CMAKE_SOURCE_DIR}/tests/gates/diagnostics_case.cmake")
+        add_custom_target(gbl_diagnostics ALL DEPENDS "${GBL_DIAGNOSTIC_PREPARED}")
+      endif()
+    endif()
+
+    set(GBL_LOCAL_TIMER0_INDEX_ARGS "")
+    if(GBL_LANE STREQUAL "local-timer0")
+      set(GBL_LOCAL_TIMER0_INDEX_ARGS
+        "-DGBL_CONTROL_TIMER0_IMAGE=${GBL_FIXTURE_DIR}/owned-timer0-pass.gba"
+        "-DGBL_CONTROL_TIMER0_DISABLED_IMAGE=${GBL_FIXTURE_DIR}/owned-timer0-disabled.gba"
+        "-DGBL_CONTROL_TIMER0_GENERATOR_COMPILER=${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}")
+    endif()
+    set(GBL_FIXTURE_INDEX_COMMAND "${CMAKE_COMMAND}"
+        "-DGBL_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+        "-DGBL_PROOF_METADATA=$<IF:$<STREQUAL:${GBL_DIAGNOSTIC_STAGE},proof>,ON,OFF>"
+        "-DGBL_OUTPUT_ROOT=${CMAKE_BINARY_DIR}"
+        "-DGBL_ARTIFACT_ROOT=${CMAKE_BINARY_DIR}"
+        "-DGBL_CONTROL_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-pass.gba"
+        "-DGBL_CONTROL_FAIL_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-fail.gba"
+        "-DGBL_CONTROL_SKIP_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-pass.gba"
+        "-DGBL_CONTROL_ZERO_CASE_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-pass-zero-case.gba"
+        "-DGBL_CONTROL_REGISTER_ARM_ZERO_IMAGE=${GBL_FIXTURE_DIR}/owned-register-arm-zero.gba"
+        "-DGBL_CONTROL_REGISTER_ARM_FAIL_IMAGE=${GBL_FIXTURE_DIR}/owned-register-arm-fail.gba"
+        "-DGBL_CONTROL_REGISTER_ARM_STOP_IMAGE=${GBL_FIXTURE_DIR}/owned-register-arm-stop.gba"
+        "-DGBL_CONTROL_REGISTER_THUMB_ZERO_IMAGE=${GBL_FIXTURE_DIR}/owned-register-thumb-zero.gba"
+        "-DGBL_CONTROL_REGISTER_THUMB_FAIL_IMAGE=${GBL_FIXTURE_DIR}/owned-register-thumb-fail.gba"
+        "-DGBL_CONTROL_MANIFEST_OUTPUT=${GBL_CONTROL_MANIFEST}"
+        "-DGBL_MANIFEST=${GBL_MANIFEST_INPUT}"
+        "-DGBL_REGISTRY=${CMAKE_SOURCE_DIR}/registry/disputes.json"
+        "-DGBL_VOCAB=${CMAKE_SOURCE_DIR}/contracts/evidence.json"
+        "-DGBL_OUT_PRODUCTION=${GBL_PRODUCTION_INDEX}"
+        "-DGBL_OUT_CONTROL=${GBL_CONTROL_INDEX}"
+        ${GBL_LOCAL_TIMER0_INDEX_ARGS}
+        -P "${CMAKE_SOURCE_DIR}/cmake/GenerateFixtureIndex.cmake")
+    if(GBL_LANE STREQUAL "diagnostics" AND GBL_DIAGNOSTIC_STAGE STREQUAL "admitted")
+      set(GBL_FIXTURE_INDEX_COMMAND "${CMAKE_COMMAND}"
+        -DCASE=prepare-admitted-indexes "-DSRC=${CMAKE_SOURCE_DIR}"
+        "-DBIN=${CMAKE_BINARY_DIR}" "-DGROUP=${GBL_DIAGNOSTIC_GROUP}"
+        "-DTOOLCHAIN_ROOT=${GBL_TOOLCHAIN_ROOT_ABSOLUTE}"
+        -P "${CMAKE_SOURCE_DIR}/tests/gates/diagnostics_case.cmake")
+    endif()
+    add_custom_command(
+      OUTPUT "${GBL_PRODUCTION_INDEX}" "${GBL_CONTROL_INDEX}"
+        "${GBL_CONTROL_MANIFEST}" ${GBL_DIAGNOSTIC_INDEX_EXTRA_OUTPUTS}
+      COMMAND ${GBL_FIXTURE_INDEX_COMMAND}
+      DEPENDS ${GBL_OWNED_FIXTURE_FILES} ${GBL_DIAGNOSTIC_INDEX_DEPENDS}
+        ${GBL_FIXTURE_INDEX_EXTRA_DEPENDS}
+        "${CMAKE_SOURCE_DIR}/tests/fixtures/manifest.json"
+        "${CMAKE_SOURCE_DIR}/tests/fixtures/timer0-NOTICE.md"
+        "${CMAKE_SOURCE_DIR}/tests/fixtures/playable0-NOTICE.md"
+        "${CMAKE_SOURCE_DIR}/cmake/CheckDiagnosticAuthority.cmake"
+        "${CMAKE_SOURCE_DIR}/cmake/PathContainment.cmake"
+        "${CMAKE_SOURCE_DIR}/registry/disputes.json"
+        "${CMAKE_SOURCE_DIR}/contracts/evidence.json"
+        "${CMAKE_SOURCE_DIR}/cmake/GenerateFixtureIndex.cmake"
+        "${CMAKE_SOURCE_DIR}/cmake/FixtureIndexRender.cmake"
+        "${CMAKE_SOURCE_DIR}/cmake/CheckManifest.cmake"
+        "${CMAKE_SOURCE_DIR}/cmake/CheckRegistry.cmake"
+        "${CMAKE_SOURCE_DIR}/cmake/CheckContract.cmake"
+        "${CMAKE_SOURCE_DIR}/cmake/GblJson.cmake"
+      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+      COMMENT "Validating fixture manifests and generating immutable build indexes"
+      VERBATIM)
+    add_custom_target(gbl_fixture_indexes
+      DEPENDS "${GBL_PRODUCTION_INDEX}" "${GBL_CONTROL_INDEX}"
+        "${GBL_CONTROL_MANIFEST}")
+
+    add_executable(gamebloke-run ${GBL_RUNNER_SOURCES})
+    target_include_directories(gamebloke-run PRIVATE src "${GBL_PRODUCTION_INDEX_DIR}")
+    target_link_libraries(gamebloke-run PRIVATE gamebloke_core gbl_warnings)
+    add_dependencies(gamebloke-run gbl_fixture_indexes)
+    if(GBL_LANE STREQUAL "local-audio")
+      add_dependencies(gamebloke-run gbl_local_audio_image)
+    endif()
+    install(TARGETS gamebloke-run RUNTIME DESTINATION bin)
+
+    add_executable(gamebloke-run-control ${GBL_RUNNER_SOURCES})
+    target_include_directories(gamebloke-run-control PRIVATE src "${GBL_CONTROL_INDEX_DIR}")
+    target_link_libraries(gamebloke-run-control PRIVATE gamebloke_core gbl_warnings)
+    add_dependencies(gamebloke-run-control gbl_fixture_indexes)
+
+    # Exercise the actual host runner modules against the build-only synthetic
+    # index, except for the separately selected local Playable 0 CLI mode.
+    add_executable(runner_test tests/runner_test.c runner/run.c runner/result.c
+      runner/sha256.c)
+    target_include_directories(runner_test PRIVATE runner src
+      "${GBL_CONTROL_INDEX_DIR}")
+    if(GBL_LANE STREQUAL "local-playable0")
+      # Keep ordinary runner_test on its synthetic index. The explicit local
+      # guest mode exercises the production runner, which owns the local row.
+      target_compile_definitions(runner_test PRIVATE
+        GBL_RUNNER_TEST_LOCAL_PLAYABLE0=1
+        "GBL_RUNNER_TEST_PLAYABLE_CLI=\"$<TARGET_FILE:gamebloke-run>\"")
+      add_dependencies(runner_test gamebloke-run)
+    endif()
+    target_compile_definitions(runner_test PRIVATE
+      GBL_RUNNER_TESTING=1
+      "GBL_RUNNER_TEST_FIXTURE_DIR=\"${GBL_FIXTURE_DIR}\""
+      "GBL_RUNNER_TEST_SCRATCH_DIR=\"${CMAKE_BINARY_DIR}/runner-test\""
+      "GBL_RUNNER_TEST_CLI=\"$<TARGET_FILE:gamebloke-run-control>\"")
+    target_link_libraries(runner_test PRIVATE gamebloke_core gbl_warnings)
+    add_dependencies(runner_test gbl_fixture_indexes)
+
+    # Store actual target properties for the hermetic metadata gate. Target
+    # properties also make accidental detached producer wiring visible in tests.
+    function(gbl__runner_property out target property)
+      get_target_property(value "${target}" "${property}")
+      if(NOT value OR "${value}" MATCHES "-NOTFOUND$")
+        set(value "")
+      endif()
+      list(JOIN value ";" joined)
+      set(${out} "${joined}" PARENT_SCOPE)
+    endfunction()
+    file(WRITE "${GBL_GENERATED_ROOT}/runner-target-wiring.txt" "")
+    foreach(target IN ITEMS gamebloke-run gamebloke-run-control)
+      if(target STREQUAL "gamebloke-run")
+        set(prefix production)
+      else()
+        set(prefix control)
+      endif()
+      foreach(property IN ITEMS SOURCES COMPILE_OPTIONS COMPILE_DEFINITIONS
+          LINK_OPTIONS LINK_LIBRARIES INCLUDE_DIRECTORIES)
+        gbl__runner_property(value "${target}" "${property}")
+        file(APPEND "${GBL_GENERATED_ROOT}/runner-target-wiring.txt"
+          "${prefix}.${property}=${value}\n")
+      endforeach()
+    endforeach()
+    file(APPEND "${GBL_GENERATED_ROOT}/runner-target-wiring.txt"
+      "common.c_standard=${CMAKE_C_STANDARD}\n"
+      "common.c_flags=${CMAKE_C_FLAGS}\n"
+      "common.exe_linker_flags=${CMAKE_EXE_LINKER_FLAGS}\n")
+  endif()
 endif()
 
 # ---- Test registration (lane includes) ------------------------------------
@@ -630,6 +707,23 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan")
   include(tests/determinism.cmake)
 elseif(GBL_LANE STREQUAL "diagnostics")
   include(tests/determinism.cmake)
+  if(GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
+    gbl_add_test(
+      NAME homebrew.rkanoid.admission-controls
+      LABELS control homebrew
+      COMMAND "${CMAKE_COMMAND}"
+        "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+        -P "${CMAKE_SOURCE_DIR}/tests/gates/rkanoid_admission_case.cmake")
+    gbl_add_test(
+      NAME homebrew.rkanoid.gameplay
+      LABELS core game guest homebrew integration
+      COMMAND "${CMAKE_COMMAND}"
+        "-DBIN=${CMAKE_BINARY_DIR}"
+        "-DMANIFEST=${CMAKE_SOURCE_DIR}/tests/fixtures/manifest.json"
+        "-DTOOLCHAIN_ROOT=${GBL_TOOLCHAIN_ROOT_ABSOLUTE}/arm-none-eabi/${GBL_DIAGNOSTIC_HOST}-15.2.1-1.1"
+        -P "${CMAKE_SOURCE_DIR}/tests/gates/homebrew_rkanoid.cmake")
+    set_tests_properties(homebrew.rkanoid.gameplay PROPERTIES TIMEOUT 180)
+  endif()
 elseif(GBL_LANE STREQUAL "local-timer0")
   include(tests/determinism.cmake)
   gbl_add_test(
@@ -656,6 +750,170 @@ elseif(GBL_LANE STREQUAL "local-audio")
     COMMAND "${CMAKE_COMMAND}"
       "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
       -P "${CMAKE_SOURCE_DIR}/tests/gates/audio_guest.cmake")
+elseif(GBL_LANE STREQUAL "local-libretro")
+  if(NOT UNIX)
+    message(FATAL_ERROR
+      "gamebloke: local-libretro requires POSIX openat/O_NOFOLLOW directory-relative output support")
+  endif()
+  file(REAL_PATH "${CMAKE_BINARY_DIR}" GBL_LIBRETRO_AUDIO_BINARY_ROOT)
+  set(GBL_LIBRETRO_AUDIO_SOURCE
+    "${CMAKE_SOURCE_DIR}/tests/fixtures/libretro_audio_diagnostic.c")
+  set(GBL_LIBRETRO_AUDIO_MANIFEST
+    "${CMAKE_SOURCE_DIR}/tests/fixtures/libretro-audio-manifest.json")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${GBL_LIBRETRO_AUDIO_SOURCE}" "${GBL_LIBRETRO_AUDIO_MANIFEST}")
+  file(SHA256 "${GBL_LIBRETRO_AUDIO_SOURCE}" GBL_LIBRETRO_AUDIO_SOURCE_SHA256)
+  set(GBL_LIBRETRO_AUDIO_TOOLCHAIN_IDENTITY
+    "${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}; CMake ${CMAKE_VERSION}; C${CMAKE_C_STANDARD} host generator\n")
+  string(SHA256 GBL_LIBRETRO_AUDIO_TOOLCHAIN_SHA256
+    "${GBL_LIBRETRO_AUDIO_TOOLCHAIN_IDENTITY}")
+  set(GBL_LIBRETRO_AUDIO_IMAGE_LEAF
+    "libretro-audio-diagnostic-${GBL_LIBRETRO_AUDIO_SOURCE_SHA256}.gba")
+  set(GBL_LIBRETRO_AUDIO_TOOLCHAIN_LEAF
+    "local-libretro-toolchain-${GBL_LIBRETRO_AUDIO_TOOLCHAIN_SHA256}.txt")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}"
+      "-DGBL_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DGBL_BINARY_DIR=${CMAKE_BINARY_DIR}"
+      "-DGBL_EXPECTED_BINARY_ROOT=${GBL_LIBRETRO_AUDIO_BINARY_ROOT}"
+      "-DGBL_ARTIFACT_LEAF=${GBL_LIBRETRO_AUDIO_IMAGE_LEAF}"
+      "-DGBL_TOOLCHAIN_LEAF=${GBL_LIBRETRO_AUDIO_TOOLCHAIN_LEAF}"
+      -P "${CMAKE_SOURCE_DIR}/tests/gates/libretro_audio_preflight.cmake"
+    RESULT_VARIABLE GBL_LIBRETRO_AUDIO_CONFIGURE_PREFLIGHT_RESULT
+    OUTPUT_VARIABLE GBL_LIBRETRO_AUDIO_CONFIGURE_PREFLIGHT_OUTPUT
+    ERROR_VARIABLE GBL_LIBRETRO_AUDIO_CONFIGURE_PREFLIGHT_ERROR)
+  if(NOT "${GBL_LIBRETRO_AUDIO_CONFIGURE_PREFLIGHT_RESULT}" STREQUAL "0")
+    message(FATAL_ERROR
+      "gamebloke: local-libretro configure preflight failed: ${GBL_LIBRETRO_AUDIO_CONFIGURE_PREFLIGHT_ERROR}${GBL_LIBRETRO_AUDIO_CONFIGURE_PREFLIGHT_OUTPUT}")
+  endif()
+  file(REMOVE "${CMAKE_BINARY_DIR}/junit.xml")
+  file(READ "${GBL_LIBRETRO_AUDIO_MANIFEST}" GBL_LIBRETRO_AUDIO_MANIFEST_TEXT)
+  string(JSON GBL_LIBRETRO_AUDIO_MANIFEST_ARTIFACT ERROR_VARIABLE
+    GBL_LIBRETRO_AUDIO_MANIFEST_ARTIFACT_ERROR GET
+    "${GBL_LIBRETRO_AUDIO_MANIFEST_TEXT}" fixtures 0 build artifact path)
+  string(JSON GBL_LIBRETRO_AUDIO_MANIFEST_ARTIFACT_SHA256 ERROR_VARIABLE
+    GBL_LIBRETRO_AUDIO_MANIFEST_ARTIFACT_SHA256_ERROR GET
+    "${GBL_LIBRETRO_AUDIO_MANIFEST_TEXT}" fixtures 0 build artifact sha256)
+  string(LENGTH "${GBL_LIBRETRO_AUDIO_MANIFEST_ARTIFACT_SHA256}"
+    GBL_LIBRETRO_AUDIO_MANIFEST_ARTIFACT_SHA256_LENGTH)
+  set(GBL_LIBRETRO_AUDIO_EXPECTED_MANIFEST_ARTIFACT
+    "generated/fixtures/${GBL_LIBRETRO_AUDIO_IMAGE_LEAF}")
+  if(NOT "${GBL_LIBRETRO_AUDIO_MANIFEST_ARTIFACT_ERROR}" STREQUAL "NOTFOUND" OR
+     NOT "${GBL_LIBRETRO_AUDIO_MANIFEST_ARTIFACT}" STREQUAL
+       "${GBL_LIBRETRO_AUDIO_EXPECTED_MANIFEST_ARTIFACT}" OR
+     NOT "${GBL_LIBRETRO_AUDIO_MANIFEST_ARTIFACT_SHA256_ERROR}" STREQUAL
+       "NOTFOUND" OR
+     NOT GBL_LIBRETRO_AUDIO_MANIFEST_ARTIFACT_SHA256 MATCHES "^[0-9a-f]+$" OR
+     NOT GBL_LIBRETRO_AUDIO_MANIFEST_ARTIFACT_SHA256_LENGTH EQUAL 64)
+    message(FATAL_ERROR
+      "gamebloke: local-libretro manifest must bind the source-addressed image path and SHA-256")
+  endif()
+  set(GBL_LIBRETRO_AUDIO_IMAGE
+    "${CMAKE_BINARY_DIR}/generated/fixtures/${GBL_LIBRETRO_AUDIO_IMAGE_LEAF}")
+  set(GBL_LIBRETRO_AUDIO_TOOLCHAIN
+    "${CMAKE_BINARY_DIR}/generated/${GBL_LIBRETRO_AUDIO_TOOLCHAIN_LEAF}")
+  target_sources(libretro_frontend_test PRIVATE runner/sha256.c)
+  target_include_directories(libretro_frontend_test PRIVATE runner)
+  target_compile_definitions(libretro_frontend_test PRIVATE
+    "GBL_LIBRETRO_AUDIO_EXPECTED_SHA256=\"${GBL_LIBRETRO_AUDIO_MANIFEST_ARTIFACT_SHA256}\"")
+  add_executable(gbl_libretro_audio_generator
+    "${GBL_LIBRETRO_AUDIO_SOURCE}")
+  target_link_libraries(gbl_libretro_audio_generator PRIVATE gbl_warnings)
+  target_compile_definitions(gbl_libretro_audio_generator PRIVATE
+    "GBL_LIBRETRO_AUDIO_OUTPUT_DIR=\"${CMAKE_BINARY_DIR}/generated/fixtures\"")
+  target_compile_definitions(gbl_libretro_audio_generator PRIVATE
+    "GBL_LIBRETRO_AUDIO_BINARY_ROOT=\"${GBL_LIBRETRO_AUDIO_BINARY_ROOT}\""
+    "GBL_LIBRETRO_AUDIO_CMAKE_COMMAND=\"${CMAKE_COMMAND}\""
+    "GBL_LIBRETRO_AUDIO_SOURCE_ROOT=\"${CMAKE_SOURCE_DIR}\""
+    "GBL_LIBRETRO_AUDIO_PREFLIGHT_SCRIPT=\"${CMAKE_SOURCE_DIR}/tests/gates/libretro_audio_preflight.cmake\""
+    "GBL_LIBRETRO_AUDIO_COMPILER_ID=\"${CMAKE_C_COMPILER_ID}\""
+    "GBL_LIBRETRO_AUDIO_COMPILER_VERSION=\"${CMAKE_C_COMPILER_VERSION}\""
+    "GBL_LIBRETRO_AUDIO_CMAKE_VERSION=\"${CMAKE_VERSION}\""
+    "GBL_LIBRETRO_AUDIO_C_STANDARD=${CMAKE_C_STANDARD}"
+    "GBL_LIBRETRO_AUDIO_IMAGE_LEAF=\"${GBL_LIBRETRO_AUDIO_IMAGE_LEAF}\""
+    "GBL_LIBRETRO_AUDIO_TOOLCHAIN_LEAF=\"${GBL_LIBRETRO_AUDIO_TOOLCHAIN_LEAF}\"")
+  set(GBL_LIBRETRO_AUDIO_PREFLIGHT
+    "${CMAKE_SOURCE_DIR}/tests/gates/libretro_audio_preflight.cmake")
+  add_custom_command(
+    OUTPUT "${GBL_LIBRETRO_AUDIO_IMAGE}" "${GBL_LIBRETRO_AUDIO_TOOLCHAIN}"
+    COMMAND "${CMAKE_COMMAND}"
+      "-DGBL_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DGBL_BINARY_DIR=${CMAKE_BINARY_DIR}"
+      "-DGBL_EXPECTED_BINARY_ROOT=${GBL_LIBRETRO_AUDIO_BINARY_ROOT}"
+      "-DGBL_ARTIFACT_LEAF=${GBL_LIBRETRO_AUDIO_IMAGE_LEAF}"
+      "-DGBL_TOOLCHAIN_LEAF=${GBL_LIBRETRO_AUDIO_TOOLCHAIN_LEAF}"
+      -P "${GBL_LIBRETRO_AUDIO_PREFLIGHT}"
+    COMMAND "$<TARGET_FILE:gbl_libretro_audio_generator>"
+      "${CMAKE_BINARY_DIR}/generated/fixtures"
+      "${GBL_LIBRETRO_AUDIO_IMAGE_LEAF}"
+      "${GBL_LIBRETRO_AUDIO_TOOLCHAIN_LEAF}"
+    DEPENDS gbl_libretro_audio_generator
+      "${GBL_LIBRETRO_AUDIO_SOURCE}"
+      tests/fixtures/libretro-audio-manifest.json
+      "${GBL_LIBRETRO_AUDIO_PREFLIGHT}"
+    COMMENT "Generating the local BIOS-free Libretro diagnostic under the build tree"
+    VERBATIM)
+  add_custom_target(gbl_libretro_audio_image
+    DEPENDS "${GBL_LIBRETRO_AUDIO_IMAGE}" "${GBL_LIBRETRO_AUDIO_TOOLCHAIN}")
+  # Run provenance on every build instead of touching a persistent stamp path.
+  add_custom_target(gbl_libretro_audio_provenance
+    COMMAND "${CMAKE_COMMAND}"
+      "-DGBL_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DGBL_BINARY_DIR=${CMAKE_BINARY_DIR}"
+      "-DGBL_EXPECTED_BINARY_ROOT=${GBL_LIBRETRO_AUDIO_BINARY_ROOT}"
+      "-DGBL_GENERATOR=$<TARGET_FILE:gbl_libretro_audio_generator>"
+      "-DGBL_COMPILER_ID=${CMAKE_C_COMPILER_ID}"
+      "-DGBL_COMPILER_VERSION=${CMAKE_C_COMPILER_VERSION}"
+      "-DGBL_CMAKE_VERSION=${CMAKE_VERSION}"
+      "-DGBL_C_STANDARD=${CMAKE_C_STANDARD}"
+      "-DGBL_ARTIFACT_LEAF=${GBL_LIBRETRO_AUDIO_IMAGE_LEAF}"
+      "-DGBL_TOOLCHAIN_LEAF=${GBL_LIBRETRO_AUDIO_TOOLCHAIN_LEAF}"
+      -P "${CMAKE_SOURCE_DIR}/tests/gates/libretro_audio_fixture.cmake"
+    DEPENDS "${GBL_LIBRETRO_AUDIO_IMAGE}" "${GBL_LIBRETRO_AUDIO_TOOLCHAIN}"
+      gbl_libretro_audio_generator
+      tests/fixtures/libretro_audio_diagnostic.c
+      tests/fixtures/libretro-audio-NOTICE.md
+      tests/fixtures/libretro-audio-manifest.json
+      tests/gates/libretro_audio_preflight.cmake
+      tests/gates/libretro_audio_fixture.cmake
+    COMMENT "Verifying local Libretro fixture rights and provenance"
+    VERBATIM)
+  add_dependencies(gbl_libretro_audio_provenance gbl_libretro_audio_image)
+  add_dependencies(libretro_frontend_test gbl_libretro_audio_provenance)
+  gbl_add_test(
+    NAME libretro.frontend.audio
+    LABELS audio core integration libretro local
+    COMMAND "${CMAKE_COMMAND}"
+      "-DMODE=audio"
+      "-DBIN=${CMAKE_BINARY_DIR}"
+      "-DCONFIG=$<CONFIG>"
+      "-DBUILD_MODULE=$<TARGET_FILE:gamebloke_libretro>"
+      "-DMETADATA_SOURCE=${CMAKE_SOURCE_DIR}/adapters/libretro/gamebloke_libretro.info"
+      "-DCONSUMER=$<TARGET_FILE:libretro_frontend_test>"
+      "-DIMAGE=${GBL_LIBRETRO_AUDIO_IMAGE}"
+      -P "${CMAKE_SOURCE_DIR}/tests/gates/libretro_relocated_consumer.cmake")
+  set_tests_properties(libretro.frontend.audio PROPERTIES
+    TIMEOUT 90
+    RESOURCE_LOCK gamebloke_libretro_install)
+  gbl_add_test(
+    NAME libretro.frontend.relocated_artifacts
+    LABELS control core integration libretro local
+    COMMAND "${CMAKE_COMMAND}"
+      "-DMODE=artifact-controls"
+      "-DBIN=${CMAKE_BINARY_DIR}"
+      "-DCONFIG=$<CONFIG>"
+      "-DBUILD_MODULE=$<TARGET_FILE:gamebloke_libretro>"
+      "-DMETADATA_SOURCE=${CMAKE_SOURCE_DIR}/adapters/libretro/gamebloke_libretro.info"
+      "-DCONSUMER=$<TARGET_FILE:libretro_frontend_test>"
+      "-DIMAGE=${GBL_LIBRETRO_AUDIO_IMAGE}"
+      -P "${CMAKE_SOURCE_DIR}/tests/gates/libretro_relocated_consumer.cmake")
+  set_tests_properties(libretro.frontend.relocated_artifacts PROPERTIES
+    RESOURCE_LOCK gamebloke_libretro_install)
+  gbl_add_test(
+    NAME libretro.frontend.duplicate
+    LABELS core integration libretro local
+    COMMAND "$<TARGET_FILE:libretro_frontend_test>" duplicate
+      "$<TARGET_FILE:gamebloke_libretro>" "${GBL_LIBRETRO_AUDIO_IMAGE}")
 endif()
 
 if(GBL_LANE STREQUAL "ci")

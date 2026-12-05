@@ -103,6 +103,28 @@ endif()
 gbl_add_test(NAME diagnostics.dependency.controls LABELS control diagnostics
   COMMAND "${CMAKE_COMMAND}" -DCASE=all "-DSRC=${CMAKE_SOURCE_DIR}"
     "-DBIN=${CMAKE_BINARY_DIR}" -P "${CMAKE_SOURCE_DIR}/tests/gates/diagnostic_dependency.cmake")
+
+if(GBL_LANE STREQUAL "diagnostics" AND GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
+  if(GBL_DIAGNOSTIC_STAGE STREQUAL "admitted" AND
+     CMAKE_BUILD_TYPE STREQUAL "Release")
+    add_executable(phase35_rkanoid
+      tests/benchmarks/phase35_rkanoid.c
+      tests/benchmarks/phase35_libretro.c
+      runner/sha256.c)
+    target_include_directories(phase35_rkanoid PRIVATE
+      include src runner third_party/libretro)
+    target_compile_definitions(phase35_rkanoid PRIVATE
+      "GBL_LIBRETRO_BUILD_VERSION=\"${GBL_LIBRETRO_BUILD_VERSION}\"")
+    target_link_libraries(phase35_rkanoid PRIVATE gamebloke_core gbl_warnings)
+    set_tests_properties(homebrew.rkanoid.gameplay PROPERTIES
+      ENVIRONMENT
+        "GBL_PHASE35_OUTPUT=${CMAKE_BINARY_DIR}/phase35-armed/collection.json;GBL_PHASE35_SAMPLES=1")
+  else()
+    # The registered route requires this diagnostic-only Release target.
+    # Mark it disabled in non-admitted or non-Release ARM configurations.
+    set_tests_properties(homebrew.rkanoid.gameplay PROPERTIES DISABLED TRUE)
+  endif()
+endif()
 # Snapshot actual registration for evidence/review. The checked-in inventories
 # remain literal and are still compared by the canonical deferred gate.
 get_property(registered GLOBAL PROPERTY GBL_REGISTERED_TESTS)

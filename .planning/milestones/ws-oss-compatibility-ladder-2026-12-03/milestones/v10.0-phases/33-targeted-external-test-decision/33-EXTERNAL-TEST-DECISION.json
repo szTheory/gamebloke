@@ -1,0 +1,302 @@
+{
+  "schema": "gamebloke.phase33-external-test-decision/1",
+  "phase": 33,
+  "requirement": "OSS-01",
+  "disposition": "no-case",
+  "selected_case": null,
+  "fixture_passes": 0,
+  "new_recurring_cases": 0,
+  "ci_registered": false,
+  "checkpoint_status": "unverified",
+  "intended_profile": {
+    "machine": "agb",
+    "boot": "direct-start",
+    "bios": "none",
+    "cart": "rom-only",
+    "version": 16,
+    "save": "none",
+    "peripherals": "none"
+  },
+  "profile_source": "profiles/agb.json: profile_version=16, id=agb, machine=agb, boot=direct-start, bios_provider=none, cart.kind=rom-only; save=none and peripherals=none match the Phase 31 and Phase 32 receipts.",
+  "observations": {
+    "guest": null,
+    "input": null,
+    "video": null,
+    "audio": null,
+    "presentation": null
+  },
+  "timings_seconds": {
+    "setup": null,
+    "build": null,
+    "route": null,
+    "workflow": null
+  },
+  "observed_boundary": "Pinned source and local evidence review is the last observed boundary. No Phase 33 candidate was materialized, built, converted, generated, run, or admitted. No guest, input, raw video, raw audio, host presentation, result, replay, candidate control, or candidate cost was observed. Missing, refused, deferred, stopped, and unrun candidate results count as zero fixture passes.",
+  "evidence_contract": "Any future admitted case requires a source-grounded machine-readable guest outcome and a meaningful failing guest control that preserves the measured behavior. Applicable raw video and audio bytes, timed input, fresh-state replay, and host presentation must remain separate observations. The accounting negative control in this phase only proves that this JSON no-case validator rejects a fabricated fixture pass; it is not a guest or hardware control.",
+  "existing_arm_lane": {
+    "receipt": ".planning/workstreams/oss-compatibility-ladder/phases/31-modern-rkanoid-route/31-RKANOID-RESULT.json",
+    "evidence_ceiling": "patched-input-to-video-replay",
+    "semantic_witness": "absent",
+    "local_timings_seconds": {
+      "setup_seconds": null,
+      "configure_build_seconds": 2.51,
+      "test_post_seconds": 112.36,
+      "selected_route_seconds": 18.2752,
+      "route_seconds": 18.2752,
+      "admission_control_seconds": 5.406,
+      "arm_workflow_seconds": 114.87
+    },
+    "timing_context": "These values are copied from Phase 31 ci_disposition.timings and describe that existing local ARM lane, not a Phase 33 candidate. The run was on Darwin arm64 with an existing host-locked toolchain and diagnostics-arm build tree; the guest source inputs were fetched fresh, the guest build and three processes were fresh, and CTest used two jobs. The 2.51-second configure_build_seconds value is derived as workflow wall time minus test/post time because CMake did not report configure and build separately. The 112.36-second test_post_seconds value includes test and post steps; the 18.2752-second route and 5.406-second admission controls are per-test observations within that workflow, not marginal workflow wall time.",
+    "marginal_candidate_cost_seconds": null,
+    "hosted_cost_seconds": null,
+    "unmeasured_costs": [
+      "Any Phase 33 candidate setup, build, route, or full-workflow time",
+      "Marginal time attributable to a new case in the existing ARM lane",
+      "Hosted setup, build, test, artifact, and workflow time"
+    ]
+  },
+  "candidates": [
+    {
+      "id": "bus/128kb-boundary",
+      "case_path": "bus/128kb-boundary",
+      "revision": "fbc99140e06f083c0a47612467cfbb02470e56dc",
+      "disposition": "deferred",
+      "stop_stage": "admission-and-result",
+      "behavior": "Possible distinct guest integration signal: an ARM LDM executed from IWRAM and timed with Timer0 while DMA and reads cross a Game Pak cartridge window and 128-KiB boundary.",
+      "existing_evidence": [
+        "bus.waitcnt.boundary",
+        "bus.waitcnt.boundary is in tests/inventory/ci.txt; tests/bus_test.c:10970-11050 quotes byte, halfword, and word read timing immediately before, at, and after 128-KiB thresholds across all three Game Pak windows. It establishes the local bus component contract, not an ARM LDM guest result.",
+        "Existing CPU block-transfer checks cover named ARM/Thumb component behaviors; they do not combine guest LDM timing with Timer0 at this cartridge boundary.",
+        "tests/determinism_test.c:1517-1570 and 4417-4447 exercise a synthetic DMA source transition around 0x08020000 under two WAITCNT settings. The result labels its provenance GBATEK-3.06, hardware UNKNOWN, and prefetch unmodeled; it is not an independent hardware observation or the proposed LDM/Timer0 integration signal.",
+        "Phase 31 provides a separate patched input-to-video replay route with no semantic witness; it does not establish this candidate's bus/CPU behavior."
+      ],
+      "source_findings": {
+        "build_and_startup": "The pinned case main calls consoleDemoInit() and the case Makefile requires DEVKITARM, includes $(DEVKITARM)/gba_rules, and links -lmm and -lgba; it also compiles shared ../../lib/source. These devkitARM/gba_rules, libgba, libmm, startup and transitive inputs are not pinned by the reviewed recipe. The full startup path is not proven compatible with direct-start BIOS-none execution.",
+        "profile_and_devices": "The case main has no explicit VBlankIntrWait or SWI in the reviewed source, but consoleDemoInit() and unpinned library/startup paths prevent a complete BIOS-none proof. The complete save-none and peripheral-none access paths through startup and dependencies are also unknown. Current profile fit is therefore unverified, not disproven.",
+        "package_and_terms": "The pinned upstream tree declares BSD-3-Clause for source. Exact packaged files and notices, generated output contents, and permitted use of the built binary for recurring CI remain unverified. A matching digest would establish file identity only; admissibility requires separate reviewed rights evidence.",
+        "header_logo": "No candidate image was materialized or inspected. Whether the generated image contains a standard header, Nintendo logo bytes, or other packaged material is unknown; no output digest or rights conclusion is claimed.",
+        "expected_result": "The case measures Timer0 around its IWRAM ARM LDM and other accesses and supplies hard-coded counts to test_expect, which renders screen text through printf. The reviewed case does not expose a source-defined machine-readable semantic result or a meaningful failing negative control. The expected counts' independent provenance is unknown; source constants are not a hardware measurement."
+      },
+      "source_refs": [
+        "https://codeberg.org/nba-emu/hw-test/src/commit/fbc99140e06f083c0a47612467cfbb02470e56dc/bus/128kb-boundary/source/main.c",
+        "https://codeberg.org/nba-emu/hw-test/src/commit/fbc99140e06f083c0a47612467cfbb02470e56dc/bus/128kb-boundary/Makefile",
+        "https://codeberg.org/nba-emu/hw-test/src/commit/fbc99140e06f083c0a47612467cfbb02470e56dc/lib/source/test.c",
+        "https://codeberg.org/nba-emu/hw-test/raw/commit/fbc99140e06f083c0a47612467cfbb02470e56dc/LICENSE",
+        "tests/bus_test.c:10970-11050",
+        "tests/determinism_test.c:1517-1570, 4417-4447",
+        "tests/inventory/ci.txt: bus.waitcnt.boundary",
+        "Phase 33 research: pinned NBA Makefile and case review"
+      ],
+      "blockers": [
+        "Unpinned devkitARM/gba_rules, libgba, libmm, shared helper, compiler, and transitive startup inputs prevent a reproducible exact-case build identity.",
+        "The full BIOS-none, save-none, and peripheral-none startup/runtime paths have not been established.",
+        "The screen-text result has no source-defined machine-readable semantic channel, and no meaningful failing control has been demonstrated.",
+        "Timer0 expected-value provenance is unknown; a test-source expectation is not independent expected-result evidence.",
+        "Exact output package, notices, generated header/logo identity, and binary permitted use are unverified.",
+        "No candidate route was admitted, so guest outcome, input, raw outputs, replay, and candidate costs are unmeasured."
+      ],
+      "checks_excluded": [
+        "candidate materialization or source import",
+        "toolchain or dependency installation and candidate build",
+        "binary generation, header/logo inspection, or candidate digest calculation",
+        "guest launch, timed input, scenario, or route",
+        "semantic result, candidate negative control, raw-byte output, or replay checks",
+        "candidate setup/build/route/workflow timing",
+        "CI or inventory registration"
+      ],
+      "reopen_evidence": [
+        "Name a distinct failure class and pin the exact case source, all dependencies, compiler/toolchain, startup, and build recipe, including devkitARM/gba_rules, libgba, libmm, and shared helpers.",
+        "Review and establish exact agb v16 direct-start, BIOS-none, ROM-only, save-none, peripheral-none fit across the full startup and runtime paths.",
+        "Review exact package contents, notices, generated header/logo, source and output terms, and permitted use; separately establish traceable expected-value provenance.",
+        "Provide a source-grounded machine-readable semantic result and a meaningful failing guest control that preserves the proposed LDM/Timer0 behavior.",
+        "Only after admission, run a fresh bounded route with separate applicable raw bytes and deterministic replay, then measure setup, build, route, and full workflow and show that the distinct signal justifies the existing ARM lane."
+      ]
+    },
+    {
+      "id": "ppu/dispcnt-latch",
+      "case_path": "ppu/dispcnt-latch",
+      "revision": "fbc99140e06f083c0a47612467cfbb02470e56dc",
+      "disposition": "excluded",
+      "stop_stage": "profile-admission",
+      "behavior": "The case changes BG0, forced blank, WIN0, and OBJ enable bits across scanlines, using HBlank callbacks and visible expected output.",
+      "existing_evidence": [
+        "ppu.latch",
+        "ppu.latch is in tests/inventory/ci.txt; tests/bus_test.c:8849-9021 covers writes before, on, and after a sampled row boundary and checks visible pixels, including a same-cycle control. This is local component coverage with a defined row-sampling policy, not this candidate's full guest path.",
+        "The NBA README describes scanline display-register output and references expected.png; image comparison would remain a visual result rather than a source-defined semantic guest result."
+      ],
+      "source_findings": {
+        "build_and_startup": "The pinned case uses a case Makefile with DEVKITARM, $(DEVKITARM)/gba_rules, -lmm, and -lgba. Those toolchain, helper, library, and complete startup inputs are not pinned by the reviewed recipe.",
+        "profile_and_devices": "The source explicitly calls VBlankIntrWait(), which the cited libgba BIOS-call header maps to SystemCall(5), and also uses HBlank interrupts. That path does not fit the current BIOS-none profile. Save and peripheral behavior through the complete dependency path is not established.",
+        "package_and_terms": "The source tree declares BSD-3-Clause. Exact case package/notices and the permitted use of a generated binary are unverified; a digest is identity evidence only, not rights evidence.",
+        "header_logo": "No candidate binary was generated or inspected, so generated header/logo contents and output rights remain unknown.",
+        "expected_result": "The reviewed case relies on a visual expected image and looping interrupt-driven presentation; it does not establish an admitted machine-readable semantic result or a meaningful negative control under the current profile."
+      },
+      "source_refs": [
+        "https://codeberg.org/nba-emu/hw-test/src/commit/fbc99140e06f083c0a47612467cfbb02470e56dc/ppu/dispcnt-latch/source/main.c",
+        "https://codeberg.org/nba-emu/hw-test/src/commit/fbc99140e06f083c0a47612467cfbb02470e56dc/ppu/dispcnt-latch/README.md",
+        "https://codeberg.org/nba-emu/hw-test/src/commit/fbc99140e06f083c0a47612467cfbb02470e56dc/ppu/dispcnt-latch/Makefile",
+        "https://github.com/devkitPro/libgba/blob/master/include/gba_systemcalls.h",
+        "https://codeberg.org/nba-emu/hw-test/raw/commit/fbc99140e06f083c0a47612467cfbb02470e56dc/LICENSE",
+        "tests/bus_test.c:8849-9021",
+        "tests/inventory/ci.txt: ppu.latch"
+      ],
+      "blockers": [
+        "VBlankIntrWait/SystemCall(5) and interrupt-driven execution violate the current BIOS-none boundary.",
+        "The same scanline latch topic already has a named local component check; the candidate's distinct semantic signal is not established.",
+        "Complete toolchain/startup, save/device, package/notices, generated output/header/logo, and binary permitted-use evidence are incomplete.",
+        "No source-grounded machine-readable guest result or meaningful candidate negative control is established."
+      ],
+      "checks_excluded": [
+        "candidate materialization, build, or binary inspection",
+        "BIOS/SWI execution, guest route, scenario, or GUI",
+        "visual expected-image comparison, semantic result, negative control, raw-byte, or replay checks",
+        "candidate cost measurement or CI registration"
+      ],
+      "reopen_evidence": [
+        "A separately authorized profile decision must change the BIOS boundary before this case can be considered; no such change is part of Phase 33.",
+        "After a profile decision, conduct a new exact-case admission and result review covering pinned build/startup paths, save/devices, package rights, generated output/header/logo, a source-grounded semantic result, and a meaningful control."
+      ]
+    },
+    {
+      "id": "dma/latch",
+      "case_path": "dma/latch",
+      "revision": "fbc99140e06f083c0a47612467cfbb02470e56dc",
+      "disposition": "excluded",
+      "stop_stage": "distinct-value-and-provenance",
+      "behavior": "The source expects per-channel DMA latches and halfword replication into both latch halves.",
+      "existing_evidence": [
+        "dma.latch",
+        "dma.latch is in tests/inventory/ci.txt and already covers the named local latch behavior.",
+        "registry/disputes.json:5-16 records disp-dma-latch as open: the NBA test asserts separate channel latches and duplicated halfwords, while the source does not document the expected values' origin; hardware provenance is unknown.",
+        "The candidate would select one side of an unresolved local dispute without supplying independent expected-value provenance or a demonstrated distinct guest failure signal."
+      ],
+      "source_findings": {
+        "build_and_startup": "The pinned case Makefile requires DEVKITARM, includes $(DEVKITARM)/gba_rules, and links -lmm/-lgba; it compiles shared ../../lib/source. The startup and library dependencies are not pinned in the reviewed recipe.",
+        "profile_and_devices": "The case main does not explicitly call VBlankIntrWait, but the full console/helper/startup path is not established as BIOS-free. The exact save-none and peripheral-none path is also unknown.",
+        "package_and_terms": "The repository declares BSD-3-Clause source terms, but exact package/notices and binary permitted-use status are unverified. Identity from a digest would not establish permission.",
+        "header_logo": "No candidate binary was materialized or inspected; generated header/logo contents remain unknown.",
+        "expected_result": "Per-channel and halfword expectations are assertions in the test source, with no recorded independent hardware provenance. The current dispute is explicitly open, and no distinct machine-readable guest result/control is established."
+      },
+      "source_refs": [
+        "https://codeberg.org/nba-emu/hw-test/src/commit/fbc99140e06f083c0a47612467cfbb02470e56dc/dma/latch/source/main.c",
+        "https://codeberg.org/nba-emu/hw-test/src/commit/fbc99140e06f083c0a47612467cfbb02470e56dc/dma/latch/Makefile",
+        "https://codeberg.org/nba-emu/hw-test/src/commit/fbc99140e06f083c0a47612467cfbb02470e56dc/lib/source",
+        "https://codeberg.org/nba-emu/hw-test/raw/commit/fbc99140e06f083c0a47612467cfbb02470e56dc/LICENSE",
+        "registry/disputes.json:5-16",
+        "tests/inventory/ci.txt: dma.latch"
+      ],
+      "blockers": [
+        "The behavior overlaps the registered dma.latch component test and the candidate does not establish a distinct guest failure signal.",
+        "Expected-value hardware provenance is unknown while disp-dma-latch remains open; source constants cannot resolve that dispute.",
+        "Full BIOS-none, save-none, peripheral-none startup/device behavior and exact toolchain dependencies are unverified.",
+        "Exact package/notices, generated header/logo, binary permitted use, semantic result, and negative control are unverified."
+      ],
+      "checks_excluded": [
+        "candidate source materialization, build, output inspection, or guest execution",
+        "DMA scenario, semantic result, meaningful negative control, raw-byte output, or replay checks",
+        "candidate cost measurement and CI registration"
+      ],
+      "reopen_evidence": [
+        "Identify a distinct observable guest failure signal not already covered by dma.latch.",
+        "Provide traceable independent expected-value evidence sufficient to resolve the relevant dispute; do not treat the test's own expected values as a hardware oracle.",
+        "Then satisfy the same pinned build/profile, no-save/device, rights/package/header-logo, source-grounded semantic result, failing-control, fresh-route, replay, and measured-cost gates as any promoted case."
+      ]
+    }
+  ],
+  "secondary_candidates": [
+    {
+      "id": "jsmolka",
+      "name": "jsmolka/gba-tests",
+      "revision": "a7113b67e63f83a9b321696ddd7042ccfad6c881",
+      "disposition": "excluded-existing-local-coverage",
+      "source_refs": [
+        "https://github.com/jsmolka/gba-tests/tree/a7113b67e63f83a9b321696ddd7042ccfad6c881",
+        "https://github.com/jsmolka/gba-tests/blob/a7113b67e63f83a9b321696ddd7042ccfad6c881/README.md",
+        "https://github.com/jsmolka/gba-tests/blob/a7113b67e63f83a9b321696ddd7042ccfad6c881/LICENSE",
+        ".planning/research/v10-open-gba-compatibility/TEST-SUITES.md:30, 37-41",
+        "docs/jsmolka-source-audit.md",
+        "tests/gates/jsmolka_case.cmake"
+      ],
+      "evidence": "Existing local-only coverage already runs pinned ARM, Thumb, and memory guest inputs, derives direct-start variants, and reads the source-defined result registers; the official-BIOS suite is metadata-only. The source audit records memory result zero and two named stops: ARM test 234 uses CMP with Rd=PC and Thumb memory test 227 uses an empty LDM list, both treated by current policy as UNPREDICTABLE. Those remain stops, not passes.",
+      "blockers": [
+        "A broad additional run duplicates existing guest coverage rather than naming a new external gap.",
+        "The two policy stops prevent claiming a clean full-suite result.",
+        "The existing fixture remains local-only because the MIT source license does not grant redistribution permission for embedded Nintendo logo bytes."
+      ],
+      "reopen_evidence": [
+        "Name a distinct behavior not already covered by the current local ARM/Thumb/memory route and compare it with current tests.",
+        "Provide a narrowly selected, exact-profile case with reviewed source/output rights, source-grounded expected result, meaningful control, and measured cost; preserve the two named stops unless the project policy changes separately."
+      ]
+    },
+    {
+      "id": "mgba-suite",
+      "name": "mgba-emu/suite",
+      "revision": "e6942030d25ffe3ba76c72b73a86da073ec857cc",
+      "disposition": "excluded-profile-and-scope",
+      "source_refs": [
+        "https://github.com/mgba-emu/suite/tree/e6942030d25ffe3ba76c72b73a86da073ec857cc",
+        "https://github.com/mgba-emu/suite/blob/e6942030d25ffe3ba76c72b73a86da073ec857cc/Makefile",
+        "https://github.com/mgba-emu/suite/blob/e6942030d25ffe3ba76c72b73a86da073ec857cc/src/main.c",
+        "https://github.com/mgba-emu/suite/blob/e6942030d25ffe3ba76c72b73a86da073ec857cc/LICENSE",
+        ".planning/research/v10-open-gba-compatibility/TEST-SUITES.md:31, 43-47"
+      ],
+      "evidence": "The suite builds a combined image from src and src/tests using devkitARM/libgba and presents an interactive shared UI. Its main path includes VBlankIntrWait, the BIOS math case executes SWIs, the suite declares SRAM_V123, and it includes SIO and device-oriented cases. The full image is not a BIOS-none fit, while save behavior for an individually selected case remains unverified.",
+      "blockers": [
+        "Shared UI and BIOS/SWI paths do not fit the current BIOS-none profile.",
+        "Declared SRAM and selected-case save behavior are unresolved for save=none.",
+        "Interactive selection lacks a deterministic case selector and source-grounded result contract for this runner.",
+        "The broad combined image overlaps many existing categories and includes device assumptions outside the current profile."
+      ],
+      "reopen_evidence": [
+        "Select one exact case with a pinned source/build path and prove that its selected execution avoids BIOS/SWI, SRAM, and unsupported-device paths under agb v16.",
+        "Provide deterministic case selection, a semantic result and failing control, exact output/package rights review, and measured setup/build/route/workflow cost."
+      ]
+    },
+    {
+      "id": "gba-eval",
+      "name": "mechanize-work/gba-eval",
+      "revision": "e39dc39598968a972ccd173e5c216c3bd6ca6da8",
+      "disposition": "excluded-harness-and-scope",
+      "source_refs": [
+        "https://github.com/mechanize-work/gba-eval/tree/e39dc39598968a972ccd173e5c216c3bd6ca6da8",
+        "https://github.com/mechanize-work/gba-eval/blob/e39dc39598968a972ccd173e5c216c3bd6ca6da8/README.md",
+        "https://github.com/mechanize-work/gba-eval/blob/e39dc39598968a972ccd173e5c216c3bd6ca6da8/corpus/README.md",
+        "https://github.com/mechanize-work/gba-eval/blob/e39dc39598968a972ccd173e5c216c3bd6ca6da8/corpus/testcases.json",
+        "https://github.com/mechanize-work/gba-eval/blob/e39dc39598968a972ccd173e5c216c3bd6ca6da8/LEGAL.md",
+        ".planning/research/v10-open-gba-compatibility/TEST-SUITES.md:33, 55-59"
+      ],
+      "evidence": "The reviewed project is a broad WebAssembly-ABI differential grader with 27 case rows across 18 ROMs, including procedural and gameplay replays. It compares against Mesen2 output, which is a differential reference rather than hardware truth, and needs an adapter/harness beyond the current direct-start runner. ROM rights vary by file. The review reports a cold Docker grade around 5-10 minutes and warm-cache runs from seconds to about a minute; those are source-reported GBA Eval estimates, not Gamebloke measurements or candidate costs.",
+      "blockers": [
+        "Gamebloke does not implement the required WebAssembly candidate ABI; adapter and harness work would expand this scope.",
+        "The corpus is broad rather than one exact case for a named gap, and per-ROM rights remain distinct.",
+        "Mesen2 differential output cannot independently establish hardware correctness; the repo also includes a GPL-3.0 reference artifact outside the selected task scope.",
+        "The documented grade runtime is not a measured marginal cost for a single eligible case in Gamebloke's ARM lane."
+      ],
+      "reopen_evidence": [
+        "Identify one exact case and behavior that adds distinct evidence under the current profile, with a traceable independent expected result.",
+        "Resolve that case's source, ROM, output and package rights; define a bounded compatible adapter path and a meaningful failing control.",
+        "Measure setup, build, route and recurring workflow cost for that exact case rather than extrapolating the suite's documented grading estimates."
+      ]
+    }
+  ],
+  "prior_homebrew": {
+    "receipt": ".planning/workstreams/oss-compatibility-ladder/phases/32-genre-distinct-homebrew/32-HOMEBREW-DECISION.json",
+    "disposition": "deferred",
+    "fixture_passes": 0,
+    "ci_registered": false,
+    "candidates": [
+      {
+        "id": "solar-guard",
+        "disposition": "deferred",
+        "summary": "Mission 1's shooter collision remains a behavior hypothesis. OpenMPT example samples and/or Windows GM.DLS terms, art notices, exact package scope, build inputs, and profile/startup behavior remain unresolved. Reopen only after a reviewed route-preserving asset/term resolution, pinned inputs, exact profile review, matching clean builds, and a source-grounded semantic marker with a same-prefix no-fire control."
+      },
+      {
+        "id": "ghost_capture",
+        "disposition": "deferred",
+        "summary": "The framework reads SRAM and can clear/write it before game selection, conflicting with save=none; package/build/device evidence and deterministic setup preserving grab semantics also remain unresolved. Reopen only with a separately reviewed single-game path proving no SRAM access, exact terms and pinned inputs, deterministic setup, clean-build identity, and a source-grounded capture marker with a no-grab control."
+      }
+    ],
+    "carried_forward_without_retesting": true
+  },
+  "decision_basis": "No exact external case currently clears the locked exact-profile, source/build, package-rights, expected-result, semantic-result/control, and recurring-cost gates while adding enough distinct observable evidence. The LDM/Timer0 cartridge-boundary combination is retained as a specific prospective gap, not treated as an observed failure or reason to promote a fixture. Therefore no case is selected, no new fixture passes are counted, and recurring CI is unchanged."
+}

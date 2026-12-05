@@ -127,7 +127,8 @@ static void print_usage(FILE *out)
     fputs("usage: gamebloke-run --rom PATH (--cycles DECIMAL | --frames DECIMAL) "
           "[--fixture ID] [--input-script PATH] [--trace-mask INTEGER] "
           "[--trace-capacity INTEGER] [--trace-output PATH] "
-          "[--video-output PATH] [--audio-output PATH [--audio-cycles N]]\n",
+          "[--capture-swi-context] [--video-output PATH] "
+          "[--audio-output PATH [--audio-cycles N]]\n",
           out);
 }
 
@@ -655,6 +656,7 @@ static bool parse_options(int argc, char **argv, gbl_runner_options *options,
     bool seen_trace_mask = false;
     bool seen_trace_capacity = false;
     bool seen_trace_output = false;
+    bool seen_capture_swi_context = false;
     bool seen_video_output = false;
     bool seen_audio_output = false;
     bool seen_audio_cycles = false;
@@ -724,6 +726,10 @@ static bool parse_options(int argc, char **argv, gbl_runner_options *options,
             if (value[0] == '\0') return false;
             options->trace_output_path = value;
             seen_trace_output = true;
+        } else if (strcmp(flag, "--capture-swi-context") == 0) {
+            if (seen_capture_swi_context) return false;
+            options->capture_swi0b_context = true;
+            seen_capture_swi_context = true;
         } else if (strcmp(flag, "--video-output") == 0) {
             if (seen_video_output || index + 1 >= argc) return false;
             value = argv[++index];
@@ -772,6 +778,14 @@ static bool parse_options(int argc, char **argv, gbl_runner_options *options,
             return false;
         }
     }
+    if (options->capture_swi0b_context &&
+        (options->trace_mask != (uint32_t)GBL_TRACE_EXCEPTION ||
+         options->trace_capacity == 0u ||
+         options->trace_output_path == NULL ||
+         options->video_output_path != NULL ||
+         options->audio_output_path != NULL)) {
+        return false;
+    }
     return true;
 }
 
@@ -802,6 +816,7 @@ int main(int argc, char **argv)
               "  --trace-mask INTEGER   select instruction, bus, or exception trace\n"
               "  --trace-capacity N     bound selected trace records (maximum 65536)\n"
               "  --trace-output PATH    write selected trace as JSON Lines\n"
+              "  --capture-swi-context  attach pre-entry R0-R2 for Thumb SWI 0x0B\n"
               "  --video-output PATH    write one complete raw 240x160 BGR555 frame\n"
               "  --audio-output PATH    write bounded reset-anchored S16LE stereo PCM\n"
               "  --audio-cycles N       capture through cycle N (requires audio output)\n"

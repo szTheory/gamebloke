@@ -1,12 +1,63 @@
 # Milestones
 
-## v6.0 Public API Host Session Readiness (Completed locally: 2026-11-25)
+## v10.0 OSS and Homebrew Compatibility Ladder (Shipped: 2026-12-02; internal milestone, not a software release)
+
+**Scope:** Internal evidence milestone under the BIOS-none `agb` v16 direct-start, ROM-only profile. This was not a software release.
+**Verification:** The archived audit passed all six requirements across four phases; no integration or evidence-ladder gaps were found.
+**Outcome:** One pinned modern rkanoid route remained admitted. Candidate follow-ups were deferred or rejected at admission, and no additional fixture or CI case was justified. No commercial compatibility-gap estimate was made.
+**Archive:** [v10 workstream](milestones/ws-oss-compatibility-ladder-2026-12-03/ROADMAP.md), [audit](milestones/ws-oss-compatibility-ladder-2026-12-03/milestones/v10.0-MILESTONE-AUDIT.md).
+
+---
+
+## v9.0 Drill Dozer Startup Route (Closed with gaps: 2026-12-03; not shipped)
+
+**Scope disposition:** Closed at the prelaunch boundary after owner-directed reconciliation. Phase 28 completed synthetic readiness tooling only; no Drill Dozer attempt, guest trace, RetroArch presentation, or interactive checkpoint occurred. Phases 29–30 remain deferred.
+**Known gates:** The owner’s 2026-12-02 instructions authorize a bounded local RetroArch boot smoke test for the approved directly stored regular `.gba` files, with BIOS-none and no save access. The selected host still has not proven OS-enforced save denial, so launch remains blocked. The route tooling also has no protected content-read or game-process spawn path.
+**Audit:** [v9 gaps-found audit](milestones/ws-drill-dozer-startup-route-2026-12-03/v9.0-MILESTONE-AUDIT.md), [updated startup disposition](milestones/ws-drill-dozer-startup-route-2026-12-03/phases/28-drill-dozer-startup-diagnosis/28-STARTUP-DISPOSITION.md).
+
+---
+
+## v8.0 RetroArch Core Setup and First-Launch Readiness (Shipped: 2026-12-01)
+
+**Phases completed:** 3 phases, 5 plans, 10 tasks
+**Verification:** 5/5 requirements satisfied; all three phase verifications passed; integration audit found no missing paths or broken flows. The Phase 25 hosted candidate passed required jobs in run 46575650653.
+**Outcome:** Local milestone complete on 2026-12-01. The owner confirmed the generated diagnostic opened through the installed core and responded to keyboard input in RetroArch on a permitted macOS arm64 host. No commercial-game, host-audio, or hardware-accuracy claim is made.
+**Closeout:** The milestone audit passed and planning artifacts were archived locally. PR #12 remains an open draft at the Phase 25 candidate and says not to merge. No follow-up push, hosted run, merge, or software release was made; the one authorized hosted run is consumed.
+**Deferred:** Commercial workload and playability requirements remain open; BIOS/profile authority, SWI interpretation, content rights, public release, and physical qualification remain separate gates. No successor milestone has been selected.
+
+**Key accomplishments:**
+- The existing Libretro module and metadata now install together through a default-excluded CMake component, with content-free checks for relocation, identity, and refusal behavior.
+- The local audio consumer now loads the installed-and-moved Libretro module, and package preflight refuses incomplete artifacts before launching a process.
+- The Python helper now validates the installed core and manifest-bound diagnostic, prepares a task-local config, and prints an isolated direct-load command without running RetroArch.
+- A platform-matched first-use guide now builds the local diagnostic, prepares an isolated direct-load command, and separates preparation evidence from live RetroArch behavior.
+- The owner opened the manifest-selected diagnostic through the installed Gamebloke core and observed the app identify the core and render keyboard-responsive output.
+
+---
+
+## v7.0 Retail Route Triage and Diagnostic Libretro Foundation (Shipped: 2026-11-30)
+
+**Phases completed:** 2 phases, 4 plans, 9 tasks
+**Verification:** 6/6 active requirements satisfied; both phase verifications passed; both local end-to-end paths are wired; Nyquist validation is complete.
+**Outcome:** Bounded commercial-route evidence and the diagnostic Libretro foundation are complete. No commercial game was confirmed playable. This is a local milestone closeout, not a software release or hardware qualification.
+**Closeout:** The audit passed and local planning files were archived. No commit or tag was created; this milestone did not produce a software release, and milestone numbering is separate from software versions.
+**Deferred:** PERF-02, RETRO-04, PERF-03, and PLAY-03 remain future requirements. The D-06 and BIOS G4 gates remain open. No successor milestone has been selected.
+**Scope note:** The earlier Phase 24 boundary mistake is recorded in the archived review and validation files; see the [milestone audit](milestones/v7.0-MILESTONE-AUDIT.md).
+
+**Key accomplishments:**
+- A standard-library admission CLI binds generated inputs, the exact build and profile, timed input, and bounded runner output to private receipts.
+- Fresh private probes and generated controls distinguish route eligibility, independent scene evidence, and a blocking scope decision.
+- Delivered bounded deterministic PCM through the real Libretro consumer and verified it with a local-only generated diagnostic.
+- Honored duplicate-frame negotiation and resent the cached complete frame after a stop when the frontend had not accepted duplication.
+
+---
+
+## v6.0 Public API Host Session Readiness (Shipped: 2026-11-26)
 
 **Phases completed:** 2 phases, 3 plans, 7 tasks
 **Verification:** 6/6 requirements satisfied; 2/2 phases passed goal verification; 2/2 end-to-end flows complete. Audit status is `tech_debt` for the historical Playstead snapshot, Linux helper coverage, and unpublished local branch.
-**Outcome:** Local GSD milestone complete. No hosted CI run, software release, package publication, Playstead route change, or hardware qualification occurred. Remote `main` had no open PR or status/workflow run at closeout.
+**Outcome:** Local closeout completed November 25. The integration PR merged into `main` on November 26 UTC, and the required hosted CI passed after two follow-up CI fixes. Software release, package publication, Playstead route changes, and hardware qualification were outside this closeout. [Integration PR](https://github.com/szTheory/gamebloke/pull/9) · [Hosted CI](https://github.com/szTheory/gamebloke/actions/runs/45755215519)
 **Closeout:** Open-artifact audit found no open items. One previously acknowledged v1.0 verification gap remains carried forward.
-**What's next:** No scope is selected. Use `.planning/ROADMAP.md` for a clean Playstead route-feasibility assessment, a consumer-driven save-device slice, or targeted compatibility evidence; obtain owner authorization before publication or merge.
+**What's next:** Scope commercial GBA gameplay in RetroArch with `$gsd-new-milestone`. LibFuturo Player follows, then Playstead reuse through LibFuturo. [Rolling horizon](ROADMAP.md)
 
 **Key accomplishments:**
 - A metadata-only preflight validates the archived Phase 21 records before fixture setup.

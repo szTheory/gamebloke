@@ -1017,6 +1017,9 @@ json.pos.strict_clean json,positive
 keypad.condition core,time,timer,unit
 keypad.refusal core,time,timer,unit
 keypad.timeline core,time,timer,unit
+libretro.core.identity core,integration,libretro
+libretro.core.identity.nc.stale control,libretro
+libretro.package.layout gate,integration,libretro
 linux.snapshot control,linux
 loader.diagnostics core,loader,unit
 loader.integration core,integration,loader,unit
@@ -1216,6 +1219,7 @@ result.pos.instruction_reasons positive,result
 result.pos.phase10 positive,result
 result.pos.phase8 positive,result
 result.pos.phase9 positive,result
+retroarch.setup.preflight gate,integration,libretro
 runner.audio.cli gate,integration,runner
 runner.audio.controls integration,runner
 runner.audio.output integration,runner

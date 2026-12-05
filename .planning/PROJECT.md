@@ -20,15 +20,113 @@ says exactly what it proves and what it does not.
 
 ## Current State
 
-The latest locally completed GSD milestone is v6.0 Public API Host Session
-Readiness. Its six requirements and both phases passed local verification. No
-software release, package publication, or hardware qualification is claimed.
-The milestone history remains on the current local branch; remote `main` has
-not been updated or qualified in this closeout. No next milestone scope is
-selected; use the rolling horizon in `.planning/ROADMAP.md` to start that
-discussion.
+The latest completed internal milestone is v10.0 OSS and Homebrew Compatibility
+Ladder, completed 2026-12-02 and archived during cleanup on 2026-12-03. Its
+audit passed all six requirements across four phases; this was not a software
+release. Its evidence ceiling is the exact patched build's bounded timed-input
+to-valid-raw-frame response, fresh replay, and changed-input comparison. It
+does not establish a semantic menu-to-gameplay witness or estimate the
+commercial compatibility gap ([v10 audit](milestones/ws-oss-compatibility-ladder-2026-12-03/milestones/v10.0-MILESTONE-AUDIT.md)).
 
-## Most Recent Completed Milestone: v6.0 Public API Host Session Readiness
+v11.0 GBA Runtime Performance is the active workstream in
+[`workstreams/gba-runtime-performance`](workstreams/gba-runtime-performance/ROADMAP.md).
+Phases 35 and 36 are complete and verified; Phase 37 will compare the retained
+candidate against the exact Release baseline and decide whether the existing CI
+lane supports a speed threshold. Phase 36's repeated native samples attributed
+the leading external copy leaf to `gbl_preview_advance_to` and produced one
+bounded preview-copy candidate. No paired unprofiled throughput improvement
+has been established. The workload remains the exact pinned, patched MIT
+Arkanoid title-screen smoke fixture. The earlier 3.75–4.70 FPS result came from
+a headless Libretro probe whose callback and capture work were confounded; it
+identifies neither a root cause nor RetroArch UI performance. See the
+[v11 roadmap](workstreams/gba-runtime-performance/ROADMAP.md).
+
+v9.0 Drill Dozer was closed/rescoped at the prelaunch boundary with
+`gaps_found`, not completed. No Drill Dozer load, guest progress or stop reason,
+presentation, or interactive checkpoint occurred. If resumed, first prove
+OS-enforced save denial on the selected RetroArch host; only then can the
+existing owner-authorized local regular-`.gba`, BIOS-none, no-save smoke-test scope proceed.
+See the [v9 gaps-found audit](milestones/ws-drill-dozer-startup-route-2026-12-03/v9.0-MILESTONE-AUDIT.md)
+and [updated startup disposition](milestones/ws-drill-dozer-startup-route-2026-12-03/phases/28-drill-dozer-startup-diagnosis/28-STARTUP-DISPOSITION.md).
+
+BIOS/profile authority, save access, commercial routes, frontend qualification,
+LibFuturo/Playstead reuse, publication, and physical qualification remain
+behind their existing evidence and owner-authority gates. No software release
+or hardware qualification is claimed.
+
+## Active Workstream: v11.0 GBA Runtime Performance
+
+**Goal:** Reproduce the pinned MIT Arkanoid title-screen smoke workload in
+Release, isolate measured execution and capture costs, profile the dominant
+path, and verify a targeted improvement on the same host.
+
+**Current scope and status:** The benchmark uses the exact patched
+`rkanoid-fast-smoke.bin` fixture on `agb` v16, direct-start, BIOS-none,
+ROM-only, with no save device or peripherals. Requirements and the Phases
+35–37 roadmap are defined. Phases 35 and 36 completed their baseline,
+attribution, candidate, review, verification, and security gates. The bounded
+candidate removes one helper-local preview copy while preserving caller-owned
+refusal atomicity. Its exact patch and source identity remain in ignored local
+evidence for Phase 37 to reconstruct and compare. No paired unprofiled Release
+improvement has been established, and this fixture-specific result is not a
+gameplay, frontend, compatibility, or hardware-accuracy claim. The owner's
+earlier 3.75–4.70 FPS result remains a headless Libretro probe whose callback
+and capture work were confounded. The v10 [compatibility evidence ceiling](milestones/ws-oss-compatibility-ladder-2026-12-03/milestones/v10.0-MILESTONE-AUDIT.md)
+remains unchanged.
+
+Commercial ROMs, BIOS input or implementation, save access, RetroArch UI,
+hardware qualification, and broad gameplay claims remain outside v11.
+
+## Earlier Completed Milestone: v8.0 RetroArch Core Setup and First-Launch Readiness
+
+**Goal:** Make the Gamebloke Libretro core and its matching metadata installable
+and explicitly selectable through an isolated RetroArch setup, with automated
+proof through the relocated module and clear limits on what that proves.
+
+**Delivered:**
+- The paired core and `.info` metadata install through a default-excluded,
+  relocatable CMake component; package and relocated-consumer checks passed on
+  Ubuntu x86_64 and macOS arm64 in the authorized hosted run.
+- The setup helper prepares and validates task-local RetroArch paths and an
+  explicit direct-load command without changing the normal user configuration
+  or creating a persistent playlist association.
+- The first-use guide documents supported platforms, setup steps, unsupported
+  persistence features, and the evidence limits.
+- On 2026-12-01, the owner ran the prepared diagnostic in RetroArch on a
+  permitted macOS arm64 host, saw the marker, and confirmed that it responds to
+  a held Right Arrow key. The app identified `Gamebloke 0.0.0`.
+
+This is a GSD milestone closeout, not a software release. The observation does
+not establish menu enumeration, `.info`-only field rendering, audio quality,
+commercial compatibility, physical-controller behavior, or hardware accuracy.
+
+## Next Milestone Goals
+
+The active [v11 rolling horizon](workstreams/gba-runtime-performance/ROADMAP.md)
+sets the next decisions:
+
+- **Near term:** Finish the fixture-specific performance loop with matched
+  Release baselines, sampled attribution, one profile-supported change, and a
+  same-host replay comparison. Add a CI speed threshold only if repeated
+  runner measurements clear variance and a slowdown control fails as intended.
+- **Mid term:** Promote an in-game workload only after a fresh-state,
+  timed-input menu-to-gameplay witness is reproducible, distinguishes a
+  no-transition control, and yields a valid frame; then measure that exact
+  workload.
+- **Long term:** Qualify RetroArch presentation or a bounded retail route only
+  through its own host evidence and gates. A retail smoke test first requires
+  OS-enforced save denial on the selected host. Evaluate LibFuturo Player, then
+  Playstead reuse through LibFuturo, only after the core and consumer support
+  the same named GBA profile and persistence behavior. BIOS work, save access,
+  publication, and physical qualification retain their separate owner gates.
+
+The owner's supplied `private/owner-roms/gba_bios.bin` is authorized for local
+runtime input only. It must not be committed, uploaded, used in public CI, or
+redistributed. Its identity does not establish acquisition provenance, and
+this file-scoped permission does not add BIOS support or change the profile;
+the separate G4 gate remains open.
+
+## Previous Completed Milestone: v6.0 Public API Host Session Readiness
 
 Phases 22 and 23 completed locally with all six v6.0 requirements satisfied.
 The archived Phase 21 witness now has a fixture-free preflight, and an
@@ -38,13 +136,12 @@ Playstead assessment maps six host capabilities to the exact inspected
 snapshot and preserves its unknowns.
 
 The milestone audit found no unsatisfied requirements, broken integration
-links, or broken end-to-end flows. Its non-blocking limits are the historical
-Playstead snapshot, the lack of Linux execution for the host-only snapshot
-helper, and the fact that this local branch has not been published to remote
-`main`. The full canonical CMake workflow and optional diagnostics lane passed
-locally; focused CI-policy checks validated the fast hygiene prerequisite.
-No hosted run, `act` replay, Docker resource, software release, or publication
-occurred. The GSD milestone label is not a Gamebloke software version.
+links, or broken end-to-end flows. Its remaining evidence limits are the
+historical Playstead snapshot and macOS-only execution of the host snapshot
+helper. The full canonical CMake workflow and optional diagnostics lane passed
+locally. The later hosted run passed on Linux and macOS, including sanitizers
+and diagnostic toolchain checks. Software release, package publication, and
+physical qualification are separate gates.
 
 <details>
 <summary>Previous completed milestone: v5.0 Deterministic Core API and Installed Consumer Proof</summary>
@@ -102,25 +199,44 @@ carryovers.
 
 </details>
 
-## Next Milestone Directions
+## Previous Completed Milestone: v7.0 Retail Route Triage and Diagnostic Libretro Foundation
 
-No next scope has been selected. Start with an evidence-backed scoping session
-using the refreshed `.planning/ROADMAP.md`. The strongest candidate is an
-owner-selected clean Playstead source snapshot and a read-only route-feasibility
-slice, promoted only if separately authorized fixture use and an independent
-guest oracle are available. If those inputs are unavailable or the fit report
-shows no distinct value beside managed mGBA, compare a named cartridge
-save-device scenario or targeted compatibility evidence instead. Package
-publication and software releases remain gated by rights, licensing, package
-readiness, qualification claims, and owner authority.
+**Delivered:** Bounded evidence for the approved local game probes and verified
+Libretro lifecycle, input, video, and audio behavior through the real module
+and original project diagnostic.
+
+Both in-scope phases passed verification, and all six in-scope requirements
+are satisfied. The Mario Kart route stopped at a BIOS-dependent SWI; WarioWare
+has no verified endpoint. No commercial game was confirmed playable, and no
+retail speed or actual RetroArch gameplay result was established. The owner
+approved this scope change on 2026-11-29. See the [milestone archive](milestones/v7.0-ROADMAP.md)
+and [audit](milestones/v7.0-MILESTONE-AUDIT.md).
+
+The authorized `.gba` gameplay files remain local-only under
+`private/owner-roms/gameplay-test/`. This permission does not cover BIOS or save
+files, other extensions or locations, public CI, commit, upload, or
+redistribution. The SWI interpretation and BIOS G4 gates remain open.
+The [rolling horizon](ROADMAP.md) retains the commercial route as a later
+option; v8.0 now covers the independent first-launch boundary.
 
 ## Requirements
 
 ### Validated
 
+- ✓ **SETUP-01, DOC-01, APP-01:** The isolated direct-load setup and guide are
+  complete; the owner opened the generated diagnostic through the installed
+  Gamebloke core and observed visible, keyboard-responsive output in RetroArch
+  on a permitted macOS arm64 host — v8.0 Phases 26–27. This does not establish
+  menu enumeration, commercial compatibility, or host-audio quality.
+
+- ✓ **PKG-01, SMOKE-01:** The opt-in Libretro module/metadata component installs
+  as a relocatable pair, and the relocated module passes the generated
+  no-BIOS diagnostic consumer checks. Ubuntu x86_64 and macOS arm64 package
+  checks plus all required hosted jobs passed in run 46575650653 — Phase 25.
+
 - ✓ Named `agb` machine profile with direct-start/no-BIOS boot policy, ROM-only cartridge scope, and explicit evidence labels — Phase 3, extended through Phase 10. The profile does not claim backup devices or hardware-qualified timing.
 - ✓ Portable canonical machine core with caller-owned deterministic state and host services kept behind adapters — Phase 3 and Phases 7–10.
-- ✓ A deterministic headless runner reports guest semantics, machine time, device/CPU observations, and raw supported mode-3 video separately — Phases 4, 7, and 10. Raw audio is not implemented.
+- ✓ A deterministic headless runner reports guest semantics, machine time, device/CPU observations, and supported raw video and audio separately — Phases 4, 7, and 10; raw audio was added in v4.0.
 - ✓ One canonical local verification command (`cmake --workflow --preset ci`), identical to the required `CI required` check, with a negative control for every gate — Phase 1 (verified 2026-11-10: 120 tests ran/2 visible skips locally and on Linux GCC + macOS arm64; ASan/UBSan lane; hygiene and rights-signature scans; ruleset requires the check). The manifest-lint clause joins in Phase 2.
 
 - ✓ Caller-owned deterministic machine state, timing-bearing checked bus, declared GBA map/mirror/width policies, and transactional copied-ROM loading with bounded advisory diagnostics — Phase 3. Timing/fill/latch policies are not hardware qualification.
@@ -146,11 +262,20 @@ readiness, qualification claims, and owner authority.
 - ✓ **EVID-03:** The archived installed-consumer witness can be located and preflighted using metadata only, with missing records refused before fixture setup — v6.0 Phase 22.
 - ✓ **FIX-01, CONS-02, CONS-03, API-06:** A rights-bounded fixture and relocated C17 consumer establish one deterministic public-API session, literal machine outputs, and failure-atomic retry behavior — v6.0 Phase 23.
 - ✓ **INT-02:** A source-cited report maps the measured host boundary to one exact Playstead snapshot while preserving unsupported behavior and unknowns — v6.0 Phase 23. The current live checkout has since changed; the report is historical.
+- ✓ **FIX-02, PLAY-04, PLAY-05:** Bounded local candidate admission, first-blocker evidence, and a non-ready route handoff with the independent Hamtaro result — v7.0 Phase 24. The primary route remains blocked; this does not establish commercial compatibility.
+- ✓ **RETRO-01–RETRO-03:** The real Libretro module passes a scripted dynamic-consumer check for lifecycle and content refusals, timed logical input, complete-frame and duplicate-frame behavior, and bounded canonical stereo PCM — Phase 24.1. The generated diagnostic and check remain local-only; this does not establish retail compatibility, physical hardware behavior, or RetroArch presentation.
 
 ### Active
 
-No next-milestone requirements are active. Formal REQ-IDs will be defined in
-`.planning/REQUIREMENTS.md` when a new milestone scope is selected.
+- **PERF-01–PERF-05:** v11.0 fixture-specific Release measurement, timing
+  separation, profile-confirmed bottleneck attribution and improvement, and a
+  measured CI disposition. Full wording is in the [v11 requirements](workstreams/gba-runtime-performance/REQUIREMENTS.md).
+
+The v9.0 **DRILL-01–DRILL-07** route requirements remain incomplete and
+deferred after its `gaps_found` closeout: the audit found none fully satisfied,
+four partial, and three unsatisfied. They do not represent completed gameplay;
+resume only after the selected RetroArch host proves OS-enforced save denial.
+See the [v9 audit](milestones/ws-drill-dozer-startup-route-2026-12-03/v9.0-MILESTONE-AUDIT.md).
 
 Fixture provenance remains required for every added test image; a digest proves identity, not redistribution rights.
 
@@ -160,6 +285,7 @@ Fixture provenance remains required for every added test image; a digest proves 
 - [ ] Explicitly modeled cartridge backup devices, selected from a real consumer need. Save type is never inferred from a filename or title.
 - [ ] Complete per-fixture rights review for any scenario intended for redistribution; the current generated guest remains local-only
 - [ ] Named benchmark workloads measured only after a correctness baseline exists
+- [ ] **PERF-02, RETRO-04, PERF-03, PLAY-03:** The original v7.0 commercial workload measurement, commercial-content launch, normal-speed segment, and owner-accepted gameplay requirements. They remain deferred until SWI meaning, profile/BIOS authority, and a rights basis for the selected content are settled. The v8.0 host permission and generated-diagnostic launch do not authorize commercial-content use. Full wording is preserved in the [v7.0 requirements](milestones/v7.0-REQUIREMENTS.md).
 
 ### Out of Scope
 
@@ -172,6 +298,7 @@ These are deferred, not abandoned. Each records what evidence would promote it.
 - Universal "all retail games" compatibility claims. Compatibility is stated per profile, per evidence.
 - Physical hardware qualification and physical controller qualification. Human gate; needs owner hardware and authority.
 - Public binary releases and announcements. Repo visibility is settled (public), but publishing release artifacts stays an owner gate.
+- Retail workload throughput and commercial-game playability. The approved route stopped at a BIOS-dependent SWI and the alternate has no verified endpoint; revisit only after SWI/profile authority and content rights are resolved and a new scope is approved. The v8.0 host permission is limited to the generated diagnostic.
 - Automatic replacement of Playstead's managed mGBA route. Not assumed; any Playstead integration needs its own decision.
 - Choosing the project license. Owner gate (see Key Decisions).
 
@@ -185,7 +312,9 @@ These are deferred, not abandoned. Each records what evidence would promote it.
 - **Bootstrap pack:** `.planning/bootstrap/` (dated 2026-11-09) is research input, not specification.
 - **Repository state at init:** No source code. Public GitHub repo `szTheory/gamebloke` was created on 2026-11-09 at the owner's direction so CI can run early.
 - **Current implementation:** C17/CMake core, deterministic headless runner, Libretro module, dependency-free terminal frontend, and versioned opaque C API with an installed static component. The v6.0 relocated consumer demonstrates guest semantics, timed input, literal raw video/audio, and refusal/retry behavior. The shared machine-time path drives timers, CPU IRQ/HALT sampling, WAITCNT-aware bus costs, DMA arbitration, PPU boundaries, PSG/Direct Sound, and raw media capture. PPU modes 0–5 and the six-source audio mixer retain semantic, replay, and production-runner evidence. Selected timing remains project-model policy: Game Pak prefetch is unmodeled; DMA-latch, HBlank, and within-line visibility disputes remain open; hardware qualification is UNKNOWN. Phase 21 and 23 diagnostics have separate local-use grants; neither implies redistribution. LibFuturo adoption and contract changes are deferred; Phase 6 `DIAG-04` and `DET-02` remain open.
-- **v6.0 verification and integration:** Six requirements and two phases passed local verification. The historical Playstead report is tied to its captured source state; the live sibling fingerprint changed. The current local branch has not been published or merged to remote `main`; no open PR or hosted status was present at closeout. No software release or package publication occurred.
+- **v7.0 result:** The retail triage path records its first blocker and keeps the alternate unselected without a verified endpoint. The real Libretro consumer now checks session lifecycle, timed input, complete and duplicate frames, and bounded stereo PCM with a local-only diagnostic. No BIOS provider or BIOS content was used.
+- **v8.0 result:** The paired core/metadata install, relocated consumer, isolated setup, and first-use guide passed their checks. The owner confirmed the generated diagnostic opens through the installed core and responds to keyboard input in RetroArch on a permitted macOS arm64 host. The direct-load observation is diagnostic evidence, not commercial-game, menu-discovery, audio-quality, or hardware-accuracy evidence.
+- **v6.0 verification and integration:** Six requirements and two phases passed local verification. The Playstead report describes its captured historical source state. The integration PR and two CI follow-ups are on `main`, and the latest required hosted check passed. [Hosted CI](https://github.com/szTheory/gamebloke/actions/runs/45755215519)
 
 ## Constraints
 
@@ -269,14 +398,28 @@ These are deferred, not abandoned. Each records what evidence would promote it.
 | Automation-first verification and CI efficiency (owner, 2026-11-16) | Shift repeatable verification left; minimize UAT through useful automated evidence; use CI for recurring value; preflight long work and inspect measured critical paths without weakening checks | ✓ Adopted as the default in Verification and Iteration Policy above |
 | Evidence-first milestone and phase discussions (owner, 2026-11-19) | Start from roadmap recommendations and options; use relevant parallel research, primary sources, an adversarial pass, provenance, and a diminishing-returns stop; apply the same approach to milestone and phase scope | ✓ Adopted in Milestone and Phase Scoping Policy above |
 | Carry v1.0 Phase 6 evidence gaps into v2.0 (owner, 2026-11-15) | Archive v1.0 while preserving ARM/Thumb source-bound evaluation (`DIAG-04`) and hosted Linux x64 GCC/Clang (`DET-02`) as open; do not relabel local results as passes for those claims | Recorded in `.planning/STATE.md` and the archived v1.0 audit; no hosted run or publication authorized |
+| First commercial-game evidence (owner, 2026-11-26) | Combine a short, acclaimed baseline with a named hard scene. Use one representative per distinct technical problem as later coverage expands. | Original v7.0 plan; the route is unresolved and no gameplay claim was made. |
+| v7.0 scope revision (owner, 2026-11-29) | Close the milestone at route triage and the diagnostic Libretro foundation; move throughput and actual commercial gameplay to future scope. | Approved. No playable commercial game, retail-speed result, software release, or hardware qualification is claimed. |
+| Diagnostic Libretro session boundary (Phase 24.1) | Keep the generated diagnostic in the local-only lane; send NULL duplicate frames only after an accepted affirmative frontend capability query | Lifecycle, input, video, and audio behavior verified through the real module. Commercial route and BIOS G4 remain open. |
+| Local gameplay file boundary (owner, 2026-11-26) | Permit local bounded use of regular `.gba` entries directly in `private/owner-roms/gameplay-test/`; exclude subdirectories and other extensions. Phase 24 stays limited to its three approved candidate roles. | Local use only; no BIOS/save expansion, commit, public CI, or redistribution |
+| v8.0 RetroArch setup scope (owner, 2026-11-30) | Promote core+metadata installation, isolated explicit selection of the generated diagnostic, and relocated-module proof. Do not add persistent playlist association; actual application launch remains gated on a permitted host. | ✓ Completed locally; owner confirmed the direct diagnostic launch on a permitted macOS arm64 host. No commercial-content authority, software release, or hardware qualification follows. |
+| Owner-supplied `gba_bios.bin` (owner, 2026-11-30) | The exact local file may be used as runtime input, but its bytes stay out of Git, uploads, public CI, and redistribution. Identity is not provenance; no profile or BIOS-support change follows. | Local-only file permission; G4 remains open |
+| OSS/homebrew evidence ladder (owner, 2026-12-02) | Continue with source-built OSS/homebrew routes until distinct evidence reaches diminishing returns; retain exact profile, fixture rights, no-save, and evidence-ceiling gates. | v10.0 approved; no commercial-compatibility-gap estimate follows |
+| Phase 31 rkanoid recurring test disposition | Keep the admitted source-built input-to-frame/replay route in the existing ARM lane based on measured local value and cost; do not add a lane. | Verified locally at fixed revision; semantic gameplay witness and hosted timing remain unestablished |
+| v11 measurement authority (Phases 35–36, 2026-12-04) | Use unprofiled Release receipts for throughput and repeated native samples only for attribution; keep the workload, input, and output boundaries receipt-bound. | Phase 36 identified the leading source-backed caller and retained one bounded candidate; Phase 37 must prove any gain beyond baseline variation |
+| Phase 36 preview candidate boundary (2026-12-04) | Remove only `gbl_preview_advance_to`'s helper-local copy while keeping each caller's private transaction candidate for refusal atomicity. | Patch remains in ignored local evidence until Phase 37 reconstructs and measures it |
 | Project license | Owner authority. The repo is public with no LICENSE file yet, so default copyright applies until the owner chooses one. | — Pending (owner gate) |
 
 ## Evolution
 
 This document evolves at phase transitions and milestone boundaries. The
-project core value and product description remain accurate after v6.0; the
-near-term integration paths remain conditional on owner-selected evidence and
-authority.
+project core value and product description remain accurate. v10.0 remains the
+latest completed internal milestone, v11.0 GBA Runtime Performance is active at
+Phase 37, and v9.0 is closed with gaps at the prelaunch boundary. The rolling
+roadmap keeps the matched fixture-specific improvement and CI decision first,
+then gameplay, RetroArch/retail, LibFuturo/Playstead, BIOS, save, publication,
+and physical qualification behind their stated evidence and owner-authority
+gates.
 
 **After each phase transition** (via `/gsd-transition`):
 1. Requirements invalidated? → Move to Out of Scope with reason
@@ -292,4 +435,4 @@ authority.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-11-25 after completing v6.0 locally and recording its evidence limits*
+*Last updated 2026-12-04 after Phase 36 verification and transition to Phase 37; no software release or hardware qualification is claimed.*

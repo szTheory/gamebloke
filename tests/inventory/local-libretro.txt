@@ -1,0 +1,4 @@
+inventory.junit post
+libretro.frontend.audio audio,core,integration,libretro,local
+libretro.frontend.duplicate core,integration,libretro,local
+libretro.frontend.relocated_artifacts control,core,integration,libretro,local

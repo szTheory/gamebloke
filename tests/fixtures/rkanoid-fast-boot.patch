@@ -1,0 +1,101 @@
+--- a/app_flow.c
++++ b/app_flow.c
+@@ -9,6 +9,13 @@
+     u16 buttons;
+     u16 players;
+ 
++#ifdef GBL_TEST_FAST_BOOT
++    InitializeDisplay();
++    InitAudio();
++    ShowTitleScreen();
++    ClearAllSprites();
++    LoadSpriteGraphics();
++#else
+     InitializeDisplay();
+     InitAudio();
+     ShowSplashScreen();
+@@ -21,6 +28,7 @@
+     FadeIn(7, FALSE, FALSE);
+     ClearAllSprites();
+     LoadSpriteGraphics();
++#endif
+ 
+     players = RunMainMenu();
+ 
+--- a/gba_wait.h
++++ b/gba_wait.h
+@@ -7,6 +7,9 @@
+ 
+ static inline void WaitVBlanks(u32 count)
+ {
++#ifdef GBL_TEST_FAST_BOOT
++    (void)count;
++#else
+     u8 i;
+     u8 sink = 0;
+     u32 frame;
+@@ -17,6 +20,7 @@
+             sink = i * 32 / 3;
+     }
+     (void)sink;
++#endif
+ }
+ 
+ #endif
+--- a/gba_fade.h
++++ b/gba_fade.h
+@@ -22,28 +22,40 @@
+  */
+ static inline void FadeOut(u8 delayFrames, boolean includeSprites, boolean fadeToWhite)
+ {
+-    u8 phase;
+-    u8 delay;
+-
+     ConfigureFade(includeSprites, fadeToWhite);
+-    for (phase = 0; phase < 20; ++phase) {
+-        COLY = phase;
+-        for (delay = 0; delay != delayFrames; ++delay)
+-            wait_vbl_done();
++#ifdef GBL_TEST_FAST_BOOT
++    (void)delayFrames;
++    COLY = 0;
++#else
++    {
++        u8 phase;
++        u8 delay;
++        for (phase = 0; phase < 20; ++phase) {
++            COLY = phase;
++            for (delay = 0; delay != delayFrames; ++delay)
++                wait_vbl_done();
++        }
+     }
++#endif
+ }
+ 
+ static inline void FadeIn(u8 delayFrames, boolean includeSprites, boolean fadeToWhite)
+ {
+-    int phase;
+-    u8 delay;
+-
+     ConfigureFade(includeSprites, fadeToWhite);
+-    for (phase = 20; phase >= 0; --phase) {
+-        COLY = phase;
+-        for (delay = 0; delay != delayFrames; ++delay)
+-            wait_vbl_done();
++#ifdef GBL_TEST_FAST_BOOT
++    (void)delayFrames;
++    COLY = 0;
++#else
++    {
++        int phase;
++        u8 delay;
++        for (phase = 20; phase >= 0; --phase) {
++            COLY = phase;
++            for (delay = 0; delay != delayFrames; ++delay)
++                wait_vbl_done();
++        }
+     }
++#endif
+ }
+ 
+ #endif

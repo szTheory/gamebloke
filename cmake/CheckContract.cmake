@@ -19,7 +19,7 @@
 #                   string item contains a semicolon (it would split into several
 #                   list elements and fake the pinned set)
 #   label-set       source_labels is not exactly REF, SRC, IMPL, INF, UNK
-#   class-set       provenance_classes is not exactly the five pinned classes
+#   class-set       provenance_classes is not exactly the six pinned classes
 #   claim-set       claim_fields is not exactly the six pinned claim fields
 #   state-set       the state names are not exactly the nine pinned names
 #   bad-state-rule  a rule value outside its allowed set, a state name that is not
@@ -40,8 +40,8 @@ include("${CMAKE_CURRENT_LIST_DIR}/GblJson.cmake")
 
 # The oracle: pinned sets and locked rules. None contains a semicolon.
 set(GBL_PIN_SOURCE_LABELS REF SRC IMPL INF UNK)
-set(GBL_PIN_CLASSES project-authored hardware-observed reference-emulator
-  suite-self-checking disputed)
+set(GBL_PIN_CLASSES project-authored third-party-homebrew hardware-observed
+  reference-emulator suite-self-checking disputed)
 set(GBL_PIN_CLAIM_FIELDS machine boot bios_provider cart input_timeline evidence)
 set(GBL_PIN_STATES PASS GUEST_FAIL GUEST_STOP HARNESS_FAIL TIMEOUT CANCELLED
   MISSING SKIPPED REFUSED)

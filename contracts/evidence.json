@@ -1,7 +1,7 @@
 {
   "schema": "gamebloke.evidence/1",
   "source_labels": ["REF", "SRC", "IMPL", "INF", "UNK"],
-  "provenance_classes": ["project-authored", "hardware-observed", "reference-emulator", "suite-self-checking", "disputed"],
+  "provenance_classes": ["project-authored", "third-party-homebrew", "hardware-observed", "reference-emulator", "suite-self-checking", "disputed"],
   "claim_fields": ["machine", "boot", "bios_provider", "cart", "input_timeline", "evidence"],
   "states": [
     {"name": "PASS", "ran": "true", "digest": "required", "reason": "optional"},
