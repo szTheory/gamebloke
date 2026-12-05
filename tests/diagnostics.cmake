@@ -114,6 +114,15 @@ if(GBL_LANE STREQUAL "diagnostics" AND GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
       "-DTOOLCHAIN_ROOT=${GBL_TOOLCHAIN_ROOT_ABSOLUTE}/arm-none-eabi/${GBL_DIAGNOSTIC_HOST}-15.2.1-1.1"
       -P "${CMAKE_SOURCE_DIR}/tests/gates/rkanoid_witness.cmake")
   set_tests_properties(homebrew.rkanoid.witness PROPERTIES TIMEOUT 120)
+  gbl_add_test(
+    NAME homebrew.rkanoid.witness-controls
+    LABELS control homebrew
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSRC=${CMAKE_SOURCE_DIR}"
+      "-DBIN=${CMAKE_BINARY_DIR}"
+      "-DMANIFEST=${CMAKE_SOURCE_DIR}/tests/fixtures/manifest.json"
+      -P "${CMAKE_SOURCE_DIR}/tests/gates/rkanoid_witness_controls.cmake")
+  set_tests_properties(homebrew.rkanoid.witness-controls PROPERTIES TIMEOUT 60)
   if(GBL_DIAGNOSTIC_STAGE STREQUAL "admitted" AND
      CMAKE_BUILD_TYPE STREQUAL "Release")
     add_executable(phase35_rkanoid
@@ -138,6 +147,7 @@ if(GBL_LANE STREQUAL "diagnostics" AND GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
     # Mark them disabled in non-admitted or non-Release ARM configurations.
     set_tests_properties(homebrew.rkanoid.gameplay PROPERTIES DISABLED TRUE)
     set_tests_properties(homebrew.rkanoid.witness PROPERTIES DISABLED TRUE)
+    set_tests_properties(homebrew.rkanoid.witness-controls PROPERTIES DISABLED TRUE)
   endif()
 endif()
 # Snapshot actual registration for evidence/review. The checked-in inventories
