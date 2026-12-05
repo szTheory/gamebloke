@@ -6,16 +6,16 @@ current_phase: 41
 current_phase_name: In-Game Measurement and Stop-Reason Triage
 current_plan: N/A
 status: planning
-stopped_at: Completed 41-01-PLAN.md
-last_updated: "2026-12-05T21:14:54.872Z"
+stopped_at: Completed 41-02-PLAN.md
+last_updated: "2026-12-05T21:23:51.213Z"
 last_activity: 2026-12-05
 last_activity_desc: Phase 40 complete, transitioned to Phase 41
-state_head: 2b1896bfad7aef9de77e4b37db44c5dae829998f
+state_head: 8b1f461e4adf9428cce1145b67745a2454ba2eb1
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 11
-  completed_plans: 9
+  completed_plans: 10
 ---
 
 # Project State
@@ -35,8 +35,8 @@ Last activity: 2026-12-05 — Phase 40 complete, transitioned to Phase 41
 
 ## Session Continuity
 
-**Last session:** 2026-12-05T21:14:54.812Z
-**Stopped At:** Completed 41-01-PLAN.md
+**Last session:** 2026-12-05T21:23:51.139Z
+**Stopped At:** Completed 41-02-PLAN.md
 **Resume File:** None
 
 ## Performance Metrics
@@ -52,6 +52,7 @@ Last activity: 2026-12-05 — Phase 40 complete, transitioned to Phase 41
 | Phase 40 P03 | 35min | 2 tasks | 2 files |
 | Phase 40 P04 | 25min | 3 tasks | 1 files |
 | Phase 41 P01 | 45min | 3 tasks | 4 files |
+| Phase 41 P02 | 40min | 3 tasks | 2 files |
 
 ## Decisions
 
@@ -60,3 +61,4 @@ Last activity: 2026-12-05 — Phase 40 complete, transitioned to Phase 41
 - [Phase 40]: Comparator reasons: epoch-bearing use reason:EPOCH, name-bearing use 'reason: NAME'
 - [Phase 40]: Replay reuses the schedule label (label is part of the transcript); gate status line is witness_passes
 - [Phase 41]: 41-01: MEAS-01 left open until the witness cross-check and characterization table land; pair-gap test uses an independent 11 s clock jump
+- [Phase 41]: 41-02: finish_run split from measure_command so exit-code and receipt paths are testable with stub drivers; WIT-04 recording and owner-decision paths delivered

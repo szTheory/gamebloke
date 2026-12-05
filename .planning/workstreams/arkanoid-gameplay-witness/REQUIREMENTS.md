@@ -39,7 +39,7 @@ fast-boot image; `agb` direct-start, BIOS-none, ROM-only, no saves.
 - [x] **WIT-03**: A no-transition control (same bounds, no transition input)
   stays in the menu under the same oracle, and a fresh replay of the transition
   run reproduces the same oracle result and frame digest.
-- [ ] **WIT-04**: Any stop reason, refusal, or unsupported-behavior stop met on
+- [x] **WIT-04**: Any stop reason, refusal, or unsupported-behavior stop met on
   the transition path is recorded with its cause. A BIOS-none SWI/IRQ stop is
   escalated to the owner as a decision and is not worked around in this
   milestone.
@@ -84,7 +84,7 @@ fast-boot image; `agb` direct-start, BIOS-none, ROM-only, no saves.
 | WIT-01 | Phase 40 | Complete |
 | WIT-02 | Phase 40 | Complete |
 | WIT-03 | Phase 40 | Complete |
-| WIT-04 | Phase 41 | Pending |
+| WIT-04 | Phase 41 | Complete |
 | MEAS-01 | Phase 41 | Pending |
 | MEAS-02 | Phase 41 | Pending |
 
