@@ -2,15 +2,15 @@
 gsd_state_version: "1.0"
 milestone: v12.0
 milestone_name: Arkanoid Gameplay Witness
-current_phase: 40
-current_phase_name: Semantic Menu-to-Gameplay Witness
+current_phase: 41
+current_phase_name: In-Game Measurement and Stop-Reason Triage
 current_plan: N/A
 status: planning
-stopped_at: Completed 40-04-PLAN.md
-last_updated: "2026-12-05T19:53:38.328Z"
+stopped_at: Phase 40 complete, ready to plan Phase 41
+last_updated: "2026-12-05T20:06:51.733Z"
 last_activity: 2026-12-05
-last_activity_desc: Phase 39 complete, transitioned to Phase 40
-state_head: 8e4e0b2358cb6ac614df8e6ac366e04ea2cfd888
+last_activity_desc: Phase 40 complete, transitioned to Phase 41
+state_head: abdb6d13a7077a371c77cece1ef9bd462d00611e
 progress:
   total_phases: 3
   completed_phases: 1
@@ -22,10 +22,10 @@ progress:
 
 ## Current Position
 
-Phase: 40 — Semantic Menu-to-Gameplay Witness
+Phase: 41 — In-Game Measurement and Stop-Reason Triage
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-12-05 — Phase 39 complete, transitioned to Phase 40
+Last activity: 2026-12-05 — Phase 40 complete, transitioned to Phase 41
 
 
 ## Progress
@@ -36,7 +36,7 @@ Last activity: 2026-12-05 — Phase 39 complete, transitioned to Phase 40
 ## Session Continuity
 
 **Last session:** 2026-12-05T19:53:38.290Z
-**Stopped At:** Completed 40-04-PLAN.md
+**Stopped At:** Phase 40 complete, ready to plan Phase 41
 **Resume File:** None
 
 ## Performance Metrics
