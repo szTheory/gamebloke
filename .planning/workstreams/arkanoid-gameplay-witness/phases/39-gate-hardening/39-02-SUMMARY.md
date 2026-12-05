@@ -21,7 +21,7 @@ actuals:
   commits: 3
 plan_head_before: 51a3d4dae75657a1712cf1f8629cd2eb3d8ca039
 plan_head_after: fd1384424c52cc69955b391ee1f05ee746c87b60
-requirements: [GATE-03]
+requirements-completed: [GATE-03]
 ---
 
 # Phase 39 Plan 02: Fresh-clone refusal for private-dependent gates Summary
