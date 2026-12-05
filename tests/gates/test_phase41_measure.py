@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import re
@@ -116,6 +118,34 @@ class StubRoot:
                 self.root, driver=self.driver, fixture=self.fixture,
                 fixture_sha256="c" * 64, sched=self.sched, run_dir=run_dir, pairs=pairs,
                 timeout=timeout, sleep=lambda _s: None, clock_ns=clock or FakeClock())
+
+
+    def finish(self, mutation: Optional[Dict[str, Any]] = None, pairs: int = 1,
+               timeout: float = 30.0, **extra: Any) -> "Finished":
+        run_dir = self.root / ("fin-%d" % len(list(self.root.glob("fin-*"))))
+        (run_dir / "records").mkdir(parents=True)
+        env = {}
+        if mutation is not None:
+            self.table.write_text(json.dumps(mutation))
+            env[MUTATE_ENV] = str(self.table)
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            code = measure.finish_run(
+                self.root, driver=self.driver, fixture=self.fixture, sched=self.sched,
+                run_dir=run_dir, cache={"CMAKE_BUILD_TYPE": "Release"}, started=0.0,
+                pairs=pairs, timeout=timeout, driver_override=True,
+                sleep=lambda _s: None, clock_ns=FakeClock(), **extra)
+        receipt_path = run_dir / "measurement.json"
+        receipt = json.loads(receipt_path.read_text()) if receipt_path.exists() else None
+        return Finished(code, out.getvalue(), err.getvalue(), run_dir, receipt)
+
+
+class Finished:
+    def __init__(self, code: int, out: str, err: str, run_dir: Path,
+                 receipt: Optional[Dict[str, Any]]):
+        self.code, self.out, self.err = code, out, err
+        self.run_dir, self.receipt = run_dir, receipt
 
 
 class StubCase(unittest.TestCase):
@@ -358,10 +388,140 @@ class StatsTests(StubCase):
         self.assertIsNone(receipt["ceiling"]["speed_verdict"])
         text = json.dumps(receipt)
         self.assertIsNone(re.search(r"faster|slower|speedup|regression", text, re.I))
-        self.assertEqual(receipt["stops_statement"], "no stop met; ended at cycle budget")
+        self.assertEqual(receipt["stops_statement"], measure.STOPS_EMPTY_STATEMENT)
         self.assertEqual(len(receipt["variants"]), 4)
         self.assertEqual(receipt["paired_deltas"]["core-pcm"]["signs"], ["+"] * 6)
         self.assertNotIn(str(self.stub.root), text)
+
+
+HEADER = REPO / "include" / "gamebloke" / "gamebloke.h"
+STOP_KEYS = ["sample_id", "kind", "class", "cpu_stop_reason", "cpu_stop_name", "termination",
+             "termination_name", "reason", "reason_name", "epoch_reached", "final_cycles",
+             "cause", "record"]
+
+
+def header_enum(name: str) -> Dict[int, str]:
+    text = HEADER.read_text()
+    match = re.search(r"typedef enum " + name + r" \{(.*?)\} " + name + ";", text, re.S)
+    assert match is not None, name
+    pairs = re.findall(r"\b(GBL_[A-Z0-9_]+) = (\d+)", match.group(1))
+    return {int(value): ident for ident, value in pairs}
+
+
+class HeaderTableTests(unittest.TestCase):
+    def test_cpu_stop_table_equals_header(self):
+        parsed = header_enum("gbl_cpu_stop_reason")
+        self.assertEqual(len(parsed), 17)
+        self.assertEqual(measure.CPU_STOP, parsed)
+
+    def test_bios_none_is_every_no_bios_member(self):
+        parsed = header_enum("gbl_cpu_stop_reason")
+        expected = frozenset(v for v, n in parsed.items() if n.endswith("_NO_BIOS"))
+        self.assertEqual(expected, frozenset(range(4, 12)))
+        self.assertEqual(measure.BIOS_NONE, expected)
+
+    def test_termination_table_equals_header(self):
+        self.assertEqual(measure.TERMINATION_NAMES, header_enum("gbl_run_termination"))
+
+    def test_reason_table_equals_header(self):
+        self.assertEqual(measure.REASON_NAMES, header_enum("gbl_run_reason"))
+
+
+CPU_STOP_CASES = (1, 2, 3, 12, 13, 14, 15, 16)
+
+
+def cpu_mutation(reason: int) -> Dict[str, Any]:
+    return {"cpu_stopped": 1, "cpu_stop_reason": reason, "stop": "guest-stopped",
+            "epoch_reached": 4, "last_termination": 2, "last_reason": 8}
+
+
+class StopTableTests(StubCase):
+    def test_clean_run_states_no_stop_met(self):
+        done = self.stub.finish(mutation={})
+        self.assertEqual(done.code, 0, done.err)
+        self.assertEqual(done.receipt["status"], "measured")
+        self.assertEqual(done.receipt["stops"], [])
+        self.assertEqual(done.receipt["stops_statement"], measure.STOPS_EMPTY_STATEMENT)
+        self.assertEqual(measure.STOPS_EMPTY_STATEMENT, "no stop met; ended at cycle budget")
+
+    def test_stop_run_never_carries_the_empty_statement_or_measured(self):
+        self.assertEqual(self.stub.finish(mutation={}).code, 0)
+        done = self.stub.finish(mutation={"core-pcm-pair0-b": cpu_mutation(2)})
+        self.assertEqual(done.code, 4)
+        receipt = done.receipt
+        self.assertEqual(receipt["status"], "stopped")
+        self.assertNotEqual(receipt["stops_statement"], measure.STOPS_EMPTY_STATEMENT)
+        self.assertEqual(receipt["stops_statement"], measure.STOPS_RECORDED_STATEMENT)
+        self.assertTrue(receipt["stops"])
+        self.assertIsNone(receipt["guest_work"])
+        for key in ("variants", "paired_deltas", "separation"):
+            self.assertEqual(receipt[key], {})
+        self.assertEqual(list(receipt["stops"][0].keys()), STOP_KEYS)
+        self.assertIn("record:core-pcm-pair0-a", receipt["retained_reports"])
+        self.assertIn("record:core-pcm-pair0-b", receipt["retained_reports"])
+
+    def test_unknown_number_is_named_unknown_never_mapped(self):
+        self.assertEqual(self.stub.finish(mutation={}).code, 0)
+        done = self.stub.finish(mutation={"core-pcm-pair0-a": cpu_mutation(99)})
+        self.assertEqual(done.code, 4)
+        stop = done.receipt["stops"][0]
+        self.assertEqual(stop["cpu_stop_name"], "unknown-99")
+        self.assertEqual(stop["class"], "core-stop")
+
+
+class UnexpectedStopTests(StubCase):
+    def check(self, mutation: Dict[str, Any], kind: str, klass: str,
+              sample: str = "core-pcm-pair0-b", timeout: float = 30.0) -> Dict[str, Any]:
+        self.assertEqual(self.stub.finish(mutation={}).code, 0)
+        done = self.stub.finish(mutation={sample: mutation}, timeout=timeout)
+        self.assertEqual(done.code, 4, done.err)
+        self.assertEqual(done.receipt["status"], "stopped")
+        self.assertEqual(len(done.receipt["stops"]), 1)
+        stop = done.receipt["stops"][0]
+        self.assertEqual(stop["kind"], kind)
+        self.assertEqual(stop["class"], klass)
+        self.assertEqual(stop["sample_id"], sample)
+        self.assertTrue(stop["cause"])
+        self.assertEqual(done.err, "phase41-measure: stopped %s: %s\n" % (sample, stop["cause"]))
+        seen = {p.stem for p in (done.run_dir / "records").iterdir()}
+        self.assertLessEqual(seen, {"core-pcm-pair0-a", "core-pcm-pair0-b"})
+        self.assertFalse((done.run_dir / "OWNER-DECISION.md").exists())
+        return stop
+
+    def test_cpu_stops_that_are_not_bios_none(self):
+        for reason in CPU_STOP_CASES:
+            with self.subTest(reason=reason):
+                stop = self.check(cpu_mutation(reason), "cpu-stop", "core-stop")
+                self.assertEqual(stop["cpu_stop_reason"], reason)
+                self.assertEqual(stop["cpu_stop_name"], measure.CPU_STOP[reason])
+                self.assertEqual(stop["termination_name"], "GBL_RUN_STOPPED")
+                self.assertEqual(stop["reason_name"], "GBL_RUN_REASON_GUEST_STOP")
+                self.assertEqual(stop["epoch_reached"], 4)
+                self.assertEqual(stop["record"], "records/core-pcm-pair0-b.json")
+
+    def test_termination_stop_with_cpu_reason_zero(self):
+        stop = self.check({"last_termination": 2, "last_reason": 8, "stop": "guest-stopped",
+                           "epoch_reached": 5}, "run-termination", "core-stop")
+        self.assertIn("GBL_RUN_STOPPED", stop["cause"])
+
+    def test_cpu_stopped_without_a_reason_is_recorded(self):
+        stop = self.check({"cpu_stopped": 1}, "run-termination", "core-stop")
+        self.assertIn("missing reason", stop["cause"])
+
+    def test_driver_exit_is_a_recorded_refusal_stop(self):
+        stop = self.check({"__exit": 1}, "refusal", "harness-refusal")
+        self.assertIsNone(stop["record"])
+
+    def test_malformed_output_is_a_stop_not_a_refusal(self):
+        stop = self.check({"__garbage": 1}, "malformed-output", "harness-refusal")
+        self.assertTrue(stop["cause"].startswith("driver-output-malformed"))
+
+    def test_timeout_is_a_stop(self):
+        self.check({"__sleep": 5}, "timeout", "harness-refusal", timeout=1.0)
+
+    def test_first_sample_stop_leaves_no_later_launches(self):
+        stop = self.check(cpu_mutation(2), "cpu-stop", "core-stop", sample="core-pcm-pair0-a")
+        self.assertEqual(stop["sample_id"], "core-pcm-pair0-a")
 
 
 class CompatTests(unittest.TestCase):

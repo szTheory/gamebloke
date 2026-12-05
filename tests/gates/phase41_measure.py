@@ -47,7 +47,42 @@ FIXTURE_RELATIVE = ("private/phase35-matched-release-baseline/evidence/fixture/"
 ORACLE_RELATIVE = "tests/gates/rkanoid_witness_oracle.cmake"
 FACTS_RELATIVE = "tests/witness/rkanoid-witness-facts.txt"
 VARIANTS = ("core", "core-pcm", "core-video-hash")
-STOPS_NONE = "no stop met; ended at cycle budget"
+STOPS_EMPTY_STATEMENT = "no stop met; ended at cycle budget"
+STOPS_RECORDED_STATEMENT = "stop recorded; the measurement did not complete"
+CPU_STOP = {
+    0: "GBL_CPU_STOP_NONE",
+    1: "GBL_CPU_STOP_UNSUPPORTED_INSTRUCTION",
+    2: "GBL_CPU_STOP_BUS_ERROR",
+    3: "GBL_CPU_STOP_COUNTER_OVERFLOW",
+    4: "GBL_CPU_STOP_RESET_NO_BIOS",
+    5: "GBL_CPU_STOP_UNDEFINED_NO_BIOS",
+    6: "GBL_CPU_STOP_SWI_NO_BIOS",
+    7: "GBL_CPU_STOP_PREFETCH_ABORT_NO_BIOS",
+    8: "GBL_CPU_STOP_DATA_ABORT_NO_BIOS",
+    9: "GBL_CPU_STOP_IRQ_NO_BIOS",
+    10: "GBL_CPU_STOP_FIQ_NO_BIOS",
+    11: "GBL_CPU_STOP_COPROCESSOR_NO_BIOS",
+    12: "GBL_CPU_STOP_UNPREDICTABLE_INSTRUCTION",
+    13: "GBL_CPU_STOP_LATER_ARCHITECTURE_INSTRUCTION",
+    14: "GBL_CPU_STOP_INTERNAL_ERROR",
+    15: "GBL_CPU_STOP_STOP_REQUESTED",
+    16: "GBL_CPU_STOP_HALT_DEADLOCK",
+}
+BIOS_NONE = frozenset(range(4, 12))
+TERMINATION_NAMES = {
+    0: "GBL_RUN_PROGRESS", 1: "GBL_RUN_TIMEOUT", 2: "GBL_RUN_STOPPED",
+    3: "GBL_RUN_TRACE_OUTPUT_FULL",
+}
+REASON_NAMES = {
+    0: "GBL_RUN_REASON_NONE", 1: "GBL_RUN_REASON_UNIT_LIMIT",
+    2: "GBL_RUN_REASON_CYCLE_BUDGET", 3: "GBL_RUN_REASON_UNSUPPORTED_INSTRUCTION",
+    4: "GBL_RUN_REASON_BUS_ERROR", 5: "GBL_RUN_REASON_COUNTER_OVERFLOW",
+    6: "GBL_RUN_REASON_INVALID_CPU_STATE", 7: "GBL_RUN_REASON_UNDEFINED_INSTRUCTION",
+    8: "GBL_RUN_REASON_GUEST_STOP", 9: "GBL_RUN_REASON_TRACE_OUTPUT_FULL",
+    10: "GBL_RUN_REASON_UNPREDICTABLE_INSTRUCTION",
+    11: "GBL_RUN_REASON_LATER_ARCHITECTURE_INSTRUCTION",
+    12: "GBL_RUN_REASON_TIME_REFUSAL", 13: "GBL_RUN_REASON_INTERNAL_ERROR",
+}
 SERIES_IDS = ("core-pcm", "core-video-hash")
 REALTIME_CYCLES_PER_SECOND = 16777216
 REALTIME_FRAME_RATE_CONTEXT = 59.7275
@@ -249,18 +284,86 @@ def parse_record(stdout: bytes, sched: Dict[str, Any]) -> Dict[str, Any]:
     return value
 
 
-def unclean_cause(record: Dict[str, Any]) -> Optional[str]:
-    if record["stop"] != "window-complete":
-        return "guest stop at epoch %d" % record["epoch_reached"]
-    if record["cpu_stopped"] != 0 or record["cpu_stop_reason"] != 0:
-        return "cpu stopped (reason %d)" % record["cpu_stop_reason"]
-    if record["last_termination"] != TIMEOUT_TERMINATION or \
-            record["last_reason"] != CYCLE_BUDGET_REASON:
-        return "run ended with termination %d reason %d" % (
-            record["last_termination"], record["last_reason"])
-    if record["epoch_reached"] != record["last_epoch"]:
-        return "epoch reached %d of %d" % (record["epoch_reached"], record["last_epoch"])
-    return None
+def name_of(table: Dict[int, str], value: int) -> str:
+    """Header name of an enum value; an unknown number is never mapped silently."""
+    return table.get(value, "unknown-%d" % value)
+
+
+def stop_entry(sample_id: str, kind: str, klass: str, cause: str,
+               record: Optional[Dict[str, Any]] = None, raw: bool = False) -> Dict[str, Any]:
+    entry: Dict[str, Any] = {
+        "sample_id": sample_id, "kind": kind, "class": klass,
+        "cpu_stop_reason": None, "cpu_stop_name": None,
+        "termination": None, "termination_name": None,
+        "reason": None, "reason_name": None,
+        "epoch_reached": None, "final_cycles": None,
+        "cause": cause, "record": ("records/%s.json" % sample_id) if raw else None,
+    }
+    if record is not None:
+        entry["cpu_stop_reason"] = record["cpu_stop_reason"]
+        entry["cpu_stop_name"] = name_of(CPU_STOP, record["cpu_stop_reason"])
+        entry["termination"] = record["last_termination"]
+        entry["termination_name"] = name_of(TERMINATION_NAMES, record["last_termination"])
+        entry["reason"] = record["last_reason"]
+        entry["reason_name"] = name_of(REASON_NAMES, record["last_reason"])
+        entry["epoch_reached"] = record["epoch_reached"]
+        entry["final_cycles"] = record["final_cycles"]
+    return entry
+
+
+def is_clean(record: Dict[str, Any]) -> bool:
+    return (record["stop"] == "window-complete" and record["cpu_stopped"] == 0 and
+            record["cpu_stop_reason"] == 0 and
+            record["last_termination"] == TIMEOUT_TERMINATION and
+            record["last_reason"] == CYCLE_BUDGET_REASON and
+            record["epoch_reached"] == record["last_epoch"])
+
+
+def classify_sample(sample_id: str, outcome: Launch, sched: Dict[str, Any]
+                    ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """(record, None) for a clean sample, else (None, stop_entry). Never skips a stop."""
+    raw = bool(outcome.stdout)
+    if outcome.timed_out:
+        return None, stop_entry(sample_id, "timeout", "harness-refusal",
+                                "launch exceeded the per-launch timeout", raw=raw)
+    if outcome.too_large:
+        return None, stop_entry(sample_id, "malformed-output", "harness-refusal",
+                                "driver-output-malformed: output over the cap", raw=raw)
+    if outcome.exit_code != 0:
+        words = outcome.stderr.strip().splitlines()
+        word = words[-1][:120] if words else "no stderr"
+        return None, stop_entry(sample_id, "refusal", "harness-refusal",
+                                "driver exit %d: %s" % (outcome.exit_code, word), raw=raw)
+    try:
+        record = parse_record(outcome.stdout, sched)
+    except MeasureError as exc:
+        if exc.code != "driver-output-malformed":
+            raise
+        return None, stop_entry(sample_id, "malformed-output", "harness-refusal",
+                                "driver-output-malformed: " + exc.detail, raw=raw)
+    if record["label"] != sample_id:
+        return None, stop_entry(sample_id, "malformed-output", "harness-refusal",
+                                "driver-output-malformed: label differs", raw=raw)
+    if is_clean(record):
+        return record, None
+    reason = record["cpu_stop_reason"]
+    if reason != 0:
+        klass = "bios-none" if reason in BIOS_NONE else "core-stop"
+        cause = "cpu stop %s (%d); run termination %s, run reason %s, epoch %d of %d" % (
+            name_of(CPU_STOP, reason), reason,
+            name_of(TERMINATION_NAMES, record["last_termination"]),
+            name_of(REASON_NAMES, record["last_reason"]),
+            record["epoch_reached"], record["last_epoch"])
+        return None, stop_entry(sample_id, "cpu-stop", klass, cause, record, raw)
+    if record["cpu_stopped"] != 0:
+        cause = "cpu stopped with no stop reason (missing reason); "
+    else:
+        cause = ""
+    cause += "run termination %s, run reason %s, stop %s, epoch %d of %d" % (
+        name_of(TERMINATION_NAMES, record["last_termination"]),
+        name_of(REASON_NAMES, record["last_reason"]), record["stop"],
+        record["epoch_reached"], record["last_epoch"])
+    return None, stop_entry(sample_id, "run-termination", "core-stop", cause, record, raw)
 
 
 def launch_driver(argv: Sequence[str], timeout: float) -> Launch:
@@ -348,18 +451,6 @@ def build_driver(build_dir: Path) -> Dict[str, str]:
 
 def file_row(path: Path, root: Optional[Path] = None) -> Dict[str, Any]:
     return {"path": rel(path, root), "sha256": sha_file(path), "size": path.stat().st_size}
-
-
-def sample_cause(launch: Launch) -> Tuple[str, str]:
-    if launch.timed_out:
-        return "timeout", "launch exceeded the per-launch timeout"
-    if launch.too_large:
-        return "malformed-output", "driver-output-malformed: output over the cap"
-    if launch.exit_code != 0:
-        words = launch.stderr.strip().splitlines()
-        word = words[-1][:120] if words else "no stderr"
-        return "refusal", "driver exit %d: %s" % (launch.exit_code, word)
-    return "", ""
 
 
 def ceiling_object() -> Dict[str, Any]:
@@ -481,6 +572,13 @@ def summarize(records: Sequence[Dict[str, Any]], sched: Dict[str, Any],
     return series_out, variants, deltas, separation
 
 
+def partial_series(records: Sequence[Dict[str, Any]], pairs: int) -> Dict[str, Any]:
+    order = abba_order(pairs)
+    return {series: {"pairs": pairs, "order": ["".join(pair) for pair in order],
+                     "sample_ids": [r["sample_id"] for r in records if r["series"] == series]}
+            for series in SERIES_IDS}
+
+
 def retain_raw(run_dir: Path, sample_id: str, raw: bytes) -> None:
     if raw:
         atomic_write_private_file(run_dir / "records" / (sample_id + ".json"), raw, 0o600)
@@ -513,29 +611,17 @@ def run_measurement(root: Path, *, driver: Path, fixture: Path, fixture_sha256: 
                                        "gap before %s exceeds the limit" % sample_id)
                 previous_end = ended
                 retain_raw(run_dir, sample_id, outcome.stdout)
-                kind, cause = sample_cause(outcome)
-                record: Optional[Dict[str, Any]] = None
-                if not kind:
-                    try:
-                        record = parse_record(outcome.stdout, sched)
-                    except MeasureError as exc:
-                        if exc.code != "driver-output-malformed":
-                            raise
-                        kind, cause = "malformed-output", "driver-output-malformed: " + exc.detail
-                if record is not None and (record["label"] != sample_id or
-                                           record["variant"] != variant):
+                record, stop = classify_sample(sample_id, outcome, sched)
+                if record is not None and record["variant"] != variant:
                     record = None
-                    kind, cause = "malformed-output", \
-                        "driver-output-malformed: label or variant differs"
-                if record is not None:
-                    unclean = unclean_cause(record)
-                    if unclean:
-                        kind, cause = "guest-stop", unclean
-                        record = None
-                if kind:
-                    stops.append({"sample_id": sample_id, "kind": kind, "cause": cause})
-                    return {"status": "stopped", "records": records, "stops": stops,
-                            "stop_sample_id": sample_id, "series": {}, "variants": {},
+                    stop = stop_entry(sample_id, "malformed-output", "harness-refusal",
+                                      "driver-output-malformed: variant differs",
+                                      raw=bool(outcome.stdout))
+                if stop is not None:
+                    stops.append(stop)
+                    return {"status": "stopped",
+                            "records": records, "stops": stops, "stop_sample_id": sample_id,
+                            "series": partial_series(records, pairs), "variants": {},
                             "paired_deltas": {}, "separation": {}, "guest_work": None}
                 assert record is not None
                 record["sample_id"] = sample_id
@@ -563,6 +649,9 @@ def build_receipt(root: Path, sched: Dict[str, Any], result: Dict[str, Any], dri
     for record in result["records"]:
         retained["record:" + record["sample_id"]] = file_row(
             run_dir / "records" / (record["sample_id"] + ".json"), root)
+    for stop in result["stops"]:
+        if stop["record"] is not None:
+            retained["record:" + stop["sample_id"]] = file_row(run_dir / stop["record"], root)
     with open(__file__, "rb") as handle:
         task_driver_sha = hashlib.sha256(handle.read()).hexdigest()
     return {
@@ -596,8 +685,7 @@ def build_receipt(root: Path, sched: Dict[str, Any], result: Dict[str, Any], dri
         "guest_work": result["guest_work"],
         "separation": result["separation"],
         "stops": result["stops"],
-        "stops_statement": STOPS_NONE if not result["stops"] else
-        "%d stop(s) met" % len(result["stops"]),
+        "stops_statement": STOPS_RECORDED_STATEMENT if result["stops"] else STOPS_EMPTY_STATEMENT,
         "not_measured": list(NOT_MEASURED),
         "followon": list(FOLLOW_ON),
         "retained_reports": retained,
@@ -627,24 +715,41 @@ def measure_command(args: argparse.Namespace) -> int:
     if sha_file(fixture) != FIXTURE_SHA256:
         raise MeasureError("fixture", "image-sha-mismatch", rel(fixture))
     run_dir = make_run_dir(evidence_root)
-    result = run_measurement(root, driver=driver, fixture=fixture, fixture_sha256=FIXTURE_SHA256,
-                             sched=sched, run_dir=run_dir, pairs=args.pairs,
-                             timeout=args.timeout)
-    if result["status"] == "stopped":
-        stop = result["stops"][0]
-        print("phase41-measure: stopped %s: %s" % (stop["sample_id"], stop["cause"]),
-              file=sys.stderr)
-        return 4
-    receipt_path = run_dir / "measurement.json"
+    return finish_run(root, driver=driver, fixture=fixture, sched=sched, run_dir=run_dir,
+                      cache=cache, started=started, pairs=args.pairs, timeout=args.timeout,
+                      driver_override=bool(args.driver))
+
+
+def write_receipt(receipt_path: Path, receipt: Dict[str, Any]) -> None:
     if receipt_path.exists() or receipt_path.is_symlink():
-        raise MeasureError("receipt", "receipt-already-exists", rel(receipt_path))
-    receipt = build_receipt(root, sched, result, driver, fixture, run_dir, cache, started,
-                            driver_override=bool(args.driver))
+        raise MeasureError("receipt", "receipt-already-exists", receipt_path.name)
     atomic_write_private_file(
         receipt_path, (json.dumps(receipt, indent=2, allow_nan=False) + "\n").encode("utf-8"),
         0o600)
+
+
+def finish_run(root: Path, *, driver: Path, fixture: Path, sched: Dict[str, Any],
+               run_dir: Path, cache: Dict[str, str], started: float, pairs: int,
+               timeout: float, driver_override: bool,
+               sleep: Callable[[float], None] = time.sleep,
+               clock_ns: Callable[[], int] = time.monotonic_ns) -> int:
+    """Run the series, record every stop, write the receipt, return the exit code."""
+    result = run_measurement(root, driver=driver, fixture=fixture, fixture_sha256=FIXTURE_SHA256,
+                             sched=sched, run_dir=run_dir, pairs=pairs, timeout=timeout,
+                             sleep=sleep, clock_ns=clock_ns)
+    receipt_path = run_dir / "measurement.json"
+    if result["status"] != "measured":
+        stop = result["stops"][0]
+        write_receipt(receipt_path, build_receipt(root, sched, result, driver, fixture, run_dir,
+                                                  cache, started, driver_override=driver_override))
+        print("phase41-measure: stopped %s: %s" % (stop["sample_id"], stop["cause"]),
+              file=sys.stderr)
+        return 4
+    receipt = build_receipt(root, sched, result, driver, fixture, run_dir, cache, started,
+                            driver_override=driver_override)
+    write_receipt(receipt_path, receipt)
     print("phase41-measure: measured receipt=%s samples=%d unique_guest_work=1" %
-          (rel(receipt_path), len(result["records"])))
+          (rel(receipt_path, root), len(result["records"])))
     return 0
 
 
