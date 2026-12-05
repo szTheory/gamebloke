@@ -40,9 +40,8 @@ far off. The owner's 2026-12-05 RetroArch smoke test saw Golden Sun still black
 report, not instrumented). CI keeps characterization only, with no speed
 threshold.
 
-v12.0 Arkanoid Gameplay Witness is the active workstream in
-[`workstreams/arkanoid-gameplay-witness`](workstreams/arkanoid-gameplay-witness/ROADMAP.md);
-scope and rationale are in the [v12 scope note](research/V12.0-MILESTONE-SCOPE.md).
+v12.0 Arkanoid Gameplay Witness shipped 2026-12-05 (see below). v13.0 is
+active in [`workstreams/libretro-session-throughput`](workstreams/libretro-session-throughput/ROADMAP.md).
 
 v9.0 Drill Dozer was closed/rescoped at the prelaunch boundary with
 `gaps_found`, not completed. No Drill Dozer load, guest progress or stop reason,
@@ -57,18 +56,36 @@ LibFuturo/Playstead reuse, publication, and physical qualification remain
 behind their existing evidence and owner-authority gates. No software release
 or hardware qualification is claimed.
 
-## Active Workstream: v12.0 Arkanoid Gameplay Witness
+## Active Workstream: v13.0 Session Measurement and In-Game Throughput
 
-**Goal:** Prove from fresh state, under timed input, that the pinned MIT
-Arkanoid fixture reaches an in-game state (semantic oracle plus a
-no-transition control), then re-measure that exact workload with the v11 loop.
-Gate hardening (Python gate tests in CTest/CI, receipt `validate`, fresh-clone
-behavior) comes first so later gate scripts land inside CI.
+**Goal:** Measure Gamebloke in a Libretro session, profile the Arkanoid
+in-game workload, and name the first stop on the Golden Sun route, so the
+throughput target and the BIOS/HLE decision rest on evidence.
 
-**Boundaries:** patched fast-boot build only; `agb` direct-start, BIOS-none,
-ROM-only, no saves. A BIOS-none SWI/IRQ stop is escalated to the owner, not
-absorbed. Commercial ROMs, BIOS input or implementation, save access, RetroArch
-UI qualification, and hardware claims remain outside v12.
+**Target features:**
+- Libretro session metrics on the Arkanoid fixture: real-time ratio, frames
+  delivered, audio produced against consumed, duplicate frames; a throttled run
+  must fail the checker.
+- A new in-game profile harness and one bounded fix, only for a leaf above about
+  20% of sampled time that repeats across captures; otherwise record "no cheap
+  win". Guest cycle and digest equality must hold.
+- A local, owner-authorized Golden Sun trace (BIOS-none, no saves) naming the
+  first SWI and any save-device access, reporting loader, guest stop, valid
+  frame and presentation separately.
+
+**Boundaries:** no BIOS, HLE or save code; G4 stays deferred until the trace
+(owner decision 2026-12-05). No CI speed threshold, playability or hardware
+claim. Scope rationale: [v13 scope note](research/V13.0-MILESTONE-SCOPE.md);
+workstream: [`workstreams/libretro-session-throughput`](workstreams/libretro-session-throughput/ROADMAP.md).
+
+## Completed Milestone: v12.0 Arkanoid Gameplay Witness
+
+Shipped 2026-12-05 (PRs #15-#20, no tag). The patched fast-boot Arkanoid
+fixture reaches an in-game state from fresh state under timed input (semantic
+oracle plus no-transition control), and the in-game workload is characterized at
+about 7 FPS on one host. No BIOS-none SWI/IRQ stop was met. Ceiling: patched
+build, BIOS-none, headless; no speed, frontend, audio or hardware claim
+([audit](workstreams/arkanoid-gameplay-witness/milestones/v12.0-MILESTONE-AUDIT.md)).
 
 ## Earlier Completed Milestone: v8.0 RetroArch Core Setup and First-Launch Readiness
 
@@ -428,4 +445,4 @@ gates.
 4. Update Context with current state
 
 ---
-*Last updated 2026-12-04 after Phase 36 verification and transition to Phase 37; no software release or hardware qualification is claimed.*
+*Last updated 2026-12-05 after starting v13.0; no software release or hardware qualification is claimed.*

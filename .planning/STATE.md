@@ -1,1 +1,1 @@
-workstreams/arkanoid-gameplay-witness/STATE.md
+workstreams/libretro-session-throughput/STATE.md
