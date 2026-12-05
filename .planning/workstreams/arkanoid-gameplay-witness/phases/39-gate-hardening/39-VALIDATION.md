@@ -1,9 +1,9 @@
 ---
 phase: "39"
 slug: "gate-hardening"
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: executed
+nyquist_compliant: true
+wave_0_complete: true
 created: "2026-12-05"
 ---
 
@@ -38,11 +38,11 @@ created: "2026-12-05"
 
 | Req | Behavior | Test Type | Automated Command | File Exists | Status |
 |-----|----------|-----------|-------------------|-------------|--------|
-| GATE-01 | Existing 20 tests run under CTest; rows in ci.txt | unit via ctest | `ctest --test-dir build/ci -R '^gates\.phase37\.(arm\|compare)\.unit$' --output-on-failure` | ❌ W0 | ⬜ pending |
-| GATE-01 | Deliberately broken gate fails (arm, compare; later guard and validate controls) | control | `ctest --test-dir build/ci -R '^gates\.python\.(nc\|pos)\.'` | ❌ W0 | ⬜ pending |
-| GATE-02 | validate accepts good fast/lane/cost; rejects malformed, stale-digest, wrong-schema | unit | `python3 -B -m unittest test_phase37_receipts` (in `tests/gates`) | ❌ W0 | ⬜ pending |
-| GATE-03 | Each dependent Phase 37 command (arm, compare, verify-phase37-fast.sh) refuses with `private-evidence-missing`, no traceback, no side effects; `broken_guard` and `broken_compare_guard` controls bite | unit (temp tree) + control | `python3 -B -m unittest test_phase37_fresh_clone` | ❌ W0 | ⬜ pending |
-| GATE-03 | ci.txt drift passes preflight; CMakeLists drift still refuses | unit | `python3 -B -m unittest test_phase37_arm` | updated in place | ⬜ pending |
+| GATE-01 | Existing 20 tests run under CTest; rows in ci.txt | unit via ctest | `ctest --test-dir build/ci -R '^gates\.phase37\.(arm\|compare)\.unit$' --output-on-failure` | present | ✅ green |
+| GATE-01 | Deliberately broken gate fails (arm, compare; later guard and validate controls) | control | `ctest --test-dir build/ci -R '^gates\.python\.(nc\|pos)\.'` | present | ✅ green |
+| GATE-02 | validate accepts good fast/lane/cost; rejects malformed, stale-digest, wrong-schema | unit | `python3 -B -m unittest test_phase37_receipts` (in `tests/gates`) | present | ✅ green |
+| GATE-03 | Each dependent Phase 37 command (arm, compare, verify-phase37-fast.sh) refuses with `private-evidence-missing`, no traceback, no side effects; `broken_guard` and `broken_compare_guard` controls bite | unit (temp tree) + control | `python3 -B -m unittest test_phase37_fresh_clone` | present | ✅ green |
+| GATE-03 | ci.txt drift passes preflight; CMakeLists drift still refuses | unit | `python3 -B -m unittest test_phase37_arm` | updated in place | ✅ green |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -50,10 +50,10 @@ created: "2026-12-05"
 
 ## Wave 0 Requirements
 
-- [ ] `tests/gates/test_phase37_receipts.py` — GATE-02 matrix
-- [ ] `tests/gates/test_phase37_fresh_clone.py` — GATE-03 CLI table over temp tree
-- [ ] `tests/gates/python_gate_controls.py` — mutation controls (clean + broken)
-- [ ] Update `test_phase37_arm.py` guard tests; add guard tests to `test_phase37_compare.py`
+- [x] `tests/gates/test_phase37_receipts.py` — GATE-02 matrix
+- [x] `tests/gates/test_phase37_fresh_clone.py` — GATE-03 CLI table over temp tree
+- [x] `tests/gates/python_gate_controls.py` — mutation controls (clean + broken)
+- [x] Update `test_phase37_arm.py` guard tests; add guard tests to `test_phase37_compare.py`
 
 ---
 
@@ -65,11 +65,11 @@ All phase behaviors have automated verification. (An independent fresh-clone pro
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 10s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references
+- [x] No watch-mode flags
+- [x] Feedback latency < 10s
+- [x] `nyquist_compliant: true` set in frontmatter
 
 **Approval:** pending
