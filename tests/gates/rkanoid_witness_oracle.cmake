@@ -63,6 +63,25 @@ set(WITNESS_MIN_STABLE 3)
 # scanline.
 set(WITNESS_SAMPLE_CYCLE_TOLERANCE 64)
 
+# Seconds the worker may spend before it must report a stage-named failure
+# itself. The supervisor kill (100 s) and the CTest limit (120 s) sit above it,
+# so a slow runner reaches a stage and checks_not_run line, not a bare kill.
+set(WITNESS_WORKER_BUDGET 90)
+
+# Child timeout for one step: the step's own cap, clamped to what is left of the
+# worker budget. The out variable receives a whole number of seconds (at least
+# 1) or EXHAUSTED when no budget is left.
+function(witness_clamp_timeout out cap elapsed budget)
+  math(EXPR remaining "${budget} - ${elapsed}")
+  if(remaining LESS 1)
+    set(${out} EXHAUSTED PARENT_SCOPE)
+  elseif(remaining LESS cap)
+    set(${out} "${remaining}" PARENT_SCOPE)
+  else()
+    set(${out} "${cap}" PARENT_SCOPE)
+  endif()
+endfunction()
+
 # Source facts for the pinned image. The symbol addresses are derived from the
 # built ELF by the gate and are not constants here.
 # Block is 40 bytes (levels.h); bonusX is the u16 at offset 34.
@@ -72,6 +91,34 @@ set(WITNESS_BONUSX_OFFSET 34)
 # saved return address of C_Entry lies inside the 256 bytes below it.
 set(WITNESS_STACK_ADDRESS 0x03007e00)
 set(WITNESS_STACK_LENGTH 256)
+
+# Every sample must sit at the sampling point this oracle defines: its requested
+# deadline is exactly epoch * WITNESS_FRAME_CYCLES + WITNESS_SAMPLE_OFFSET and
+# its actual cycle reaches that deadline by at most WITNESS_SAMPLE_CYCLE_TOLERANCE
+# (the tail of the instruction in flight). The out variable receives PASS or
+# FAIL sample-point-drift:EPOCH. The driver's own constants are not trusted.
+function(witness_check_sample_point out sample_json)
+  string(JSON epoch ERROR_VARIABLE e1 GET "${sample_json}" epoch)
+  string(JSON deadline ERROR_VARIABLE e2 GET "${sample_json}" deadline)
+  string(JSON cycle ERROR_VARIABLE e3 GET "${sample_json}" cycle)
+  if(NOT e1 STREQUAL "NOTFOUND" OR NOT e2 STREQUAL "NOTFOUND" OR
+     NOT e3 STREQUAL "NOTFOUND" OR NOT epoch MATCHES "^[0-9]+$" OR
+     NOT deadline MATCHES "^[0-9]+$" OR NOT cycle MATCHES "^[0-9]+$")
+    set(${out} "FAIL sample-point-drift:unreadable" PARENT_SCOPE)
+    return()
+  endif()
+  math(EXPR expected "${epoch} * ${WITNESS_FRAME_CYCLES} + ${WITNESS_SAMPLE_OFFSET}")
+  if(NOT deadline EQUAL expected OR cycle LESS deadline)
+    set(${out} "FAIL sample-point-drift:${epoch}" PARENT_SCOPE)
+    return()
+  endif()
+  math(EXPR overshoot "${cycle} - ${deadline}")
+  if(overshoot GREATER WITNESS_SAMPLE_CYCLE_TOLERANCE)
+    set(${out} "FAIL sample-point-drift:${epoch}" PARENT_SCOPE)
+    return()
+  endif()
+  set(${out} PASS PARENT_SCOPE)
+endfunction()
 
 # Classify one sample object. Result is one of INVALID, MENU, IN_GAME, BOOT,
 # ANOMALY. MENU and IN_GAME each need both independent witnesses to agree.
@@ -141,6 +188,11 @@ function(witness_evaluate_transition out transcript_json first_press_cycle
        NOT cycle_error STREQUAL "NOTFOUND" OR NOT epoch MATCHES "^[0-9]+$" OR
        NOT cycle MATCHES "^[0-9]+$")
       set(${out} "FAIL anomalous-sample" PARENT_SCOPE)
+      return()
+    endif()
+    witness_check_sample_point(point "${sample}")
+    if(NOT point STREQUAL "PASS")
+      set(${out} "${point}" PARENT_SCOPE)
       return()
     endif()
     witness_classify_sample(class "${sample}" "${expected_blocks}")
@@ -294,6 +346,11 @@ function(witness_evaluate_control out transcript_json expected_samples)
     if(NOT sample_error STREQUAL "NOTFOUND" OR NOT epoch_error STREQUAL "NOTFOUND" OR
        NOT epoch MATCHES "^[0-9]+$")
       set(${out} "FAIL control-menu-not-observed:${index}" PARENT_SCOPE)
+      return()
+    endif()
+    witness_check_sample_point(point "${sample}")
+    if(NOT point STREQUAL "PASS")
+      set(${out} "${point}" PARENT_SCOPE)
       return()
     endif()
     witness_classify_sample(class "${sample}" "${expected_blocks}")

@@ -275,6 +275,70 @@ ctl_build(short "${first}" "M;M;G;G;G;G;G")
 witness_check_same_sampling(r "${base}" "${short}")
 expect_fail(sampling-length-differs "${r}" "sample-count-mismatch")
 
+# Test 6b: every sample sits at the oracle's own sampling point. A driver whose
+# constants drifted uniformly (every deadline and cycle moved together) is
+# invisible to the cross-variant comparison, so each judge checks the formula.
+function(ctl_shift out transcript delta)
+  set(result "${transcript}")
+  string(JSON total LENGTH "${result}" samples)
+  math(EXPR last "${total} - 1")
+  foreach(index RANGE ${last})
+    string(JSON deadline GET "${result}" samples ${index} deadline)
+    string(JSON cycle GET "${result}" samples ${index} cycle)
+    math(EXPR deadline "${deadline} + ${delta}")
+    math(EXPR cycle "${cycle} + ${delta}")
+    string(JSON result SET "${result}" samples ${index} deadline ${deadline})
+    string(JSON result SET "${result}" samples ${index} cycle ${cycle})
+  endforeach()
+  set(${out} "${result}" PARENT_SCOPE)
+endfunction()
+
+# Two variants drifted together still agree with each other: the comparison
+# alone cannot see it.
+ctl_shift(drifted "${base}" -264)
+ctl_shift(drifted_too "${base}" -264)
+witness_check_same_sampling(r "${drifted}" "${drifted_too}")
+expect_pass(drift-invisible-to-cross-variant-comparison "${r}")
+witness_evaluate_transition(r "${drifted}" "${press}" "${bound}" "${stable}" "${count}" "${blocks}")
+expect_fail(transition-drift-minus-margin "${r}" "sample-point-drift:3")
+ctl_shift(drifted "${base}" 1)
+witness_evaluate_transition(r "${drifted}" "${press}" "${bound}" "${stable}" "${count}" "${blocks}")
+expect_fail(transition-uniform-deadline-drift "${r}" "sample-point-drift:3")
+ctl_shift(drifted "${control}" -264)
+witness_evaluate_control(r "${drifted}" "${count}" "${blocks}")
+expect_fail(control-uniform-deadline-drift "${r}" "sample-point-drift:3")
+
+math(EXPR within "1601864 + ${WITNESS_SAMPLE_CYCLE_TOLERANCE}")
+string(JSON mutant SET "${base}" samples 2 cycle ${within})
+witness_evaluate_transition(r "${mutant}" "${press}" "${bound}" "${stable}" "${count}" "${blocks}")
+expect_pass(transition-cycle-at-tolerance "${r}")
+math(EXPR beyond "1601864 + ${WITNESS_SAMPLE_CYCLE_TOLERANCE} + 1")
+string(JSON mutant SET "${base}" samples 2 cycle ${beyond})
+witness_evaluate_transition(r "${mutant}" "${press}" "${bound}" "${stable}" "${count}" "${blocks}")
+expect_fail(transition-cycle-past-tolerance "${r}" "sample-point-drift:5")
+string(JSON mutant SET "${control}" samples 2 cycle ${beyond})
+witness_evaluate_control(r "${mutant}" "${count}" "${blocks}")
+expect_fail(control-cycle-past-tolerance "${r}" "sample-point-drift:5")
+string(JSON mutant SET "${base}" samples 2 cycle 1601863)
+witness_evaluate_transition(r "${mutant}" "${press}" "${bound}" "${stable}" "${count}" "${blocks}")
+expect_fail(transition-cycle-before-deadline "${r}" "sample-point-drift:5")
+
+# Test 6c: the worker budget clamp (a slow runner must reach a stage-named
+# failure before the supervisor kill, so child timeouts never exceed what is
+# left of WITNESS_WORKER_BUDGET).
+witness_clamp_timeout(r 90 0 "${WITNESS_WORKER_BUDGET}")
+expect_equal(budget-cap-kept-when-time-remains "${r}" 90)
+witness_clamp_timeout(r 90 50 "${WITNESS_WORKER_BUDGET}")
+expect_equal(budget-clamps-to-remaining "${r}" 40)
+witness_clamp_timeout(r 30 "${WITNESS_WORKER_BUDGET}" "${WITNESS_WORKER_BUDGET}")
+expect_equal(budget-exhausted-exactly "${r}" EXHAUSTED)
+witness_clamp_timeout(r 30 200 "${WITNESS_WORKER_BUDGET}")
+expect_equal(budget-exhausted-past "${r}" EXHAUSTED)
+if(NOT WITNESS_WORKER_BUDGET LESS 100)
+  ctl_fail(budget-below-supervisor "worker budget must stay under the 100 s supervisor limit")
+endif()
+ctl_ok(budget-below-supervisor)
+
 # Test 7: driver refusals before any machine work (no image).
 set(driver "${BIN}/rkanoid_witness")
 if(NOT EXISTS "${driver}" OR IS_DIRECTORY "${driver}")
