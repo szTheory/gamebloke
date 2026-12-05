@@ -1077,8 +1077,76 @@ static int run_event_refusal(void)
     CHECK(time_matches_snapshot(machine, &snapshot));
     free_machine(machine);
 
+    /* Refused mid-span advances from a nonzero cycle leave both the live
+     * machine and the caller's output preview unchanged. */
+    {
+        gbl_machine *refused = new_empty_machine();
+        gbl_machine *fresh = new_empty_machine();
+        time_snapshot refused_snapshot;
+        time_snapshot before;
+
+        CHECK(refused != NULL && fresh != NULL);
+        if (refused != NULL && fresh != NULL) {
+            const gbl_time_operation mid_span[2] = {
+                { .kind = GBL_TIME_OPERATION_INTERNAL,
+                  .cycles = UINT64_C(5) },
+                { .kind = GBL_TIME_OPERATION_INTERNAL,
+                  .cycles = (uint64_t)GBL_MACHINE_MAX_EVENT_DISPATCH +
+                            UINT64_C(10) }
+            };
+
+            CHECK(write_timer_word(refused, 0u, UINT16_C(0xFFFF),
+                                   UINT8_C(0xC0)).status ==
+                  GBL_BUS_STATUS_OK);
+            CHECK(write_timer_word(fresh, 0u, UINT16_C(0xFFFF),
+                                   UINT8_C(0xC0)).status ==
+                  GBL_BUS_STATUS_OK);
+
+            /* Refused-then-valid equals fresh-valid. */
+            take_time_snapshot(refused, &before);
+            CHECK(gbl_machine_advance_to(refused, UINT64_C(6000)) ==
+                  GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT);
+            CHECK(time_matches_snapshot(refused, &before));
+            CHECK(gbl_machine_advance_to(refused, UINT64_C(12)) ==
+                  GBL_TIME_STATUS_OK);
+            CHECK(gbl_machine_advance_to(fresh, UINT64_C(12)) ==
+                  GBL_TIME_STATUS_OK);
+            take_time_snapshot(refused, &refused_snapshot);
+            CHECK(time_matches_snapshot(fresh, &refused_snapshot));
+            CHECK(refused->master_cycles == UINT64_C(12));
+
+            /* Backward after progress. */
+            take_time_snapshot(refused, &before);
+            preview = sentinel;
+            CHECK(gbl_machine_prepare_time(refused, UINT64_C(11),
+                                           &preview) ==
+                  GBL_TIME_STATUS_BACKWARD);
+            CHECK(preview_equal(&preview, &sentinel));
+            CHECK(time_matches_snapshot(refused, &before));
+
+            /* Mid-span dispatch limit from a nonzero start. */
+            preview = sentinel;
+            CHECK(gbl_machine_prepare_time(refused, UINT64_C(6012),
+                                           &preview) ==
+                  GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT);
+            CHECK(preview_equal(&preview, &sentinel));
+            CHECK(time_matches_snapshot(refused, &before));
+
+            /* Partial progress, then refusal, in prepare_operations. */
+            preview = sentinel;
+            CHECK(gbl_machine_prepare_operations(refused, mid_span, 2u,
+                                                &preview) ==
+                  GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT);
+            CHECK(preview_equal(&preview, &sentinel));
+            CHECK(time_matches_snapshot(refused, &before));
+        }
+        free_machine(refused);
+        free_machine(fresh);
+    }
+
     if (CHECK_DONE() == 0) {
-        puts("time.events.refusal: named limits preserve machine and output state");
+        puts("time.events.refusal: named limits and refused mid-span advances "
+             "preserve live machine and caller output state");
         return 0;
     }
     return 1;
