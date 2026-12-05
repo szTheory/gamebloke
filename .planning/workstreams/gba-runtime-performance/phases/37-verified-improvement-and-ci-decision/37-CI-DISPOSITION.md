@@ -15,17 +15,43 @@ run-to-run variation. Hosted recurring cost is unmeasured.
 
 ## Canonical local route
 
-- Receipt: `private/phase37-verified-improvement/evidence/run-canonical-4da34e745a/fast.json`
-- Receipt SHA-256: `4646305537643dfa1178d289dcd5667dc68db1c59d37e1677e813a0ee0f0e8c6`
+- Receipt: `private/phase37-verified-improvement/evidence/run-phase38-fast-20261205T054109Z/fast.json`
+- Receipt SHA-256: `41e058e9a1ed5e05044513e97b400a81b9a13ece01e03e1a6a02ace8a5021f61`
+- Driver: receipt `task_driver_sha256` is
+  `88ff961b1593f2d888bf84f48b0e9949ec95daf8f8c72af558eb7a0f837efd7e`, equal to
+  the committed `tests/gates/phase37_arm.py` (reviewed in `38-DRIVER-REVIEW.md`).
 - Status: passed; one exact, passing `homebrew.rkanoid.gameplay` JUnit row.
 - The source-built positive sample and the real short-work control both passed
-  their required checks. Positive guest interval 15.499 s at 7.743 FPS; the
+  their required checks. Positive guest interval 15.659 s at 7.663 FPS; the
   control was refused as `invalid-guest-work`.
-- Wall time 148.021 s: inherited Phase 12 selectors 59.085 s and admitted route
-  88.935 s.
+- Wall time 151.039 s canonical total (command 151.175 s): inherited Phase 12
+  selectors 63.203 s and admitted route 87.836 s.
 - It used the Phase 36 candidate (machine row
   `f9b2328a43637850fe838c417d7699035cb9bbf0471074eeb21a43347fb33703`, patch
   `9fc424812be460c96c78389bc02e6e60a1c376d4a45703b59378648f61ea6348`).
+- History: the previous receipt `run-canonical-4da34e745a` (recorded driver
+  `87444fc5`) is stale against the committed driver and is superseded by the
+  receipt above.
+
+## Phase 38 update
+
+- The canonical command now passes on a tree with live `AGENTS.md` drift. The
+  receipt's `owner_live_unchecked` records both hashes (live
+  `5a51af730af399fd91aed32f4f1b7ef660c3d5f2fe2531d4a3884a70d076e8a3`, supplement
+  `40906af1624ad98d6b63a99b9c35e957871c3851a29af0ff12aa21c21876f0ca`).
+  Build-relevant owner files still refuse `owner-overlay-mismatch` (unit-tested).
+- A preflight runs first in the local script only; it is not in the CI lane or
+  `ci.yml`.
+- The Phase 36 candidate is now tracked in `src/machine.c` (landing commit
+  `1126793`; file sha256 equals the machine row above; patch sha256 unchanged).
+- The local cost receipt (`cost.json`, SHA-256
+  `d37487a6c6b77e2620d4f002cb8779465b5c1e990170e31525f3d9c18e1b4b3b`) was measured
+  before these edits and is not re-measured. Its task-overlay record carries the
+  pre-Phase-38 driver digest. The only lane-path change since is the landed
+  candidate, which is the same source the cost run already applied.
+- Scope is unchanged: one host, one fixture (`rkanoid-fast-smoke`), core/neutral;
+  no hosted claim; PERF-05 remains characterization-only and no speed threshold
+  is enabled.
 
 ## Local recurring-lane cost (PERF-05)
 

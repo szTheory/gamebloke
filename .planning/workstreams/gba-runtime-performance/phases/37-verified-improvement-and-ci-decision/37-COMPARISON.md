@@ -29,6 +29,20 @@ all six pairs.
   `phase37_compare.py validate --self-test` accepted it and refused all four
   tampering controls. Total collection wall time 751.6 s; paired window 316.6 s.
 
+## Phase 38 update
+
+- The candidate patch is landed in tracked `src/machine.c` at commit `1126793`;
+  the landed file hash (`f9b2328a43637850fe838c417d7699035cb9bbf0471074eeb21a43347fb33703`)
+  equals the candidate row.
+- `reconstruct_pair` still reproduces baseline and candidate from the pinned Phase 35
+  head with the landed patch in the tree (Plan 38-02: reverse check passed, candidate
+  rows `96d8ae57...f97`, patch `9fc42481...a6348`).
+- The six-pair comparison receipt is unchanged: `comparison.json` recomputed SHA-256
+  is `68f8245e5daf4527a97a22452799371d35ec59ec88851fa679cbe2e1288a7d83`.
+- Scope is unchanged and the verdict numbers are not altered: one host,
+  `rkanoid-fast-smoke`, core/neutral profile, mask 0. Not an adapter, audio, video,
+  other-host or hosted-runner claim.
+
 ## Source and build authority
 
 - Phase 35 receipt source head: `98cc58281fca4d1689003b52029343ed4a8cc150`.
