@@ -49,7 +49,7 @@
 |---|---|---|
 | 39. Gate Hardening | 0/? | Complete    |
 | 40. Semantic Menu-to-Gameplay Witness | 0/? | Complete    |
-| 41. In-Game Measurement and Stop-Reason Triage | 0/? | Not started |
+| 41. In-Game Measurement and Stop-Reason Triage | 0/? | In Progress |
 
 ## Rolling Horizon
 
