@@ -233,6 +233,10 @@ def derive_schedule(root: Path) -> Dict[str, Any]:
             continue
         key, _, value = line.partition("=")
         facts[key.strip()] = value.strip()
+    if facts.get("image_sha256", "") != FIXTURE_SHA256:
+        raise MeasureError("schedule", "fixture-facts-mismatch",
+                           "image_sha256 in %s differs from the pinned fixture digest"
+                           % FACTS_RELATIVE)
     for name in ("blocks_address", "blocks_size"):
         value = facts.get(name, "")
         if NUMBER.match(value) is None:

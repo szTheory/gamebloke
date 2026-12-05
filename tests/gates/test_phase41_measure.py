@@ -23,6 +23,7 @@ GATES = Path(__file__).resolve().parent
 REPO = GATES.parents[1]
 SCRIPT_PATH = GATES / "phase41_measure.py"
 FIXTURE_BYTES = b"synthetic stub fixture"
+REAL_FIXTURE_SHA256 = measure.FIXTURE_SHA256
 MUTATE_ENV = "PHASE41_STUB_MUTATION"
 
 STUB_LIB = '''
@@ -267,6 +268,23 @@ class ScheduleTests(unittest.TestCase):
                 measure.derive_schedule(root)
             self.assertEqual(caught.exception.code, "schedule-constant-missing")
             self.assertIn("WITNESS_STACK_ADDRESS", caught.exception.detail)
+
+    def test_facts_image_digest_must_equal_the_pinned_fixture_digest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests/gates").mkdir(parents=True)
+            (root / "tests/witness").mkdir(parents=True)
+            shutil.copy2(REPO / measure.ORACLE_RELATIVE, root / measure.ORACLE_RELATIVE)
+            facts = (REPO / measure.FACTS_RELATIVE).read_text()
+            (root / measure.FACTS_RELATIVE).write_text(facts)
+            self.assertEqual(measure.derive_schedule(root)["facts"]["image_sha256"],
+                             measure.FIXTURE_SHA256)
+            mutated = facts.replace(measure.FIXTURE_SHA256, "0" * 64)
+            self.assertNotEqual(mutated, facts)
+            (root / measure.FACTS_RELATIVE).write_text(mutated)
+            with self.assertRaises(measure.MeasureError) as caught:
+                measure.derive_schedule(root)
+            self.assertEqual(caught.exception.code, "fixture-facts-mismatch")
 
     def test_missing_constant_refuses_naming_it(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -952,6 +970,11 @@ class ValidateCase(StubCase):
                                 measure.hashlib.sha256(FIXTURE_BYTES).hexdigest())
         pin.start()
         self.addCleanup(pin.stop)
+        # The facts file names the real image digest; the stub root mirrors the pinned stub one.
+        facts_path = root / measure.FACTS_RELATIVE
+        facts_path.write_text(facts_path.read_text().replace(
+            REAL_FIXTURE_SHA256, measure.FIXTURE_SHA256))
+        self.stub.sched = measure.derive_schedule(root)
         build = root / "build" / "diagnostics-arm"
         build.mkdir(parents=True)
         self.driver = build / measure.DRIVER_TARGET
