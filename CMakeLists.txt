@@ -8,6 +8,46 @@ endif()
 gbl_ci_preflight("${CMAKE_CURRENT_SOURCE_DIR}" "${gbl_require_source_authority}")
 project(gamebloke VERSION 0.0.0 LANGUAGES C)
 
+# Keep the public API version stable while making each Libretro build
+# distinguishable in frontend core information. The source fingerprint covers
+# the canonical core, adapter, Libretro declarations, selected profile, and
+# their build rules; the revision correlates the binary with a checkout.
+file(GLOB GBL_LIBRETRO_ID_FILES CONFIGURE_DEPENDS
+  "${CMAKE_SOURCE_DIR}/src/*.c"
+  "${CMAKE_SOURCE_DIR}/src/*.h"
+  "${CMAKE_SOURCE_DIR}/include/gamebloke/*.h"
+  "${CMAKE_SOURCE_DIR}/adapters/libretro/*"
+  "${CMAKE_SOURCE_DIR}/third_party/libretro/*.h"
+  "${CMAKE_SOURCE_DIR}/profiles/agb.json"
+  "${CMAKE_SOURCE_DIR}/CMakeLists.txt")
+list(SORT GBL_LIBRETRO_ID_FILES)
+set(GBL_LIBRETRO_ID_INPUT
+  "${PROJECT_VERSION}|CMake-${CMAKE_VERSION}|${CMAKE_C_COMPILER_ID}-${CMAKE_C_COMPILER_VERSION}|${CMAKE_BUILD_TYPE}|${CMAKE_C_FLAGS}")
+string(TOUPPER "${CMAKE_BUILD_TYPE}" gbl_identity_build_type_upper)
+set(gbl_identity_config_flags "CMAKE_C_FLAGS_${gbl_identity_build_type_upper}")
+string(APPEND GBL_LIBRETRO_ID_INPUT "|${${gbl_identity_config_flags}}")
+foreach(gbl_identity_file IN LISTS GBL_LIBRETRO_ID_FILES)
+  file(SHA256 "${gbl_identity_file}" gbl_identity_file_sha256)
+  file(RELATIVE_PATH gbl_identity_relative "${CMAKE_SOURCE_DIR}" "${gbl_identity_file}")
+  string(APPEND GBL_LIBRETRO_ID_INPUT
+    "|${gbl_identity_relative}:${gbl_identity_file_sha256}")
+endforeach()
+string(SHA256 GBL_LIBRETRO_SOURCE_FINGERPRINT "${GBL_LIBRETRO_ID_INPUT}")
+string(SUBSTRING "${GBL_LIBRETRO_SOURCE_FINGERPRINT}" 0 12
+  GBL_LIBRETRO_SOURCE_FINGERPRINT_SHORT)
+execute_process(
+  COMMAND git -C "${CMAKE_SOURCE_DIR}" rev-parse --short=12 HEAD
+  RESULT_VARIABLE gbl_revision_result
+  OUTPUT_VARIABLE GBL_LIBRETRO_SOURCE_REVISION
+  OUTPUT_STRIP_TRAILING_WHITESPACE
+  ERROR_QUIET)
+if(NOT "${gbl_revision_result}" STREQUAL "0" OR
+   "${GBL_LIBRETRO_SOURCE_REVISION}" STREQUAL "")
+  set(GBL_LIBRETRO_SOURCE_REVISION "nogit")
+endif()
+set(GBL_LIBRETRO_BUILD_VERSION
+  "${PROJECT_VERSION}+g${GBL_LIBRETRO_SOURCE_REVISION}.s${GBL_LIBRETRO_SOURCE_FINGERPRINT_SHORT}")
+
 # Compiler identity guard. CI sets GBL_EXPECT_C_ID (GNU, Clang, AppleClang) so
 # "Linux GCC" and "macOS arm64" are proven by configure, not assumed from a
 # runner label. Unset or empty means no expectation (local builds).
@@ -225,6 +265,8 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
   add_library(gamebloke_libretro MODULE adapters/libretro/gamebloke_libretro.c)
   target_include_directories(gamebloke_libretro PRIVATE
     include src third_party/libretro)
+  target_compile_definitions(gamebloke_libretro PRIVATE
+    "GBL_LIBRETRO_BUILD_VERSION=\"${GBL_LIBRETRO_BUILD_VERSION}\"")
   target_compile_options(gamebloke_libretro PRIVATE
     "$<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-fvisibility=hidden>")
   target_link_libraries(gamebloke_libretro PRIVATE gamebloke_core gbl_warnings)
@@ -242,6 +284,21 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
   add_executable(libretro_frontend_test tests/libretro_frontend_test.c)
   target_include_directories(libretro_frontend_test PRIVATE third_party/libretro)
   target_link_libraries(libretro_frontend_test PRIVATE gbl_warnings ${CMAKE_DL_LIBS})
+  if(GBL_LANE STREQUAL "ci")
+    gbl_add_test(
+      NAME libretro.core.identity
+      LABELS core integration libretro
+      COMMAND "$<TARGET_FILE:libretro_frontend_test>" identity
+        "$<TARGET_FILE:gamebloke_libretro>" "${GBL_LIBRETRO_BUILD_VERSION}")
+    gbl_add_test(
+      NAME libretro.core.identity.nc.stale
+      LABELS control libretro
+      COMMAND "${CMAKE_COMMAND}"
+        "-DCMD=$<TARGET_FILE:libretro_frontend_test>"
+        "-DARGS=identity|$<TARGET_FILE:gamebloke_libretro>|stale-build"
+        "-DREGEX=libretro-test: core identity mismatch"
+        -P "${CMAKE_SOURCE_DIR}/cmake/ExpectFail.cmake")
+  endif()
 
   add_executable(gamebloke-terminal frontends/terminal/main.c)
   target_include_directories(gamebloke-terminal PRIVATE third_party/libretro)

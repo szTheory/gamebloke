@@ -1017,6 +1017,8 @@ json.pos.strict_clean json,positive
 keypad.condition core,time,timer,unit
 keypad.refusal core,time,timer,unit
 keypad.timeline core,time,timer,unit
+libretro.core.identity core,integration,libretro
+libretro.core.identity.nc.stale control,libretro
 libretro.package.layout gate,integration,libretro
 linux.snapshot control,linux
 loader.diagnostics core,loader,unit

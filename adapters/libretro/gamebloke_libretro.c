@@ -362,7 +362,7 @@ RETRO_API void retro_get_system_info(struct retro_system_info *info)
 {
     if (info == NULL) return;
     info->library_name = "Gamebloke";
-    info->library_version = gbl_version();
+    info->library_version = GBL_LIBRETRO_BUILD_VERSION;
     info->valid_extensions = "gba";
     info->need_fullpath = false;
     info->block_extract = false;

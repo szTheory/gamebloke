@@ -57,6 +57,16 @@ the example does not glob for an arbitrary `.gba` file. The component install
 contains the module and matching `.info` metadata at the relative paths in the
 table above.
 
+## Identify the loaded core build
+
+Gamebloke keeps the public API version at `0.0.0` during development, so that
+value alone cannot distinguish local builds. The Libretro core now reports a
+build identity in RetroArch's Core Information: `0.0.0+g<revision>.s<fingerprint>`.
+The revision identifies the checkout; the fingerprint changes when the core,
+adapter, Libretro declarations, selected GBA profile, or their build rules
+change. The CI identity check loads the built module and verifies the reported
+value, with a negative control that rejects a stale expected identity.
+
 ## Prepare and inspect the command
 
 Choose the executable for an already installed RetroArch without starting it.
@@ -119,7 +129,7 @@ the Libretro consumer callback boundary, not evidence of RetroArch host audio
 or audible correctness. Phase 25 verified the relocated installed module and
 its matching metadata with a dynamic installed consumer. See the
 [Phase 24.1 verification report](../.planning/milestones/v7.0-phases/24.1-diagnostic-libretro-session-foundation/24.1-VERIFICATION.md)
-and [Phase 25 verification report](../.planning/phases/25-installable-libretro-core-and-relocated-module-proof/25-VERIFICATION.md).
+and [Phase 25 verification report](../.planning/milestones/v8.0-phases/25-installable-libretro-core-and-relocated-module-proof/25-VERIFICATION.md).
 
 Phase 26 checks command preparation, the config paths written by the helper,
 and preservation of synthetic profile sentinels. It does not establish how a

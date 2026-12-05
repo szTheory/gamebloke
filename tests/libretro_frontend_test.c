@@ -1920,8 +1920,42 @@ static int run_tracer(const char *module_path, const char *content_path,
     return 0;
 }
 
+static int run_identity(const char *module_path, const char *expected_version)
+{
+    void *library = dlopen(module_path, RTLD_NOW | RTLD_LOCAL);
+    core_api api;
+    struct retro_system_info system = { 0 };
+    if (library == NULL) {
+        fprintf(stderr, "libretro-test: dlopen failed: %s\n", dlerror());
+        return 1;
+    }
+    if (!load_api(library, &api)) {
+        (void)dlclose(library);
+        return 1;
+    }
+    api.get_system_info(&system);
+    if (system.library_name == NULL ||
+        strcmp(system.library_name, "Gamebloke") != 0 ||
+        system.library_version == NULL ||
+        strcmp(system.library_version, expected_version) != 0) {
+        fprintf(stderr,
+                "libretro-test: core identity mismatch name=%s version=%s expected=%s\n",
+                system.library_name != NULL ? system.library_name : "(null)",
+                system.library_version != NULL ? system.library_version : "(null)",
+                expected_version);
+        (void)dlclose(library);
+        return 1;
+    }
+    printf("PASS libretro.core.identity version=%s\n", system.library_version);
+    (void)dlclose(library);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 4 && strcmp(argv[1], "identity") == 0) {
+        return run_identity(argv[2], argv[3]);
+    }
     if (argc == 4 &&
         (strcmp(argv[1], "tracer") == 0 || strcmp(argv[1], "live") == 0 ||
          strcmp(argv[1], "audio") == 0 ||
@@ -1930,7 +1964,7 @@ int main(int argc, char **argv)
          strcmp(argv[1], "negative-color") == 0)) {
         return run_tracer(argv[2], argv[3], argv[1]);
     }
-    fprintf(stderr, "usage: %s {tracer|live|audio|negative-input|negative-color} MODULE CONTENT.gba\n",
+    fprintf(stderr, "usage: %s identity MODULE EXPECTED_VERSION | {tracer|live|audio|negative-input|negative-color} MODULE CONTENT.gba\n",
             argv[0]);
     return 2;
 }
