@@ -46,11 +46,11 @@ fast-boot image; `agb` direct-start, BIOS-none, ROM-only, no saves.
 
 ### In-Game Measurement
 
-- [ ] **MEAS-01**: The exact in-game workload (the WIT-02 schedule to the
+- [x] **MEAS-01**: The exact in-game workload (the WIT-02 schedule to the
   in-game state) is measured with the v11 matched-pair Release method on the
   same host, with spread, guest-work equality, and capture-versus-guest
   separation reported.
-- [ ] **MEAS-02**: Results state their ceiling: the patched fast-boot build,
+- [x] **MEAS-02**: Results state their ceiling: the patched fast-boot build,
   one host, no frontend, audio, adapter, or hardware claim, and no real-time
   claim unless measured. Any follow-on performance work is recorded as a
   roadmap item with its promote-or-defer evidence, not started here.
@@ -85,8 +85,8 @@ fast-boot image; `agb` direct-start, BIOS-none, ROM-only, no saves.
 | WIT-02 | Phase 40 | Complete |
 | WIT-03 | Phase 40 | Complete |
 | WIT-04 | Phase 41 | Complete |
-| MEAS-01 | Phase 41 | Pending |
-| MEAS-02 | Phase 41 | Pending |
+| MEAS-01 | Phase 41 | Complete |
+| MEAS-02 | Phase 41 | Complete |
 
 **Coverage:** 9 requirements, 9 mapped, 0 unmapped.
 
