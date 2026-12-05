@@ -18,7 +18,7 @@ fast-boot image; `agb` direct-start, BIOS-none, ROM-only, no saves.
 - [x] **GATE-01**: The Python gate unit tests (`test_phase37_arm.py`,
   `test_phase37_compare.py`) run under CTest and are listed in the CI
   inventory, so a regression in gate logic fails `CI required`.
-- [ ] **GATE-02**: Each gate receipt kind that later phases consume (fast,
+- [x] **GATE-02**: Each gate receipt kind that later phases consume (fast,
   lane, measure-cost) has a `validate` subcommand that rejects a malformed,
   stale-digest, or wrong-schema receipt, with a negative control.
 - [x] **GATE-03**: On a fresh clone without ignored `private/` evidence, every
@@ -79,7 +79,7 @@ fast-boot image; `agb` direct-start, BIOS-none, ROM-only, no saves.
 | Requirement | Phase | Status |
 |---|---|---|
 | GATE-01 | Phase 39 | Complete |
-| GATE-02 | Phase 39 | Pending |
+| GATE-02 | Phase 39 | Complete |
 | GATE-03 | Phase 39 | Complete |
 | WIT-01 | Phase 40 | Pending |
 | WIT-02 | Phase 40 | Pending |
