@@ -182,6 +182,17 @@ Phase 24 probe scope remains limited to its three approved candidate roles.
 This authorization does not extend to BIOS or save files, public CI use,
 committing or uploading content, or redistribution.
 
+Owner clarification (2026-12-02): the owner states they own the GBA games
+represented by the regular `.gba` files directly inside
+`private/owner-roms/gameplay-test/` and authorizes a local, bounded RetroArch
+boot smoke test of those files to establish a per-title baseline. This expands
+the earlier three-role limit only for this smoke-test scope. Keep game data in
+ignored local storage; do not use public CI, commit or upload game bytes, or
+redistribute them. Use the BIOS-none profile and do not read or write save
+files; prove the selected host prevents save access before launching. If that
+cannot be established, keep the test blocked. This baseline does not establish
+interactive playability, broad compatibility, or hardware accuracy.
+
 Owner correction (2026-11-29): locating an authorized manifest and checking its
 receipt metadata are agent-owned tasks. Search the already authorized project
 storage and continue when the manifest matches the approved scope; do not ask
