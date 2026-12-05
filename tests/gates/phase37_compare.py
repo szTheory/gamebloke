@@ -2373,9 +2373,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
-    phase35, phase36 = modules()
     try:
-        require_private_evidence(ROOT)
+        if args.command in PRIVATE_DEPENDENT_COMMANDS:
+            require_private_evidence(ROOT)
+        phase35, phase36 = modules()
         if args.command == "preflight":
             run_preflight_self_test(phase35, phase36)
         elif args.command == "collect" and args.smoke:
