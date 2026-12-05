@@ -42,7 +42,7 @@ covered_files:
   - tests/gates/homebrew_rkanoid.cmake
   - tests/gates/phase35_benchmark.py
   - tests/gates/phase36_profile.py
-covered_digest: "v4:sha256:a9f51324e8b6e5bca4c0f02eb4a6ef5eb095e18e2e9f3974f33105e5aaaeb263"
+covered_digest: "v4:sha256:460318be9ad3a760b8d0c108478988386323b07fbaa78e6a22a3b26d27ef9dd0"
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:

@@ -16,7 +16,7 @@ covered_files:
   - tests/diagnostics.cmake
   - tests/gates/homebrew_rkanoid.cmake
   - tests/gates/phase35_benchmark.py
-covered_digest: "v4:sha256:8f3231510acea66dd267f44f0a95e2329bdf71b6c741bc3726e2442558c2f97e"
+covered_digest: "v4:sha256:30f1522acd3bb78208674fd5f8adaf0053e597c5b7bdffc40dd3b721ae6237b0"
 behavior_unverified: 0
 overrides_applied: 0
 decision_coverage:

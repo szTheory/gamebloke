@@ -36,7 +36,7 @@ Iteration 1 fixed two findings that the follow-up review confirmed remain closed
 - Added `tests/gates/phase37_compare.py` to `TASK_FILES`, binding it into the after-cost overlay's exact path set and hashes.
 - Hardened the ARM and CI comparison selectors against malformed properties and all four result/skip-masking properties, with production-validator negative controls.
 
-Those changes remain in [phase37_arm.py](/Users/jon/projects/gamebloke/tests/gates/phase37_arm.py), [phase37_compare.py](/Users/jon/projects/gamebloke/tests/gates/phase37_compare.py), and [test_phase37_compare.py](/Users/jon/projects/gamebloke/tests/gates/test_phase37_compare.py).
+Those changes remain in [phase37_arm.py](tests/gates/phase37_arm.py), [phase37_compare.py](tests/gates/phase37_compare.py), and [test_phase37_compare.py](tests/gates/test_phase37_compare.py).
 
 ## Verification
 

@@ -15,7 +15,7 @@ covered_files:
   - "tests/gates/phase37_arm.py"
   - "tests/gates/test_phase37_arm.py"
   - "tests/timer_test.c"
-covered_digest: "v4:sha256:a712989b6149bbc4c2ad1e3216582a21bf9cff6d18a96ecc7309b2909d4ed6c6"
+covered_digest: "v4:sha256:8e5f627a301cc94ea7a5f81ce4b519d067a52b36f76ba0f2ff1941410579030f"
 behavior_unverified: 0
 ---
 

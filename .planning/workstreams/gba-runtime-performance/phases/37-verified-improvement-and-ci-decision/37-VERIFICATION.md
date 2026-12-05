@@ -15,7 +15,7 @@ covered_files:
   - "tests/gates/phase37_arm.py"
   - "tests/gates/phase37_compare.py"
   - "tests/gates/test_phase37_compare.py"
-covered_digest: "v4:sha256:8c08c0aa005b0e8c67611ae6693b4a91791df98e7445a5b036bdcf18b929d470"
+covered_digest: "v4:sha256:275aec147ee5f8ebaaa56580fc7f3312b5972ed649e9091a5a8e56b1b4fae896"
 behavior_unverified: 0
 ---
 
