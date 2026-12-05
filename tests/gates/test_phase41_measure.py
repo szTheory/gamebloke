@@ -1083,6 +1083,114 @@ class ReceiptShapeTests(ValidateCase):
         self.assertEqual(self.receipt["task_driver_sha256"], measure.script_sha256())
 
 
+TEST_NAME = "gates.phase41.measure.unit"
+INVENTORY_ROW = TEST_NAME + " gate,unit"
+ROW_BEFORE = "gates.phase37.receipts.unit gate,unit"
+ROW_AFTER = "gates.python.nc.broken_arm control,gate"
+
+
+def check_inventory(text: str) -> Optional[str]:
+    """Return the first reason the inventory text is wrong, or None."""
+    rows = text.splitlines()
+    if rows.count(INVENTORY_ROW) != 1:
+        return "row-count"
+    index = rows.index(INVENTORY_ROW)
+    if index == 0 or index + 1 >= len(rows) or rows[index - 1] != ROW_BEFORE or \
+            rows[index + 1] != ROW_AFTER:
+        return "row-position"
+    keys = [row.encode("utf-8") for row in rows]
+    if keys != sorted(keys):
+        return "not-sorted"
+    if [row for row in rows if row.startswith("gates.phase41.")] != [INVENTORY_ROW]:
+        return "other-phase41-row"
+    return None
+
+
+def check_registration(text: str) -> Optional[str]:
+    """Return the first reason the cmake registration text is wrong, or None."""
+    names = re.findall(r"gates\.phase41\.[A-Za-z0-9_.${}-]+", text)
+    if names != [TEST_NAME] * len(names) or len(names) != 2:
+        return "name-count"
+    block = re.search(r"gbl_add_test\(\s*NAME " + re.escape(TEST_NAME) + r"\s+(.*?)\)\n", text, re.S)
+    if block is None:
+        return "not-registered"
+    body = " ".join(block.group(1).split())
+    for part in ("LABELS gate unit", "-B -m unittest -v test_phase41_measure",
+                 'WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates"'):
+        if part not in body:
+            return "missing-" + part.split()[0].lower()
+    if "set_tests_properties(%s PROPERTIES TIMEOUT 60)" % TEST_NAME not in text:
+        return "timeout"
+    return None
+
+
+class RegistrationTests(unittest.TestCase):
+    def inventory(self) -> str:
+        return (REPO / "tests" / "inventory" / "ci.txt").read_text()
+
+    def registration(self) -> str:
+        return (REPO / "tests" / "ci_gates.cmake").read_text()
+
+    def test_repository_files_pass_the_checks(self):
+        self.assertIsNone(check_inventory(self.inventory()))
+        self.assertIsNone(check_registration(self.registration()))
+
+    def test_inventory_mutations_are_refused(self):
+        text = self.inventory()
+        row = INVENTORY_ROW + "\n"
+        rows = text.splitlines(keepends=True)
+        swapped = list(rows)
+        at = swapped.index(row)
+        swapped[at - 1], swapped[at] = swapped[at], swapped[at - 1]
+        extra = text.replace(row, row + "gates.phase41.other.unit gate,unit\n")
+        cases = (("missing", text.replace(row, ""), "row-count"),
+                 ("duplicated", text.replace(row, row + row), "row-count"),
+                 ("out of order", "".join(swapped), "row-position"),
+                 ("moved to the end", text.replace(row, "") + row, "row-position"),
+                 ("another phase41 row", extra, "row-position"))
+        for name, mutated, reason in cases:
+            with self.subTest(case=name):
+                self.assertEqual(check_inventory(mutated), reason)
+        keys = [r.encode("utf-8") for r in text.splitlines()]
+        self.assertEqual(keys, sorted(keys))
+
+    def test_registration_mutations_are_refused(self):
+        text = self.registration()
+        cases = (
+            ("not registered", text.replace("NAME " + TEST_NAME, "NAME gates.phase41.renamed"),
+             "name-count"),
+            ("wrong module", text.replace("-m unittest -v test_phase41_measure",
+                                          "-m unittest -v test_phase37_arm"),
+             "missing--b"),
+            ("wrong labels", text.replace("NAME %s\n    LABELS gate unit" % TEST_NAME,
+                                          "NAME %s\n    LABELS gate" % TEST_NAME),
+             "missing-labels"),
+            ("timeout", text.replace("set_tests_properties(%s PROPERTIES TIMEOUT 60)" % TEST_NAME,
+                                     "set_tests_properties(%s PROPERTIES TIMEOUT 600)" % TEST_NAME),
+             "timeout"),
+            ("second test", text + "\ngbl_add_test(NAME gates.phase41.speed.unit)\n", "name-count"),
+        )
+        for name, mutated, reason in cases:
+            with self.subTest(case=name):
+                self.assertTrue(mutated != text)
+                self.assertEqual(check_registration(mutated), reason)
+
+    def test_no_threshold_or_measurement_test_is_registered(self):
+        text = self.registration()
+        self.assertEqual(len(re.findall(r"phase41", text)), 3)
+        for path in (REPO / "tests").rglob("*.cmake"):
+            if path.name == "ci_gates.cmake":
+                continue
+            self.assertNotIn("phase41", path.read_text(), path.name)
+
+    def test_diagnostics_defines_one_driver_and_registers_no_test_for_it(self):
+        text = (REPO / "tests" / "diagnostics.cmake").read_text()
+        self.assertEqual(text.count("add_executable(rkanoid_measure"), 1)
+        for line in text.splitlines():
+            if "add_test" in line or "gbl_add_test" in line:
+                self.assertNotIn("rkanoid_measure", line)
+
+
 class CompatTests(unittest.TestCase):
     def pattern(self) -> "re.Pattern[str]":
         parts = [
