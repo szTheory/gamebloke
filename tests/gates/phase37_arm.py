@@ -45,6 +45,9 @@ OWNER_FILES = (
     "tests/gates/contract_case.cmake", "tests/inventory/ci.txt",
     "tests/libretro_frontend_test.c",
 )
+# Nothing builds from AGENTS.md and reconstruction takes it from the supplement,
+# where it is still covered by candidate_rows_sha256; live drift is recorded, not refused.
+LIVE_UNCHECKED = frozenset({"AGENTS.md"})
 TASK_FILES = (
     ".planning/config.json", "scripts/verify-phase37-fast.sh",
     "scripts/check-workflow.sh", "tests/gates/phase37_arm.py",
@@ -616,12 +619,7 @@ def run_admitted(args: argparse.Namespace) -> dict[str, Any]:
                 candidate_identity.get("patch_sha256") != candidate_doc["patch"].get("sha256") or \
                 candidate_identity.get("reverse_check") != "passed":
             fail("reconstruction", "candidate-fingerprint-mismatch", str(candidate_identity))
-        for rel in OWNER_FILES:
-            current = sha_file(root / rel)
-            observed = sha_file(source_root / rel)
-            if current != observed:
-                fail("reconstruction", "owner-overlay-mismatch", rel)
-            owner_overlays[rel] = current
+        owner_overlays, live_unchecked = verify_owner_overlays(root, source_root)
         collection_adapter = allow_candidate_collection_overlay(
             source_root, phase35_authority, receipt_authority, candidate_rows)
         source = source_identity(source_root)
@@ -633,6 +631,7 @@ def run_admitted(args: argparse.Namespace) -> dict[str, Any]:
         source["reverse_check"] = candidate_identity["reverse_check"]
         candidate_identity["collection_adapter"] = collection_adapter
         candidate_identity["owner_overlay_hashes"] = owner_overlays
+        candidate_identity["owner_live_unchecked"] = live_unchecked
         stages["reconstruction"] = candidate_identity
         task_build_root.mkdir(mode=0o700)
         shared_toolchain = root / "build/toolchains"
@@ -1506,10 +1505,77 @@ def measure_cost(args: argparse.Namespace) -> dict[str, Any]:
     return receipt
 
 
+def verify_owner_overlays(root: Path, source_root: Path) -> tuple[dict[str, str], dict[str, Any]]:
+    overlays: dict[str, str] = {}
+    live_unchecked: dict[str, Any] = {}
+    for rel in OWNER_FILES:
+        current = sha_file(root / rel)
+        observed = sha_file(source_root / rel)
+        if rel in LIVE_UNCHECKED:
+            live_unchecked[rel] = {"live_sha256": current, "supplement_sha256": observed,
+                                   "matches": current == observed}
+        elif current != observed:
+            fail("reconstruction", "owner-overlay-mismatch", rel)
+        overlays[rel] = current
+    return overlays, live_unchecked
+
+
+def owner_preflight(root: Path) -> dict[str, Any]:
+    evidence = root / "private/phase35-matched-release-baseline/evidence"
+    supplement = evidence / "source-supplement"
+    manifest_path = evidence / "source-supplement-manifest.json"
+    required = (
+        (evidence / "phase35-release-receipt.json", False),
+        (manifest_path, False),
+        (supplement, True),
+        (root / "private/phase36-sampled-bottleneck/evidence/candidate/candidate.patch", False),
+    )
+    for path, is_dir in required:
+        ok = path.is_dir() if is_dir else path.is_file()
+        if not ok:
+            fail("preflight", "private-evidence-missing",
+                 f"private evidence missing: {path} (private/ is gitignored, so this route is "
+                 "local-only and cannot run from a fresh clone)")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        rows = {row["path"]: row for row in manifest["files"]}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        fail("preflight", "owner-supplement-corrupt", f"manifest unreadable: {exc}")
+    for rel in OWNER_FILES:
+        row = rows.get(rel)
+        target = supplement / rel
+        if row is None or not target.is_file():
+            fail("preflight", "private-evidence-missing",
+                 f"private evidence missing: supplement file {rel} (local-only route)")
+        if sha_file(target) != row.get("sha256"):
+            fail("preflight", "owner-supplement-corrupt", rel)
+    try:
+        _overlays, live_unchecked = verify_owner_overlays(root, supplement)
+    except ArmError as exc:
+        if exc.code != "owner-overlay-mismatch":
+            raise
+        rel = exc.detail
+        live, pinned = sha_file(root / rel), sha_file(supplement / rel)
+        fail("preflight", "owner-file-drifted",
+             f"owner build file {rel} drifted from the Phase 35 supplement "
+             f"(live {live[:8]} != supplement {pinned[:8]}); restore the file or deliberately re-pin")
+    return {"owner_files": len(OWNER_FILES), "live_unchecked": live_unchecked}
+
+
+def run_preflight() -> None:
+    result = owner_preflight(ROOT)
+    notes = ", ".join(
+        f"{rel} live {'matches' if info['matches'] else 'differs'}"
+        for rel, info in sorted(result["live_unchecked"].items()))
+    print(f"phase37-arm: preflight ok; {result['owner_files']} owner files checked; "
+          f"live-unchecked: {notes}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
     subs.add_parser("self-test")
+    subs.add_parser("preflight")
     selector = subs.add_parser("check-selector")
     selector.add_argument("--build-dir", required=True)
     admitted = subs.add_parser("admitted")
@@ -1530,6 +1596,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "self-test":
             test_self()
+        elif args.command == "preflight":
+            run_preflight()
         elif args.command == "check-selector":
             check_selector(args)
         elif args.command == "admitted":

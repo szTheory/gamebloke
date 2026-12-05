@@ -44,5 +44,6 @@ esac
 run_id=$(date -u +%Y%m%dT%H%M%SZ)-$$
 build_dir="$repo_root/build/gamebloke-phase37-fast-$run_id"
 
+python3 -B "$repo_root/tests/gates/phase37_arm.py" preflight
 python3 -B "$repo_root/tests/gates/phase37_arm.py" fast \
   --bin "$bin_dir" --build-dir "$build_dir" --receipt "$receipt"
