@@ -88,7 +88,7 @@
     "default": "medium",
     "routing_tier_defaults": {
       "light": "xhigh",
-      "standard": "xhigh",
+      "standard": "medium",
       "heavy": "high"
     }
   },
@@ -100,11 +100,11 @@
       "haiku": "gpt-6-luna"
     },
     "claude": {
-      "opus": "claude-opus-5-5",
+      "opus": "claude-sonnet-5-5",
       "sonnet": "claude-sonnet-5-5",
       "haiku": "claude-haiku-5-5"
     }
   },
-  "runtime": "codex",
+  "runtime": "claude",
   "granularity": "standard"
 }

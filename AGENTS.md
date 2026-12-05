@@ -46,10 +46,12 @@ Use the interactive `$gsd-new-milestone` workflow for milestone kickoff. A
 selected product direction informs discovery. Preserve the workflow's scope,
 research, requirements, and roadmap reviews before advancing to a phase.
 
-Use Codex for OpenGSD until the owner explicitly switches runtimes. The owner
-switches between Codex and Claude regularly; preserve both runtime model mappings
-in `.planning/config.json`, which is the source of truth for model and effort
-routing. Resolve each agent's model and effort together before dispatch.
+Use Claude for OpenGSD (owner switched from Codex on 2026-12-04) until the
+owner explicitly switches runtimes again. The owner switches between Codex and
+Claude regularly; preserve both runtime model mappings in
+`.planning/config.json`, which is the source of truth for model and effort
+routing (`runtime` selects the active one). Resolve each agent's model and
+effort together before dispatch.
 
 At each new-milestone boundary, first refresh the rolling roadmap across near-,
 mid-, and long-term horizons, with concrete next-scope alternatives and the
