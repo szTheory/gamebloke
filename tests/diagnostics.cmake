@@ -116,6 +116,11 @@ if(GBL_LANE STREQUAL "diagnostics" AND GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
     target_compile_definitions(phase35_rkanoid PRIVATE
       "GBL_LIBRETRO_BUILD_VERSION=\"${GBL_LIBRETRO_BUILD_VERSION}\"")
     target_link_libraries(phase35_rkanoid PRIVATE gamebloke_core gbl_warnings)
+    add_executable(rkanoid_witness
+      tests/witness/rkanoid_witness.c
+      runner/sha256.c)
+    target_include_directories(rkanoid_witness PRIVATE include src runner)
+    target_link_libraries(rkanoid_witness PRIVATE gamebloke_core gbl_warnings)
     set_tests_properties(homebrew.rkanoid.gameplay PROPERTIES
       ENVIRONMENT
         "GBL_PHASE35_OUTPUT=${CMAKE_BINARY_DIR}/phase35-armed/collection.json;GBL_PHASE35_SAMPLES=1")
