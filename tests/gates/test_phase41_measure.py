@@ -68,6 +68,39 @@ sys.stdout.write(json.dumps(record) + "\\n")
 ''' % {"env": MUTATE_ENV}
 
 
+WITNESS_STUB_SOURCE = '''
+import json, os, sys
+
+def option(name):
+    return sys.argv[sys.argv.index(name) + 1]
+
+label = option("--label")
+table = {}
+path = os.environ.get("%(env)s")
+if path:
+    with open(path) as handle:
+        table = json.load(handle)
+dump = os.environ.get("%(argv)s")
+if dump:
+    with open(dump, "w") as handle:
+        json.dump(sys.argv[1:], handle)
+change = table.get(label, {})
+if "__exit" in change:
+    sys.stderr.write("rkanoid-witness: run-failed\\n")
+    sys.exit(change["__exit"])
+last = int(option("--first-epoch")) + int(option("--epochs")) - 1
+sample = {"epoch": last, "frame_sha256": "f" * 64, "ram_sha256": "a" * 64}
+record = {"schema": "gamebloke.rkanoid-witness-run/1", "label": label,
+          "final_cycles": 3006350, "samples": [sample]}
+for key, value in change.items():
+    if key in ("frame_sha256", "ram_sha256"):
+        sample[key] = value
+    elif not key.startswith("__"):
+        record[key] = value
+sys.stdout.write(json.dumps(record) + "\\n")
+''' % {"env": MUTATE_ENV, "argv": "PHASE41_STUB_ARGV"}
+
+
 class FakeClock:
     def __init__(self, jump_at: int = -1):
         self.calls = 0
@@ -100,6 +133,9 @@ class StubRoot:
         self.driver.write_text("#!%s\n%s" % (sys.executable, STUB_SOURCE))
         self.driver.chmod(0o755)
         self.table = self.root / "mutation.json"
+        self.witness = self.root / "stub_witness.py"
+        self.witness.write_text("#!%s\n%s" % (sys.executable, WITNESS_STUB_SOURCE))
+        self.witness.chmod(0o755)
         self.sched = measure.derive_schedule(self.root)
 
     def close(self) -> None:
@@ -603,6 +639,135 @@ class OwnerDecisionTests(StubCase):
         text = SCRIPT_PATH.read_text()
         for word in ("retry", "hle(", "bios_bytes", "gba_bios"):
             self.assertNotIn(word, text.lower().replace("no retry", ""), word)
+
+
+class WitnessCrosscheckTests(StubCase):
+    def with_witness(self, mutation: Optional[Dict[str, Any]] = None) -> Finished:
+        return self.stub.finish(mutation=mutation if mutation is not None else {},
+                                witness_driver=self.stub.witness)
+
+    def test_equal_witness_passes_and_is_recorded(self):
+        done = self.with_witness()
+        self.assertEqual(done.code, 0, done.err)
+        self.assertTrue(done.out.rstrip().endswith("witness_crosscheck=equal"), done.out)
+        check = done.receipt["workload"]["witness_crosscheck"]
+        self.assertEqual(sorted(check), sorted(["performed", "equal", "final_cycles",
+                                                "frame_sha256", "ram_sha256", "record"]))
+        self.assertTrue(check["performed"] and check["equal"])
+        self.assertEqual(check["final_cycles"], 3006350)
+        retained = done.receipt["retained_reports"]
+        self.assertIn("witness_driver", retained)
+        self.assertIn("witness_crosscheck", retained)
+        self.assertTrue((done.run_dir / "records" / "witness-crosscheck.json").is_file())
+
+    def test_each_guest_field_mismatch_refuses_without_a_receipt(self):
+        self.assertEqual(self.with_witness().code, 0)
+        cases = (("final_cycles", 3006351), ("frame_sha256", "9" * 64), ("ram_sha256", "9" * 64))
+        for field, value in cases:
+            with self.subTest(field=field):
+                with self.assertRaises(measure.MeasureError) as caught:
+                    self.with_witness({"witness-crosscheck": {field: value}})
+                self.assertEqual(caught.exception.code, "witness-crosscheck-mismatch")
+                self.assertEqual(caught.exception.detail, field)
+                newest = sorted(self.stub.root.glob("fin-*"), key=lambda p: int(p.name[4:]))[-1]
+                self.assertFalse((newest / "measurement.json").exists())
+
+    def test_witness_failure_and_missing_driver_refuse(self):
+        self.assertEqual(self.with_witness().code, 0)
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.with_witness({"witness-crosscheck": {"__exit": 1}})
+        self.assertEqual(caught.exception.code, "witness-crosscheck-mismatch")
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.stub.finish(mutation={}, witness_driver=self.stub.root / "absent")
+        self.assertEqual(caught.exception.code, "witness-driver-missing")
+
+    def test_skipped_path_records_performed_false(self):
+        done = self.stub.finish(mutation={})
+        self.assertEqual(done.code, 0)
+        self.assertTrue(done.out.rstrip().endswith("witness_crosscheck=skipped"), done.out)
+        check = done.receipt["workload"]["witness_crosscheck"]
+        self.assertFalse(check["performed"])
+        self.assertFalse(check["equal"])
+        self.assertEqual(check["reason"], "driver-override")
+        self.assertNotIn("witness_driver", done.receipt["retained_reports"])
+
+    def test_witness_receives_the_derived_schedule(self):
+        dump = self.stub.root / "witness-argv.json"
+        with mock.patch.dict(os.environ, {"PHASE41_STUB_ARGV": str(dump)}):
+            self.assertEqual(self.with_witness().code, 0)
+        argv = json.loads(dump.read_text())
+
+        def value(name: str) -> str:
+            return argv[argv.index(name) + 1]
+        self.assertEqual(value("--events"), self.stub.sched["events"])
+        self.assertEqual(value("--first-epoch"), "3")
+        self.assertEqual(value("--epochs"), "8")
+        self.assertEqual(value("--block-size"), "40")
+        self.assertEqual(value("--bonusx-offset"), "34")
+        self.assertEqual(value("--ret-menu"), "0x0800018c")
+        self.assertEqual(value("--ret-game"), "0x080001a8")
+        self.assertEqual(value("--blocks-size"), "0x1950")
+        self.assertEqual(value("--label"), "witness-crosscheck")
+
+    def test_crosscheck_function_compares_three_fields_not_two(self):
+        run_dir = self.stub.root / "direct"
+        (run_dir / "records").mkdir(parents=True)
+        measured = {"final_cycles": 3006350, "frame_sha256": "f" * 64, "ram_sha256": "9" * 64}
+        with self.assertRaises(measure.MeasureError) as caught:
+            measure.witness_crosscheck(self.stub.root, self.stub.sched, self.stub.witness,
+                                       self.stub.fixture, "c" * 64, measured, run_dir, 30.0)
+        self.assertEqual(caught.exception.detail, "ram_sha256")
+
+
+class ControlStopTests(StubCase):
+    def setup_build(self, mutation: Dict[str, Any]) -> Path:
+        build = self.stub.root / "build" / "diagnostics-arm"
+        (build / "generated" / "fixtures").mkdir(parents=True)
+        shutil.copy2(self.stub.driver, build / measure.DRIVER_TARGET)
+        (build / "generated" / "fixtures" / "owned-arm-swi.gba").write_bytes(b"synthetic swi")
+        self.stub.table.write_text(json.dumps(mutation))
+        return build
+
+    def run_control(self, mutation: Dict[str, Any], *extra: str) -> Any:
+        self.setup_build(mutation)
+        args = measure.build_parser().parse_args(["control-stop"] + list(extra))
+        out = io.StringIO()
+        with mock.patch.object(measure, "ROOT", self.stub.root), \
+                mock.patch.dict(os.environ, {MUTATE_ENV: str(self.stub.table)}), \
+                contextlib.redirect_stdout(out):
+            code = measure.control_stop_command(args)
+        return code, out.getvalue()
+
+    SWI = {"cpu_stopped": 1, "cpu_stop_reason": 6, "last_termination": 2, "last_reason": 8,
+           "stop": "guest-stopped", "epoch_reached": 0}
+
+    def test_swi_stop_is_observed_and_a_decision_is_written(self):
+        code, out = self.run_control({"control-stop": self.SWI})
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "phase41-measure: control-stop ok cpu_stop=GBL_CPU_STOP_SWI_NO_BIOS "
+                              "class=bios-none owner_decision_written=yes\n")
+        file = self.stub.root / "build" / "phase41-control" / "OWNER-DECISION.md"
+        self.assertTrue(file.is_file())
+        self.assertIn("GBL_CPU_STOP_SWI_NO_BIOS", file.read_text())
+        self.assertEqual(list(self.stub.root.glob("private/**/OWNER-DECISION.md")), [])
+
+    def test_no_stop_refuses_control_stop_not_observed(self):
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.run_control({})
+        self.assertEqual(caught.exception.code, "control-stop-not-observed")
+        self.assertFalse((self.stub.root / "build" / "phase41-control").exists())
+
+    def test_other_stop_does_not_pass_the_control(self):
+        other = dict(self.SWI, cpu_stop_reason=9)
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.run_control({"control-stop": other})
+        self.assertEqual(caught.exception.code, "control-stop-not-observed")
+
+    def test_scratch_inside_the_measurement_tree_is_refused(self):
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.run_control({"control-stop": self.SWI}, "--scratch",
+                             "private/phase41-measurement/evidence/control")
+        self.assertEqual(caught.exception.code, "evidence-root-unsafe")
 
 
 class CompatTests(unittest.TestCase):

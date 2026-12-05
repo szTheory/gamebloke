@@ -40,6 +40,13 @@ DEFAULT_TIMEOUT = 30.0
 DRIVER_OUTPUT_LIMIT = 65536
 BUILD_TIMEOUT = 900.0
 DRIVER_TARGET = "rkanoid_measure"
+WITNESS_TARGET = "rkanoid_witness"
+DEFAULT_CONTROL_SCRATCH = "build/phase41-control"
+CONTROL_FIXTURE_RELATIVE = "generated/fixtures/owned-arm-swi.gba"
+CONTROL_SAMPLE_ID = "control-stop"
+SWI_NO_BIOS = 6
+STOPPED_TERMINATION = 2
+GUEST_STOP_REASON = 8
 DEFAULT_EVIDENCE_ROOT = "private/phase41-measurement/evidence"
 DEFAULT_BUILD_DIR = "build/diagnostics-arm"
 FIXTURE_RELATIVE = ("private/phase35-matched-release-baseline/evidence/fixture/"
@@ -442,7 +449,8 @@ def build_driver(build_dir: Path) -> Dict[str, str]:
         raise MeasureError("build", "build-not-release",
                            "CMAKE_BUILD_TYPE is %r" % cache.get("CMAKE_BUILD_TYPE"))
     try:
-        run_bounded(["cmake", "--build", str(build_dir), "--target", DRIVER_TARGET],
+        run_bounded(["cmake", "--build", str(build_dir), "--target", DRIVER_TARGET,
+                     WITNESS_TARGET],
                     timeout=BUILD_TIMEOUT, output_limit=8_000_000)
     except BenchError as exc:
         raise MeasureError("build", "driver-missing", "%s: %s" % (exc.code, exc.detail[-400:]))
@@ -639,9 +647,69 @@ def run_measurement(root: Path, *, driver: Path, fixture: Path, fixture_sha256: 
             "separation": separation, "guest_work": guest_work}
 
 
+def witness_argv(witness: Path, sched: Dict[str, Any], fixture: Path,
+                 image_sha256: str) -> List[str]:
+    facts = sched["facts"]
+    for name in ("block_size", "bonusx_offset", "ret_menu", "ret_game"):
+        if NUMBER.match(facts.get(name, "")) is None:
+            raise MeasureError("schedule", "schedule-constant-missing", name)
+    return [
+        str(witness), "--rom", str(fixture), "--image-sha256", image_sha256,
+        "--events", sched["events"], "--first-epoch", str(sched["first_epoch"]),
+        "--epochs", str(sched["epochs"]),
+        "--blocks-address", "0x%08x" % sched["blocks_address"],
+        "--blocks-size", "0x%x" % sched["blocks_size"],
+        "--block-size", str(parse_number(facts["block_size"])),
+        "--bonusx-offset", str(parse_number(facts["bonusx_offset"])),
+        "--ret-menu", facts["ret_menu"], "--ret-game", facts["ret_game"],
+        "--stack-address", "0x%08x" % sched["stack_address"],
+        "--stack-length", str(sched["stack_length"]),
+        "--label", "witness-crosscheck",
+    ]
+
+
+def witness_crosscheck(root: Path, sched: Dict[str, Any], witness_driver: Path, fixture: Path,
+                       image_sha256: str, measured: Dict[str, Any], run_dir: Path,
+                       timeout: float) -> Dict[str, Any]:
+    """Run the Phase 40 witness on the same schedule; guest work must equal the measured work."""
+    if not witness_driver.is_file():
+        raise MeasureError("witness", "witness-driver-missing", "witness driver binary is missing")
+    outcome = launch_driver(witness_argv(witness_driver, sched, fixture, image_sha256), timeout)
+    retain_raw(run_dir, "witness-crosscheck", outcome.stdout)
+    if outcome.timed_out or outcome.too_large or outcome.exit_code != 0:
+        raise MeasureError("witness", "witness-crosscheck-mismatch",
+                           "witness driver did not complete (exit %d)" % outcome.exit_code)
+    try:
+        value = strict_json_bytes(outcome.stdout, DRIVER_OUTPUT_LIMIT, "witness output")
+    except BenchError as exc:
+        raise MeasureError("witness", "witness-crosscheck-mismatch", "output " + exc.code)
+    samples = value.get("samples") if isinstance(value, dict) else None
+    if not isinstance(samples, list) or not samples or not isinstance(samples[-1], dict):
+        raise MeasureError("witness", "witness-crosscheck-mismatch", "samples missing")
+    last = samples[-1]
+    seen = {"final_cycles": value.get("final_cycles"), "frame_sha256": last.get("frame_sha256"),
+            "ram_sha256": last.get("ram_sha256")}
+    if last.get("epoch") != sched["last_epoch"]:
+        raise MeasureError("witness", "witness-crosscheck-mismatch",
+                           "epoch: last sample %r, derived %d" % (last.get("epoch"),
+                                                                   sched["last_epoch"]))
+    for field in ("final_cycles", "frame_sha256", "ram_sha256"):
+        if seen[field] != measured[field]:
+            raise MeasureError("witness", "witness-crosscheck-mismatch", field)
+    return {"performed": True, "equal": True, "final_cycles": seen["final_cycles"],
+            "frame_sha256": seen["frame_sha256"], "ram_sha256": seen["ram_sha256"],
+            "record": "records/witness-crosscheck.json"}
+
+
+def crosscheck_absent(reason: str) -> Dict[str, Any]:
+    return {"performed": False, "equal": False, "final_cycles": None, "frame_sha256": None,
+            "ram_sha256": None, "record": None, "reason": reason}
+
+
 def build_receipt(root: Path, sched: Dict[str, Any], result: Dict[str, Any], driver: Path,
                   fixture: Path, run_dir: Path, cache: Dict[str, str], started: float,
-                  driver_override: bool = False) -> Dict[str, Any]:
+                  driver_override: bool = False, crosscheck: Optional[Dict[str, Any]] = None,
+                  witness_driver: Optional[Path] = None) -> Dict[str, Any]:
     retained: Dict[str, Any] = {
         "driver": file_row(driver, root), "fixture": file_row(fixture, root),
         "oracle": file_row(root / ORACLE_RELATIVE, root),
@@ -653,6 +721,12 @@ def build_receipt(root: Path, sched: Dict[str, Any], result: Dict[str, Any], dri
     for stop in result["stops"]:
         if stop["record"] is not None:
             retained["record:" + stop["sample_id"]] = file_row(run_dir / stop["record"], root)
+    if crosscheck is None:
+        crosscheck = crosscheck_absent("series-not-completed" if result["status"] != "measured"
+                                       else "driver-override")
+    if crosscheck["performed"] and witness_driver is not None:
+        retained["witness_driver"] = file_row(witness_driver, root)
+        retained["witness_crosscheck"] = file_row(run_dir / crosscheck["record"], root)
     with open(__file__, "rb") as handle:
         task_driver_sha = hashlib.sha256(handle.read()).hexdigest()
     return {
@@ -671,6 +745,7 @@ def build_receipt(root: Path, sched: Dict[str, Any], result: Dict[str, Any], dri
                        "after the input timeline is set and ends at the last deadline"),
             "schedule_source": {ORACLE_RELATIVE: sched["oracle_sha256"],
                                 FACTS_RELATIVE: sched["facts_sha256"]},
+            "witness_crosscheck": crosscheck,
         },
         "host": {"system": platform.system(), "machine": platform.machine(),
                  "python": platform.python_version(),
@@ -706,19 +781,26 @@ def measure_command(args: argparse.Namespace) -> int:
         driver = Path(args.driver)
         driver = driver if driver.is_absolute() else root / driver
         cache: Dict[str, str] = {}
+        witness_driver: Optional[Path] = None
     else:
         build_dir = Path(args.build_dir)
         build_dir = build_dir if build_dir.is_absolute() else root / build_dir
         cache = build_driver(build_dir)
         driver = build_dir / DRIVER_TARGET
+        witness_driver = build_dir / WITNESS_TARGET
+    if args.witness_driver:
+        witness_driver = Path(args.witness_driver)
+        witness_driver = witness_driver if witness_driver.is_absolute() else root / witness_driver
     if not driver.is_file():
         raise MeasureError("build", "driver-missing", "driver binary is missing")
+    if witness_driver is not None and not witness_driver.is_file():
+        raise MeasureError("witness", "witness-driver-missing", "witness driver binary is missing")
     if sha_file(fixture) != FIXTURE_SHA256:
         raise MeasureError("fixture", "image-sha-mismatch", rel(fixture))
     run_dir = make_run_dir(evidence_root)
     return finish_run(root, driver=driver, fixture=fixture, sched=sched, run_dir=run_dir,
                       cache=cache, started=started, pairs=args.pairs, timeout=args.timeout,
-                      driver_override=bool(args.driver))
+                      driver_override=bool(args.driver), witness_driver=witness_driver)
 
 
 def safe_rel(path: Path, root: Optional[Path] = None) -> str:
@@ -750,15 +832,22 @@ def write_owner_decision(run_dir: Path, stop: Dict[str, Any], workload: Dict[str
     slot = re.search(r"-([ab])$", stop["sample_id"])
     series = re.sub(r"-pair\d+-[ab]$", "", stop["sample_id"])
     variant = "core" if slot is not None and slot.group(1) == "a" else series
+    image_name = "rkanoid-fast-smoke"
+    if workload.get("control"):
+        variant, image_name = "core", "generated diagnostic (control)"
     text = "\n".join([
         "# Owner decision required: BIOS-none stop met on the Arkanoid in-game path",
         "",
         "Status: OPEN (blocking-human). Generated by tests/gates/phase41_measure.py. "
         "Do not work around.",
         "",
+    ] + (["Note: written by the control-stop subcommand from a generated diagnostic; this is a "
+          "recorder control, not an open owner decision.", ""] if workload.get("control") else []
+         ) + [
         "## What was observed (measurement, not inference)",
-        "- Image: rkanoid-fast-smoke, sha256 %s (patched fast-boot build), profile %s." %
-        (workload["image_sha256"], workload["profile"]),
+        "- Image: %s, sha256 %s%s, profile %s." %
+        (image_name, workload["image_sha256"],
+         "" if workload.get("control") else " (patched fast-boot build)", workload["profile"]),
         "- Schedule: %s. Sample %s, variant %s." % (workload["schedule"], stop["sample_id"], variant),
         "- CPU stop: %s (cpu.stop_reason = %s), run termination %s, run reason %s." %
         (stop["cpu_stop_name"], stop["cpu_stop_reason"], stop["termination_name"],
@@ -808,7 +897,7 @@ def write_receipt(receipt_path: Path, receipt: Dict[str, Any]) -> None:
 
 def finish_run(root: Path, *, driver: Path, fixture: Path, sched: Dict[str, Any],
                run_dir: Path, cache: Dict[str, str], started: float, pairs: int,
-               timeout: float, driver_override: bool,
+               timeout: float, driver_override: bool, witness_driver: Optional[Path] = None,
                sleep: Callable[[float], None] = time.sleep,
                clock_ns: Callable[[], int] = time.monotonic_ns) -> int:
     """Run the series, record every stop, write the receipt, return the exit code."""
@@ -834,11 +923,67 @@ def finish_run(root: Path, *, driver: Path, fixture: Path, sched: Dict[str, Any]
         print("phase41-measure: stopped %s: %s" % (stop["sample_id"], stop["cause"]),
               file=sys.stderr)
         return 4
+    if witness_driver is not None:
+        crosscheck = witness_crosscheck(root, sched, witness_driver, fixture, FIXTURE_SHA256,
+                                        result["guest_work"], run_dir, timeout)
+        suffix = "witness_crosscheck=equal"
+    else:
+        crosscheck = crosscheck_absent("driver-override")
+        suffix = "witness_crosscheck=skipped"
     receipt = build_receipt(root, sched, result, driver, fixture, run_dir, cache, started,
-                            driver_override=driver_override)
+                            driver_override=driver_override, crosscheck=crosscheck,
+                            witness_driver=witness_driver)
     write_receipt(receipt_path, receipt)
-    print("phase41-measure: measured receipt=%s samples=%d unique_guest_work=1" %
-          (rel(receipt_path, root), len(result["records"])))
+    print("phase41-measure: measured receipt=%s samples=%d unique_guest_work=1 %s" %
+          (rel(receipt_path, root), len(result["records"]), suffix))
+    return 0
+
+
+def control_stop_command(args: argparse.Namespace) -> int:
+    """Run the real driver on a generated SWI diagnostic: the recorder must see a real stop."""
+    root = ROOT
+    build_dir = Path(args.build_dir)
+    build_dir = build_dir if build_dir.is_absolute() else root / build_dir
+    driver = build_dir / DRIVER_TARGET
+    if not driver.is_file():
+        raise MeasureError("control", "driver-missing", "measurement driver binary is missing")
+    fixture = Path(args.fixture) if args.fixture else build_dir / CONTROL_FIXTURE_RELATIVE
+    fixture = fixture if fixture.is_absolute() else root / fixture
+    if not fixture.is_file():
+        raise MeasureError("control", "control-fixture-missing", safe_rel(fixture, root))
+    scratch = resolve_evidence_root(args.scratch)
+    if scratch == root / "private" / "phase41-measurement" or \
+            (root / "private" / "phase41-measurement") in scratch.parents:
+        raise MeasureError("control", "evidence-root-unsafe",
+                           "the control never writes into the measurement evidence tree")
+    sched = derive_schedule(root)
+    control = dict(sched)
+    control["events"] = "0:0"
+    control["last_epoch"] = 1
+    control["deadline_cycle"] = sched["frame_cycles"] + sched["sample_offset"]
+    image_sha256 = sha_file(fixture)
+    outcome = launch_driver(
+        driver_argv(driver, control, fixture, image_sha256, "core", CONTROL_SAMPLE_ID),
+        args.timeout)
+    record, stop = classify_sample(CONTROL_SAMPLE_ID, outcome, control)
+    if stop is None:
+        raise MeasureError("control", "control-stop-not-observed",
+                           "no stop observed (cpu_stop_reason %d, termination %d, reason %d)" %
+                           (record["cpu_stop_reason"], record["last_termination"],
+                            record["last_reason"]))
+    if stop["cpu_stop_reason"] != SWI_NO_BIOS or stop["termination"] != STOPPED_TERMINATION or \
+            stop["reason"] != GUEST_STOP_REASON or stop["class"] != "bios-none":
+        raise MeasureError("control", "control-stop-not-observed",
+                           "saw kind %s class %s: %s" % (stop["kind"], stop["class"],
+                                                         stop["cause"]))
+    mkdir_private(scratch)
+    mkdir_private(scratch / "records")
+    retain_raw(scratch, CONTROL_SAMPLE_ID, outcome.stdout)
+    workload = {"schedule": control["events"], "image_sha256": image_sha256,
+                "profile": "agb/direct-start/none/rom-only", "control": True}
+    write_owner_decision(scratch, stop, workload, root=root)
+    print("phase41-measure: control-stop ok cpu_stop=%s class=%s owner_decision_written=yes" %
+          (stop["cpu_stop_name"], stop["class"]))
     return 0
 
 
@@ -878,10 +1023,15 @@ def build_parser() -> argparse.ArgumentParser:
     measure.add_argument("--evidence-root", default=DEFAULT_EVIDENCE_ROOT)
     measure.add_argument("--build-dir", default=DEFAULT_BUILD_DIR)
     measure.add_argument("--driver", default=None)
+    measure.add_argument("--witness-driver", default=None)
     measure.add_argument("--pairs", type=bounded_int(1, 12), default=6)
     measure.add_argument("--timeout", type=bounded_float(1, 120), default=DEFAULT_TIMEOUT)
     sub.add_parser("validate", help="validate a receipt (later plan)")
-    sub.add_parser("control-stop", help="stop-path control (later plan)")
+    control = sub.add_parser("control-stop", help="prove the stop recorder against a real SWI stop")
+    control.add_argument("--build-dir", default=DEFAULT_BUILD_DIR)
+    control.add_argument("--fixture", default=None)
+    control.add_argument("--scratch", default=DEFAULT_CONTROL_SCRATCH)
+    control.add_argument("--timeout", type=bounded_float(1, 120), default=DEFAULT_TIMEOUT)
     return parser
 
 
@@ -890,6 +1040,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         args = build_parser().parse_args(argv)
         if args.command == "measure":
             return measure_command(args)
+        if args.command == "control-stop":
+            return control_stop_command(args)
         raise MeasureError("arguments", "arguments-invalid",
                            "subcommand not available: %s" % (args.command,))
     except MeasureError as exc:
