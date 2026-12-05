@@ -1,1 +1,1 @@
-workstreams/arkanoid-gameplay-witness/REQUIREMENTS.md
+workstreams/libretro-session-throughput/REQUIREMENTS.md

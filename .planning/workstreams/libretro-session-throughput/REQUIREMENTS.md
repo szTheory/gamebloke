@@ -43,11 +43,22 @@ Deferred, not in the current roadmap: BIOS-less SWI/HLE, backup media, test-ROM 
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
+| SESS-01 | Phase 42 | Pending |
+| SESS-02 | Phase 42 | Pending |
+| SESS-03 | Phase 42 | Pending |
+| SESS-04 | Phase 42 | Pending |
+| PROF-01 | Phase 43 | Pending |
+| PROF-02 | Phase 43 | Pending |
+| PROF-03 | Phase 43 | Pending (conditional on PROF-02 promote) |
+| PROF-04 | Phase 43 | Pending |
+| TRACE-01 | Phase 44 | Pending |
+| TRACE-02 | Phase 44 | Pending |
+| TRACE-03 | Phase 44 | Pending |
 
 **Coverage:**
 - v1 requirements: 11 total
-- Mapped to phases: 0
-- Unmapped: 11 ⚠️
+- Mapped to phases: 11
+- Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-12-05*
