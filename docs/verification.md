@@ -335,7 +335,9 @@ Some Phase 37 gates read receipts and evidence under ignored `private/`, which a
 fresh clone does not have. The gates covered here are the Phase 37 arm commands
 (preflight, admitted, fast, measure-cost), the Phase 37 compare commands
 (preflight, collect, ci-selector-check, validate) and
-`scripts/verify-phase37-fast.sh`, which Phases 40-41 consume. On a fresh clone
+`scripts/verify-phase37-fast.sh`. Phase 41 does not consume that script: it
+imports read-only helpers from `phase35_benchmark.py` and carries its own
+private-evidence guard (see the In-game measurement section). On a fresh clone
 each of them exits 2 with the reason `private-evidence-missing` and a message
 saying the route is local-only. They create no directory and run no subprocess.
 The unit tests build synthetic trees and never need `private/`, so CI proves the
@@ -357,8 +359,11 @@ re-invokes it inside a clone that has no `private/`.
 exit 2 with one of these reason codes: report-malformed, receipt-wrong-schema,
 receipt-malformed, receipt-not-passing, receipt-digest-mismatch, stale-digest,
 stale-driver, receipt-ceiling-violated, receipt-path-escape. Retained reports
-that are absent are listed rather than silently skipped. The command is hermetic
-and runs without `private/`.
+that are absent are listed rather than silently skipped, and the command still
+exits 0. Phase 41 `validate` differs: without `--require-files` an absent
+retained report is not listed as acceptable but reported as `validate partial`
+with exit 5. This is a recorded difference between the two validators, not
+reconciled. The command is hermetic and runs without `private/`.
 
 ## Arkanoid menu-to-game witness
 
@@ -470,9 +475,10 @@ range-checked, and reaches the driver only as validated arguments.
 
 ### Open limits
 
-The linux-x64 locked toolchain archive is assumed to ship `nm` and `objdump`
-like the arm64 archive; a difference fails visibly with
-`locked-toolchain-tool-missing` (confirmed or not by the hosted job). Phase 41
+The linux-x64 locked toolchain archive ships `nm` and `objdump` like the arm64
+archive: this is confirmed by the hosted linux arm lanes that passed on PRs
+#16-#18 (2026-12-05). A difference in a future archive still fails visibly with
+`locked-toolchain-tool-missing`. Phase 41
 measures the workload and triages stop reasons; nothing here is a performance
 claim.
 
@@ -565,6 +571,10 @@ facts change.
 `control-stop` runs the real driver on a generated SWI diagnostic to prove the
 stop recorder against a real stop. Its `--scratch` directory must be a
 subdirectory under `build/` and outside the build tree.
+
+Phase 41 `validate` reports `partial` (exit 5) when retained reports are absent
+and `--require-files` is not given, while Phase 37 `validate` lists absent
+retained reports and exits 0; the difference is recorded, not reconciled.
 
 Exit codes: 0 measured (or `validate ok`); 2 refusal (including
 `private-evidence-missing`); 3 owner decision; 4 a stop was recorded and the
