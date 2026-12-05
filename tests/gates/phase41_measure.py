@@ -1070,6 +1070,20 @@ PERMITTED_ROOTS = (("private",), ("build",), ("tests", "gates"), ("tests", "witn
 NOT_MEASURED_IDS = tuple(item["id"] for item in NOT_MEASURED)
 FOLLOW_ON_IDS = tuple(item["id"] for item in FOLLOW_ON)
 VALIDATE_KIND = "measurement"
+RECEIPT_KEYS = frozenset((
+    "schema", "status", "created_utc", "ceiling", "workload", "host", "driver",
+    "task_driver_sha256", "series", "variants", "paired_deltas", "guest_work", "separation",
+    "stops", "stops_statement", "not_measured", "followon", "retained_reports", "error",
+    "total_elapsed_seconds"))
+WORKLOAD_KEYS = frozenset((
+    "schedule", "press_cycle", "hold_frames", "release_cycle", "last_epoch", "deadline_cycle",
+    "image_sha256", "profile", "window", "schedule_source", "witness_crosscheck"))
+DRIVER_KEYS = frozenset(("path", "sha256", "target", "override"))
+GUEST_WORK_KEYS = frozenset((
+    "equal", "image_sha256", "events_sha256", "epoch_reached", "final_cycles",
+    "retired_instructions", "frame_sha256", "ram_sha256"))
+FIXED_ROWS = ("driver", "fixture", "oracle", "facts", "witness_driver", "witness_crosscheck")
+PARTIAL_EXIT = 5
 _ANY = object()
 
 
@@ -1124,6 +1138,17 @@ def check_shape(data: Dict[str, Any]) -> None:
     for key, kind in (("path", str), ("sha256", "hex"), ("target", str), ("override", bool)):
         need(data["driver"], key, kind, "driver.")
     need(data["guest_work"], "equal", bool, "guest_work.")
+    for key, kind in (("image_sha256", "hex"), ("events_sha256", "hex"), ("epoch_reached", int),
+                      ("final_cycles", int), ("retired_instructions", int),
+                      ("frame_sha256", "hex"), ("ram_sha256", "hex")):
+        need(data["guest_work"], key, kind, "guest_work.")
+    for name, allowed, node in (("", RECEIPT_KEYS, data),
+                                ("workload.", WORKLOAD_KEYS, work),
+                                ("driver.", DRIVER_KEYS, data["driver"]),
+                                ("guest_work.", GUEST_WORK_KEYS, data["guest_work"])):
+        for key in sorted(node):
+            if key not in allowed:
+                raise invalid("receipt-malformed", "unknown key %s%s" % (name, key))
     for group in ("paired_deltas", "separation"):
         for series in SERIES_IDS:
             need(data[group], series, dict, group + ".")
@@ -1182,6 +1207,140 @@ def check_ceiling(data: Dict[str, Any]) -> None:
                           "followon %s is started" % item.get("id"))
 
 
+def mismatch(field: str, what: str = "differs from the pinned or re-derived value") -> MeasureError:
+    return invalid("receipt-workload-mismatch", "%s %s" % (field, what))
+
+
+def check_workload(data: Dict[str, Any], sched: Dict[str, Any]) -> List[str]:
+    """Compare the receipt's workload to the repository; return the expected sample ids."""
+    work = data["workload"]
+    expected: Dict[str, Any] = {
+        "schedule": sched["events"], "press_cycle": sched["press_cycle"],
+        "hold_frames": sched["hold_frames"], "release_cycle": sched["release_cycle"],
+        "last_epoch": sched["last_epoch"], "deadline_cycle": sched["deadline_cycle"],
+        "image_sha256": FIXTURE_SHA256}
+    for key, value in expected.items():
+        if work[key] != value:
+            raise mismatch("workload.%s" % key)
+    sources = {ORACLE_RELATIVE: sched["oracle_sha256"], FACTS_RELATIVE: sched["facts_sha256"]}
+    for key in sorted(set(sources) | set(work["schedule_source"])):
+        if work["schedule_source"].get(key) != sources.get(key):
+            raise mismatch("workload.schedule_source.%s" % key)
+    guest = data["guest_work"]
+    for key, value in (("image_sha256", FIXTURE_SHA256),
+                       ("events_sha256", events_digest(sched["events"])),
+                       ("epoch_reached", sched["last_epoch"])):
+        if guest[key] != value:
+            raise mismatch("guest_work.%s" % key)
+    check = work["witness_crosscheck"]
+    for key in ("events_sha256", "final_cycles", "frame_sha256", "ram_sha256"):
+        if check.get(key) != guest[key]:
+            raise mismatch("workload.witness_crosscheck.%s" % key,
+                           "differs from guest_work.%s" % key)
+    ids: List[str] = []
+    series = data["series"]
+    if set(series) != set(SERIES_IDS):
+        raise invalid("receipt-malformed", "series keys are not exactly %s" % ", ".join(SERIES_IDS))
+    for sid in SERIES_IDS:
+        where = "series.%s." % sid
+        entry = series[sid]
+        pairs = need(entry, "pairs", int, where)
+        if not 1 <= pairs <= 12:
+            raise invalid("receipt-malformed", "%spairs is outside 1..12" % where)
+        order = abba_order(pairs)
+        if need(entry, "order", list, where) != ["".join(pair) for pair in order]:
+            raise invalid("receipt-malformed", "%sorder differs from the ABBA order" % where)
+        labels = ["%s-pair%d-%s" % (sid, i, slot) for i, slots in enumerate(order)
+                  for slot in slots]
+        if need(entry, "sample_ids", list, where) != labels:
+            raise invalid("receipt-malformed", "%ssample_ids differ from the matched-pair labels"
+                          % where)
+        ids.extend(labels)
+    variants = data["variants"]
+    names = {"%s/%s" % (sid, variant) for sid in SERIES_IDS for variant in ("core", sid)}
+    if not variants:
+        raise invalid("receipt-malformed", "variants is empty")
+    if set(variants) != names:
+        raise invalid("receipt-malformed", "variants keys are not exactly %s" %
+                      ", ".join(sorted(names)))
+    for name in sorted(names):
+        where = "variants.%s." % name
+        entry = variants[name]
+        samples = need(entry, "samples", list, where)
+        values = need(entry, "elapsed_ns_values", list, where)
+        if not samples or len(samples) != len(values) or \
+                any(type(v) is not int for v in values):
+            raise invalid("receipt-malformed", "%ssamples and elapsed_ns_values are not a "
+                          "matching nonempty list" % where)
+    return ids
+
+
+def check_required_rows(data: Dict[str, Any], ids: Sequence[str]) -> None:
+    rows = data["retained_reports"]
+    wanted = list(FIXED_ROWS) + ["record:" + sample for sample in ids]
+    for name in wanted:
+        if name not in rows:
+            raise invalid("receipt-malformed", "retained_reports lacks %s" % name)
+    for name in sorted(rows):
+        if name not in wanted:
+            raise invalid("receipt-malformed", "retained_reports has unknown row %s" % name)
+
+
+def check_bound_rows(data: Dict[str, Any], sched: Dict[str, Any],
+                     located: Dict[str, Path]) -> None:
+    """Bind the retained rows to the receipt and the repository, driver first."""
+    rows = data["retained_reports"]
+    driver = data["driver"]
+    if rows["driver"]["path"] != driver["path"] or rows["driver"]["sha256"] != driver["sha256"]:
+        raise invalid("stale-driver", "retained_reports.driver differs from driver.path and "
+                      "driver.sha256")
+    built = located["driver"]
+    if built.is_file() and sha_file(built) != driver["sha256"]:
+        raise invalid("stale-driver", "the built driver binary differs from driver.sha256; "
+                      "re-measure after a rebuild")
+    pins = (("fixture", FIXTURE_RELATIVE, FIXTURE_SHA256),
+            ("oracle", ORACLE_RELATIVE, sched["oracle_sha256"]),
+            ("facts", FACTS_RELATIVE, sched["facts_sha256"]))
+    for name, path, digest in pins:
+        if rows[name]["path"] != path:
+            raise mismatch("retained_reports.%s.path" % name)
+        if rows[name]["sha256"] != digest:
+            raise mismatch("retained_reports.%s.sha256" % name)
+
+
+def check_record_backing(data: Dict[str, Any], sched: Dict[str, Any],
+                         located: Dict[str, Path], ids: Sequence[str]) -> None:
+    """Every record file that is present must back the receipt numbers for its sample."""
+    guest = data["guest_work"]
+    by_sample: Dict[str, Tuple[str, int]] = {}
+    for name, entry in data["variants"].items():
+        for index, sample in enumerate(entry["samples"]):
+            by_sample[sample] = (name, entry["elapsed_ns_values"][index])
+    for sample in ids:
+        path = located["record:" + sample]
+        if not path.is_file():
+            continue
+        where = "record:%s" % sample
+        try:
+            record = parse_record(path.read_bytes(), sched)
+        except MeasureError as exc:
+            raise invalid("receipt-record-mismatch", "%s: %s" % (where, exc.detail))
+        name, elapsed = by_sample.get(sample, ("", -1))
+        expected = {
+            "label": sample, "variant": name.split("/")[-1],
+            "image_sha256": FIXTURE_SHA256, "events_sha256": guest["events_sha256"],
+            "elapsed_ns": elapsed, "final_cycles": guest["final_cycles"],
+            "retired_instructions": guest["retired_instructions"],
+            "frame_sha256": guest["frame_sha256"], "ram_sha256": guest["ram_sha256"]}
+        for key, value in expected.items():
+            if record[key] != value:
+                raise invalid("receipt-record-mismatch",
+                              "%s %s differs from the receipt" % (where, key))
+        if not is_clean(record):
+            raise invalid("receipt-record-mismatch", "%s is not a clean window-complete record"
+                          % where)
+
+
 def contained_path(root: Path, text: str, name: str) -> Path:
     where = "retained_reports.%s.path" % name
     parts = text.split("/")
@@ -1223,8 +1382,12 @@ def validate_receipt(raw: bytes, root: Path, require_files: bool,
     check_ceiling(data)
     if data["task_driver_sha256"] != script_sha256():
         raise invalid("stale-driver", "task_driver_sha256 differs from this script")
+    sched = derive_schedule(root)
+    ids = check_workload(data, sched)
+    check_required_rows(data, ids)
     located = {name: contained_path(root, entry["path"], name)
                for name, entry in data["retained_reports"].items()}
+    check_bound_rows(data, sched, located)
     absent: List[str] = []
     for name, entry in data["retained_reports"].items():
         path = located[name]
@@ -1237,6 +1400,7 @@ def validate_receipt(raw: bytes, root: Path, require_files: bool,
             raise invalid("stale-digest", "retained report %s digest changed" % name)
         if path.stat().st_size != entry["size"]:
             raise invalid("stale-digest", "retained report %s size changed" % name)
+    check_record_backing(data, sched, located, ids)
     return {"sha256": digest, "status": status, "absent": absent}
 
 
@@ -1251,10 +1415,15 @@ def validate_command(args: argparse.Namespace) -> int:
         raise invalid("report-malformed", "receipt %s cannot be read (%s)" %
                       (safe_rel(path), exc.code))
     result = validate_receipt(raw, ROOT, args.require_files, args.expect_sha256)
-    print("phase41-measure: validate ok path=%s sha256=%s kind=%s status=%s "
-          "retained-reports-absent=%d" % (safe_rel(path), result["sha256"], VALIDATE_KIND,
-                                         result["status"], len(result["absent"])))
-    return 0
+    absent = result["absent"]
+    # A receipt whose retained evidence is not on disk was only checked against itself and the
+    # repository. That is a partial outcome with its own exit code, never a plain ok.
+    print("phase41-measure: validate %s path=%s sha256=%s kind=%s status=%s "
+          "retained-reports-absent=%d%s" % (
+              "partial" if absent else "ok", safe_rel(path), result["sha256"], VALIDATE_KIND,
+              result["status"], len(absent),
+              " absent=" + ",".join(absent) if absent else ""))
+    return PARTIAL_EXIT if absent else 0
 
 
 class Parser(argparse.ArgumentParser):

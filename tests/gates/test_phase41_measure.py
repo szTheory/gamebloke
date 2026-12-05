@@ -932,6 +932,11 @@ class ValidateCase(StubCase):
     def setUp(self) -> None:
         super().setUp()
         root = self.stub.root
+        # The hermetic fixture is not the real image: pin the stub fixture digest instead.
+        pin = mock.patch.object(measure, "FIXTURE_SHA256",
+                                measure.hashlib.sha256(FIXTURE_BYTES).hexdigest())
+        pin.start()
+        self.addCleanup(pin.stop)
         build = root / "build" / "diagnostics-arm"
         build.mkdir(parents=True)
         self.driver = build / measure.DRIVER_TARGET
@@ -1119,6 +1124,188 @@ class ValidateNegativeTests(ValidateCase):
                                  "build/absent.json"])
         self.assertEqual(code, 2)
         self.assertIn("phase41-measure: refused validate: report-malformed", err.getvalue())
+
+
+class ValidateContentTests(ValidateCase):
+    """A receipt must carry the evidence the docs say it carries (review CR-01).
+
+    Every case runs the unmutated twin first, then applies exactly one mutation and asserts
+    the exact code and that the detail names the mutated field."""
+
+    def check_cases(self, cases: Any, require_files: bool = True) -> None:
+        self.assertEqual(self.validate(require_files=require_files)["status"], "measured")
+        for name, code, fragment, change in cases:
+            with self.subTest(case=name):
+                self.refused(code, fragment, receipt=self.mutated(change),
+                             require_files=require_files)
+
+    def test_image_digest_is_pinned_everywhere_it_appears(self):
+        zeros = "0" * 64
+        self.check_cases((
+            ("workload image", "receipt-workload-mismatch", "workload.image_sha256",
+             lambda r: set_path(r, "workload.image_sha256", zeros)),
+            ("guest_work image", "receipt-workload-mismatch", "guest_work.image_sha256",
+             lambda r: set_path(r, "guest_work.image_sha256", zeros)),
+            ("fixture row", "receipt-workload-mismatch", "retained_reports.fixture.sha256",
+             lambda r: set_path(r, "retained_reports.fixture.sha256", zeros)),
+        ))
+
+    def test_schedule_is_rederived_from_the_repository(self):
+        wrong = "1" * 64
+        self.check_cases((
+            ("schedule", "receipt-workload-mismatch", "workload.schedule",
+             lambda r: set_path(r, "workload.schedule", "0:0,1:8,2:0")),
+            ("press_cycle", "receipt-workload-mismatch", "workload.press_cycle",
+             lambda r: set_path(r, "workload.press_cycle", r["workload"]["press_cycle"] + 1)),
+            ("release_cycle", "receipt-workload-mismatch", "workload.release_cycle",
+             lambda r: set_path(r, "workload.release_cycle", 1)),
+            ("last_epoch", "receipt-workload-mismatch", "workload.last_epoch",
+             lambda r: set_path(r, "workload.last_epoch", 3)),
+            ("deadline_cycle", "receipt-workload-mismatch", "workload.deadline_cycle",
+             lambda r: set_path(r, "workload.deadline_cycle", 1)),
+            ("oracle digest", "receipt-workload-mismatch", "schedule_source.%s" %
+             measure.ORACLE_RELATIVE,
+             lambda r: set_path(r, "workload.schedule_source", dict(
+                 r["workload"]["schedule_source"], **{measure.ORACLE_RELATIVE: wrong}))),
+            ("facts digest", "receipt-workload-mismatch", "schedule_source.%s" %
+             measure.FACTS_RELATIVE,
+             lambda r: set_path(r, "workload.schedule_source", dict(
+                 r["workload"]["schedule_source"], **{measure.FACTS_RELATIVE: wrong}))),
+            ("extra source", "receipt-workload-mismatch", "schedule_source.other",
+             lambda r: r["workload"]["schedule_source"].__setitem__("other", wrong)),
+            ("oracle row", "receipt-workload-mismatch", "retained_reports.oracle.sha256",
+             lambda r: set_path(r, "retained_reports.oracle.sha256", wrong)),
+            ("events digest", "receipt-workload-mismatch", "guest_work.events_sha256",
+             lambda r: set_path(r, "guest_work.events_sha256", wrong)),
+            ("epoch reached", "receipt-workload-mismatch", "guest_work.epoch_reached",
+             lambda r: set_path(r, "guest_work.epoch_reached", 4)),
+            ("crosscheck frame", "receipt-workload-mismatch",
+             "workload.witness_crosscheck.frame_sha256",
+             lambda r: set_path(r, "workload.witness_crosscheck.frame_sha256", wrong)),
+            ("crosscheck events", "receipt-workload-mismatch",
+             "workload.witness_crosscheck.events_sha256",
+             lambda r: set_path(r, "workload.witness_crosscheck.events_sha256", wrong)),
+        ))
+
+    def test_series_and_variants_must_be_complete(self):
+        self.check_cases((
+            ("empty variants", "receipt-malformed", "variants",
+             lambda r: set_path(r, "variants", {})),
+            ("missing variant", "receipt-malformed", "variants keys",
+             lambda r: drop_path(r, "variants.core-pcm/core")),
+            ("empty samples", "receipt-malformed", "variants.core-pcm/core.",
+             lambda r: set_path(r, "variants.core-pcm/core.samples", [])),
+            ("series order", "receipt-malformed", "series.core-pcm.order",
+             lambda r: set_path(r, "series.core-pcm.order", ["ba"])),
+            ("sample ids", "receipt-malformed", "series.core-video-hash.sample_ids",
+             lambda r: set_path(r, "series.core-video-hash.sample_ids", ["x"])),
+            ("series key", "receipt-malformed", "series keys",
+             lambda r: drop_path(r, "series.core-pcm")),
+        ))
+
+    def test_every_required_retained_row_must_be_present(self):
+        cases = [("drop %s" % name, "receipt-malformed", "retained_reports lacks %s" % name,
+                  lambda r, n=name: drop_path(r, "retained_reports." + n))
+                 for name in measure.FIXED_ROWS + ("record:core-pcm-pair0-b",
+                                                   "record:core-video-hash-pair0-a")]
+        cases.append(("single row only", "receipt-malformed", "retained_reports lacks",
+                      lambda r: set_path(r, "retained_reports", {
+                          "oracle": r["retained_reports"]["oracle"]})))
+        cases.append(("unknown row", "receipt-malformed", "unknown row extra",
+                      lambda r: r["retained_reports"].__setitem__(
+                          "extra", r["retained_reports"]["oracle"])))
+        self.check_cases(cases)
+
+    def test_unknown_keys_including_a_verdict_are_rejected(self):
+        self.check_cases((
+            ("verdict", "receipt-malformed", "unknown key verdict",
+             lambda r: set_path(r, "verdict", "fast")),
+            ("claim", "receipt-malformed", "unknown key claim",
+             lambda r: set_path(r, "claim", True)),
+            ("workload extra", "receipt-malformed", "unknown key workload.verdict",
+             lambda r: set_path(r, "workload.verdict", "pass")),
+            ("driver extra", "receipt-malformed", "unknown key driver.extra",
+             lambda r: set_path(r, "driver.extra", 1)),
+            ("guest_work extra", "receipt-malformed", "unknown key guest_work.extra",
+             lambda r: set_path(r, "guest_work.extra", 1)),
+        ))
+
+    def test_stale_driver_binds_the_built_binary_not_only_the_script(self):
+        self.assertEqual(self.validate(require_files=True)["status"], "measured")
+        self.assertEqual(self.receipt["task_driver_sha256"], measure.script_sha256())
+        built = self.root / self.receipt["driver"]["path"]
+        original = built.read_bytes()
+        try:
+            built.write_bytes(original + b"# rebuilt\n")
+            for require in (True, False):
+                with self.subTest(require_files=require):
+                    self.refused("stale-driver", "built driver binary", require_files=require)
+        finally:
+            built.write_bytes(original)
+        self.assertEqual(self.validate(require_files=True)["status"], "measured")
+        self.refused("stale-driver", "retained_reports.driver",
+                     receipt=self.mutated(lambda r: set_path(r, "driver.sha256", "2" * 64)))
+        self.refused("stale-driver", "retained_reports.driver",
+                     receipt=self.mutated(lambda r: set_path(r, "retained_reports.driver.sha256",
+                                                             "2" * 64)))
+
+    def test_retained_records_must_back_the_receipt_numbers(self):
+        self.assertEqual(self.validate(require_files=True)["status"], "measured")
+        sample = "core-pcm-pair0-b"
+        path = self.run_dir / "records" / (sample + ".json")
+        original = path.read_bytes()
+
+        def reseal(change: Any, patch: Optional[bytes] = None) -> Dict[str, Any]:
+            data = patch if patch is not None else original
+            path.write_bytes(data)
+            row = "retained_reports.record:" + sample
+            return self.mutated(lambda r: (
+                set_path(r, row + ".sha256", measure.hashlib.sha256(data).hexdigest()),
+                set_path(r, row + ".size", len(data)), change(r)))
+
+        try:
+            frame = original.replace(b'"frame_sha256": "' + b"f" * 64, b'"frame_sha256": "' +
+                                     b"9" * 64)
+            self.assertNotEqual(frame, original)
+            self.refused("receipt-record-mismatch", "record:%s frame_sha256" % sample,
+                         receipt=reseal(lambda r: None, frame), require_files=True)
+            self.refused("receipt-record-mismatch", "record:%s elapsed_ns" % sample,
+                         receipt=reseal(lambda r: r["variants"]["core-pcm/core-pcm"][
+                             "elapsed_ns_values"].__setitem__(0, 1)), require_files=True)
+            self.refused("receipt-record-mismatch", "record:%s" % sample,
+                         receipt=reseal(lambda r: None, b"not json\n"), require_files=True)
+        finally:
+            path.write_bytes(original)
+        self.assertEqual(self.validate(require_files=True)["status"], "measured")
+
+
+class PartialValidationTests(ValidateCase):
+    def run_validate(self, *extra: str) -> Any:
+        path = self.run_dir / "measurement.json"
+        path.write_bytes(self.raw_of(self.receipt))
+        args = measure.build_parser().parse_args(
+            ["validate", "--kind", "measurement", "--receipt",
+             path.relative_to(self.root).as_posix()] + list(extra))
+        out = io.StringIO()
+        with mock.patch.object(measure, "ROOT", self.root), contextlib.redirect_stdout(out):
+            code = measure.validate_command(args)
+        return code, out.getvalue()
+
+    def test_absent_reports_are_partial_with_a_distinct_exit_code(self):
+        code, out = self.run_validate()
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("phase41-measure: validate ok "), out)
+        (self.run_dir / "records" / "core-pcm-pair0-a.json").unlink()
+        code, out = self.run_validate()
+        self.assertEqual(code, measure.PARTIAL_EXIT)
+        self.assertNotEqual(code, 0)
+        self.assertNotEqual(code, 2)
+        self.assertTrue(out.startswith("phase41-measure: validate partial "), out)
+        self.assertNotIn("validate ok", out)
+        self.assertIn("retained-reports-absent=1 absent=record:core-pcm-pair0-a", out)
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.run_validate("--require-files")
+        self.assertEqual(caught.exception.code, "retained-report-absent")
 
 
 class CeilingTests(ValidateCase):
