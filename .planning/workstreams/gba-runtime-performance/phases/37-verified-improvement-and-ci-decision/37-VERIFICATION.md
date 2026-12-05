@@ -15,14 +15,14 @@ covered_files:
   - "tests/gates/phase37_arm.py"
   - "tests/gates/phase37_compare.py"
   - "tests/gates/test_phase37_compare.py"
-covered_digest: "v4:sha256:d915a771afffee9504be3a5f6655f1f86f98b184143ee3e2a47525a47795c0cf"
+covered_digest: "v4:sha256:8c08c0aa005b0e8c67611ae6693b4a91791df98e7445a5b036bdcf18b929d470"
 behavior_unverified: 0
 ---
 
 # Phase 37: Verified Improvement and CI Decision Verification Report
 
 **Phase Goal:** A developer can verify the improvement for the exact Release workload and see whether the existing CI lane warrants a speed threshold.
-**Status:** passed. **Re-verification:** No.
+**Status:** passed. **Re-verification:** Fingerprint refreshed 2026-12-05 after Phase 38 intentionally changed 37-CI-DISPOSITION.md, 37-COMPARISON.md, verify-phase37-fast.sh and phase37_arm.py; the changes were verified by `38-VERIFICATION.md` (receipt digests, driver sha, owner-overlay narrowing). Original truths unchanged.
 
 ## Observable Truths
 
