@@ -1,0 +1,140 @@
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import phase37_arm as arm
+
+
+def content(rel, tag="base"):
+    return f"{rel}:{tag}\n".encode()
+
+
+class Tree:
+    """Temp root plus a private/ supplement holding identical owner bytes."""
+
+    def __init__(self, tmp):
+        self.root = Path(tmp)
+        evidence = self.root / "private/phase35-matched-release-baseline/evidence"
+        self.supplement = evidence / "source-supplement"
+        rows = []
+        for rel in arm.OWNER_FILES:
+            data = content(rel)
+            for base in (self.root, self.supplement):
+                path = base / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            rows.append({"path": rel, "sha256": hashlib.sha256(data).hexdigest()})
+        self.manifest = evidence / "source-supplement-manifest.json"
+        self.manifest.write_text(json.dumps({"files": rows}))
+        (evidence / "phase35-release-receipt.json").write_text("{}")
+        patch = self.root / "private/phase36-sampled-bottleneck/evidence/candidate/candidate.patch"
+        patch.parent.mkdir(parents=True, exist_ok=True)
+        patch.write_text("patch\n")
+
+    def drift_live(self, rel):
+        (self.root / rel).write_bytes(content(rel, "drift"))
+
+
+class OverlayTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tree = Tree(self._tmp.name)
+
+    def test_widening_guard(self):
+        self.assertEqual(arm.LIVE_UNCHECKED, frozenset({"AGENTS.md"}))
+
+    def test_identical_tree_passes(self):
+        overlays, unchecked = arm.verify_owner_overlays(self.tree.root, self.tree.supplement)
+        self.assertEqual(set(overlays), set(arm.OWNER_FILES))
+        self.assertEqual(set(unchecked), {"AGENTS.md"})
+        self.assertTrue(unchecked["AGENTS.md"]["matches"])
+
+    def test_agents_drift_passes_and_is_recorded(self):
+        self.tree.drift_live("AGENTS.md")
+        overlays, unchecked = arm.verify_owner_overlays(self.tree.root, self.tree.supplement)
+        info = unchecked["AGENTS.md"]
+        self.assertFalse(info["matches"])
+        live = hashlib.sha256(content("AGENTS.md", "drift")).hexdigest()
+        pinned = hashlib.sha256(content("AGENTS.md")).hexdigest()
+        self.assertEqual(info["live_sha256"], live)
+        self.assertEqual(info["supplement_sha256"], pinned)
+        self.assertEqual(overlays["AGENTS.md"], live)
+
+    def test_every_other_owner_file_still_refuses(self):
+        for rel in arm.OWNER_FILES:
+            if rel == "AGENTS.md":
+                continue
+            with self.subTest(rel=rel):
+                self.tree.drift_live(rel)
+                with self.assertRaises(arm.ArmError) as caught:
+                    arm.verify_owner_overlays(self.tree.root, self.tree.supplement)
+                self.assertEqual(caught.exception.code, "owner-overlay-mismatch")
+                self.assertEqual(caught.exception.detail, rel)
+                (self.tree.root / rel).write_bytes(content(rel))
+
+    def test_cmakelists_is_the_build_relevant_negative_control(self):
+        self.tree.drift_live("CMakeLists.txt")
+        with self.assertRaises(arm.ArmError) as caught:
+            arm.verify_owner_overlays(self.tree.root, self.tree.supplement)
+        self.assertEqual(caught.exception.code, "owner-overlay-mismatch")
+        self.assertEqual(caught.exception.detail, "CMakeLists.txt")
+
+    def test_combined_drift_names_cmakelists_not_agents(self):
+        self.tree.drift_live("AGENTS.md")
+        self.tree.drift_live("CMakeLists.txt")
+        with self.assertRaises(arm.ArmError) as caught:
+            arm.verify_owner_overlays(self.tree.root, self.tree.supplement)
+        self.assertEqual(caught.exception.detail, "CMakeLists.txt")
+
+    def test_mutation_control_widened_set_accepts_cmakelists(self):
+        self.tree.drift_live("CMakeLists.txt")
+        with mock.patch.object(arm, "LIVE_UNCHECKED", frozenset({"AGENTS.md", "CMakeLists.txt"})):
+            _overlays, unchecked = arm.verify_owner_overlays(self.tree.root, self.tree.supplement)
+        self.assertFalse(unchecked["CMakeLists.txt"]["matches"])
+
+
+class PreflightTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tree = Tree(self._tmp.name)
+
+    def refusal(self):
+        with self.assertRaises(arm.ArmError) as caught:
+            arm.owner_preflight(self.tree.root)
+        return caught.exception
+
+    def test_complete_tree_passes_with_agents_drift(self):
+        self.tree.drift_live("AGENTS.md")
+        result = arm.owner_preflight(self.tree.root)
+        self.assertEqual(result["owner_files"], len(arm.OWNER_FILES))
+        self.assertFalse(result["live_unchecked"]["AGENTS.md"]["matches"])
+
+    def test_build_file_drift_refuses(self):
+        self.tree.drift_live("CMakeLists.txt")
+        error = self.refusal()
+        self.assertEqual(error.code, "owner-file-drifted")
+        self.assertIn("CMakeLists.txt", error.detail)
+
+    def test_missing_manifest_is_local_only(self):
+        self.tree.manifest.unlink()
+        error = self.refusal()
+        self.assertEqual(error.code, "private-evidence-missing")
+        self.assertTrue(error.detail.startswith("private evidence missing:"))
+        self.assertIn("local-only", error.detail)
+
+    def test_missing_supplement_file_refuses(self):
+        (self.tree.supplement / "CMakeLists.txt").unlink()
+        self.assertEqual(self.refusal().code, "private-evidence-missing")
+
+    def test_altered_supplement_bytes_are_corrupt(self):
+        (self.tree.supplement / "CMakeLists.txt").write_bytes(b"tampered\n")
+        self.assertEqual(self.refusal().code, "owner-supplement-corrupt")
+
+
+if __name__ == "__main__":
+    unittest.main()
