@@ -35,7 +35,7 @@ and presentation, and hardware qualification are outside v11.
 - [x] **Phase 35: Matched Release Baseline** - Reproduce the admitted workload locally and in the existing ARM diagnostics lane, isolate timing boundaries, and prove the correctness check catches a bad run. (completed 2026-12-04)
 - [x] **Phase 36: Sampled Bottleneck and Targeted Change** - Attribute the dominant cost on the fixed workload and make one bounded change supported by the profile. (completed 2026-12-04)
 - [x] **Phase 37: Verified Improvement and CI Decision** - Verify a same-host Release improvement with replay and decide whether runner evidence supports a CI speed threshold. (completed 2026-12-05)
-- [ ] **Phase 38: Close v11.0 Audit Gaps**
+- [x] **Phase 38: Close v11.0 Audit Gaps** (completed 2026-12-05)
 
 ## Phase Details
 
@@ -162,7 +162,7 @@ still permits the CI characterization disposition and cannot satisfy PERF-04.
   4. Receipts (fast.json etc.) record the committed driver sha; 37-COMPARISON/37-CI-DISPOSITION digests and PERF-04/05 wording are updated (landed patch, scoped to one host/fixture/core-neutral); 37-REVIEW is refreshed or marked superseded for the final driver.
   5. Commits are path-scoped; the owner's uncommitted files (AGENTS.md, CMakeLists.txt, adapters/libretro, cmake/CheckContract.cmake, contracts/evidence.json, docs/*, tests/gates/contract_case.cmake, tests/inventory/ci.txt, tests/libretro_frontend_test.c) are never staged or reverted.
 Deferred (recorded debt): wiring unit tests into CTest/inventory (touches owner-dirty files), receipt validate subcommand, hosted ARM lane run, fresh-clone reproducibility of private/ evidence.
-**Plans:** 3/3 plans executed
+**Plans:** 3/3 plans complete
 
 Plans:
 - [x] 38-01-PLAN.md — Narrow the owner-overlay check for live AGENTS.md, add preflight and negative-control tests (wave 1)
