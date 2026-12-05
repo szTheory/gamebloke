@@ -15,7 +15,7 @@ fast-boot image; `agb` direct-start, BIOS-none, ROM-only, no saves.
 
 ### Gate Hardening
 
-- [ ] **GATE-01**: The Python gate unit tests (`test_phase37_arm.py`,
+- [x] **GATE-01**: The Python gate unit tests (`test_phase37_arm.py`,
   `test_phase37_compare.py`) run under CTest and are listed in the CI
   inventory, so a regression in gate logic fails `CI required`.
 - [ ] **GATE-02**: Each gate receipt kind that later phases consume (fast,
@@ -78,7 +78,7 @@ fast-boot image; `agb` direct-start, BIOS-none, ROM-only, no saves.
 
 | Requirement | Phase | Status |
 |---|---|---|
-| GATE-01 | Phase 39 | Pending |
+| GATE-01 | Phase 39 | Complete |
 | GATE-02 | Phase 39 | Pending |
 | GATE-03 | Phase 39 | Pending |
 | WIT-01 | Phase 40 | Pending |
