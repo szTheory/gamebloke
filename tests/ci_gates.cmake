@@ -168,7 +168,7 @@ if(GBL_LANE STREQUAL "ci")
   # Python gate unit tests (GATE-01). ci lane only: the hygiene lane has no Python
   # guarantee. Later plans add modules to this one-line list.
   find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
-  foreach(module IN ITEMS arm compare fresh_clone)
+  foreach(module IN ITEMS arm compare fresh_clone receipts)
     gbl_add_test(
       NAME gates.phase37.${module}.unit
       LABELS gate unit
@@ -179,7 +179,8 @@ if(GBL_LANE STREQUAL "ci")
 
   # Deliberately-broken-gate controls: a mutated copy of the arm or compare gate must
   # fail its own unit tests for the named reason (driver never touches tracked files).
-  foreach(case IN ITEMS broken_arm broken_compare)
+  foreach(case IN ITEMS broken_arm broken_compare broken_compare_guard broken_guard
+      broken_validate_schema broken_validate_stale)
     gbl_add_test(
       NAME gates.python.nc.${case}
       LABELS control gate

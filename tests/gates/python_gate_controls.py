@@ -27,10 +27,14 @@ COPY_GLOBS = (
 )
 
 # Unittest targets for the unmutated copy; later plans extend this tuple.
-CLEAN_TARGETS = ("test_phase37_arm", "test_phase37_compare", "test_phase37_fresh_clone")
+CLEAN_TARGETS = ("test_phase37_arm", "test_phase37_compare", "test_phase37_fresh_clone",
+                 "test_phase37_receipts")
 
 ARM_ANCHOR = 'LIVE_UNCHECKED = frozenset({"AGENTS.md", "tests/inventory/ci.txt"})'
 COMPARE_ANCHOR = 'refuse("ci-test-result-masking-property", f"{name}: {prop_name}")'
+GUARD_ANCHOR = "def require_private_evidence(root: Path) -> None:"
+SCHEMA_ANCHOR = 'if doc.get("schema") != RECEIPT_SCHEMAS[kind]:'
+STALE_ANCHOR = "if actual_sha != recorded_sha:"
 
 # case -> dict(file, anchor, replacement, targets, expect)
 CASES = {
@@ -57,6 +61,37 @@ CASES = {
         "replacement": "pass",
         "targets": ("test_phase37_compare",),
         "expect": ("test_preview_rejects_result_masking_properties_on_selected_tests",),
+    },
+    "broken_guard": {
+        "file": "tests/gates/phase37_arm.py",
+        "anchor": GUARD_ANCHOR,
+        "replacement": GUARD_ANCHOR + "\n    return",
+        "targets": ("test_phase37_fresh_clone", "test_phase37_arm.GuardTests"),
+        "expect": (
+            "test_every_dependent_command_refuses_without_private",
+            "test_arm_guard_refuses_missing_private",
+        ),
+    },
+    "broken_compare_guard": {
+        "file": "tests/gates/phase37_compare.py",
+        "anchor": GUARD_ANCHOR,
+        "replacement": GUARD_ANCHOR + "\n    return",
+        "targets": ("test_phase37_compare.PrivateGuardTests",),
+        "expect": ("test_compare_guard_refuses_missing_private",),
+    },
+    "broken_validate_schema": {
+        "file": "tests/gates/phase37_arm.py",
+        "anchor": SCHEMA_ANCHOR,
+        "replacement": "if False and " + SCHEMA_ANCHOR[len("if "):],
+        "targets": ("test_phase37_receipts",),
+        "expect": ("test_wrong_schema_each_kind_pair_rejected",),
+    },
+    "broken_validate_stale": {
+        "file": "tests/gates/phase37_arm.py",
+        "anchor": STALE_ANCHOR,
+        "replacement": "if False and " + STALE_ANCHOR[len("if "):],
+        "targets": ("test_phase37_receipts",),
+        "expect": ("test_stale_retained_report_bytes_rejected",),
     },
 }
 
