@@ -33,9 +33,9 @@ PROFILE = {
     "bios": "none", "cartridge": "rom-only", "save": "none",
     "peripherals": "none",
 }
-MAX_LANE_SECONDS = 600.0
+MAX_LANE_SECONDS = 780.0
 MAX_FAST_SECONDS = 1200.0
-MAX_STAGE_SECONDS = 300.0
+MAX_STAGE_SECONDS = 450.0
 MAX_COST_SECONDS = 1500.0
 MAX_REPORT_BYTES = 32_000_000
 OWNER_FILES = (

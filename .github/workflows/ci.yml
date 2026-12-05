@@ -129,7 +129,7 @@ jobs:
     needs: [changes, hygiene]
     if: needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 6  # 189s pinned Linux ASan lane; margin covers hosted setup variance
+    timeout-minutes: 9  # hang detector: ~1.5x slowest observed hosted run (359s); see docs/verify.md
     env:
       GBL_EXPECT_C_ID: Clang
     steps:
@@ -138,7 +138,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # Package names proven in an ubuntu:26.04 container (plan 01-05).
-      - run: dpkg -s clang-21 libclang-rt-21-dev >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y clang-21 libclang-rt-21-dev; }
+      - run: dpkg -s clang-21 libclang-rt-21-dev >/dev/null 2>&1 || { sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y clang-21 libclang-rt-21-dev; }
       - run: cmake --workflow --preset asan
 
   # Admitted smoke/ARM/Thumb execution binds actual receipts and output hashes;
@@ -157,25 +157,25 @@ jobs:
             group: arm
             cc: gcc
             id: GNU
-            minutes: 6
+            minutes: 9
           - runner: macos-26
             host: darwin-arm64
             group: arm
             cc: cc
             id: AppleClang
-            minutes: 10
+            minutes: 15
           - runner: ubuntu-26.04
             host: linux-x64
             group: thumb
             cc: gcc
             id: GNU
-            minutes: 4
+            minutes: 6
           - runner: macos-26
             host: darwin-arm64
             group: thumb
             cc: cc
             id: AppleClang
-            minutes: 6
+            minutes: 9
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.minutes }}
     env:

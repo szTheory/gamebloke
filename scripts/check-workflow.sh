@@ -112,7 +112,7 @@ BEGIN {
   heavy["build"] = 1; heavy["asan"] = 1; heavy["hygiene"] = 1; heavy["diagnostics"] = 1
   # The only run lines a heavy job may have besides `cmake --workflow --preset
   # <name>`: the pinned package or host-tool setup guards.
-  setup_re = "^dpkg -s [a-z0-9.+ -]+ >/dev/null 2>&1 \\|\\| \\{ sudo apt-get update && sudo apt-get install -y [a-z0-9.+ -]+; \\}$"
+  setup_re = "^dpkg -s [a-z0-9.+ -]+ >/dev/null 2>&1 \\|\\| \\{ sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y [a-z0-9.+ -]+; \\}$"
   toolchain_setup = "sh scripts/fetch-toolchain.sh --host \"$GBL_TOOLCHAIN_HOST\" --root build/toolchains"
 }
 

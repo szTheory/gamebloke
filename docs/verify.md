@@ -21,10 +21,10 @@ runs the repository-wide shell signal-handler scan, so missing HUP/INT/TERM exit
 paths stop before compiler discovery. It reconciles
 the seven workflow definitions (11 expanded required jobs), their stable names,
 platform/group routing and exact budgets with `cmake/CiJobBudgets.json`.
-Fast jobs use 180 seconds; ASan and Linux ARM diagnostics use 360 seconds;
-Linux Thumb diagnostics use 240 seconds; Linux/GCC build uses 720 seconds;
-macOS ARM diagnostics use 480 seconds; macOS Thumb diagnostics use 360 seconds;
-and the AppleClang build uses 840 seconds. These whole-job allowances
+Fast jobs use 180 seconds; ASan, Linux ARM diagnostics, and macOS Thumb
+diagnostics use 540 seconds; Linux Thumb diagnostics use 360 seconds; Linux/GCC
+build uses 720 seconds; macOS ARM diagnostics use 900 seconds; and the AppleClang
+build uses 840 seconds. These whole-job allowances
 include setup and cleanup; they are not emulator performance targets. The existing
 CI routing test includes missing/misbound-budget, renamed/duplicate-job and
 source-pin refusal controls. It also checks explicit admitted stages for all five
@@ -38,6 +38,23 @@ job ceiling and was cancelled after 364 of 1,277 inventory entries, with no
 assertion failure recorded. That run-to-run spread supports a 720-second ceiling
 while retaining all checks and four CTest workers ([PR run](https://github.com/szTheory/gamebloke/actions/runs/45747427056),
 [merge run](https://github.com/szTheory/gamebloke/actions/runs/45748671474)).
+
+### Timeout calibration
+
+Job and stage timeouts here are hang detectors, not performance targets. Set each
+cap to about 1.5x the slowest observed passing hosted run, and keep every job budget
+above the internal lane cap so the lane writes its receipt before GitHub cancels the
+job. Do not retry failed tests to absorb slowness.
+
+Measured on hosted `macos-26` arm64, passing `diagnostics (darwin-arm64, arm)` runs
+took about 407-430 s: setup 11-19 s, configure 12-14 s, build 113-120 s, and CTest
+256-292 s. Failing runs exceeded the former 300 s CTest stage cap, and the former
+600 s lane cap equalled the 600 s job budget. The Phase 37 ARM lane now caps the
+CTest stage at 450 s and the lane at 780 s, inside a 900 s job budget. Other jobs
+with under 10% headroom over their slowest observed run were raised to about 1.5x:
+ASan 359 s observed, now 540 s; macOS Thumb 354 s, now 540 s; Linux ARM 338 s, now
+540 s; Linux Thumb 221 s, now 360 s. Native builds (653 s and 557 s observed) keep
+their 22% headroom. Recalibrate whenever the hosted runner image changes.
 
 The pre-admission producer pin remains
 `85c361edfd6b56640e68e64c5e32527f85408836`, with input digest
