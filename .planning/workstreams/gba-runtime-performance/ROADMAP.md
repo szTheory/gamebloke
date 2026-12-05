@@ -156,7 +156,7 @@ still permits the CI characterization disposition and cannot satisfy PERF-04.
 **Requirements**: PERF-04, PERF-05
 **Depends on:** Phase 37
 **Success Criteria** (what must be TRUE):
-  1. `scripts/verify-phase37-fast.sh` passes on the current dirty tree and in a clean worktree of HEAD; live AGENTS.md drift no longer refuses it (recorded in the receipt), while perturbing a build-relevant owner file (e.g. CMakeLists.txt) still refuses with owner-overlay-mismatch (negative control).
+  1. `scripts/verify-phase37-fast.sh` passes on the current dirty tree (live AGENTS.md drift no longer refuses it; live hash recorded in the receipt), while perturbing a build-relevant owner file (e.g. CMakeLists.txt) still refuses with owner-overlay-mismatch (negative control). In a clean clone without private/ evidence the route fails fast in seconds with a clear 'private evidence missing, local-only' message (fresh-clone reproducibility is deferred debt).
   2. The route has a seconds-fast preflight that reports missing private evidence or owner-file drift before the long suite.
   3. The Phase 36 candidate patch (digest 9fc42481...) is applied to `src/machine.c` (gbl_preview_advance_to works in place) with a test proving a refused/failed mid-span advance leaves the live machine state unchanged; the full diagnostics-arm CTest passes.
   4. Receipts (fast.json etc.) record the committed driver sha; 37-COMPARISON/37-CI-DISPOSITION digests and PERF-04/05 wording are updated (landed patch, scoped to one host/fixture/core-neutral); 37-REVIEW is refreshed or marked superseded for the final driver.
