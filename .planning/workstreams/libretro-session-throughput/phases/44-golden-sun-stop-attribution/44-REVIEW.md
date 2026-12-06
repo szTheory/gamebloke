@@ -53,7 +53,7 @@ No blockers. The warnings are validator and robustness gaps, confirmed by direct
 
 ## Warnings
 
-### WR-01: Record validator accepts unconstrained free text in Attempts status and reason cells
+### WR-01: Record validator accepts unconstrained free text in Attempts status and reason cells [FIXED]
 
 **File:** `tests/gates/phase44_trace.py:1150-1200` (`_check_attempts`); phrase lists at `926-928`
 **Issue:** Columns 3 (status) and 4 (reason) of the Attempts table are never grammar-checked. Only equality across
@@ -65,7 +65,7 @@ substring lists ("no save device", "playab", and so on), so any claim phrased di
 **Fix:** Validate row[3] against a status grammar (`GUEST_STOP|TIMEOUT|REFUSED|...`, or a TOKEN regex over uppercase
 and underscore) and row[4] against `TOKEN`. Add a negative test with a free-text status.
 
-### WR-02: Backup scan treats every address >= 0x0E000000 as SRAM/Flash
+### WR-02: Backup scan treats every address >= 0x0E000000 as SRAM/Flash [FIXED]
 
 **File:** `tests/gates/phase44_trace.py:376-379`
 **Issue:** `address >= SRAM_FLASH_BASE` has no upper bound. The SRAM/Flash window is 0x0E000000-0x0FFFFFFF.
@@ -76,7 +76,7 @@ be wrong and the outcome class can flip to `swi-stop-after-backup`. This is not 
 **Fix:** Add an upper bound constant (`SRAM_FLASH_END = 0x0FFFFFFF`) and test
 `SRAM_FLASH_BASE <= address <= SRAM_FLASH_END`. Add a boundary test at 0x0FFFFFFF and 0x10000000.
 
-### WR-03: ROM identity is not re-validated before each container create, and the post-run check is weak
+### WR-03: ROM identity is not re-validated before each container create, and the post-run check is weak [FIXED]
 
 **File:** `tests/gates/phase44_container.py:1407-1423, 1478-1480, 1498`
 **Issue:** `validate_rom_path` runs at command start, and `run_gate` then runs the whole decoy control suite (minutes).
@@ -88,7 +88,7 @@ owner-only, but the safety focus asks for "no code path mounts anything but the 
 **Fix:** Call `validate_rom_path` plus `stat_rom` immediately before every `create_argv` in `run_attempts`. Record
 `st_dev` and `st_ino` in `stat_rom` and compare them in `_rom_changed`.
 
-### WR-04: Cleanup removes containers on name prefix alone, with no label check
+### WR-04: Cleanup removes containers on name prefix alone, with no label check [FIXED]
 
 **File:** `tests/gates/phase44_container.py:437-469, 497-501`
 **Issue:** Images are guarded by repo regex plus the `gamebloke.task` label, but containers are force-removed
@@ -99,7 +99,7 @@ only partly met.
 **Fix:** In `cleanup_resources`, require `NAME_RE.match(name)`. Also require `Config.Labels["gamebloke.task"]` from
 the inspect document before adding the name to `present`. Test with a foreign prefixed container lacking the label.
 
-### WR-05: Malformed observation files crash with a raw traceback instead of a stable refusal
+### WR-05: Malformed observation files crash with a raw traceback instead of a stable refusal [FIXED]
 
 **File:** `tests/gates/phase44_trace.py:514-541, 1744-1750`; `phase44_container.py:1522-1544`
 **Issue:** `_check_observation` validates `observed.attempt` only as a dict, then indexes `["refusal_code"]`, `["ran"]`,
@@ -109,7 +109,7 @@ That breaks the documented stable-code contract (exit 2) and prints host paths t
 **Fix:** Validate the required attempt keys and types in `_check_observation` (or wrap the handler in
 `except (KeyError, TypeError, ValueError)` and re-raise `observation-malformed`).
 
-### WR-06: Hermetic CI test hard-depends on exactly one 44-TRACE.md under .planning
+### WR-06: Hermetic CI test hard-depends on exactly one 44-TRACE.md under .planning [FIXED]
 
 **File:** `tests/gates/test_phase44_trace.py:1395-1401, 1652-1662`
 **Issue:** `TrackedRecordTests`, `TrackedOptionsTests` and `DocsTests` glob `.planning/**/44-TRACE.md` and fail if there
@@ -132,7 +132,7 @@ marker check.
 **Fix:** Remove them, or use `ATTEMPT_TIMEOUT` and `size_plausible` and delete the rest.
 **Category:** necessity (provable from repo grep)
 
-### IN-02: `docker create` may fall back to a registry pull for a missing task tag
+### IN-02: `docker create` may fall back to a registry pull for a missing task tag [FIXED]
 
 **File:** `tests/gates/phase44_container.py:103-110`
 **Issue:** `create_argv` has no `--pull never`. If the local `gamebloke-golden-sun-runner:<sha12>` tag vanished between the
@@ -140,7 +140,7 @@ gate and create, Docker would try Docker Hub. The inspect gate then rejects an i
 nothing runs, but the pull is an unwanted network action.
 **Fix:** Add `--pull never` to `create_argv`, and mirror it in the stub parser and `check_inspect` tests.
 
-### IN-03: `check_inspect` accepts any extra SecurityOpt entries
+### IN-03: `check_inspect` accepts any extra SecurityOpt entries [FIXED]
 
 **File:** `tests/gates/phase44_container.py:239-242`
 **Issue:** It only requires that `no-new-privileges` is present. `seccomp=unconfined` or `apparmor=unconfined` in the list
