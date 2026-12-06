@@ -81,7 +81,7 @@ The remaining findings are coverage and robustness gaps, not defects in the ship
 
 ## Warnings
 
-### WR-01: "Everything else NULL/0" is asserted but not proven
+### WR-01: "Everything else NULL/0" is asserted but not proven (FIXED 307e3c0)
 
 **File:** `tests/libretro_session.c:954-980` (also `tests/libretro_frontend_test.c:1721`)
 **Issue:** The adapter comment and `docs/verification.md` claim that only
@@ -100,7 +100,7 @@ and require NULL/0 for each. After `api.unload_game()`, re-query SYSTEM_RAM and
 refuse with `system-ram-unexpected` if it is not NULL/0. Add a matching refusal
 phrase to the controls twin if the probe output is parsed.
 
-### WR-02: Doc-claim check is document-wide, so it can pass with the section gutted and can break on unrelated edits
+### WR-02: Doc-claim check is document-wide, so it can pass with the section gutted and can break on unrelated edits (FIXED d235da8)
 
 **File:** `tests/gates/libretro_session_controls.cmake:334-362`
 **Issue:** `doc_claim_check` only scopes the heading lookup. The fragment checks,
