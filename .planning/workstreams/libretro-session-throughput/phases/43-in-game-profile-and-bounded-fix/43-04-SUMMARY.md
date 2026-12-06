@@ -62,7 +62,7 @@ Refusal codes: decision-malformed, -captures-too-few, -image-mismatch, -window-s
 
 ## Deviations from Plan
 
-**1. [Rule 1 - Bug] Leaf reference uses `symbol (in image)` instead of `symbol@image`.** The repository hygiene email pattern matches `name@libdyld.dylib`-style text, so a real record naming such an image would fail `hygiene.sh --tree` in CI and plan 05 could not fix it without editing the validator. The `(in image)` form mirrors sample(1) output and cannot form an email.
+**1. [Rule 1 - Bug] Leaf reference uses `symbol (in image)` instead of an at-sign joined form.** The repository hygiene email pattern matches an at-sign joined symbol and image name, so a real record naming such an image would fail `hygiene.sh --tree` in CI and plan 05 could not fix it without editing the validator. The `(in image)` form mirrors sample(1) output and cannot form an email.
 
 **2. [Rule 2 - Missing] Claim-word scan skips table rows.** The plan scans every line except the claim line. Symbol names are data and a real symbol containing a claim word (for example a hardware-register helper in the core) would make the real record unvalidatable. Header, headings and bullets are still scanned.
 

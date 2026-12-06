@@ -1643,5 +1643,64 @@ class CompatTests(unittest.TestCase):
         self.assertIsNotNone(self.pattern().search("v: li" + "st[int] = []"))
 
 
+class TrackedDecisionTests(unittest.TestCase):
+    """Validates the real tracked 43-DECISION.md hermetically (no private/ and no host tool)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        found = sorted((REPO / ".planning").rglob("43-DECISION.md"))
+        if len(found) != 1:
+            raise AssertionError("expected exactly one 43-DECISION.md under .planning, found %d"
+                                 % len(found))
+        cls.text = found[0].read_text()
+
+    def refused(self, code: str, text: str) -> None:
+        self.assertNotEqual(text, self.text)
+        with self.assertRaises(measure.MeasureError) as caught:
+            profile.validate_decision(text, REPO)
+        self.assertEqual(caught.exception.code, code, caught.exception.detail)
+
+    def test_tracked_record_validates_and_fields_agree(self):
+        result = profile.validate_decision(self.text, REPO)
+        fields = dict(line.split(": ", 1) for line in self.text.split("---")[1].strip().split("\n")
+                      if ": " in line)
+        self.assertEqual(result["verdict"], fields["verdict"])
+        promoted = ",".join(result["promoted"]) if result["promoted"] else "none"
+        self.assertEqual(promoted, fields["promoted_leaves"])
+        self.assertEqual(fields["prof03"], "triggered" if result["promoted"] else "not-triggered")
+        self.assertGreaterEqual(result["captures"], 2)
+
+    def test_flipped_verdict_is_refused(self):
+        verdict = re.search(r"^verdict: (promote|no-cheap-win)$", self.text, re.M).group(1)
+        other = "no-cheap-win" if verdict == "promote" else "promote"
+        self.refused("decision-verdict-mismatch",
+                     self.text.replace("verdict: " + verdict, "verdict: " + other, 1))
+
+    def test_altered_count_is_refused(self):
+        # The record stores one decimal, so a count change of one is only visible on a row
+        # whose rounded percent flips; pick such a row (a stored count alone cannot hide).
+        pattern = re.compile(r"^\| (\S+) \| (\S+) \| (capture-\d+) \| (\d+) \| (\d+) \| ", re.M)
+        for match in pattern.finditer(self.text):
+            count, total = int(match.group(4)), int(match.group(5))
+            if profile.format_percent(count + 1, total) != profile.format_percent(count, total):
+                old = match.group(0)
+                new = old.replace("| %d | %d | " % (count, total),
+                                  "| %d | %d | " % (count + 1, total), 1)
+                self.refused("decision-percent-mismatch", self.text.replace(old, new, 1))
+                return
+        self.fail("no leaf row whose percent flips on a count change of one")
+
+    def test_altered_percent_is_refused(self):
+        match = re.search(r"^(\| .* \| capture-\d+ \| \d+ \| \d+ \| )(\d+)\.(\d) \|$", self.text,
+                          re.M)
+        old = match.group(0)
+        new = "%s%s.%d |" % (match.group(1), match.group(2), (int(match.group(3)) + 1) % 10)
+        self.refused("decision-percent-mismatch", self.text.replace(old, new, 1))
+
+    def test_deleted_claim_line_is_refused(self):
+        lines = [line for line in self.text.split("\n") if not line.startswith("claim: ")]
+        self.refused("decision-claim-missing", "\n".join(lines))
+
+
 if __name__ == "__main__":
     unittest.main()
