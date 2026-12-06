@@ -11,6 +11,8 @@ import io
 import json
 import os
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,6 +20,7 @@ from typing import Any, Dict, List, Optional
 
 import phase44_testutil as testutil
 import phase44_trace as trace
+import test_phase44_container as _container_tests
 
 ARM_SHA = "0c1fd1f1ea4d8cc99524a4ec2c318144eb3aeb9c841af22bb942a146341eb724"
 OTHER_SHA = "91f0c83f750d5ba74fca373097247b8d1148f8c200a8b7bb72fa44433bf85ba0"
@@ -1304,6 +1307,87 @@ class NoCodeChangeTests(RefusalCase):
         finally:
             trace.check_no_code_change = original
         self.assertIn("options-code-changed", err.getvalue())
+
+
+# The one registered CTest module runs the container tests too: import only the TestCase
+# subclasses defined there (never a star import, so no helper or base class is duplicated).
+for _name, _obj in sorted(vars(_container_tests).items()):
+    if isinstance(_obj, type) and issubclass(_obj, unittest.TestCase) and \
+            _obj.__module__ == _container_tests.__name__:
+        globals()[_name] = _obj
+
+
+def _case_classes(module: Any) -> Dict[str, Any]:
+    return {name: obj for name, obj in vars(module).items()
+            if isinstance(obj, type) and issubclass(obj, unittest.TestCase)
+            and obj.__module__ == module.__name__}
+
+
+def _test_count(classes: Dict[str, Any]) -> int:
+    loader = unittest.TestLoader()
+    return sum(loader.loadTestsFromTestCase(cls).countTestCases() for cls in classes.values())
+
+
+class ImportedSuiteTests(unittest.TestCase):
+    def test_class_names_are_disjoint(self) -> None:
+        own = set(_case_classes(sys.modules[__name__]))
+        other = set(_case_classes(_container_tests))
+        self.assertTrue(other)
+        self.assertEqual(own & other, set())
+
+    def test_loaded_count_equals_the_two_modules_definitions(self) -> None:
+        loaded = unittest.TestLoader().loadTestsFromModule(sys.modules[__name__]).countTestCases()
+        own = _test_count(_case_classes(sys.modules[__name__]))
+        other = _test_count(_case_classes(_container_tests))
+        self.assertGreater(other, 50)
+        self.assertEqual(loaded, own + other)
+
+    def test_the_container_classes_are_reachable_here(self) -> None:
+        for name in ("ContainerArgvTests", "InspectTests", "CleanupTests", "StubSmokeTests"):
+            self.assertIs(globals()[name], getattr(_container_tests, name))
+
+
+class SubprocessEntryTests(unittest.TestCase):
+    SCRIPT = str(Path(trace.__file__).resolve())
+
+    def run_script(self, cwd: str, *args: str) -> Any:
+        return subprocess.run([sys.executable, "-B", self.SCRIPT] + list(args), cwd=cwd,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+
+    def test_container_raised_refusal_exits_two_with_its_code(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            done = self.run_script(tmp, "cleanup", "--private-root",
+                                   os.path.join(tmp, "absent", "root"))
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("private-evidence-missing", done.stderr.decode())
+        self.assertNotIn("Traceback", done.stderr.decode())
+
+    def test_cleanup_default_root_refuses_in_a_fresh_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            done = self.run_script(tmp, "cleanup")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("private-evidence-missing", done.stderr.decode())
+
+    def test_unknown_subcommand_exits_two(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            done = self.run_script(tmp, "no-such-command")
+        self.assertEqual(done.returncode, 2)
+
+    def test_observe_still_works_through_the_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "out.json")
+            with open(path, "w") as stream:
+                json.dump(run_json(), stream)
+            done = self.run_script(tmp, "observe", "--stdout", path)
+        self.assertEqual(done.returncode, 0, done.stderr.decode())
+        self.assertIn("GUEST_STOP", done.stdout.decode())
+
+    def test_importing_the_trace_module_alone_does_not_load_the_container_module(self) -> None:
+        code = ("import sys; sys.path.insert(0, %r); import phase44_trace; "
+                "assert 'phase44_container' not in sys.modules" % os.path.dirname(self.SCRIPT))
+        done = subprocess.run([sys.executable, "-B", "-c", code], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr.decode())
 
 
 if __name__ == "__main__":

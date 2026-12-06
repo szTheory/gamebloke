@@ -1722,6 +1722,13 @@ def build_parser() -> argparse.ArgumentParser:
                             help="list changed code paths between a base revision and HEAD")
     nocode.add_argument("--base", required=True)
     nocode.set_defaults(handler=command_check_no_code_change)
+    # The container commands live in a second module; it is imported only here, so importing
+    # this module alone never loads it. A command is private-dependent only through the
+    # tuple its register_commands returns.
+    global PRIVATE_DEPENDENT_COMMANDS
+    import phase44_container
+    PRIVATE_DEPENDENT_COMMANDS = PRIVATE_DEPENDENT_COMMANDS | frozenset(
+        phase44_container.register_commands(sub))
     return parser
 
 
@@ -1735,4 +1742,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Run through the normal module so the container module and main() share one copy of
+    # the error type (as __main__ this file would be loaded a second time on import).
+    import phase44_trace as _entry
+    sys.exit(_entry.main())
