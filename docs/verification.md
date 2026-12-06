@@ -670,6 +670,128 @@ Hosted CI runs only the hermetic unit tests, registered as
 `gates.phase41.measure.unit`. There is no speed gate, no threshold and no
 private evidence in CI. The measurement and its validation are local.
 
+## In-game profile
+
+`tests/gates/phase43_profile.py` profiles where the core spends host time while
+the exact Phase 40 menu-to-game workload runs headlessly, and decides from the
+counts whether a bounded fix is warranted. It is a dated characterization, not a
+gate. The raw samples live in ignored storage and are never tracked; this
+section and the tracked decision record carry only symbols, counts and digests.
+
+### Profile claim ceiling
+
+The claim is exactly this, and no wider:
+
+> this fixture only (patched fast-boot Arkanoid image, sha256 `b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48`), one host class (Darwin arm64) and the Release core profile (agb, direct-start, BIOS none, ROM only, no save); no real-time, frontend, audio, hardware or hosted-runner claim
+
+The profile is local-only because the fixture lives in ignored private storage.
+It carries no speed verdict and no pass or fail on elapsed time.
+
+### Profile window and method
+
+- Window: fresh machine state to epoch 190 (the last epoch), final cycles
+  53,567,627 and retired instructions 5,963,298, at least 3.0 s of guest time
+  after the bound IN_GAME epoch. The window includes the menu epochs (about 3
+  percent of the epochs) and the first tens of milliseconds of launch.
+- Sampling: `sample(1)` at 1 ms on a fresh process of the retained driver copy,
+  exclusive (self) counts per symbol and image, merged across driver threads.
+  Names come from the symbol table with no line numbers; inlined callees are
+  attributed to their host function.
+- Bar: a leaf is promoted only if it clears 20 percent of sampled time in every
+  capture. Three captures were taken.
+- Guest work was equal in every capture and in every later comparison: image
+  sha256 `b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48`,
+  events sha256 `a14f141bd5bd4e432a05b7e3d5b37ad353f6a52cb34bdfdf11d2caf815a05a35`,
+  frame sha256 `3f94b814cf212282e272f23da2281a66706d94b7538f2d153cb969524922a398`,
+  RAM sha256 `08bea45a...3e46` (full digest in the decision record), driver
+  sha256 `187f05c9c0af71bd3fc688e0258981a75592e8f3ad5a74a7bcf78ff349dbaf76`
+  and Mach-O UUID `9D459103-E8DC-33C0-8F7B-CB6CD279AC50`.
+- The frame and RAM digests are constant across the idle in-game window, so they
+  establish repeatability, not an independent oracle. That is why cycles,
+  retired instructions, the core-pcm digest and the witness cross-check are also
+  required for any fix.
+
+### How to run the profile
+
+```sh
+python3 -B tests/gates/phase43_profile.py capture --captures 3
+python3 -B tests/gates/phase43_profile.py validate-receipt --receipt RECEIPT
+python3 -B tests/gates/phase43_profile.py decide --receipt RECEIPT --out RECORD
+python3 -B tests/gates/phase43_profile.py validate-decision --record RECORD
+python3 -B tests/gates/phase43_profile.py prof03-gate --decision RECORD --leaf SYMBOL
+python3 -B tests/gates/phase43_profile.py build-variant --rev REVISION --name NAME
+python3 -B tests/gates/phase43_profile.py compare --baseline-driver D --baseline-witness W \
+    --baseline-rev R --candidate-driver D --candidate-witness W --candidate-rev R \
+    --reference-receipt RECEIPT --pairs 6
+```
+
+Exit codes: 0 ok, 2 refusal (the refusal line names a stage and a reason code),
+5 for a `validate-receipt` that passed but found retained reports absent.
+Raw evidence lives under the ignored `private/phase43-profile` tree. A fresh
+clone has no private evidence, so `capture` refuses with
+`private-evidence-missing`. The old Phase 41 receipt reports `stale-driver`
+after the driver rebuild and is not repaired. `build-variant` and `compare`
+exist because a leaf was promoted; they build a committed revision in its own
+build directory and run matched ABBA pairs after an equal-guest-work stage.
+
+### Decision record
+
+The tracked record is
+`.planning/workstreams/libretro-session-throughput/phases/43-in-game-profile-and-bounded-fix/43-DECISION.md`.
+A hermetic unit test recomputes it from its counts and compares this section
+with it.
+
+Recorded verdict: promote.
+
+Promoted leaves: `__bzero`, `_platform_memmove`.
+
+Top leaves, count and percent of sampled time per capture (captures 01, 02, 03):
+
+| leaf | image | capture 01 | capture 02 | capture 03 |
+| --- | --- | --- | --- | --- |
+| `_platform_memmove` | libsystem_platform.dylib | 7742 (39.8) | 7883 (40.1) | 8082 (40.6) |
+| `__bzero` | libsystem_platform.dylib | 6635 (34.1) | 6622 (33.7) | 6604 (33.2) |
+| `gbl_machine_time_copy_preview` | rkanoid_measure | 1641 (8.4) | 1657 (8.4) | 1707 (8.6) |
+| `gbl_machine_commit_time_checked` | rkanoid_measure | 712 (3.7) | 701 (3.6) | 726 (3.6) |
+| `gbl_ppu_bind_prepared_registers` | rkanoid_measure | 295 (1.5) | 262 (1.3) | 308 (1.5) |
+| `gbl_audio_state_equal` | rkanoid_measure | 276 (1.4) | 291 (1.5) | 252 (1.3) |
+
+Total samples per capture: 19,450, 19,663 and 19,913.
+
+Nearest in-driver callers (capture 01): `_platform_memmove` is reached from
+`gbl_machine_prepare_operations_audio_internal` (6378) and
+`gbl_cpu_build_time_operations` (1363); `__bzero` is reached from
+`gbl_machine_time_copy_preview` (5900) and `gbl_cpu_run_audio` (733).
+
+### Bounded fix outcome
+
+PROF-03 was triggered: two leaves cleared the 20 percent bar in every capture.
+Each fix is one commit, kept only after a matched-pair series on unsampled
+Release builds with identical guest work (cycles, retired instructions, frame,
+RAM, events, core-pcm digest, Phase 41 window and the witness cross-check). The
+two series were measured separately on different builds and host load, so their
+figures are not additive.
+
+- `_platform_memmove`: kept (commit `24870e5`, improvement-verified). Median
+  paired gain 8.38 s (33.07 percent of a 25.34 s median), min 7.52 s, max
+  13.995 s; baseline spread 6.98 s, candidate spread 0.81 s; 6 pairs. A dated,
+  one-host, one-series characterization of this fixture.
+- `__bzero`: kept (commit `d633eff`, improvement-verified). Median paired gain
+  8.80 s (52.16 percent of a 16.87 s median), min 8.38 s, max 9.03 s; baseline
+  spread 0.20 s, candidate spread 0.45 s; 6 pairs, measured on top of the first
+  fix. A dated, one-host, one-series characterization of this fixture.
+
+Both changes passed the full suites (diagnostics-arm, ci, the Phase 37 fast
+script and the sanitizer lane in the container). They make no claim about
+real-time throughput, a frontend, audio, hardware or a hosted runner, and CI
+sets no threshold from them.
+
+### Profile CI scope
+
+CI runs only `gates.phase43.profile.unit`. It is hermetic, uses no private
+evidence, sets no speed threshold, and checks the tracked decision record and
+this section. The real captures and the matched-pair series are local-only.
+
 ## Libretro session report
 
 Subject: the built `gamebloke_libretro` module, driven by the headless consumer
