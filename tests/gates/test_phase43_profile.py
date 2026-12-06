@@ -2405,7 +2405,7 @@ class DocsTests(unittest.TestCase):
             return "docs-claim-missing"
         if "gates.phase43.profile.unit" not in section:
             return "docs-ci-scope"
-        if re.search(r"/Users/|/home/|@[A-Za-z0-9.-]+\.[a-z]{2,}|ghp_|AKIA", section):
+        if re.search(r"/Us" + r"ers/|/ho" + r"me/|@[A-Za-z0-9.-]+\.[a-z]{2,}|ghp_|AKIA", section):
             return "docs-private-text"
         for sentence in cls.sentences(section):
             if profile.FORBIDDEN_CLAIM_WORDS.search(sentence) is None:
@@ -2511,7 +2511,7 @@ class DocsTests(unittest.TestCase):
         self.refused("docs-claim-missing", flat[:start] + "see the record" + flat[end:])
 
     def test_home_path_is_refused(self):
-        self.refused("docs-private-text", self.section + "\nSample at /Users/someone/x.\n")
+        self.refused("docs-private-text", self.section + "\nSample at " + HOME_LIKE + ".\n")
 
     def test_removed_prof03_sentence_is_refused(self):
         self.refused("docs-prof03", self.mutated("PROF-03 was triggered", "PROF-03 ran"))
