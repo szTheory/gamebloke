@@ -338,6 +338,26 @@ function(doc_claim_check out text heading)
     set(${out} "FAIL doc-heading-missing" PARENT_SCOPE)
     return()
   endif()
+  # Scope every later scan to the section body: from the heading line to the
+  # next heading of equal or higher level (fewer or equal leading #).
+  string(REGEX MATCH "^#+" hashes "${heading}")
+  string(LENGTH "${hashes}" level)
+  string(LENGTH "\n${heading}\n" head_len)
+  math(EXPR body_start "${at} + ${head_len}")
+  string(SUBSTRING "${padded}" ${body_start} -1 rest)
+  set(body "${rest}")
+  set(marker "")
+  foreach(k RANGE 1 ${level})
+    string(REPEAT "#" ${k} marker)
+    string(FIND "${rest}" "\n${marker} " stop)
+    if(NOT stop EQUAL -1)
+      string(LENGTH "${body}" body_len)
+      if(stop LESS body_len)
+        string(SUBSTRING "${rest}" 0 ${stop} body)
+      endif()
+    endif()
+  endforeach()
+  set(text "${body}")
   foreach(fragment IN LISTS ARGN)
     string(FIND "${text}" "${fragment}" at)
     if(at EQUAL -1)
@@ -378,6 +398,20 @@ foreach(phrase IN LISTS DOC_FORBIDDEN)
   doc_claim_check(r "${syn_good}x ${phrase} y\n" "${syn_head}" "alpha")
   expect_fail("doc-claim-overclaim:${phrase}" "${r}" "doc-overclaim")
 endforeach()
+
+# Scoping controls: a gutted section fails even when its fragment, ceiling or a
+# forbidden phrase appears elsewhere; a forbidden phrase outside the section is
+# not this section's overclaim.
+doc_claim_check(r "${syn_head}\n\n## Other\nalpha beta gamma\n${DOC_CEILING}\n"
+  "${syn_head}" "alpha")
+expect_fail(doc-claim-gutted-section-fragment "${r}" "doc-fragment-missing")
+doc_claim_check(r "${syn_head}\nalpha\n## Other\n${DOC_CEILING}\n" "${syn_head}"
+  "alpha")
+expect_fail(doc-claim-gutted-section-ceiling "${r}" "doc-ceiling-missing")
+doc_claim_check(r "${syn_good}## Other\nIt plays correctly.\n" "${syn_head}" "alpha")
+expect_pass(doc-claim-overclaim-outside-section "${r}")
+doc_claim_check(r "${syn_good}### Sub\nIt plays correctly.\n" "${syn_head}" "alpha")
+expect_fail(doc-claim-overclaim-in-subsection "${r}" "doc-overclaim")
 
 # Real docs.
 file(READ "${SRC}/docs/verification.md" doc_verification)
