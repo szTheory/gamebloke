@@ -2779,6 +2779,42 @@ class RunAttemptsTests(RunBase):
             self.assertEqual(code, 2)
             self.assertIn("refused:", err)
 
+    def test_malformed_observation_files_refuse_with_a_stable_code(self) -> None:
+        self.executed("arm")
+        good = json.loads((self.root / "observation.json").read_text())
+        good["cleanup"] = "image-removed"
+        bad = self.tmp / "malformed.json"
+        edits = []
+        for key in ("refusal_code", "ran", "machine", "boot", "bios_provider", "cart_kind",
+                    "profile_version"):
+            edits.append(lambda d, k=key: d["attempts"][0]["observed"]["attempt"].pop(k))
+        edits.append(lambda d: d["attempts"][0]["observed"].update(attempt=[1]))
+        edits.append(lambda d: d["attempts"][0].update(observed=None))
+        edits.append(lambda d: d["attempts"][0].update(n="x"))
+        edits.append(lambda d: d.update(controls=[5]))
+        edits.append(lambda d: d.update(identity=7))
+        for index, edit in enumerate(edits):
+            doc = json.loads(json.dumps(good))
+            edit(doc)
+            bad.write_text(json.dumps(doc))
+            for command in ("check-observation", "needs-driver"):
+                code, out, err = self.command(command, "--observation", str(bad))
+                if command == "needs-driver" and code == 0:
+                    continue  # a classifier, not a validator: it may tolerate the shape
+                self.assertEqual(code, 2, (index, command, err))
+                self.assertTrue(err.startswith("refused: "), (index, command, err))
+                self.assertNotIn("Traceback", err)
+                self.assertNotIn(str(self.tmp), err)
+            rendered = self.tmp / ("out-%d.md" % index)
+            code, _out, err = self.command("render-record", "--observation", str(bad),
+                                           "--out", str(rendered))
+            self.assertEqual(code, 2, (index, err))
+            self.assertNotIn("Traceback", err)
+            self.assertFalse(rendered.exists())
+        bad.write_text("{")
+        code, _out, err = self.command("check-observation", "--observation", str(bad))
+        self.assertEqual(code, 2)
+
     def test_check_observation_cleanup_substitution(self) -> None:
         self.executed("arm")
         doc = json.loads((self.root / "observation.json").read_text())

@@ -1746,6 +1746,10 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+OBSERVATION_READERS = frozenset(("render-record", "render-options", "check-observation",
+                                 "finalize-observation", "needs-driver"))
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -1753,6 +1757,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except BenchError as exc:
         print("refused: %s: %s" % (exc.code, exc.detail), file=sys.stderr)
         return int(getattr(exc, "exit_code", 2))
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+        # A hand-edited or truncated observation must refuse with a stable code, not a
+        # traceback that prints host paths. Only the commands that read one are covered.
+        if args.command not in OBSERVATION_READERS:
+            raise
+        print("refused: observation-malformed: the observation file is malformed",
+              file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
