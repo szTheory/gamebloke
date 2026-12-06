@@ -1338,9 +1338,155 @@ def execute_run(client: DockerClient, args: argparse.Namespace) -> int:
     return complete_run(client, args, root, gate["ready"], observation_path)
 
 
+class RomModifiedError(TraceError):
+    """The authorized file changed while the run was in progress (distinct exit status)."""
+
+    exit_code = 3
+
+
+def _write_evidence(path: Path, data: bytes) -> str:
+    _write_private(path, data, "evidence-exists")
+    return _trace.sha_bytes(data)
+
+
+def run_attempts(client: DockerClient, ready: Dict[str, Any], evidence: Path) -> Dict[str, Any]:
+    """Run the three attempts; returns attempts, a blocked reason or None, cleanup status.
+
+    Each container is created from the one invariant argument list with the validated file
+    as the only mount source, inspected BEFORE it starts, started once and removed.
+    """
+    session = _Session(client, {"task_image_ref": ready["image_ref"],
+                                "task_image_id": ready["image_id"]})
+    items: List[Dict[str, Any]] = []
+    blocked: Optional[str] = None
+    removal_failed = False
+    user, rom_path = ready["user"], ready["rom_path"]
+    try:
+        for number, (role, mask, capacity) in enumerate(ATTEMPT_SPECS, 1):
+            name = session.name(role)
+            command = attempt_wrapper(mask, capacity, ATTEMPT_FRAMES, ROM_DST)
+            session.create(create_argv(name, ready["image_ref"], rom_path, user, command))
+            try:
+                if session.inspect_code(name, user, rom_path) is not None:
+                    blocked = "inspect-mismatch"
+                    break
+                try:
+                    out = session.start(name)
+                except TraceError as exc:
+                    if exc.code == "docker-timeout":
+                        try:
+                            client.run(["kill", name], 60.0)
+                        except TraceError:
+                            pass
+                        raise refuse("run-timeout", "an attempt exceeded its time bound")
+                    raise
+            finally:
+                if not session.remove(name):
+                    removal_failed = True
+            json_part, trace_part, _status = split_attempt_output(out)
+            observed = observe_attempt(json_part, trace_part if mask else None)
+            stem = "attempt-%d" % number
+            stdout_sha = _write_evidence(evidence / (stem + ".json"), json_part)
+            trace_sha = _write_evidence(evidence / (stem + ".trace.jsonl"), trace_part)
+            items.append({"n": number, "tool": _trace.ATTEMPT_TOOLS[number - 1],
+                          "role": _trace.ATTEMPT_ROLES[number - 1], "observed": observed,
+                          "stdout_sha256": stdout_sha,
+                          "trace_sha256": trace_sha if mask else None})
+            first = observed["attempt"]
+            if number == 1:
+                if _trace.open_failure(first):
+                    blocked = _trace.open_failure_reason(first)
+                    if blocked is None:
+                        raise refuse("attempt-open-failure", "the file was not opened and "
+                                     "the reason is not one of the mapped reasons")
+                    items = []
+                    break
+                if first["refusal_code"] is not None:
+                    break
+    finally:
+        session.remove_all()
+    return {"attempts": items, "blocked": blocked, "removal_failed": removal_failed}
+
+
+def assemble_observation(ready: Dict[str, Any], attempts: List[Dict[str, Any]],
+                         record_digest: bool) -> Dict[str, Any]:
+    """The executed plan 02 observation: parsed values and digests, never trace values."""
+    policy = "record" if record_digest and \
+        attempts[0]["observed"]["attempt"]["rom_sha256"] is not None else "omit"
+    identity = dict(ready["identity"])
+    identity["rom_sha256_policy"] = policy
+    return {"schema": OBSERVATION_SCHEMA, "outcome": "executed", "blocked_reason": None,
+            "identity": identity, "controls": [dict(row) for row in ready["controls"]],
+            "attempts": attempts, "cleanup": "pending"}
+
+
+def _rom_changed(before: Dict[str, Any], after: Optional[Dict[str, Any]]) -> bool:
+    return after is None or after["size"] != before["size"] or \
+        after["mtime_ns"] != before["mtime_ns"]
+
+
+def _write_observation(path: Path, observation: Dict[str, Any]) -> None:
+    _write_private(path, (_trace.canonical(observation) + "\n").encode("utf-8"),
+                   "evidence-exists")
+
+
 def complete_run(client: DockerClient, args: argparse.Namespace, root: Path,
                  ready: Dict[str, Any], observation_path: Path) -> int:
-    raise refuse("run-not-implemented", "the attempts are added in the next task")
+    evidence = root / args.evidence_dir
+    try:
+        os.mkdir(str(evidence), 0o700)
+    except FileExistsError:
+        raise refuse("evidence-exists", "the evidence directory already exists")
+    except OSError as exc:
+        raise refuse("evidence-write-failed", "evidence directory: %s" % exc.strerror)
+    outcome = run_attempts(client, ready, evidence)
+    if _rom_changed(ready["rom_stat"], stat_rom(ready["rom_path"])):
+        raise RomModifiedError("rom-modified", "the authorized file changed during the run")
+    suffix = " cleanup-pending" if outcome["removal_failed"] else ""
+    if outcome["blocked"] is not None:
+        _write_observation(observation_path, blocked_observation(
+            outcome["blocked"], ready["identity"], ready["controls"]))
+        print("run-outcome: blocked reason=%s%s" % (outcome["blocked"], suffix))
+        return 0
+    observed = [item["observed"] for item in outcome["attempts"]]
+    mismatch = _trace.check_attempts(observed)
+    if mismatch is not None:
+        raise refuse(mismatch, "the attempts disagree")
+    driver = _trace.needs_driver(observed)
+    _write_observation(observation_path, assemble_observation(
+        ready, outcome["attempts"], bool(args.record_rom_digest)))
+    print("run-outcome: executed needs-driver=%s%s" % ("yes" if driver else "no", suffix))
+    return 0
+
+
+def _load_observation(path: str) -> Any:
+    raw = _trace.read_regular(Path(path), STDOUT_LIMIT, "observation file")
+    return _trace.strict_json_bytes(raw, STDOUT_LIMIT, "observation")
+
+
+def command_needs_driver(args: argparse.Namespace) -> int:
+    obs = _load_observation(args.observation)
+    attempts = obs.get("attempts") if isinstance(obs, dict) else None
+    if not isinstance(attempts, list):
+        raise refuse("observation-malformed", "attempts must be a list")
+    if not attempts:
+        print("no")
+        return 0
+    try:
+        observed = [item["observed"] for item in attempts]
+    except (KeyError, TypeError):
+        raise refuse("observation-malformed", "an attempt lacks the observed object")
+    print("yes" if _trace.needs_driver(observed) else "no")
+    return 0
+
+
+def command_check_observation(args: argparse.Namespace) -> int:
+    obs = _load_observation(args.observation)
+    if not isinstance(obs, dict):
+        raise refuse("observation-malformed", "the observation must be an object")
+    _trace.validate_record(_trace.render_record(finalize_cleanup(obs)))
+    print("check-observation ok")
+    return 0
 
 
 def command_run(args: argparse.Namespace) -> int:
@@ -1390,4 +1536,12 @@ def register_commands(subparsers: Any) -> Tuple[str, ...]:
     clean.set_defaults(handler=command_cleanup)
     _add_run_arguments(subparsers.add_parser(
         "run", help="run the pre-launch gate and the three attempts on the authorized file"))
+    needs = subparsers.add_parser(
+        "needs-driver", help="print yes or no: does the evidence call for the conditional driver")
+    needs.add_argument("--observation", required=True)
+    needs.set_defaults(handler=command_needs_driver)
+    check = subparsers.add_parser(
+        "check-observation", help="validate an observation in memory; writes nothing")
+    check.add_argument("--observation", required=True)
+    check.set_defaults(handler=command_check_observation)
     return ("cleanup", "build", "controls", "run")

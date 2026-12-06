@@ -1410,6 +1410,26 @@ class SubprocessEntryTests(unittest.TestCase):
         self.assertEqual(done.returncode, 2)
         self.assertIn("private-evidence-missing", done.stderr.decode())
 
+    def test_modified_rom_exits_three_with_no_observation_and_no_value(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = _container_tests.build_entry_layout(Path(tmp))
+            env = dict(os.environ)
+            env.update(layout["env"])
+            env.update(GBL_STUB_STATE=str(layout["state"]), GBL_STUB_SCENARIO="rom-touch")
+            done = subprocess.run(
+                [sys.executable, "-B", self.SCRIPT, "run", "--docker",
+                 str(_container_tests.WRAPPER), "--private-root", str(layout["root"]),
+                 "--repo-root", str(layout["repo"]), "--host-runner", str(layout["host"])],
+                cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+            observation_written = (layout["root"] / "observation.json").exists()
+            rom_text = str(layout["rom"])
+            output = done.stdout.decode() + done.stderr.decode()
+        self.assertEqual(done.returncode, 3, output)
+        self.assertIn("rom-modified", done.stderr.decode())
+        self.assertFalse(observation_written)
+        for word in (rom_text, "no-bios-swi", "0xef0b0000", "GBL44"):
+            self.assertNotIn(word, output)
+
     def test_unknown_subcommand_exits_two(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             done = self.run_script(tmp, "no-such-command")

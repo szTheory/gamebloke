@@ -15,6 +15,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -2170,6 +2171,487 @@ class PrelaunchReuseTests(RunBase):
         for bad in ("../x", "a/b", "", ".hidden"):
             code = self.run_args(self.client(), prelaunch_name=bad)
             self.assertEqual(code.code, "run-name-invalid")
+
+
+PLANTED = "0x5a5a5a5a"
+BUS_LINE = json.dumps({
+    "sequence": "1", "guest_cycle": "20", "category": 2, "instruction_address": "0x08000000",
+    "opcode": "0x00000000", "address": "0x03000000", "value": PLANTED, "width": 4,
+    "access_class": 0, "bus_outcome": 0, "exception_kind": 0})
+
+
+def attempt_doc(status: str = "GUEST_STOP", reason: str = "no-bios-swi",
+                termination: Optional[str] = None, cycles: str = "15",
+                instructions: str = "1", sha: Optional[str] = ROM_SHA["arm"],
+                refusal: Optional[Dict[str, str]] = None, ran: bool = True,
+                frame: Any = ("incomplete", "incomplete"), mask: Optional[int] = None,
+                count: int = 0, complete: bool = True, version: int = 16) -> Dict[str, Any]:
+    return {
+        "status": status, "reason": reason, "termination": termination or reason,
+        "refusal": refusal, "fixture": {"id": None, "ran": ran, "rom_sha256": sha},
+        "claim": {"machine": "agb", "boot": "direct-start", "bios_provider": "none",
+                  "cart": {"kind": "rom-only", "rom_sha256": sha}},
+        "time": {"cycles": cycles, "instructions": instructions},
+        "phase10": {"profile_version": version,
+                    "frame": None if frame is None else {"state": frame[0],
+                                                          "reason": frame[1]}},
+        "trace": None if mask is None else {
+            "mask": str(mask), "count": str(count), "capacity": "64", "complete": complete,
+            "emitted": True}}
+
+
+def canned(doc: Dict[str, Any], *lines: str) -> bytes:
+    text = json.dumps(doc).encode("utf-8") + b"\nGBL44-TRACE\n"
+    if lines:
+        text += ("\n".join(lines) + "\n").encode("utf-8")
+    return text + b"\nGBL44-RC 1\n"
+
+
+def scenario_outputs(kind: str) -> List[bytes]:
+    """Canned wrapper outputs for attempts 1..3 of one synthetic scenario."""
+    swi = {"arm": ARM_LINE, "thumb": THUMB_LINE}
+    if kind in ("arm", "thumb"):
+        sha = ROM_SHA[kind]
+        cycles = GOOD_CYCLES[kind]
+        return [canned(attempt_doc(cycles=cycles, sha=sha)),
+                canned(attempt_doc(cycles=cycles, sha=sha, mask=4, count=1), swi[kind]),
+                canned(attempt_doc(cycles=cycles, sha=sha, mask=14, count=2), swi[kind],
+                       BUS_LINE.replace('"sequence": "1"', '"sequence": "1"'))]
+    if kind == "timeout":
+        doc = dict(status="TIMEOUT", reason="cycle-budget-exhausted", cycles="1000000",
+                   instructions="250000")
+        return [canned(attempt_doc(**doc)), canned(attempt_doc(mask=4, count=0, **doc)),
+                canned(attempt_doc(mask=14, count=1, **doc), BUS_LINE.replace(
+                    '"sequence": "1"', '"sequence": "0"'))]
+    if kind == "other":
+        doc = dict(reason="unsupported-instruction", cycles="40", instructions="5")
+        return [canned(attempt_doc(**doc)), canned(attempt_doc(mask=4, count=0, **doc)),
+                canned(attempt_doc(mask=14, count=1, **doc), BUS_LINE.replace(
+                    '"sequence": "1"', '"sequence": "0"'))]
+    if kind == "refused":
+        return [canned(attempt_doc(
+            status="REFUSED", reason="rom-refused-by-loader", termination="refused-before-run",
+            cycles="0", instructions="0", sha=None, ran=False, frame=None,
+            refusal={"code": "rom-too-short", "postcondition": "guest-not-executed"}))]
+    if kind in ("missing", "unreadable"):
+        status, reason = (("MISSING", "rom-file-not-found") if kind == "missing"
+                          else ("HARNESS_FAIL", "rom-open-failed"))
+        return [canned(attempt_doc(
+            status=status, reason=reason, termination="refused-before-run", cycles="0",
+            instructions="0", sha=None, ran=False, frame=None))]
+    if kind == "overflow":
+        doc = dict(cycles="5000", instructions="900")
+        full = dict(reason="trace-output-full", cycles="4000", instructions="700")
+        return [canned(attempt_doc(**doc)),
+                canned(attempt_doc(mask=4, count=1, **doc), ARM_LINE),
+                canned(attempt_doc(mask=14, count=2, complete=False, **full),
+                       BUS_LINE.replace('"sequence": "1"', '"sequence": "0"'), BUS_LINE)]
+    raise AssertionError(kind)
+
+
+class AttemptTransport(stub.InProcessTransport):
+    """In-process stub transport with optional faults on real-attempt containers only."""
+
+    def __init__(self, state_dir: Path, scenario: str, env: Dict[str, str],
+                 fault: str = "") -> None:
+        super().__init__(state_dir, scenario, env)
+        self.fault = fault
+
+    def call(self, args: Any, timeout: float, stdin_bytes: Any) -> Any:
+        items = list(args)
+        attempt = any("-attempt-" in part for part in items[1:2] + items[-1:])
+        if self.fault == "timeout" and attempt and items[0] == "start":
+            stub.handle(items, self.state_dir, self.scenario, self.env)
+            raise trace.TraceError("docker-timeout", "a docker call timed out")
+        if self.fault == "rm-fails" and items[0] == "rm" and attempt_name(items):
+            stub.handle(["inspect", items[-1]], self.state_dir, self.scenario, self.env)
+            return 1, b""
+        status, out = super().call(args, timeout, stdin_bytes)
+        if self.fault == "inspect-rw" and items[0] == "inspect" and status == 0 and \
+                "-attempt-" in items[1]:
+            doc = json.loads(out.decode("utf-8"))
+            doc[0]["HostConfig"]["ReadonlyRootfs"] = False
+            out = (json.dumps(doc) + "\n").encode("utf-8")
+        return status, out
+
+
+def attempt_name(items: List[str]) -> bool:
+    return "-attempt-" in items[-1]
+
+
+class RunAttemptsTests(RunBase):
+    def prepare(self, kind: str, fault: str = "", scenario: str = "ok",
+                outputs: Optional[List[bytes]] = None) -> Any:
+        self.write_receipt()
+        for index, data in enumerate(outputs or scenario_outputs(kind), 1):
+            path = self.outputs / ("attempt-%d.out" % index)
+            path.write_bytes(data)
+            self.roles["GBL_STUB_OUT_ROLE_ATTEMPT_%d" % index] = str(path)
+        env = dict(self.roles)
+        self.transport_used = AttemptTransport(self.tmp / ("st-%d" % len(self.log_dirs())),
+                                               scenario, env, fault)
+        self.transport_used.state_dir.mkdir()
+        client = container.DockerClient("docker", transport=self.transport_used)
+        self.assertEqual(client.run(["build", "-f", "Dockerfile", "--label",
+                                     container.TASK_LABEL, "-t", self.ref, "ctx"])[0], 0)
+        return client
+
+    def log_dirs(self) -> List[Path]:
+        return list(self.tmp.glob("st-*"))
+
+    def executed(self, kind: str, **over: Any) -> Dict[str, Any]:
+        code = self.run_args(self.prepare(kind), **over)
+        self.assertEqual(code, 0, self.stderr)
+        return self.observation()
+
+    def containers_left(self) -> Dict[str, Any]:
+        return json.loads((self.transport_used.state_dir / "state.json").read_text())["containers"]
+
+    def attempt_creates(self) -> List[List[str]]:
+        return [a for a in self.creates() if self.role_of(a).startswith("attempt-")]
+
+    def test_arm_swi_run_is_executed_and_validates(self) -> None:
+        obs = self.executed("arm")
+        self.assertEqual(self.stdout, "run-outcome: executed needs-driver=no\n")
+        self.assertEqual([a["role"] for a in obs["attempts"]],
+                         ["baseline", "exception", "bus-dma-exception"])
+        text = self.assert_valid_record(obs)
+        self.assertIn("isa=arm opcode=0xef0b0000", text)
+        self.assertIn("rom_sha256: omitted", text)
+        self.assertEqual(self.containers_left(), {})
+
+    def test_thumb_swi_run_validates(self) -> None:
+        obs = self.executed("thumb")
+        self.assertEqual(self.stdout, "run-outcome: executed needs-driver=no\n")
+        self.assertIn("isa=thumb", self.assert_valid_record(obs))
+
+    def test_timeout_run_needs_no_driver(self) -> None:
+        obs = self.executed("timeout")
+        self.assertEqual(self.stdout, "run-outcome: executed needs-driver=no\n")
+        self.assertIn("first_stop_kind: none", self.assert_valid_record(obs))
+
+    def test_non_exception_stop_needs_the_driver(self) -> None:
+        obs = self.executed("other")
+        self.assertEqual(self.stdout, "run-outcome: executed needs-driver=yes\n")
+        self.assertIn("first_stop_kind: other", self.assert_valid_record(obs))
+
+    def test_overflow_after_a_guest_stop_baseline_needs_the_driver(self) -> None:
+        obs = self.executed("overflow")
+        self.assertEqual(self.stdout, "run-outcome: executed needs-driver=yes\n")
+        third = obs["attempts"][2]["observed"]
+        self.assertEqual(third["attempt"]["reason"], "trace-output-full")
+        self.assertFalse(third["trace"]["complete"])
+        self.assertEqual(third["trace"]["records"], 2)
+        self.assert_valid_record(obs)
+
+    def test_loader_refusal_ends_after_one_attempt(self) -> None:
+        obs = self.executed("refused")
+        self.assertEqual(self.stdout, "run-outcome: executed needs-driver=no\n")
+        self.assertEqual(len(obs["attempts"]), 1)
+        self.assertIsNone(obs["attempts"][0]["observed"]["attempt"]["frame_state"])
+        self.assertEqual(len(self.attempt_creates()), 1)
+        self.assertIn("loader_admission: refused:rom-too-short", self.assert_valid_record(obs))
+
+    def test_open_failures_become_blocked_observations(self) -> None:
+        for kind, reason in (("missing", "rom-missing"),
+                             ("unreadable", "rom-unreadable-in-container")):
+            with self.subTest(kind=kind):
+                self.setUp()
+                obs = self.executed(kind)
+                self.assertEqual(self.stdout, "run-outcome: blocked reason=%s\n" % reason)
+                self.assertEqual((obs["outcome"], obs["blocked_reason"]), ("blocked", reason))
+                self.assertEqual(obs["attempts"], [])
+                self.assertEqual({r["result"] for r in obs["controls"]}, {"pass"})
+                self.assert_valid_record(obs)
+                self.assertEqual(len(self.attempt_creates()), 1)
+
+    def test_an_unmapped_open_failure_is_a_harness_refusal(self) -> None:
+        doc = attempt_doc(status="HARNESS_FAIL", reason="something-else",
+                          termination="refused-before-run", sha=None, ran=False, frame=None)
+        code = self.run_args(self.prepare("", outputs=[canned(doc)]))
+        self.assertEqual(code.code, "attempt-open-failure")
+        self.assertEqual(code.exit_code, 2)
+        self.assertFalse((self.root / "observation.json").exists())
+        self.assertEqual(self.containers_left(), {})
+
+    def test_diverging_attempts_are_refused(self) -> None:
+        outputs = scenario_outputs("arm")
+        outputs[1] = canned(attempt_doc(cycles="16", mask=4, count=1), ARM_LINE)
+        code = self.run_args(self.prepare("", outputs=outputs))
+        self.assertEqual(code.code, "attempt-mismatch")
+        self.assertFalse((self.root / "observation.json").exists())
+        outputs = scenario_outputs("arm")
+        outputs[1] = canned(attempt_doc(version=15, mask=4, count=1), ARM_LINE)
+        self.setUp()
+        code = self.run_args(self.prepare("", outputs=outputs))
+        self.assertEqual(code.code, "attempt-profile-mismatch")
+
+    def test_inspect_failure_never_starts_the_container(self) -> None:
+        code = self.run_args(self.prepare("arm", fault="inspect-rw"))
+        self.assertEqual(code, 0, self.stderr)
+        self.assertEqual(self.stdout, "run-outcome: blocked reason=inspect-mismatch\n")
+        obs = self.observation()
+        self.assertEqual((obs["outcome"], obs["blocked_reason"]), ("blocked", "inspect-mismatch"))
+        self.assertEqual({r["result"] for r in obs["controls"]}, {"pass"})
+        self.assert_valid_record(obs)
+        starts = [e["args"] for e in self.log() if e["args"][0] == "start"]
+        self.assertTrue(all("-attempt-" not in " ".join(a) for a in starts))
+        self.assertEqual(len(self.attempt_creates()), 1)
+        self.assertEqual(self.containers_left(), {})
+
+    def test_a_modified_rom_yields_no_observation_and_exit_three(self) -> None:
+        code = self.run_args(self.prepare("arm", scenario="rom-touch"))
+        self.assertIsInstance(code, trace.TraceError)
+        self.assertEqual((code.code, code.exit_code), ("rom-modified", 3))
+        self.assertFalse((self.root / "observation.json").exists())
+        for text in (self.stdout, self.stderr):
+            self.assertNotIn(self.rom_path, text)
+
+    def test_a_deleted_rom_after_the_run_counts_as_modified(self) -> None:
+        client = self.prepare("arm")
+        real = container.run_attempts
+
+        def run_then_delete(*a: Any, **k: Any) -> Any:
+            outcome = real(*a, **k)
+            os.unlink(str(self.rom))
+            return outcome
+
+        with unittest.mock.patch.object(container, "run_attempts", run_then_delete):
+            code = self.run_args(client)
+        self.assertEqual(code.code, "rom-modified")
+
+    def test_a_start_timeout_kills_and_removes(self) -> None:
+        code = self.run_args(self.prepare("arm", fault="timeout"))
+        self.assertEqual(code.code, "run-timeout")
+        self.assertEqual(code.exit_code, 2)
+        names = [e["args"][0] for e in self.log()]
+        self.assertIn("kill", names)
+        self.assertEqual(self.containers_left(), {})
+        self.assertFalse((self.root / "observation.json").exists())
+
+    def test_a_removal_failure_is_reported_without_losing_the_observation(self) -> None:
+        code = self.run_args(self.prepare("arm", fault="rm-fails"))
+        self.assertEqual(code, 0, self.stderr)
+        self.assertEqual(self.stdout, "run-outcome: executed needs-driver=no cleanup-pending\n")
+        self.assertTrue((self.root / "observation.json").exists())
+
+    def test_summary_line_prints_no_stop_reason_path_or_value(self) -> None:
+        self.executed("arm")
+        self.assertRegex(self.stdout, r"^run-outcome: executed needs-driver=(yes|no)\n$")
+        for text in (self.stdout, self.stderr):
+            for word in ("no-bios-swi", self.rom_path, PLANTED, "0xef0b0000", "/rom/in.gba"):
+                self.assertNotIn(word, text)
+
+    def test_evidence_files_are_private_and_digested_and_hold_the_values(self) -> None:
+        obs = self.executed("arm")
+        evidence = self.root / "evidence"
+        self.assertEqual(stat.S_IMODE(os.stat(str(evidence)).st_mode), 0o700)
+        names = sorted(p.name for p in evidence.glob("*"))
+        self.assertEqual(names, ["attempt-1.json", "attempt-1.trace.jsonl", "attempt-2.json",
+                                 "attempt-2.trace.jsonl", "attempt-3.json",
+                                 "attempt-3.trace.jsonl"])
+        import hashlib
+        for item in obs["attempts"]:
+            stem = "attempt-%d" % item["n"]
+            data = (evidence / (stem + ".json")).read_bytes()
+            self.assertEqual(item["stdout_sha256"], hashlib.sha256(data).hexdigest())
+            self.assertEqual(stat.S_IMODE(os.stat(str(evidence / (stem + ".json"))).st_mode),
+                             0o600)
+            tdata = (evidence / (stem + ".trace.jsonl")).read_bytes()
+            if item["n"] == 1:
+                self.assertIsNone(item["trace_sha256"])
+            else:
+                self.assertEqual(item["trace_sha256"], hashlib.sha256(tdata).hexdigest())
+        self.assertIn(PLANTED, (evidence / "attempt-3.trace.jsonl").read_text())
+        self.assertNotIn(PLANTED, json.dumps(obs))
+        self.assertEqual(stat.S_IMODE(os.stat(str(self.root / "observation.json")).st_mode),
+                         0o600)
+
+    def test_existing_evidence_is_refused_without_a_container(self) -> None:
+        client = self.prepare("arm")
+        (self.root / "evidence").mkdir()
+        code = self.run_args(client)
+        self.assertEqual(code.code, "evidence-exists")
+        self.assertEqual(self.attempt_creates(), [])
+        evidence = self.tmp / "ev2"
+        evidence.mkdir()
+        (evidence / "attempt-1.json").write_text("x")
+        ready = {"image_ref": self.ref, "image_id": self.receipt["task_image_id"],
+                 "user": "65534:65534", "rom_path": self.rom_path}
+        with self.assertRaises(trace.TraceError) as caught:
+            container.run_attempts(client, ready, evidence)
+        self.assertEqual(caught.exception.code, "evidence-exists")
+        self.assertEqual(self.containers_left(), {})
+
+    def test_attempt_arguments_match_the_controls_except_name_and_mount(self) -> None:
+        self.executed("arm")
+        creates = self.creates()
+        controls = [a for a in creates if self.role_of(a) == "controls"][0]
+        attempts = self.attempt_creates()
+        self.assertEqual([self.role_of(a) for a in attempts],
+                         ["attempt-1", "attempt-2", "attempt-3"])
+
+        def head(args: List[str]) -> List[str]:
+            masked = mask_args(args)
+            return masked[:masked.index(self.ref)]
+
+        for args in attempts:
+            self.assertEqual(head(args), head(controls))
+            mount = stub.parse_create(args[1:])["mounts"][0]
+            self.assertEqual((mount["src"], mount["dst"], mount["readonly"]),
+                             (self.rom_path, "/rom/in.gba", True))
+        self.assertEqual(self.real_sources(), [self.rom_path] * 3)
+        commands = [stub.parse_create(a[1:])["command"] for a in attempts]
+        self.assertNotIn("--trace-mask", commands[0])
+        self.assertEqual(commands[1][commands[1].index("--trace-mask") + 1:][:4],
+                         ["4", "--trace-capacity", "64", "--trace-output"])
+        self.assertEqual(commands[2][commands[2].index("--trace-mask") + 1:][:4],
+                         ["14", "--trace-capacity", "65536", "--trace-output"])
+        for command in commands:
+            self.assertEqual(command[command.index("--frames") + 1], "120")
+
+    def test_rom_digest_policy_omit_by_default_and_record_on_request(self) -> None:
+        obs = self.executed("arm")
+        self.assertEqual(obs["identity"]["rom_sha256_policy"], "omit")
+        self.setUp()
+        obs = self.executed("arm", record_rom_digest=True)
+        self.assertEqual(obs["identity"]["rom_sha256_policy"], "record")
+        self.assertIn("rom_sha256: " + ROM_SHA["arm"], self.assert_valid_record(obs))
+        self.setUp()
+        obs = self.executed("refused", record_rom_digest=True)
+        self.assertEqual(obs["identity"]["rom_sha256_policy"], "omit")
+
+    def test_gate_only_then_run_in_one_private_root(self) -> None:
+        client = self.prepare("arm")
+        self.assertEqual(self.run_args(client, gate_only=True), 0)
+        path = self.root / "controls-prelaunch.json"
+        before = (path.read_bytes(), os.stat(str(path)).st_mtime_ns)
+        self.assertEqual(self.attempt_creates(), [])
+        self.assertEqual(self.run_args(client), 0, self.stderr)
+        self.assertEqual((path.read_bytes(), os.stat(str(path)).st_mtime_ns), before)
+        self.assertEqual(self.stdout, "run-outcome: executed needs-driver=no\n")
+        self.assertEqual(len(self.attempt_creates()), 3)
+
+    def command(self, *argv: str) -> Any:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = trace.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_needs_driver_reports_every_class_and_blocked_observations(self) -> None:
+        expected = {"arm": "no", "timeout": "no", "other": "yes", "overflow": "yes",
+                    "refused": "no"}
+        for kind, answer in expected.items():
+            self.setUp()
+            self.executed(kind)
+            code, out, _err = self.command("needs-driver", "--observation",
+                                           str(self.root / "observation.json"))
+            self.assertEqual((code, out), (0, answer + "\n"), kind)
+        self.setUp()
+        self.rom.unlink()
+        self.write_receipt()
+        self.run_args(self.client())
+        code, out, _err = self.command("needs-driver", "--observation",
+                                       str(self.root / "observation.json"))
+        self.assertEqual((code, out), (0, "no\n"))
+        self.setUp()
+        self.write_receipt()
+        self.run_args(self.client("mount-write-ok"))
+        code, out, _err = self.command("needs-driver", "--observation",
+                                       str(self.root / "observation.json"))
+        self.assertEqual((code, out), (0, "no\n"))
+
+    def test_needs_driver_refuses_a_malformed_observation(self) -> None:
+        path = self.tmp / "o.json"
+        for text in ('{"x": 1}', '{"attempts": [5]}', "[]"):
+            path.write_text(text)
+            code, _out, err = self.command("needs-driver", "--observation", str(path))
+            self.assertEqual(code, 2)
+            self.assertIn("observation-malformed", err)
+
+    def test_check_observation_validates_in_memory_and_writes_nothing(self) -> None:
+        self.executed("arm")
+        path = self.root / "observation.json"
+        before = sorted(os.listdir(str(self.root)))
+        code, out, _err = self.command("check-observation", "--observation", str(path))
+        self.assertEqual((code, out), (0, "check-observation ok\n"))
+        self.assertEqual(sorted(os.listdir(str(self.root))), before)
+        self.assertEqual(json.loads(path.read_text())["cleanup"], "pending")
+
+    def test_check_observation_refuses_inconsistent_observations(self) -> None:
+        self.executed("arm")
+        good = json.loads((self.root / "observation.json").read_text())
+        bad = self.tmp / "bad.json"
+        edits = (lambda d: d["attempts"].pop(),
+                 lambda d: d["controls"][3].update(result="fail", observed="ok"),
+                 lambda d: d["attempts"][1]["observed"]["attempt"].update(cycles=99),
+                 lambda d: d.update(schema="other"))
+        for edit in edits:
+            doc = json.loads(json.dumps(good))
+            edit(doc)
+            bad.write_text(json.dumps(doc))
+            code, _out, err = self.command("check-observation", "--observation", str(bad))
+            self.assertEqual(code, 2)
+            self.assertIn("refused:", err)
+
+    def test_check_observation_cleanup_substitution(self) -> None:
+        self.executed("arm")
+        doc = json.loads((self.root / "observation.json").read_text())
+        self.assertEqual(container.finalize_cleanup(doc)["cleanup"], "image-removed")
+        doc["identity"].pop("task_image_id")
+        self.assertEqual(container.finalize_cleanup(doc)["cleanup"], "nothing-created")
+        doc["cleanup"] = "image-removed"
+        self.assertEqual(container.finalize_cleanup(doc)["cleanup"], "image-removed")
+
+
+def build_entry_layout(tmp: Path) -> Dict[str, Any]:
+    """A temporary repository, ROM stand-in, private root, receipt, canned outputs and a host
+    runner script, for tests that run the real script entry (no Docker, stub transport only)."""
+    repo = make_temp_repo(tmp / "repo")
+    commit = commit_files(repo, ["src/a.c", "scripts/golden-sun/Dockerfile"], "init")
+    rom_dir = repo / container.ROM_DIR
+    rom_dir.mkdir(parents=True)
+    rom = rom_dir / container.ROM_FILENAME
+    rom.write_bytes(trace.control_rom_bytes("arm-swi"))
+    os.chmod(str(rom), 0o644)
+    root = tmp / "private-root"
+    root.mkdir()
+    ref = container.IMAGE_REPO + ":" + commit[:12]
+    receipt = {"schema": container.BUILD_SCHEMA, "outcome": "ok", "blocked_reason": "none",
+               "build_commit": commit, "base_image_digest": container.BASE_DIGEST,
+               "task_image_ref": ref, "task_image_id": stub.image_id(ref)}
+    (root / "build.json").write_text(json.dumps(receipt))
+    outputs = tmp / "outputs"
+    outputs.mkdir()
+    env: Dict[str, str] = {}
+    files = {"PARITY_ARM": wrapper_output("arm"), "PARITY_THUMB": wrapper_output("thumb"),
+             "PARITY_ARM_ROOT": wrapper_output("arm"),
+             "PARITY_THUMB_ROOT": wrapper_output("thumb")}
+    for index, data in enumerate(scenario_outputs("arm"), 1):
+        files["ATTEMPT_%d" % index] = data
+    for role, data in files.items():
+        (outputs / (role + ".out")).write_bytes(data)
+        env["GBL_STUB_OUT_ROLE_" + role] = str(outputs / (role + ".out"))
+    host = tmp / "host-runner"
+    docs = {isa: [run_doc(isa).decode("utf-8"), trace_bytes(isa).decode("utf-8")]
+            for isa in ("arm", "thumb")}
+    host.write_text(
+        "#!" + sys.executable + "\nimport json, sys\n"
+        "docs = json.loads(%r)\n"
+        "argv = sys.argv[1:]\n"
+        "isa = 'thumb' if 'thumb' in argv[argv.index('--rom') + 1] else 'arm'\n"
+        "with open(argv[argv.index('--trace-output') + 1], 'w') as stream:\n"
+        "    stream.write(docs[isa][1])\n"
+        "sys.stdout.write(docs[isa][0])\n"
+        "sys.exit(1)\n" % json.dumps(docs))
+    os.chmod(str(host), 0o755)
+    state = tmp / "stub-state"
+    state.mkdir()
+    status, _out = stub.handle(["build", "-f", "Dockerfile", "--label", container.TASK_LABEL,
+                                "-t", ref, "ctx"], state, "ok", {})
+    assert status == 0
+    return {"repo": repo, "rom": rom, "root": root, "env": env, "host": host, "state": state,
+            "ref": ref}
 
 
 def spawn_violations(source: str) -> List[str]:
