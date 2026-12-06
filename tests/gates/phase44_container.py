@@ -11,21 +11,28 @@ return stable codes only. Every path is testable offline through an in-process t
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
+import secrets
+import shutil
 import stat
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import phase44_trace as _trace  # noqa: E402  (the same module object main() runs from)
 from phase35_benchmark import BenchError, run_bounded  # noqa: E402
 from phase44_trace import (  # noqa: E402,F401
-    CONTROL_IDS, PRIVATE_ROOT, STDOUT_LIMIT, TRACE_LIMIT, TraceError, observe_attempt, refuse,
+    CONTROL_EXPECT, CONTROL_IDS, CONTROL_REASON, NO_BUILD_REASONS, NR, PRIVATE_ROOT,
+    STDOUT_LIMIT, TRACE_LIMIT, TraceError, control_rom_bytes, observe_attempt, refuse,
+    write_control_roms,
 )
 
 NAME_PREFIX = "gamebloke-golden-sun-"
@@ -323,6 +330,7 @@ class DockerClient:
         self.docker = docker
         self.transport = transport
         self.output_limit = output_limit
+        self.last_stderr = b""
 
     @staticmethod
     def check_allowed(args: Sequence[str]) -> List[str]:
@@ -339,6 +347,7 @@ class DockerClient:
     def run(self, args: Sequence[str], timeout: float = DOCKER_TIMEOUT,
             stdin_bytes: Optional[bytes] = None) -> Tuple[int, bytes]:
         items = self.check_allowed(args)
+        self.last_stderr = b""
         if self.transport is not None:
             status, out = self.transport.call(items, timeout, stdin_bytes)
             if len(out) > self.output_limit:
@@ -347,8 +356,9 @@ class DockerClient:
         argv = [self.docker] + items
         if stdin_bytes is None:
             try:
-                status, out, _err, _elapsed = run_bounded(
+                status, out, err, _elapsed = run_bounded(
                     argv, timeout=timeout, output_limit=self.output_limit, check=False)
+                self.last_stderr = err
             except BenchError as exc:
                 if exc.code == "process-timeout":
                     raise _docker_refusal("docker-timeout", "a docker call timed out")
@@ -517,8 +527,596 @@ def command_cleanup(args: argparse.Namespace) -> int:
     return 0
 
 
+BUILD_SCHEMA = "gamebloke.phase44-build/1"
+CONTROLS_SCHEMA = "gamebloke.phase44-controls/1"
+DOCKERFILE_REL = "scripts/golden-sun/Dockerfile"
+# run_bounded caps one process at 1320 seconds, so the build timeout sits just below it.
+BUILD_TIMEOUT = 1300.0
+REPO_ROOT = Path(__file__).resolve().parents[2]
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+DIGEST_IN_REF = re.compile(r"@(sha256:[0-9a-f]{64})$")
+TOOLCHAIN_RE = re.compile(
+    r"^cmake=[A-Za-z0-9.+~-]+;gcc=[A-Za-z0-9.+~-]+;arch=[A-Za-z0-9_.+~-]+$")
+CONTROL_LINE = re.compile(r"^control ([a-z-]+) (denied|ok)$")
+IDENTITY_LINE = re.compile(r"^identity (binary_sha256|toolchain) ([^ ]+)$")
+CONTROLS_COMMAND = ["sh", "/usr/local/lib/gbl44/controls.sh"]
+CONTAINER_ROM_DIR = "/usr/local/share/gbl44/"
+IN_CONTAINER_IDS = CONTROL_IDS[1:10]
+DENIAL_IDS = CONTROL_IDS[1:8]
+PARITY_ROWS = (("parity-arm-swi", "arm-swi", "parity-arm"),
+               ("parity-thumb-swi", "thumb-swi", "parity-thumb"))
+PARITY_MASK = 14
+PARITY_CAPACITY = 64
+PARITY_FRAMES = 2
+HOST_RUN_TIMEOUT = 120.0
+BASE_DIGEST = BASE_IMAGE.split("@", 1)[1]
+
+
+def _write_private(path: Path, data: bytes) -> None:
+    """Exclusive create with mode 0600; an existing file is a refusal, never overwritten."""
+    try:
+        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise refuse("receipt-exists", "a receipt or log of that name already exists")
+    except OSError as exc:
+        raise refuse("receipt-write-failed", "%s: %s" % (path.name, exc.strerror))
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(data)
+    os.chmod(str(path), 0o600)
+
+
+def _receipt_bytes(doc: Dict[str, Any]) -> bytes:
+    return (json.dumps(doc, sort_keys=True, indent=2) + "\n").encode("utf-8")
+
+
+@contextlib.contextmanager
+def make_decoy(private_root: Any, mode: int) -> Iterator[str]:
+    """A decoy file shaped like the owner file under a fresh decoy- directory; removed after."""
+    if isinstance(mode, bool) or not isinstance(mode, int) or not 0 <= mode <= 0o777 \
+            or mode & 0o022:
+        raise refuse("decoy-mode-invalid", "the decoy mode must not allow group or other write")
+    root = str(private_root)
+    if not os.path.isdir(root):
+        raise refuse("private-root-missing", "the private root directory does not exist")
+    folder = os.path.join(root, "decoy-" + secrets.token_hex(6))
+    path = os.path.join(folder, OWNER_FILE_NAME)
+    os.mkdir(folder, 0o700)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(control_rom_bytes("arm-swi"))
+        os.chmod(path, mode)
+        yield path
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        try:
+            os.rmdir(folder)
+        except OSError:
+            pass
+
+
+# ---- build -------------------------------------------------------------------------------
+
+
+def _git(repo: Any, args: Sequence[str], timeout: float = 120.0) -> Tuple[int, str]:
+    try:
+        status, out, _err, _elapsed = run_bounded(
+            ["git", "-C", str(repo)] + list(args), timeout=timeout, output_limit=1 << 20,
+            check=False)
+    except BenchError as exc:
+        raise refuse("build-git-failed", "git did not run: %s" % exc.code)
+    return status, out.decode("utf-8", "replace")
+
+
+def verify_context(ctx: Any, commit: str) -> Optional[str]:
+    """None when the build context is a full-history clone at commit without private."""
+    path = Path(str(ctx))
+    if os.path.lexists(str(path / "private")):
+        return "the context holds a private entry"
+    if not (path / ".git").is_dir():
+        return "the context has no .git directory"
+    status, head = _git(path, ["rev-parse", "HEAD"])
+    if status != 0 or head.strip() != commit:
+        return "the context HEAD differs from the build commit"
+    status, shallow = _git(path, ["rev-parse", "--is-shallow-repository"])
+    if status != 0 or shallow.strip() != "false":
+        return "the context history is shallow"
+    if not (path / DOCKERFILE_REL).is_file():
+        return "the context lacks the Dockerfile"
+    return None
+
+
+def _base_digest(client: DockerClient) -> Optional[str]:
+    status, out = client.run(["image", "inspect", BASE_IMAGE], 60.0)
+    if status != 0:
+        return None
+    try:
+        entries = json.loads(out.decode("utf-8"))[0].get("RepoDigests") or []
+    except (ValueError, IndexError, AttributeError, TypeError, UnicodeDecodeError):
+        return None
+    for entry in entries:
+        match = DIGEST_IN_REF.search(entry) if isinstance(entry, str) else None
+        if match is not None and match.group(1) == BASE_DIGEST:
+            return match.group(1)
+    # The reference is by digest, so a successful inspect names that exact image.
+    return BASE_DIGEST
+
+
+def _image_id(client: DockerClient, ref: str) -> Optional[str]:
+    status, out = client.run(["image", "inspect", ref], 60.0)
+    if status != 0:
+        return None
+    try:
+        value = json.loads(out.decode("utf-8"))[0].get("Id")
+    except (ValueError, IndexError, AttributeError, TypeError, UnicodeDecodeError):
+        return None
+    return value if isinstance(value, str) and IMAGE_ID_RE.match(value) else None
+
+
+def _build_in_context(client: DockerClient, repo: Any, commit: str,
+                      ref: str) -> Tuple[bool, bytes]:
+    """Clone into a fresh temporary directory, verify it and run docker build; always clean."""
+    ctx = tempfile.mkdtemp(prefix="gamebloke-golden-sun-ctx-")
+    try:
+        try:
+            status, _out, _err, _elapsed = run_bounded(
+                ["git", "clone", "--quiet", "--no-hardlinks", str(repo), ctx],
+                timeout=300.0, output_limit=1 << 20, check=False)
+        except BenchError as exc:
+            return False, ("note: git clone did not run: %s\n" % exc.code).encode("utf-8")
+        if status != 0:
+            return False, b"note: git clone failed\n"
+        note = verify_context(ctx, commit)
+        if note is not None:
+            return False, ("note: %s\n" % note).encode("utf-8")
+        args = ["build", "-f", os.path.join(ctx, DOCKERFILE_REL),
+                "--label", PROJECT_LABEL, "--label", TASK_LABEL,
+                "--label", "gamebloke.commit=" + commit, "-t", ref, ctx]
+        try:
+            status, out = client.run(args, BUILD_TIMEOUT)
+        except TraceError as exc:
+            return False, ("note: docker build: %s\n" % exc.code).encode("utf-8")
+        return status == 0, out + client.last_stderr
+    finally:
+        shutil.rmtree(ctx, ignore_errors=True)
+
+
+def run_build(client: DockerClient, repo: Any, private_root: Any,
+              receipt_name: str = "build.json") -> Dict[str, Any]:
+    """Refuse a dirty tree, build the task image from a clone snapshot, record a receipt."""
+    if not isinstance(receipt_name, str) or RECEIPT_NAME.match(receipt_name) is None:
+        raise refuse("build-receipt-invalid", "the receipt name must be a plain file name")
+    root = Path(str(private_root))
+    status, porcelain = _git(repo, ["status", "--porcelain"])
+    if status != 0:
+        raise refuse("build-git-failed", "git status failed")
+    if porcelain.strip():
+        raise refuse("tree-dirty", "the working tree has uncommitted or untracked files")
+    status, head = _git(repo, ["rev-parse", "HEAD"])
+    commit = head.strip()
+    if status != 0 or COMMIT_RE.match(commit) is None:
+        raise refuse("build-git-failed", "HEAD is not a full commit hash")
+    receipt_path = root / receipt_name
+    log_path = root / (os.path.splitext(receipt_name)[0] + ".log")
+    if os.path.lexists(str(receipt_path)) or os.path.lexists(str(log_path)):
+        raise refuse("receipt-exists", "a receipt or log of that name already exists")
+    receipt: Dict[str, Any] = {
+        "schema": BUILD_SCHEMA, "outcome": "blocked", "blocked_reason": NR,
+        "build_commit": commit, "base_image_digest": NR, "task_image_ref": NR,
+        "task_image_id": NR}
+    log: Optional[bytes] = None
+    if not client.available():
+        receipt["blocked_reason"] = "docker-unavailable"
+    else:
+        digest = _base_digest(client)
+        if digest is None:
+            client.run(["pull", BASE_IMAGE], 900.0)
+            digest = _base_digest(client)
+        if digest is None:
+            receipt["blocked_reason"] = "base-image-unavailable"
+        else:
+            receipt["base_image_digest"] = digest
+            ref = "%s:%s" % (IMAGE_REPO, commit[:12])
+            built, log = _build_in_context(client, repo, commit, ref)
+            log = log or b"no build output\n"
+            image_id = _image_id(client, ref) if built else None
+            if image_id is None:
+                receipt["blocked_reason"] = "image-build-failed"
+            else:
+                receipt.update(outcome="ok", blocked_reason="none", task_image_ref=ref,
+                               task_image_id=image_id)
+    root.mkdir(mode=0o700, exist_ok=True)
+    if log is not None:
+        _write_private(log_path, log)
+    _write_private(receipt_path, _receipt_bytes(receipt))
+    return receipt
+
+
+def command_build(args: argparse.Namespace) -> int:
+    root = Path(args.private_root)
+    if not root.parent.is_dir():
+        raise refuse("private-evidence-missing", "the private evidence root is not available")
+    receipt = run_build(DockerClient(args.docker), REPO_ROOT, root, args.receipt_name)
+    if receipt["outcome"] == "ok":
+        print("build-outcome: ok")
+    else:
+        print("build-outcome: blocked reason=%s" % receipt["blocked_reason"])
+    return 0
+
+
+# ---- controls ----------------------------------------------------------------------------
+
+
+def parse_control_output(out: bytes) -> Tuple[Dict[str, str], Dict[str, str]]:
+    """Strictly parse the controls script lines into (observed per id, identity)."""
+    def bad(detail: str) -> TraceError:
+        return refuse("controls-output-malformed", detail)
+    try:
+        lines = out.decode("ascii").splitlines()
+    except UnicodeDecodeError:
+        raise bad("the output is not ASCII")
+    if len(lines) != len(IN_CONTAINER_IDS) + 2:
+        raise bad("unexpected line count")
+    observed: Dict[str, str] = {}
+    for control_id, line in zip(IN_CONTAINER_IDS, lines):
+        match = CONTROL_LINE.match(line)
+        if match is None or match.group(1) != control_id:
+            raise bad("a control line is missing or out of order")
+        observed[control_id] = match.group(2)
+    identity: Dict[str, str] = {}
+    for key, line in zip(("binary_sha256", "toolchain"), lines[len(IN_CONTAINER_IDS):]):
+        match = IDENTITY_LINE.match(line)
+        if match is None or match.group(1) != key:
+            raise bad("an identity line is missing or out of order")
+        identity[key] = match.group(2)
+    if SHA256_RE.match(identity["binary_sha256"]) is None:
+        raise bad("the binary digest is not 64 lowercase hex")
+    if TOOLCHAIN_RE.match(identity["toolchain"]) is None:
+        raise bad("the toolchain text does not match the grammar")
+    return observed, identity
+
+
+def parity_difference(container_obs: Dict[str, Any], host_obs: Dict[str, Any]) -> Optional[str]:
+    """Name of the first parity field that differs, or None when they agree."""
+    left, right = container_obs["attempt"], host_obs["attempt"]
+    for key in ("status", "reason", "cycles", "instructions", "rom_sha256"):
+        if left[key] != right[key]:
+            return key
+    if container_obs["exception"] != host_obs["exception"]:
+        return "exception"
+    count_left = container_obs["trace"]["records"] if container_obs["trace"] else None
+    count_right = host_obs["trace"]["records"] if host_obs["trace"] else None
+    if count_left != count_right:
+        return "trace-count"
+    return None
+
+
+def _host_run(host_runner: Any, argv: List[str]) -> Tuple[int, bytes]:
+    if callable(host_runner):
+        status, out = host_runner(argv)
+        return int(status), out
+    try:
+        status, out, _err, _elapsed = run_bounded(
+            argv, timeout=HOST_RUN_TIMEOUT, output_limit=STDOUT_LIMIT, check=False)
+    except BenchError as exc:
+        raise refuse("host-runner-failed", "the host runner did not run: %s" % exc.code)
+    return status, out
+
+
+def _row(control_id: str, observed: str, result: str) -> Dict[str, str]:
+    return {"id": control_id, "expect": CONTROL_EXPECT[control_id], "observed": observed,
+            "result": result}
+
+
+def _fail_row(control_id: str) -> Dict[str, str]:
+    other = "ok" if CONTROL_EXPECT[control_id] == "denied" else "denied"
+    return _row(control_id, other, "fail")
+
+
+def _not_run_row(control_id: str) -> Dict[str, str]:
+    return _row(control_id, NR, "not-run")
+
+
+def _prefix_rows(inspect_code: Optional[str], observed: Optional[Dict[str, str]],
+                 sensitivity: Dict[str, str]) -> List[Dict[str, str]]:
+    """The first ten rows with fail-fast; a denial passes only with a live sensitivity probe."""
+    rows: List[Dict[str, str]] = []
+    failed = False
+    for control_id in CONTROL_IDS[:10]:
+        if failed:
+            rows.append(_not_run_row(control_id))
+        elif control_id == "inspect-config":
+            if inspect_code is None:
+                rows.append(_row(control_id, "ok", "pass"))
+            else:
+                rows.append(_fail_row(control_id))
+                failed = True
+        else:
+            value = observed[control_id] if observed is not None else None
+            live = control_id not in DENIAL_IDS or sensitivity.get(control_id) == "ok"
+            if value == CONTROL_EXPECT[control_id] and live:
+                rows.append(_row(control_id, value, "pass"))
+            else:
+                rows.append(_fail_row(control_id))
+                failed = True
+    return rows
+
+
+def _first_failure(rows: Sequence[Dict[str, str]]) -> Optional[str]:
+    for row in rows:
+        if row["result"] == "fail":
+            return row["id"]
+    return None
+
+
+class _Session:
+    """Names, creates, inspects and removes the containers of one controls run."""
+
+    def __init__(self, client: DockerClient, build_receipt: Dict[str, Any]) -> None:
+        self.client = client
+        self.image_ref = build_receipt["task_image_ref"]
+        self.image_id = build_receipt["task_image_id"]
+        self.pid = os.getpid()
+        self.epoch = int(time.time())
+        self.counter = 0
+        self.live: List[str] = []
+
+    def name(self, role: str) -> str:
+        self.counter += 1
+        return container_name(role, self.pid, self.epoch + self.counter)
+
+    def create(self, argv: List[str]) -> str:
+        name = argv[argv.index("--name") + 1]
+        status, _out = self.client.run(argv)
+        if status != 0:
+            raise refuse("container-create-failed", "docker create did not succeed")
+        self.live.append(name)
+        return name
+
+    def inspect_code(self, name: str, user: str, source: str) -> Optional[str]:
+        status, out = self.client.run(["inspect", name], 60.0)
+        if status != 0:
+            raise refuse("container-inspect-failed", "docker inspect did not succeed")
+        return check_inspect(out, name, self.image_id, user, source)
+
+    def start(self, name: str) -> bytes:
+        status, out = self.client.run(["start", "-a", name], 300.0)
+        if status != 0:
+            raise refuse("container-start-failed", "docker start did not succeed")
+        return out
+
+    def remove(self, name: str) -> None:
+        if NAME_RE.match(name) is None:
+            raise refuse("container-name-invalid", "refusing to remove a foreign name")
+        if name in self.live:
+            self.live.remove(name)
+        self.client.run(["rm", "-f", name], 120.0)
+
+    def remove_all(self) -> None:
+        for name in list(self.live):
+            try:
+                self.remove(name)
+            except TraceError:
+                pass
+
+
+def _run_sensitivity(session: _Session, private_root: str, mode: int,
+                     suffix: str) -> Dict[str, str]:
+    """Run the script in a deliberately weakened decoy container; report each probe."""
+    with make_decoy(private_root, mode) as decoy:
+        name = session.name("sensitivity" + suffix)
+        argv = sensitivity_argv(name, session.image_ref, decoy, "0:0", CONTROLS_COMMAND,
+                                private_root, RELAX_CHOICES)
+        session.create(argv)
+        observed, _identity = parse_control_output(session.start(name))
+        session.remove(name)
+    return {control_id: observed[control_id] for control_id in DENIAL_IDS}
+
+
+def _parity_row(session: _Session, kind: str, role: str, source: str, user: str,
+                host_runner: Any, host_rom: str, scratch: str) -> Optional[str]:
+    """None when the container and host runs agree, else a short detail string."""
+    name = session.name(role)
+    command = attempt_wrapper(PARITY_MASK, PARITY_CAPACITY, PARITY_FRAMES,
+                              CONTAINER_ROM_DIR + kind + ".gba")
+    session.create(create_argv(name, session.image_ref, source, user, command))
+    code = session.inspect_code(name, user, source)
+    if code is not None:
+        session.remove(name)
+        return code
+    out = session.start(name)
+    session.remove(name)
+    try:
+        js, trace_text, _rc = split_attempt_output(out)
+        container_obs = observe_attempt(js, trace_text)
+        trace_path = os.path.join(scratch, kind + ".jsonl")
+        host_argv = [host_runner if isinstance(host_runner, str) else "gamebloke-run",
+                     "--rom", host_rom, "--frames", str(PARITY_FRAMES),
+                     "--trace-mask", str(PARITY_MASK), "--trace-capacity", str(PARITY_CAPACITY),
+                     "--trace-output", trace_path]
+        _status, host_out = _host_run(host_runner, host_argv)
+        host_trace = Path(trace_path).read_bytes() if os.path.exists(trace_path) else None
+        host_obs = observe_attempt(host_out, host_trace)
+    except TraceError as exc:
+        return exc.code
+    return parity_difference(container_obs, host_obs)
+
+
+def _controls_pass(session: _Session, user: str, private_root: str, host_runner: Any,
+                   mode: int, scratch: str, host_roms: Dict[str, str]) -> Dict[str, Any]:
+    suffix = "" if user == USER_CANDIDATES[0] else "-root"
+    result: Dict[str, Any] = {"user": user, "inspect_code": "none", "sensitivity": {},
+                              "identity": {}, "parity": {}}
+    with make_decoy(private_root, mode) as decoy:
+        name = session.name("controls" + suffix)
+        session.create(create_argv(name, session.image_ref, decoy, user, CONTROLS_COMMAND))
+        code = session.inspect_code(name, user, decoy)
+        if code is not None:
+            result["inspect_code"] = code
+            session.remove(name)
+            result["rows"] = _prefix_rows(code, None, {})
+        else:
+            observed, identity = parse_control_output(session.start(name))
+            session.remove(name)
+            result["identity"] = identity
+            result["sensitivity"] = _run_sensitivity(session, private_root, mode, suffix)
+            result["real_observed"] = observed
+            result["rows"] = _prefix_rows(None, observed, result["sensitivity"])
+        rows = result["rows"]
+        if _first_failure(rows) is None:
+            for control_id, kind, role in PARITY_ROWS:
+                detail = _parity_row(session, kind, role + suffix, decoy, user, host_runner,
+                                     host_roms[kind], scratch)
+                result["parity"][control_id] = "ok" if detail is None else detail
+                if detail is None:
+                    rows.append(_row(control_id, "ok", "pass"))
+                else:
+                    rows.append(_fail_row(control_id))
+                    break
+        for control_id in CONTROL_IDS[len(rows):]:
+            rows.append(_not_run_row(control_id))
+    return result
+
+
+def _controls_receipt(build_receipt: Dict[str, Any], rows: List[Dict[str, str]],
+                      user: str, identity: Dict[str, str], sensitivity: Dict[str, str],
+                      inspect_code: str, parity: Dict[str, str],
+                      real_observed: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    failing = _first_failure(rows)
+    reason = "none" if failing is None else CONTROL_REASON[failing]
+    return {
+        "schema": CONTROLS_SCHEMA, "outcome": "pass" if failing is None else "blocked",
+        "blocked_reason": reason, "container_user": user,
+        "identity": {
+            "build_commit": build_receipt["build_commit"],
+            "base_image_digest": build_receipt["base_image_digest"],
+            "task_image_id": build_receipt["task_image_id"],
+            "binary_sha256": identity.get("binary_sha256", NR),
+            "toolchain": identity.get("toolchain", NR)},
+        "rows": rows, "sensitivity": sensitivity, "inspect_code": inspect_code,
+        "parity": parity, "real_observed": real_observed or {}}
+
+
+def _check_build_receipt(build_receipt: Any) -> None:
+    if not isinstance(build_receipt, dict) or build_receipt.get("schema") != BUILD_SCHEMA \
+            or build_receipt.get("outcome") != "ok":
+        raise refuse("build-receipt-invalid", "the build receipt is missing or not ok")
+    if not isinstance(build_receipt.get("build_commit"), str) or \
+            COMMIT_RE.match(build_receipt["build_commit"]) is None or \
+            not isinstance(build_receipt.get("task_image_id"), str) or \
+            IMAGE_ID_RE.match(build_receipt["task_image_id"]) is None or \
+            not isinstance(build_receipt.get("base_image_digest"), str) or \
+            not isinstance(build_receipt.get("task_image_ref"), str) or \
+            TASK_IMAGE_RE.match(build_receipt["task_image_ref"]) is None:
+        raise refuse("build-receipt-invalid", "the build receipt fields are malformed")
+
+
+def run_controls(client: DockerClient, build_receipt: Dict[str, Any], private_root: Any,
+                 host_runner: Any, decoy_mode: int = 0o600) -> Dict[str, Any]:
+    """Run every control against decoys only and return the controls receipt.
+
+    There is no ROM parameter: the only mount source this function can build is a decoy
+    created under the private root. host_runner is an executable path or a callable
+    taking the argument list and returning (status, stdout bytes).
+    """
+    _check_build_receipt(build_receipt)
+    root = os.path.realpath(str(private_root))
+    if not os.path.isdir(root):
+        raise refuse("private-root-missing", "the private root directory does not exist")
+    if not client.available():
+        rows = [_not_run_row(control_id) for control_id in CONTROL_IDS]
+        receipt = _controls_receipt(build_receipt, rows, NR, {}, {}, "none", {})
+        receipt["outcome"] = "blocked"
+        receipt["blocked_reason"] = "docker-unavailable"
+        return receipt
+    session = _Session(client, build_receipt)
+    scratch = tempfile.mkdtemp(prefix="gamebloke-golden-sun-parity-")
+    try:
+        write_control_roms(Path(scratch))
+        host_roms = {kind: os.path.join(scratch, kind + ".gba")
+                     for _id, kind, _role in PARITY_ROWS}
+        result: Dict[str, Any] = {}
+        for user in USER_CANDIDATES:
+            result = _controls_pass(session, user, root, host_runner, decoy_mode, scratch,
+                                    host_roms)
+            if _first_failure(result["rows"]) != "decoy-readable" or user != USER_CANDIDATES[0]:
+                break
+        return _controls_receipt(build_receipt, result["rows"], result["user"],
+                                 result["identity"], result["sensitivity"],
+                                 result["inspect_code"], result["parity"],
+                                 result.get("real_observed"))
+    finally:
+        session.remove_all()
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def observation_fields(receipt: Dict[str, Any]) -> Dict[str, Any]:
+    """The identity and controls fields of a plan 02 observation, from a controls receipt."""
+    reason = receipt["blocked_reason"]
+    if reason in NO_BUILD_REASONS:
+        keys: Tuple[str, ...] = ()
+    else:
+        keys = ("build_commit", "base_image_digest", "task_image_id", "binary_sha256",
+                "toolchain")
+    identity = {key: receipt["identity"][key] for key in keys
+                if receipt["identity"].get(key, NR) != NR}
+    if keys and receipt["container_user"] != NR:
+        identity["container_user"] = receipt["container_user"]
+    return {"blocked_reason": None if reason == "none" else reason, "identity": identity,
+            "controls": [dict(row) for row in receipt["rows"]]}
+
+
+def command_controls(args: argparse.Namespace) -> int:
+    root = Path(args.private_root)
+    if RECEIPT_NAME.match(args.receipt_name) is None or \
+            RECEIPT_NAME.match(args.build_receipt) is None:
+        raise refuse("controls-receipt-invalid", "receipt names must be plain file names")
+    if not root.parent.is_dir():
+        raise refuse("private-evidence-missing", "the private evidence root is not available")
+    try:
+        mode = int(args.decoy_mode, 8)
+    except ValueError:
+        raise refuse("decoy-mode-invalid", "the decoy mode must be an octal number")
+    try:
+        build_receipt = json.loads((root / args.build_receipt).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise refuse("build-receipt-invalid", "the build receipt could not be read")
+    if not os.access(args.host_runner, os.X_OK):
+        raise refuse("host-runner-missing", "the host runner is not an executable file")
+    root.mkdir(mode=0o700, exist_ok=True)
+    receipt = run_controls(DockerClient(args.docker), build_receipt, root, args.host_runner,
+                           mode)
+    _write_private(root / args.receipt_name, _receipt_bytes(receipt))
+    if receipt["outcome"] == "pass":
+        print("controls-outcome: pass user=%s" % receipt["container_user"])
+    else:
+        print("controls-outcome: blocked reason=%s user=%s"
+              % (receipt["blocked_reason"], receipt["container_user"]))
+    return 0
+
+
 def register_commands(subparsers: Any) -> Tuple[str, ...]:
     """Add the private-dependent subcommands; return their names."""
+    build = subparsers.add_parser(
+        "build", help="build the task image from a clean clone snapshot and record a receipt")
+    build.add_argument("--docker", default="docker", help="docker executable")
+    build.add_argument("--private-root", default=PRIVATE_ROOT)
+    build.add_argument("--receipt-name", default="build.json")
+    build.set_defaults(handler=command_build)
+    controls = subparsers.add_parser(
+        "controls", help="run the decoy controls, sensitivity probes and parity check")
+    controls.add_argument("--docker", default="docker", help="docker executable")
+    controls.add_argument("--private-root", default=PRIVATE_ROOT)
+    controls.add_argument("--build-receipt", default="build.json")
+    controls.add_argument("--receipt-name", default="controls.json")
+    controls.add_argument("--host-runner", default="build/ci/gamebloke-run")
+    controls.add_argument("--decoy-mode", default="600", help="octal mode of the decoy file")
+    controls.set_defaults(handler=command_controls)
     clean = subparsers.add_parser(
         "cleanup", help="remove only task-named containers and the task image")
     clean.add_argument("--docker", default="docker", help="docker executable")
@@ -526,4 +1124,4 @@ def register_commands(subparsers: Any) -> Tuple[str, ...]:
     clean.add_argument("--receipt-name", default="cleanup.json")
     clean.add_argument("--image", help="task image reference to remove")
     clean.set_defaults(handler=command_cleanup)
-    return ("cleanup",)
+    return ("cleanup", "build", "controls")

@@ -12,16 +12,19 @@ import io
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import phase44_container as container
 import phase44_docker_stub as stub
 import phase44_trace as trace
+from phase44_testutil import commit_files, git, make_temp_repo
 
 HERE = Path(__file__).resolve().parent
 WRAPPER = HERE / ("phase44_docker" + "_stub" + ".sh")
@@ -819,6 +822,896 @@ class HookTests(Workspace):
             with self.assertRaises(trace.TraceError) as caught:
                 container.command_cleanup(args)
             self.assertEqual(caught.exception.code, "cleanup-receipt-invalid")
+
+
+REPO_ROOT = HERE.parent.parent
+DOCKERFILE = REPO_ROOT / "scripts" / "golden-sun" / "Dockerfile"
+CONTROLS_SH = REPO_ROOT / "scripts" / "golden-sun" / "controls.sh"
+LANE_SCRIPT = REPO_ROOT / "scripts" / "linux-lane.sh"
+PINNED = ("ubuntu:26.04@sha256:"
+          "6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c")
+COMMIT_A = "a" * 40
+ARM_LINE = (
+    '{"sequence":"0","guest_cycle":"15","category":4,"instruction_address":"0x08000000",'
+    '"opcode":"0xef0b0000","address":"0x00000000","value":"0x00000000","width":0,'
+    '"access_class":0,"bus_outcome":0,"exception_kind":3}')
+THUMB_LINE = (
+    '{"sequence":"0","guest_cycle":"29","category":4,"instruction_address":"0x08000008",'
+    '"opcode":"0x0000df0b","address":"0x00000000","value":"0x00000000","width":0,'
+    '"access_class":0,"bus_outcome":0,"exception_kind":3}')
+ROM_SHA = {"arm": "0c1fd1f1ea4d8cc99524a4ec2c318144eb3aeb9c841af22bb942a146341eb724",
+           "thumb": "91f0c83f750d5ba74fca373097247b8d1148f8c200a8b7bb72fa44433bf85ba0"}
+GOOD_CYCLES = {"arm": "15", "thumb": "29"}
+
+
+def run_doc(isa: str, cycles: Optional[str] = None, instructions: str = "1",
+            reason: str = "no-bios-swi", sha: Optional[str] = None,
+            count: int = 1) -> bytes:
+    doc = {
+        "status": "GUEST_STOP", "reason": reason, "termination": "no-bios-swi",
+        "refusal": None, "fixture": {"id": None, "ran": True, "rom_sha256": ROM_SHA[isa]},
+        "claim": {"machine": "agb", "boot": "direct-start", "bios_provider": "none",
+                  "cart": {"kind": "rom-only", "rom_sha256": sha or ROM_SHA[isa]}},
+        "time": {"cycles": cycles or GOOD_CYCLES[isa], "instructions": instructions},
+        "phase10": {"profile_version": 16,
+                    "frame": {"state": "incomplete", "reason": "incomplete"}},
+        "trace": {"mask": "14", "count": str(count), "capacity": "64", "complete": True,
+                  "emitted": True}}
+    return json.dumps(doc).encode("utf-8")
+
+
+def trace_bytes(isa: str, extra: int = 0, opcode: Optional[str] = None) -> bytes:
+    line = ARM_LINE if isa == "arm" else THUMB_LINE
+    if opcode is not None:
+        line = line.replace("0xef0b0000" if isa == "arm" else "0x0000df0b", opcode)
+    items = [line]
+    for index in range(extra):
+        items.append(json.dumps({
+            "sequence": str(index + 1), "guest_cycle": "30", "category": 2,
+            "instruction_address": "0x08000000", "opcode": "0x00000000",
+            "address": "0x03000000", "value": "0x00000000", "width": 4, "access_class": 0,
+            "bus_outcome": 0, "exception_kind": 0}))
+    return ("\n".join(items) + "\n").encode("utf-8")
+
+
+def wrapper_output(isa: str) -> bytes:
+    return (run_doc(isa) + b"\nGBL44-TRACE\n" + trace_bytes(isa) + b"\nGBL44-RC 1\n")
+
+
+class FakeHost:
+    """Callable host runner: answers like the container unless one field is faulted."""
+
+    def __init__(self, fault: Optional[str] = None, isa: str = "arm") -> None:
+        self.fault = fault
+        self.isa = isa
+        self.calls: List[List[str]] = []
+
+    def __call__(self, argv: List[str]) -> Any:
+        self.calls.append(list(argv))
+        rom = argv[argv.index("--rom") + 1]
+        isa = "thumb" if "thumb" in os.path.basename(rom) else "arm"
+        fault = self.fault if isa == self.isa else None
+        kwargs: Dict[str, Any] = {}
+        extra, opcode = 0, None
+        if fault == "cycles":
+            kwargs["cycles"] = "16"
+        elif fault == "instructions":
+            kwargs["instructions"] = "2"
+        elif fault == "reason":
+            kwargs["reason"] = "other-reason"
+        elif fault == "rom":
+            kwargs["sha"] = "f" * 64
+        elif fault == "opcode":
+            opcode = "0xef0c0000" if isa == "arm" else "0x0000df0c"
+        elif fault == "trace-count":
+            extra = 1
+            kwargs["count"] = 2
+        with open(argv[argv.index("--trace-output") + 1], "wb") as stream:
+            stream.write(trace_bytes(isa, extra, opcode))
+        return 1, run_doc(isa, **kwargs)
+
+
+class GateBase(Workspace):
+    """Common setup: a built stub image, a private root, role outputs for the parity runs."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.root = self.tmp / "private-root"
+        self.root.mkdir()
+        self.ref = container.IMAGE_REPO + ":" + COMMIT_A[:12]
+        self.receipt = {
+            "schema": container.BUILD_SCHEMA, "outcome": "ok", "blocked_reason": "none",
+            "build_commit": COMMIT_A, "base_image_digest": container.BASE_DIGEST,
+            "task_image_ref": self.ref, "task_image_id": stub.image_id(self.ref)}
+        self.outputs = self.tmp / "outputs"
+        self.outputs.mkdir()
+        self.roles: Dict[str, str] = {}
+        for suffix in ("", "_ROOT"):
+            for role, isa in (("PARITY_ARM", "arm"), ("PARITY_THUMB", "thumb")):
+                path = self.outputs / (role + suffix + ".out")
+                path.write_bytes(wrapper_output(isa))
+                self.roles["GBL_STUB_OUT_ROLE_" + role + suffix] = str(path)
+
+    def gate(self, scenario: str = "ok", host: Any = None, mode: int = 0o644,
+             extra: Optional[Dict[str, str]] = None, canned: bool = True) -> Any:
+        env = dict(self.roles) if canned else {}
+        env.update(extra or {})
+        self.transport_used = self.transport(scenario, extra=env)
+        client = container.DockerClient("docker", transport=self.transport_used)
+        if scenario not in ("docker-down",):
+            self.assertEqual(client.run(["build", "-f", "Dockerfile", "--label",
+                                         container.TASK_LABEL, "-t", self.ref, "ctx"])[0], 0)
+        return container.run_controls(client, self.receipt, self.root, host or FakeHost(), mode)
+
+    def log(self) -> List[Dict[str, Any]]:
+        return stub.read_log(self.transport_used.state_dir)
+
+    def creates(self) -> List[List[str]]:
+        return [entry["args"] for entry in self.log() if entry["args"][0] == "create"]
+
+    @staticmethod
+    def role_of(args: List[str]) -> str:
+        name = args[args.index("--name") + 1]
+        return re.match(r"^gamebloke-golden-sun-(.+)-[0-9]+-[0-9]+$", name).group(1)
+
+    def rows(self, receipt: Dict[str, Any]) -> List[List[str]]:
+        return [[row["id"], row["result"]] for row in receipt["rows"]]
+
+
+class DockerfileTests(unittest.TestCase):
+    TEXT = DOCKERFILE.read_text()
+
+    def stages(self) -> List[List[str]]:
+        lines = [line for line in self.TEXT.splitlines() if not line.lstrip().startswith("#")]
+        starts = [i for i, line in enumerate(lines) if line.startswith("FROM ")]
+        self.assertEqual(len(starts), 2)
+        return [lines[starts[0]:starts[1]], lines[starts[1]:]]
+
+    def test_two_from_lines_with_the_pinned_base(self) -> None:
+        froms = [l for l in self.TEXT.splitlines() if l.startswith("FROM ")]
+        self.assertEqual(froms, ["FROM " + PINNED + " AS build", "FROM " + PINNED])
+
+    def test_pin_equals_the_lane_script_and_the_module_constant(self) -> None:
+        lane = re.search(r"GBL_LINUX_IMAGE:-([^}]+)\}", LANE_SCRIPT.read_text()).group(1)
+        self.assertEqual(lane, PINNED)
+        self.assertEqual(container.BASE_IMAGE, PINNED)
+
+    def test_build_stage_installs_and_builds_only_the_runner(self) -> None:
+        build = "\n".join(self.stages()[0])
+        for package in ("gcc", "cmake", "ninja-build", "make", "python3", "git",
+                        "ca-certificates", "curl", "libc6-dev"):
+            self.assertRegex(build, r"\b%s\b" % re.escape(package))
+        self.assertIn("apt-get install", build)
+        self.assertIn("cmake --preset ci", build)
+        self.assertIn("--target gamebloke-run", build)
+        self.assertEqual(build.count("--target"), 1)
+        self.assertIn("python3 -B tests/gates/phase44_trace.py write-control-roms", build)
+
+    def test_runtime_stage_has_no_installer_or_network_tool(self) -> None:
+        runtime = "\n".join(self.stages()[1])
+        for word in ("apt", "curl", "wget", "pip", "npm", "git ", "http"):
+            self.assertNotIn(word, runtime)
+
+    def test_runtime_stage_copies_only_the_listed_files(self) -> None:
+        copies = [l.split() for l in self.stages()[1] if l.startswith("COPY ")]
+        self.assertEqual(len(copies), 3)
+        self.assertEqual(copies[0][1:], [
+            "--from=build", "/out/gamebloke-run", "/usr/local/bin/gamebloke-run"])
+        self.assertEqual(sorted(copies[1][2:-1]), sorted([
+            "/out/arm-swi.gba", "/out/thumb-swi.gba", "/out/toolchain.txt",
+            "/out/binary.sha256"]))
+        self.assertEqual(copies[1][-1], "/usr/local/share/gbl44/")
+        self.assertEqual(copies[2][1:], ["scripts/golden-sun/controls.sh",
+                                         "/usr/local/lib/gbl44/controls.sh"])
+
+    def test_no_add_no_private_no_game_bytes(self) -> None:
+        for line in self.TEXT.splitlines():
+            self.assertFalse(line.startswith("ADD "))
+        lowered = self.TEXT.lower()
+        for word in ("private", "owner-roms", "golden sun", "bios.bin"):
+            self.assertNotIn(word, lowered)
+        self.assertNotRegex(self.TEXT, r"COPY [^\n]*\*\.gba")
+
+    def test_labels_and_no_user_or_entrypoint(self) -> None:
+        self.assertIn("LABEL gamebloke.project=gamebloke", self.TEXT)
+        self.assertIn("LABEL gamebloke.task=golden-sun-trace", self.TEXT)
+        for line in self.TEXT.splitlines():
+            self.assertFalse(line.startswith("USER "))
+            self.assertFalse(line.startswith("ENTRYPOINT"))
+
+    def test_mount_point_and_scratch_exist_in_the_final_stage(self) -> None:
+        runtime = "\n".join(self.stages()[1])
+        self.assertIn("mkdir -p /rom /scratch", runtime)
+        self.assertIn("touch /rom/in.gba", runtime)
+        self.assertIn("chmod 0555 /usr/local/lib/gbl44/controls.sh", runtime)
+
+    def test_control_roms_and_toolchain_are_readable_by_other_users(self) -> None:
+        build = "\n".join(self.stages()[0])
+        self.assertIn("chmod 0444 /out/arm-swi.gba /out/thumb-swi.gba", build)
+        self.assertIn("/out/toolchain.txt", build)
+        self.assertRegex(build, r"cmake=%s;gcc=%s;arch=%s")
+
+    def test_controls_script_is_copied_from_the_tracked_path(self) -> None:
+        self.assertTrue(CONTROLS_SH.is_file())
+        self.assertTrue(os.access(str(CONTROLS_SH), os.X_OK))
+
+
+ALLOWED_WRITES = {"/rom/in.gba", "/rom/in.sav", "/rom/in.srm", "/usr/local/bin/gbl44-probe",
+                  "/etc/gbl44-probe", "/tmp/gbl44-probe", "/scratch/gbl44-probe", "/dev/null"}
+
+
+class ControlsScriptTests(unittest.TestCase):
+    TEXT = CONTROLS_SH.read_text()
+
+    def code(self) -> str:
+        return "\n".join(l for l in self.TEXT.splitlines() if not l.lstrip().startswith("#"))
+
+    def test_writes_target_only_named_probe_paths(self) -> None:
+        code = self.code().replace("exec 3<>/dev/tcp/192.0.2.1/80", "PROBE")
+        targets = re.findall(r">>?\s*(/[^\s;)'\"]+)", code)
+        self.assertGreaterEqual(len(targets), 8)
+        for target in targets:
+            self.assertIn(target, ALLOWED_WRITES)
+        for path in ALLOWED_WRITES - {"/dev/null"}:
+            self.assertIn(path, code)
+
+    def test_probe_writes_are_zero_byte_appends(self) -> None:
+        for match in re.finditer(r"\( (.*?) \) 2>/dev/null", self.code()):
+            self.assertRegex(match.group(1), r"^: >> /[a-z/.0-9-]+$")
+
+    def test_no_destructive_or_network_or_printing_tools(self) -> None:
+        code = self.code()
+        self.assertIsNone(re.search(r"\brm\b", code))
+        for word in ("rm -rf", "curl", "wget", "nc ", "ncat", "ssh", "cat ", " od ",
+                     "xxd", "hexdump", "head ", "tail ", "set -e", "tee ", "cp ", "mv "):
+            self.assertNotIn(word, code)
+        self.assertEqual(code.count("/dev/tcp/"), 1)
+        self.assertIn("timeout 3 bash -c 'exec 3<>/dev/tcp/192.0.2.1/80'", code)
+
+    def test_prints_the_nine_controls_in_order_and_two_identity_lines(self) -> None:
+        ids = re.findall(r"printf 'control ([a-z-]+) %s\\n'", self.TEXT)
+        self.assertEqual(ids, list(trace.CONTROL_IDS[1:10]))
+        keys = re.findall(r"printf 'identity ([a-z0-9_]+) %s\\n'", self.TEXT)
+        self.assertEqual(keys, ["binary_sha256", "toolchain"])
+        self.assertEqual(self.TEXT.count("printf "), 11)
+
+    def test_network_denied_needs_connect_failure_and_loopback_only(self) -> None:
+        self.assertIn("/sys/class/net/*", self.TEXT)
+        self.assertIn('!= lo ]', self.TEXT)
+        block = self.TEXT.split("network-denied")[0].split("Denied only when the connect")[1]
+        self.assertIn("v=denied", block)
+        self.assertIn("then v=ok", block)
+
+    def test_shm_denied_only_when_not_mounted(self) -> None:
+        self.assertIn("/proc/mounts", self.TEXT)
+        self.assertIn('"$mount_point" = /dev/shm', self.TEXT)
+
+    def test_decoy_readable_reads_to_dev_null_and_tests_size(self) -> None:
+        self.assertIn("[ -s /rom/in.gba ]", self.TEXT)
+        self.assertIn("dd if=/rom/in.gba of=/dev/null", self.TEXT)
+
+    def test_script_exits_zero_and_is_posix_sh(self) -> None:
+        self.assertTrue(self.TEXT.startswith("#!/bin/sh\n"))
+        self.assertTrue(self.TEXT.rstrip().endswith("exit 0"))
+        self.assertNotIn("[[", self.TEXT)
+
+    def test_attempt_commands_never_reference_the_controls_script(self) -> None:
+        for argv in (container.attempt_wrapper(0, 0, 120, "/rom/in.gba"),
+                     container.attempt_wrapper(4, 64, 120, "/rom/in.gba"),
+                     container.attempt_wrapper(14, 64, 2, "/usr/local/share/gbl44/arm-swi.gba")):
+            joined = " ".join(argv)
+            self.assertNotIn("controls.sh", joined)
+            self.assertNotIn("/usr/local/lib/gbl44", joined)
+        self.assertEqual(container.CONTROLS_COMMAND, ["sh", "/usr/local/lib/gbl44/controls.sh"])
+
+    def good_output(self) -> bytes:
+        return "".join(stub.control_lines({"readonly": True, "mounts": [{"readonly": True}],
+                                           "network": "none", "ipc": "none"}, "ok"
+                                          ) and [l + "\n" for l in stub.control_lines(
+                                              {"readonly": True, "mounts": [{"readonly": True}],
+                                               "network": "none", "ipc": "none"}, "ok")]
+                       ).encode("ascii")
+
+    def test_output_parser_accepts_the_script_shape(self) -> None:
+        observed, identity = container.parse_control_output(self.good_output())
+        self.assertEqual(list(observed), list(trace.CONTROL_IDS[1:10]))
+        self.assertEqual(len(identity["binary_sha256"]), 64)
+        self.assertRegex(identity["toolchain"], r"^cmake=")
+
+    def test_output_parser_refuses_one_fault_variants(self) -> None:
+        good = self.good_output().decode("ascii").splitlines()
+        variants = []
+        variants.append(good[1:])
+        variants.append([good[1], good[0]] + good[2:])
+        variants.append(good[:-1])
+        variants.append([good[0].replace("denied", "maybe")] + good[1:])
+        variants.append(good[:-2] + ["identity binary_sha256 " + "zz" * 32, good[-1]])
+        variants.append(good[:-1] + ["identity toolchain gcc=1"])
+        variants.append(good + ["control extra ok"])
+        for lines in variants:
+            with self.assertRaises(trace.TraceError) as caught:
+                container.parse_control_output(("\n".join(lines) + "\n").encode("ascii"))
+            self.assertEqual(caught.exception.code, "controls-output-malformed")
+        with self.assertRaises(trace.TraceError):
+            container.parse_control_output("control é ok\n".encode("utf-8"))
+
+
+class BuildTests(Workspace):
+    def setUp(self) -> None:
+        super().setUp()
+        self.repo = make_temp_repo(self.tmp / "repo")
+        self.commit = commit_files(self.repo, ["scripts/golden-sun/Dockerfile", "README"], "one")
+        self.root = self.tmp / "private-root"
+        self.client: Optional[container.DockerClient] = None
+
+    def build(self, scenario: str = "ok", transport: Any = None, name: str = "build.json",
+              ) -> Dict[str, Any]:
+        self.transport_used = transport or self.transport(scenario)
+        self.client = container.DockerClient("docker", transport=self.transport_used)
+        return container.run_build(self.client, self.repo, self.root, name)
+
+    def log(self) -> List[Dict[str, Any]]:
+        return stub.read_log(self.transport_used.state_dir)
+
+    def test_dirty_tree_is_refused_before_any_docker_call(self) -> None:
+        (self.repo / "README").write_text("changed\n")
+        with self.assertRaises(trace.TraceError) as caught:
+            self.build()
+        self.assertEqual(caught.exception.code, "tree-dirty")
+        self.assertEqual(self.log(), [])
+        self.assertFalse(self.root.exists())
+
+    def test_untracked_file_also_refuses(self) -> None:
+        (self.repo / "stray.txt").write_text("x\n")
+        with self.assertRaises(trace.TraceError) as caught:
+            self.build()
+        self.assertEqual(caught.exception.code, "tree-dirty")
+        self.assertEqual(self.log(), [])
+
+    def test_docker_down_records_a_blocked_receipt(self) -> None:
+        receipt = self.build("docker-down")
+        self.assertEqual((receipt["outcome"], receipt["blocked_reason"]),
+                         ("blocked", "docker-unavailable"))
+        self.assertEqual(receipt["task_image_id"], "not-run")
+        self.assertEqual(receipt["base_image_digest"], "not-run")
+        stored = json.loads((self.root / "build.json").read_text())
+        self.assertEqual(stored, receipt)
+        self.assertEqual(stat.S_IMODE(os.stat(self.root / "build.json").st_mode), 0o600)
+        self.assertFalse((self.root / "build.log").exists())
+
+    def test_missing_and_unpullable_base_is_blocked(self) -> None:
+        class NoPull(stub.InProcessTransport):
+            def call(self, args: Any, timeout: float, stdin_bytes: Any) -> Any:
+                if args[0] == "pull":
+                    return 1, b""
+                return super().call(args, timeout, stdin_bytes)
+        state = self.tmp / "nopull"
+        state.mkdir()
+        receipt = self.build(transport=NoPull(state, "base-missing"))
+        self.assertEqual(receipt["blocked_reason"], "base-image-unavailable")
+        self.assertEqual(receipt["base_image_digest"], "not-run")
+        self.assertNotIn("build", [entry["args"][0] for entry in self.log()])
+
+    def test_missing_base_that_pulls_proceeds(self) -> None:
+        receipt = self.build("base-missing")
+        self.assertEqual(receipt["outcome"], "ok")
+        self.assertIn("pull", [entry["args"][0] for entry in self.log()])
+
+    def test_failing_build_keeps_a_private_log(self) -> None:
+        receipt = self.build("build-fail")
+        self.assertEqual(receipt["blocked_reason"], "image-build-failed")
+        self.assertEqual(receipt["build_commit"], self.commit)
+        self.assertEqual(receipt["base_image_digest"], container.BASE_DIGEST)
+        self.assertEqual(receipt["task_image_id"], "not-run")
+        log = self.root / "build.log"
+        self.assertEqual(stat.S_IMODE(os.stat(log).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(self.root / "build.json").st_mode), 0o600)
+
+    def test_good_build_records_identity_and_the_argument_list(self) -> None:
+        receipt = self.build()
+        self.assertEqual(receipt["outcome"], "ok")
+        self.assertEqual(receipt["blocked_reason"], "none")
+        self.assertEqual(receipt["build_commit"], self.commit)
+        self.assertRegex(receipt["base_image_digest"], r"^sha256:[0-9a-f]{64}$")
+        self.assertRegex(receipt["task_image_ref"],
+                         r"^gamebloke-golden-sun-runner:[0-9a-f]{12}$")
+        self.assertEqual(receipt["task_image_ref"].split(":")[1], self.commit[:12])
+        self.assertRegex(receipt["task_image_id"], r"^sha256:[0-9a-f]{64}$")
+        self.assertEqual(receipt["schema"], "gamebloke.phase44-build/1")
+        builds = [e["args"] for e in self.log() if e["args"][0] == "build"]
+        self.assertEqual(len(builds), 1)
+        args = builds[0]
+        self.assertTrue(args[args.index("-f") + 1].endswith("scripts/golden-sun/Dockerfile"))
+        self.assertEqual(args[args.index("-t") + 1], receipt["task_image_ref"])
+        self.assertEqual(args.count("--label"), 3)
+        self.assertIn("gamebloke.commit=" + self.commit, args)
+        self.assertEqual(os.path.dirname(os.path.dirname(os.path.dirname(
+            args[args.index("-f") + 1]))), args[-1])
+        for bad in ("-v", "--volume", "-"):
+            self.assertNotIn(bad, args)
+        self.assertNotIn(str(self.tmp / "repo"), json.dumps(receipt))
+
+    def test_receipt_is_exclusive_and_private(self) -> None:
+        self.build()
+        self.assertEqual(stat.S_IMODE(os.stat(self.root / "build.json").st_mode), 0o600)
+        with self.assertRaises(trace.TraceError) as caught:
+            self.build()
+        self.assertEqual(caught.exception.code, "receipt-exists")
+
+    def test_context_is_a_fresh_clone_removed_even_on_failure(self) -> None:
+        made: List[str] = []
+        original = tempfile.mkdtemp
+
+        def recording(*args: Any, **kwargs: Any) -> str:
+            path = original(*args, **kwargs)
+            made.append(path)
+            return path
+        for scenario in ("ok", "build-fail"):
+            with unittest.mock.patch.object(tempfile, "mkdtemp", recording):
+                self.build(scenario, name=scenario + ".json")
+        contexts = [p for p in made if "gamebloke-golden-sun-ctx-" in p]
+        self.assertEqual(len(contexts), 2)
+        for path in contexts:
+            self.assertFalse(os.path.exists(path))
+        for entry in self.log():
+            self.assertNotEqual(entry["args"][0], "run")
+
+    def test_a_tracked_private_entry_blocks_before_docker_build(self) -> None:
+        commit_files(self.repo, ["private/x.txt"], "two")
+        receipt = self.build()
+        self.assertEqual(receipt["blocked_reason"], "image-build-failed")
+        self.assertIn("private entry", (self.root / "build.log").read_text())
+        self.assertNotIn("build", [entry["args"][0] for entry in self.log()])
+
+    def test_context_verification_one_fault_cases(self) -> None:
+        ok = self.tmp / "ok"
+        git(self.repo, "clone", "--quiet", "--no-hardlinks", str(self.repo), str(ok))
+        self.assertIsNone(container.verify_context(ok, self.commit))
+        self.assertIn("HEAD differs", container.verify_context(ok, "b" * 40))
+        shallow = self.tmp / "shallow"
+        git(self.repo, "clone", "--quiet", "--depth", "1", "file://" + str(self.repo),
+            str(shallow))
+        commit_files(self.repo, ["more.txt"], "two")
+        deep = self.tmp / "deep"
+        git(self.repo, "clone", "--quiet", "--depth", "1", "file://" + str(self.repo), str(deep))
+        self.assertIn("shallow", container.verify_context(
+            deep, git(self.repo, "rev-parse", "HEAD").strip()))
+        nogit = self.tmp / "nogit"
+        shutil.copytree(str(ok), str(nogit), ignore=shutil.ignore_patterns(".git"))
+        self.assertIn("no .git", container.verify_context(nogit, self.commit))
+        (ok / "private").mkdir()
+        self.assertIn("private entry", container.verify_context(ok, self.commit))
+        (ok / "private").rmdir()
+        (ok / "scripts" / "golden-sun" / "Dockerfile").unlink()
+        self.assertIn("Dockerfile", container.verify_context(ok, self.commit))
+
+    def test_build_is_registered_private_dependent_and_refuses_in_a_fresh_clone(self) -> None:
+        trace.build_parser()
+        self.assertIn("build", trace.PRIVATE_DEPENDENT_COMMANDS)
+        self.assertIn("controls", trace.PRIVATE_DEPENDENT_COMMANDS)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = trace.main(["build", "--private-root", str(self.tmp / "no" / "root"),
+                               "--docker", str(self.tmp / "must-not-run")])
+        self.assertEqual(code, 2)
+        self.assertIn("private-evidence-missing", err.getvalue())
+
+    def test_build_command_prints_the_outcome_line(self) -> None:
+        original = container.DockerClient
+        transport = self.transport()
+
+        class Faked(original):
+            def __init__(self, docker: str = "docker", **kw: Any) -> None:
+                super().__init__(docker, transport=transport)
+        args = container.argparse.Namespace(docker="docker", private_root=str(self.root),
+                                            receipt_name="b.json")
+        saved = container.REPO_ROOT
+        container.DockerClient = Faked
+        container.REPO_ROOT = self.repo
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(container.command_build(args), 0)
+        finally:
+            container.DockerClient = original
+            container.REPO_ROOT = saved
+        self.assertEqual(out.getvalue().strip(), "build-outcome: ok")
+
+    def test_receipt_name_must_be_plain(self) -> None:
+        for bad in ("../x", "a/b", ""):
+            with self.assertRaises(trace.TraceError) as caught:
+                self.build(name=bad)
+            self.assertEqual(caught.exception.code, "build-receipt-invalid")
+
+
+class DecoyTests(Workspace):
+    def test_decoy_shape_mode_and_removal(self) -> None:
+        root = self.tmp / "r"
+        root.mkdir()
+        with container.make_decoy(str(root), 0o640) as path:
+            self.assertTrue(path.endswith(OWNER_LIKE))
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o640)
+            self.assertEqual(Path(path).read_bytes(), trace.control_rom_bytes("arm-swi"))
+            self.assertRegex(os.path.basename(os.path.dirname(path)), r"^decoy-[0-9a-f]+$")
+            self.assertEqual(os.path.dirname(os.path.dirname(path)), str(root))
+        self.assertEqual(os.listdir(str(root)), [])
+
+    def test_decoy_removed_when_the_body_raises(self) -> None:
+        root = self.tmp / "r"
+        root.mkdir()
+        with self.assertRaises(RuntimeError):
+            with container.make_decoy(str(root), 0o600):
+                raise RuntimeError("boom")
+        self.assertEqual(os.listdir(str(root)), [])
+
+    def test_modes_with_group_or_other_write_are_refused(self) -> None:
+        root = self.tmp / "r"
+        root.mkdir()
+        for bad in (0o666, 0o620, 0o602, 0o777, -1, 0o1000, True):
+            with self.assertRaises(trace.TraceError) as caught:
+                with container.make_decoy(str(root), bad):
+                    pass
+            self.assertEqual(caught.exception.code, "decoy-mode-invalid")
+        self.assertEqual(os.listdir(str(root)), [])
+
+    def test_missing_root_is_refused_and_decoys_are_distinct(self) -> None:
+        with self.assertRaises(trace.TraceError):
+            with container.make_decoy(str(self.tmp / "none"), 0o600):
+                pass
+        root = self.tmp / "r"
+        root.mkdir()
+        with container.make_decoy(str(root), 0o600) as one:
+            with container.make_decoy(str(root), 0o600) as two:
+                self.assertNotEqual(one, two)
+
+
+class ControlGateTests(GateBase):
+    def test_all_deny_passes_in_control_order(self) -> None:
+        receipt = self.gate()
+        self.assertEqual([r[0] for r in self.rows(receipt)], list(trace.CONTROL_IDS))
+        self.assertEqual({r[1] for r in self.rows(receipt)}, {"pass"})
+        self.assertEqual((receipt["outcome"], receipt["blocked_reason"]), ("pass", "none"))
+        self.assertEqual(receipt["container_user"], "65534:65534")
+        self.assertRegex(receipt["identity"]["binary_sha256"], r"^[0-9a-f]{64}$")
+        self.assertRegex(receipt["identity"]["toolchain"],
+                         r"^cmake=[A-Za-z0-9.+~-]+;gcc=[A-Za-z0-9.+~-]+;arch=[A-Za-z0-9_.+~-]+$")
+        self.assertEqual(receipt["identity"]["build_commit"], COMMIT_A)
+        roles = [self.role_of(c) for c in self.creates()]
+        self.assertEqual(roles, ["controls", "sensitivity", "parity-arm", "parity-thumb"])
+
+    def test_containers_and_decoys_are_removed_afterwards(self) -> None:
+        self.gate()
+        self.assertEqual(os.listdir(str(self.root)), [])
+        state = json.loads((self.transport_used.state_dir / "state.json").read_text())
+        self.assertEqual(state["containers"], {})
+
+    def test_mount_write_ok_fails_first_and_creates_no_real_run(self) -> None:
+        receipt = self.gate("mount-write-ok")
+        self.assertEqual(self.rows(receipt)[0], ["inspect-config", "pass"])
+        self.assertEqual(self.rows(receipt)[1], ["mount-write-denied", "fail"])
+        self.assertEqual({r[1] for r in self.rows(receipt)[2:]}, {"not-run"})
+        self.assertEqual((receipt["outcome"], receipt["blocked_reason"]),
+                         ("blocked", "control-failed"))
+        self.assertEqual([self.role_of(c) for c in self.creates()], ["controls", "sensitivity"])
+
+    def test_inspect_mismatches_never_start_the_container(self) -> None:
+        for scenario in ("inspect-rw", "bind-rw", "net-bridge"):
+            receipt = self.gate(scenario)
+            self.assertEqual(self.rows(receipt)[0], ["inspect-config", "fail"], scenario)
+            self.assertEqual(receipt["blocked_reason"], "inspect-mismatch")
+            self.assertEqual({r[1] for r in self.rows(receipt)[1:]}, {"not-run"})
+            names = [entry["args"][0] for entry in self.log()]
+            self.assertNotIn("start", names, scenario)
+            self.assertEqual(receipt["identity"]["binary_sha256"], "not-run")
+            self.assertNotEqual(receipt["inspect_code"], "none")
+            self.setUp()
+
+    def test_network_open_and_shm_present_fail_their_rows(self) -> None:
+        for scenario, row in (("network-open", "network-denied"), ("shm-present", "shm-absent")):
+            receipt = self.gate(scenario)
+            failing = [r[0] for r in self.rows(receipt) if r[1] == "fail"]
+            self.assertEqual(failing, [row], scenario)
+            self.assertEqual(receipt["blocked_reason"], "control-failed")
+            index = [r[0] for r in self.rows(receipt)].index(row)
+            self.assertEqual({r[1] for r in self.rows(receipt)[index + 1:]}, {"not-run"})
+            self.setUp()
+
+    def test_unreadable_retries_as_root_then_blocks(self) -> None:
+        receipt = self.gate("unreadable")
+        self.assertEqual(receipt["blocked_reason"], "rom-unreadable-in-container")
+        self.assertEqual(receipt["container_user"], "0:0")
+        self.assertEqual([self.role_of(c) for c in self.creates() if
+                          self.role_of(c).startswith("controls")],
+                         ["controls", "controls-root"])
+        users = [c[c.index("--user") + 1] for c in self.creates()
+                 if self.role_of(c).startswith("controls")]
+        self.assertEqual(users, ["65534:65534", "0:0"])
+        self.assertEqual(self.rows(receipt)[9], ["decoy-readable", "fail"])
+        self.assertEqual({r[1] for r in self.rows(receipt)[10:]}, {"not-run"})
+
+    def test_unreadable_for_65534_only_passes_as_root(self) -> None:
+        lines = [l + "\n" for l in stub.control_lines(
+            {"readonly": True, "mounts": [{"readonly": True}], "network": "none",
+             "ipc": "none"}, "unreadable")]
+        path = self.outputs / "controls.out"
+        path.write_text("".join(lines))
+        receipt = self.gate(extra={"GBL_STUB_OUT_ROLE_CONTROLS": str(path)})
+        self.assertEqual((receipt["outcome"], receipt["container_user"]), ("pass", "0:0"))
+        self.assertEqual({r[1] for r in self.rows(receipt)}, {"pass"})
+        users = {c[c.index("--user") + 1] for c in self.creates()
+                 if self.role_of(c) in ("parity-arm-root", "parity-thumb-root", "controls-root")}
+        self.assertEqual(users, {"0:0"})
+
+    def test_other_failures_never_trigger_the_user_retry(self) -> None:
+        for scenario in ("mount-write-ok", "network-open", "inspect-rw"):
+            self.gate(scenario)
+            roles = [self.role_of(c) for c in self.creates()]
+            self.assertNotIn("controls-root", roles, scenario)
+            self.setUp()
+
+    def test_docker_down_blocks_with_all_rows_not_run(self) -> None:
+        receipt = self.gate("docker-down")
+        self.assertEqual(receipt["blocked_reason"], "docker-unavailable")
+        self.assertEqual({r[1] for r in self.rows(receipt)}, {"not-run"})
+        self.assertEqual({e["args"][0] for e in self.log()}, {"version"})
+        self.assertEqual(receipt["container_user"], "not-run")
+
+    def test_every_container_uses_the_invariant_arguments_and_only_decoy_paths(self) -> None:
+        self.gate()
+        root = os.path.realpath(str(self.root))
+        reference = mask_args(container.create_argv(
+            NAME, self.ref, "/p/decoy-x/" + OWNER_LIKE, "65534:65534", COMMAND))
+        sources = []
+        for argv in self.creates():
+            full = ["docker"] + argv
+            if self.role_of(argv) == "sensitivity":
+                continue
+            cut = full.index(self.ref) + 1
+            self.assertEqual(mask_args(full[:cut]), reference[:cut])
+            mount = full[full.index("--mount") + 1]
+            src = re.search(r'"src=([^"]+)"', mount).group(1)
+            sources.append(src)
+            self.assertTrue(src.startswith(root + "/decoy-"))
+            for token in full[cut:] + [src]:
+                if token.startswith("/"):
+                    self.assertTrue(token.startswith(root + "/decoy-") or token.startswith(
+                        ("/usr/local/", "/rom/", "/scratch")), token)
+            self.assertNotIn("owner-roms", " ".join(full))
+        self.assertEqual(len(set(sources)), 1)
+
+    def test_identical_outputs_pass_both_parity_rows(self) -> None:
+        host = FakeHost()
+        receipt = self.gate(host=host)
+        self.assertEqual(self.rows(receipt)[-2:], [["parity-arm-swi", "pass"],
+                                                   ["parity-thumb-swi", "pass"]])
+        self.assertEqual(len(host.calls), 2)
+        for argv in host.calls:
+            self.assertEqual(argv[argv.index("--trace-mask") + 1], "14")
+            self.assertEqual(argv[argv.index("--trace-capacity") + 1], "64")
+            self.assertEqual(argv[argv.index("--frames") + 1], "2")
+        self.assertEqual(receipt["parity"], {"parity-arm-swi": "ok", "parity-thumb-swi": "ok"})
+
+    def test_one_fault_parity_differences_fail_that_isa_row(self) -> None:
+        faults = ("cycles", "instructions", "reason", "rom", "opcode", "trace-count")
+        for isa, row in (("arm", "parity-arm-swi"), ("thumb", "parity-thumb-swi")):
+            for fault in faults:
+                receipt = self.gate(host=FakeHost(fault, isa))
+                failing = [r[0] for r in self.rows(receipt) if r[1] == "fail"]
+                self.assertEqual(failing, [row], (isa, fault))
+                self.assertEqual(receipt["blocked_reason"], "parity-failed", (isa, fault))
+                if isa == "arm":
+                    self.assertEqual(self.rows(receipt)[-1], ["parity-thumb-swi", "not-run"])
+                self.setUp()
+
+    def test_missing_canned_output_fails_parity_not_the_gate(self) -> None:
+        receipt = self.gate(canned=False)
+        self.assertEqual(receipt["blocked_reason"], "parity-failed")
+        self.assertEqual(self.rows(receipt)[-2][1], "fail")
+
+    def test_parity_difference_names_the_field(self) -> None:
+        def obs(**over: Any) -> Dict[str, Any]:
+            attempt = {"status": "GUEST_STOP", "reason": "r", "cycles": "1",
+                       "instructions": "1", "rom_sha256": "a"}
+            attempt.update(over)
+            return {"attempt": attempt, "exception": {"opcode": "x"}, "trace": {"records": 1}}
+        self.assertIsNone(container.parity_difference(obs(), obs()))
+        self.assertEqual(container.parity_difference(obs(), obs(cycles="2")), "cycles")
+        other = obs()
+        other["trace"] = None
+        self.assertEqual(container.parity_difference(obs(), other), "trace-count")
+
+    def test_controls_receipt_renders_into_observation_fields(self) -> None:
+        receipt = self.gate()
+        fields = container.observation_fields(receipt)
+        self.assertEqual(fields["controls"], trace._controls_rows(all_pass=True))
+        self.assertEqual(fields["identity"]["container_user"], "65534:65534")
+        self.assertIsNone(fields["blocked_reason"])
+        obs = trace.synthetic_observation("executed-arm")
+        obs["identity"].update(fields["identity"])
+        obs["controls"] = fields["controls"]
+        self.assertIs(trace._check_observation(obs), obs)
+        failing = self.gate("mount-write-ok")
+        fields = container.observation_fields(failing)
+        self.assertEqual(fields["controls"], trace._controls_rows("mount-write-denied"))
+        self.assertEqual(fields["blocked_reason"], "control-failed")
+        down = container.observation_fields(self.gate("docker-down"))
+        self.assertEqual(down["identity"], {})
+
+    def test_no_real_rom_parameter_exists(self) -> None:
+        import inspect
+        names = set(inspect.signature(container.run_controls).parameters)
+        self.assertEqual(names, {"client", "build_receipt", "private_root", "host_runner",
+                                 "decoy_mode"})
+
+    def test_invalid_build_receipts_are_refused(self) -> None:
+        client = container.DockerClient("docker", transport=self.transport())
+        for bad in (None, {}, dict(self.receipt, outcome="blocked"),
+                    dict(self.receipt, task_image_id="x"),
+                    dict(self.receipt, task_image_ref="ubuntu:26.04"),
+                    dict(self.receipt, build_commit="abc")):
+            with self.assertRaises(trace.TraceError) as caught:
+                container.run_controls(client, bad, self.root, FakeHost())
+            self.assertEqual(caught.exception.code, "build-receipt-invalid")
+
+    def test_command_writes_a_private_receipt_and_prints_the_outcome(self) -> None:
+        root = self.tmp / "private-phase"
+        root.mkdir()
+        (root / "build.json").write_text(json.dumps(self.receipt))
+        runner = self.tmp / "host-runner"
+        runner.write_text("#!/bin/sh\nexit 0\n")
+        runner.chmod(0o755)
+        original = container.DockerClient
+        transport = self.transport("ok", extra=dict(self.roles))
+        base = container.DockerClient("docker", transport=transport)
+        base.run(["build", "-f", "Dockerfile", "--label", container.TASK_LABEL, "-t", self.ref,
+                  "ctx"])
+
+        class Faked(original):
+            def __init__(self, docker: str = "docker", **kw: Any) -> None:
+                super().__init__(docker, transport=transport)
+        saved = container.run_controls
+        container.DockerClient = Faked
+        container.run_controls = lambda c, b, r, h, m: saved(c, b, r, FakeHost(), m)
+        args = container.argparse.Namespace(
+            docker="docker", private_root=str(root), build_receipt="build.json",
+            receipt_name="controls.json", host_runner=str(runner), decoy_mode="644")
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(container.command_controls(args), 0)
+            self.assertEqual(out.getvalue().strip(), "controls-outcome: pass user=65534:65534")
+            self.assertEqual(stat.S_IMODE(os.stat(root / "controls.json").st_mode), 0o600)
+            stored = json.loads((root / "controls.json").read_text())
+            self.assertEqual(stored["schema"], "gamebloke.phase44-controls/1")
+            self.assertNotIn(str(root), json.dumps(stored))
+            with self.assertRaises(trace.TraceError) as caught:
+                container.command_controls(args)
+            self.assertEqual(caught.exception.code, "receipt-exists")
+            args.decoy_mode = "9"
+            with self.assertRaises(trace.TraceError) as caught:
+                container.command_controls(args)
+            self.assertEqual(caught.exception.code, "decoy-mode-invalid")
+            args.decoy_mode = "644"
+            args.host_runner = str(self.tmp / "absent")
+            with self.assertRaises(trace.TraceError) as caught:
+                container.command_controls(args)
+            self.assertEqual(caught.exception.code, "host-runner-missing")
+        finally:
+            container.DockerClient = original
+            container.run_controls = saved
+
+
+class SensitivityControlTests(GateBase):
+    def test_every_denial_probe_can_succeed_when_unprotected(self) -> None:
+        receipt = self.gate()
+        self.assertEqual(list(receipt["sensitivity"]), list(trace.CONTROL_IDS[1:8]))
+        self.assertEqual(set(receipt["sensitivity"].values()), {"ok"})
+        self.assertEqual({r[1] for r in self.rows(receipt)}, {"pass"})
+
+    def test_vacuous_probe_fails_the_first_affected_row(self) -> None:
+        receipt = self.gate("sensitivity-vacuous")
+        self.assertEqual(self.rows(receipt)[1], ["mount-write-denied", "fail"])
+        self.assertEqual(receipt["blocked_reason"], "control-failed")
+        self.assertEqual(receipt["outcome"], "blocked")
+        self.assertEqual({r[1] for r in self.rows(receipt)[2:]}, {"not-run"})
+        self.assertEqual(set(receipt["sensitivity"].values()), {"denied"})
+        self.assertEqual(receipt["real_observed"]["mount-write-denied"], "denied")
+        self.assertNotIn("parity-arm", [self.role_of(c) for c in self.creates()])
+
+    def test_one_dead_probe_fails_exactly_its_row(self) -> None:
+        # The sensitivity container reports a live probe for every row except the tmp one.
+        lines = [l + "\n" for l in stub.control_lines(
+            {"readonly": False, "mounts": [{"readonly": False}], "network": "bridge",
+             "ipc": "private"}, "ok")]
+        lines = [l.replace("control tmp-write-denied ok", "control tmp-write-denied denied")
+                 for l in lines]
+        path = self.outputs / "sensitivity.out"
+        path.write_text("".join(lines))
+        receipt = self.gate(extra={"GBL_STUB_OUT_ROLE_SENSITIVITY": str(path)})
+        failing = [r[0] for r in self.rows(receipt) if r[1] == "fail"]
+        self.assertEqual(failing, ["tmp-write-denied"])
+        self.assertEqual(self.rows(receipt)[1:5], [[i, "pass"] for i in (
+            "mount-write-denied", "sibling-sav-denied", "sibling-srm-denied",
+            "rootfs-write-denied")])
+
+    def test_sensitivity_create_arguments_weaken_only_the_listed_protections(self) -> None:
+        self.gate()
+        sens = [c for c in self.creates() if self.role_of(c) == "sensitivity"]
+        self.assertEqual(len(sens), 1)
+        full = ["docker"] + sens[0]
+        self.assertEqual(full[full.index("--user") + 1], "0:0")
+        self.assertNotIn("--read-only", full)
+        self.assertNotIn("--ipc", full)
+        self.assertNotIn("--cap-drop", full)
+        self.assertEqual(full[full.index("--network") + 1], "bridge")
+        mount = full[full.index("--mount") + 1]
+        self.assertFalse(mount.endswith(",readonly"))
+        src = re.search(r'"src=([^"]+)"', mount).group(1)
+        self.assertTrue(src.startswith(os.path.realpath(str(self.root)) + "/decoy-"))
+        self.assertNotIn("owner-roms", src)
+        expected = container.create_argv(full[full.index("--name") + 1], self.ref, src, "0:0",
+                                         container.CONTROLS_COMMAND)
+        expected.remove("--read-only")
+        index = expected.index("--ipc")
+        del expected[index:index + 2]
+        index = expected.index("--cap-drop")
+        del expected[index:index + 2]
+        expected[expected.index("--network") + 1] = "bridge"
+        index = expected.index("--mount") + 1
+        expected[index] = expected[index][:-len(",readonly")]
+        self.assertEqual(full, expected)
+        for kept in ("--pids-limit", "--cpus", "--memory", "--log-driver", "--tmpfs",
+                     "--security-opt"):
+            self.assertIn(kept, full)
+
+    def test_a_non_decoy_sensitivity_source_is_a_harness_refusal(self) -> None:
+        real = container.make_decoy
+        bogus = self.tmp / "elsewhere"
+        bogus.mkdir()
+        bogus_file = bogus / OWNER_LIKE
+        bogus_file.write_bytes(b"x")
+        calls = []
+
+        @contextlib.contextmanager
+        def swapped(root: Any, mode: int) -> Any:
+            calls.append(1)
+            if len(calls) == 2:
+                yield str(bogus_file)
+            else:
+                with real(root, mode) as path:
+                    yield path
+        container.make_decoy = swapped
+        try:
+            with self.assertRaises(trace.TraceError) as caught:
+                self.gate()
+        finally:
+            container.make_decoy = real
+        self.assertEqual(caught.exception.code, "sensitivity-real-path")
+        for argv in self.creates():
+            self.assertNotIn(str(bogus_file), " ".join(argv))
+        self.assertEqual(os.listdir(str(self.root)), [])
+        state = json.loads((self.transport_used.state_dir / "state.json").read_text())
+        self.assertEqual(state["containers"], {})
+
+    def test_the_sensitivity_decoy_is_a_separate_fresh_decoy_removed_afterwards(self) -> None:
+        self.gate()
+        sources = {}
+        for argv in self.creates():
+            mount = argv[argv.index("--mount") + 1]
+            sources[self.role_of(argv)] = re.search(r'"src=([^"]+)"', mount).group(1)
+        self.assertNotEqual(sources["sensitivity"], sources["controls"])
+        for path in sources.values():
+            self.assertFalse(os.path.exists(path))
+        self.assertEqual(os.listdir(str(self.root)), [])
+
+    def test_sensitivity_runs_after_the_controls_start_and_before_parity(self) -> None:
+        self.gate()
+        order = []
+        for entry in self.log():
+            args = entry["args"]
+            if args[0] == "start":
+                order.append(self.role_of(["x", "--name", args[-1]]))
+        self.assertEqual(order, ["controls", "sensitivity", "parity-arm", "parity-thumb"])
 
 
 def spawn_violations(source: str) -> List[str]:
