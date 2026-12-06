@@ -2272,7 +2272,7 @@ class CompareClassificationTests(unittest.TestCase):
 TEST_NAME = "gates.phase43.profile.unit"
 INVENTORY_ROW = TEST_NAME + " gate,unit"
 ROW_BEFORE = "gates.phase41.measure.unit gate,unit"
-ROW_AFTER = "gates.python.nc.broken_arm control,gate"
+ROW_AFTER = "gates.phase44.trace.unit gate,unit"
 SCRIPT_PATH = GATES / "phase43_profile.py"
 
 
