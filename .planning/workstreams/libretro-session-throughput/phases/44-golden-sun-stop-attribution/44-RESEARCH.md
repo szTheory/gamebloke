@@ -398,18 +398,18 @@ def container_argv(name, image, src, wrapper):
 
 ## Open Questions
 
-1. **Does an in-memory `/scratch` tmpfs satisfy "no writable mounts"?**
+1. **Does an in-memory `/scratch` tmpfs satisfy "no writable mounts"?** (RESOLVED: owner decision [O] 2026-12-06 in 44-CONTEXT accepts the 64 MiB memory-only tmpfs; the stdout-only driver alternative is not needed)
    - Known: the runner needs a writable path to create a trace file; the tmpfs is memory-backed and discarded at removal; no host path is writable.
    - Unclear: the owner's intent for "no writable mounts".
    - Recommendation: proceed with tmpfs and list it in the owner-visible residuals; the stdout-only driver is the alternative if the owner objects. This is not a blocker for planning.
-2. **Does a Docker container count as the "selected host" for the 2026-12-02 clarification?**
+2. **Does a Docker container count as the "selected host" for the 2026-12-02 clarification?** (RESOLVED: owner decision [O] 2026-12-06 in 44-CONTEXT: the decoy-proven container counts as host-enforced save denial for this run; blocked if Docker is unavailable or any control fails)
    - Known: CONTEXT locked Docker; decoy controls plus inspect-before-start establish kernel-enforced denial before the ROM is mounted.
    - Unclear: owner's reading of "host".
    - Recommendation: state it plainly in 44-G4-OPTIONS.md under the `blocked` row and the executed-record limitations; the phase proceeds under the locked decision. Flag as a residual owner judgment.
-3. **How far into the run is the first stop?**
+3. **How far into the run is the first stop?** (RESOLVED: answered by evidence at execution; plan 44-10 gates the conditional driver on the needs_driver rule applied to attempts 1 to 3, defined in plan 44-01)
    - Unknown until attempt 1; drives whether the conditional driver is needed. Plan the driver as a gated task, not a base task.
-4. **Frame validity semantics.** If attempt 1 times out instead of stopping, `phase10.frame` may be `invalid` for mode reasons; the record must say the capture contract is limited and not conflate it with presentation.
-5. **Keep or delete the task image afterward?** Recommend delete the task image and containers, keep nothing, and record it; keep the pinned base image (shared, pre-existing semantics).
+4. **Frame validity semantics.** (RESOLVED: 44-CONTEXT research amendment: reported only as the Gamebloke capture contract phase10.frame, never as presentation or black screen) If attempt 1 times out instead of stopping, `phase10.frame` may be `invalid` for mode reasons; the record must say the capture contract is limited and not conflate it with presentation.
+5. **Keep or delete the task image afterward?** (RESOLVED: 44-CONTEXT [O]: task image and containers are deleted afterwards and the deletion is recorded; the shared pinned base image is kept) Recommend delete the task image and containers, keep nothing, and record it; keep the pinned base image (shared, pre-existing semantics).
 
 ## Environment Availability
 
