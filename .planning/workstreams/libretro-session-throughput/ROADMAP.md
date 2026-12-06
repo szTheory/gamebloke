@@ -25,12 +25,12 @@
   4. The docs state what the core does when it runs slower than real time, and make no playability, audible-output, or frontend-qualification claim.
 **Verification direction**: Fully automated (consumer, validator, negative control in CTest); no human gate, because no subjective or frontend judgment is claimed.
 **Plans**: 0/6 plans executed
-- [ ] 42-01-PLAN.md — tracer: SYSTEM_RAM export, headless consumer report on the real image, oracle run-index judge and validator PASS
-- [ ] 42-02-PLAN.md — supervised gate: rebuild pinned image, pass run, digest and facts binding, replay determinism, local receipt
-- [ ] 42-03-PLAN.md — narrow the local owner pin (LIVE_UNCHECKED) for the adapter and retroarch guide, with tests and mutation control
+- [ ] 42-01-PLAN.md — tracer: SYSTEM_RAM export and consumer front end proven by probe on the real image, then run loop, sampling and a printed JSON report
+- [ ] 42-02-PLAN.md — oracle run-index judge and validator, then supervised gate: rebuild pinned image, pass run, digest and facts binding, replay determinism, local receipt
+- [ ] 42-03-PLAN.md — owner-approved narrowing of the local owner pin (LIVE_UNCHECKED) for the adapter only, with tests and mutation control
 - [ ] 42-04-PLAN.md — negative controls: offline synthetic twin with cycle-anchored audio identity, stalled, early-press, throttled, sink-starved, corrupted image
 - [ ] 42-05-PLAN.md — register both tests in the diagnostics ARM group, inventory, DISABLED branch
-- [ ] 42-06-PLAN.md — docs (slower-than-real-time behavior, session report, gates) plus machine-checked no-claim ceiling
+- [ ] 42-06-PLAN.md — docs in verification.md and verify.md (slower-than-real-time behavior, session report, gates) plus machine-checked no-claim ceiling
 
 ### Phase 43: In-Game Profile and Bounded Fix
 

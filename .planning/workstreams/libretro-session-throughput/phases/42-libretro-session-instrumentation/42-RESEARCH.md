@@ -18,7 +18,7 @@
 - [Validator] Q: "How is IN_GAME reached in the session?" → Selected: "Consumer applies the Phase 40 START press schedule through retro_input_poll/input_state and the validator requires IN_GAME evidence from the session report's guest facts, not from video bytes alone" — separates guest progress from presentation
 - [Control] Q: "Throttled or stalled control?" → Selected: "Stalled control withholds the START press (stays MENU) and a throttled control injects a fixed per-frame sleep; both must fail the validator" — deterministic, no network or timing threshold on the passing run
 - [CI] Q: "Which lane and speed gating?" → Selected: "Same lane as homebrew.rkanoid.gameplay (needs the ARM-built fixture); ratio is recorded, never thresholded (PROF-04, hosted variance unknown)" — a lane move is a CMake edit
-- [Docs] Q: "Where do slow-core semantics go?" → Selected: "docs/retroarch-first-use.md and docs/verify.md sections describing: core runs frames as fast as the host calls retro_run, no internal pacing, audio queue behavior as measured" — docs only, reversible
+- [Docs] Q: "Where do slow-core semantics go?" → Selected (amended 2026-12-05, owner decision [O] in 42-CONTEXT.md: docs/retroarch-first-use.md stays pinned and untouched): "docs/verification.md and docs/verify.md sections describing: core runs frames as fast as the host calls retro_run, no internal pacing, audio queue behavior as measured" — docs only, reversible
 
 ### Claude's Discretion
 File names, JSON field ordering, and test names follow existing repo conventions.
@@ -122,7 +122,7 @@ tests/gates/libretro_session.cmake           # supervised gate: build ROM, run 3
 tests/gates/libretro_session_controls.cmake  # offline synthetic-report controls (fast)
 tests/diagnostics.cmake                  # register + DISABLED else-branch
 tests/inventory/diagnostics-arm.txt      # +2 lines
-docs/verification.md, docs/verify.md, docs/retroarch-first-use.md   # docs
+docs/verification.md, docs/verify.md   # docs (docs/retroarch-first-use.md is NOT edited, owner decision [O])
 ```
 
 ### Pattern 1: Adapter memory export (the only adapter change)
@@ -169,7 +169,7 @@ stack_window_address=0x03007e00
 stack_window_length=256
 start_mask=8
 ```
-IWRAM offset = address - `0x03000000`; check ranges against 32 KiB before reading (mirror `witness_iwram_span`). Pass these to the consumer as validated CLI args from the gate (gate reads facts file and binds via `witness_check_facts` with `image_sha256=${actual_rom_sha}`), exactly as `rkanoid_witness.cmake` does. `capture_state` is not exposed by Libretro: the consumer cannot read `machine->ppu.capture_state`. Emit it as `2` only when that run delivered a non-NULL video callback of 240x160 and `retro_run` raised no terminal log; label the field `capture_state_derived` in the report doc so nothing claims the PPU state was read. [ASSUMED: acceptable to the owner; probe shows the real value was 2 after every run].
+IWRAM offset = address - `0x03000000`; check ranges against 32 KiB before reading (mirror `witness_iwram_span`). Pass these to the consumer as validated CLI args from the gate (gate reads facts file and binds via `witness_check_facts` with `image_sha256=${actual_rom_sha}`), exactly as `rkanoid_witness.cmake` does. `capture_state` is not exposed by Libretro: the consumer cannot read `machine->ppu.capture_state`. Emit it as `2` only when that run delivered a non-NULL video callback of 240x160 and `retro_run` raised no terminal log; label the field `video_frame_ok` (revised 2026-12-05, was capture_state_derived) and say in the report doc that it is frame delivery, not capture completeness, because the adapter delivers stale pixels when capture is incomplete, so nothing claims the PPU state or per-run capture completeness was read. [ASSUMED: acceptable to the owner; probe shows the real value was 2 after every run].
 
 ### Pattern 4: Transition judge keyed on run index (not cycles)
 Do NOT call `witness_evaluate_transition` or `witness_check_sample_point`: they require `epoch/deadline/cycle` with deadline `epoch*280896+197384` and overshoot <= 64 [VERIFIED: oracle `witness_check_sample_point`], and Libretro never exposes `master_cycles`. After run k the machine sits at about `197120+(k-1)*280896` (+ up to ~12 cycles of instruction tail) [VERIFIED: probe: cyc=197124, 478020, 758916, 1039810, 1320717...], i.e. oracle epoch `k-1` minus ~260 cycles. So write a new `session_evaluate_transition` in `libretro_session_oracle.cmake` that: (1) classifies every run sample with `witness_classify_sample`; (2) any INVALID/ANOMALY/BOOT in the judged window fails (same stable reasons as the oracle: `invalid-frame`, `anomalous-sample`, `boot-in-window`); (3) the first judged sample (run 4, epoch 3, `WITNESS_FIRST_EPOCH`) must be MENU and precede the press run; (4) first IN_GAME run <= bound run = `WITNESS_BOUND_EPOCH + 1`; (5) all samples from first IN_GAME to the last must be IN_GAME and count >= `WITNESS_MIN_STABLE`. Reuse constants quoted from the oracle:
@@ -290,13 +290,13 @@ endfunction()
 | # | Claim | Section | Risk if Wrong |
 |---|-------|---------|---------------|
 | A1 | Exporting IWRAM as `RETRO_MEMORY_SYSTEM_RAM` is acceptable to the owner as the "smallest adapter change" (CONTEXT said avoid an adapter API change) | Pattern 1 | If rejected, fall back to the phase35 include-the-adapter pattern (weaker "built core" claim) |
-| A2 | `capture_state_derived = 2` when a non-NULL 240x160 frame was delivered is acceptable | Pattern 3 | Oracle INVALID path unreachable from Libretro; probe showed real value 2 every run |
+| A2 | `video_frame_ok = 1` (mapped to oracle capture_state 2) when a non-NULL 240x160 frame was delivered with no ERROR log is acceptable; it is frame delivery, not capture completeness (renamed from capture_state_derived) | Pattern 3 | Oracle INVALID path unreachable from Libretro; probe showed real value 2 every run |
 | A3 | Consumer-defined underrun/overrun semantics meet SESS-02 | Pitfall 5 | Requirement wording could be read as core-side counters (needs adapter ABI) |
 | A4 | Proportional throttle + `core_duty` rule is an acceptable reading of "throttled control fails" | Pattern 5 | A fixed-sleep reading cannot be validated without a speed threshold |
 | A5 | Hosted ARM-lane timing impact is modest (~40-60 s) | Pitfall 9 | May require a calibration PR after first hosted run |
 | A6 | Linux/GCC and AppleClang both build the consumer identically (POSIX `clock_gettime`, `nanosleep`, `dlopen`, module suffix `.so`/`.dylib`) | Environment | Existing consumer already does so on both hosts in the ARM matrix; low risk |
 
-**Assumption status (2026-12-05 revision):** A1 accepted (CONTEXT amendment, SYSTEM_RAM export). A2 accepted (CONTEXT amendment, `capture_state_derived`). A3 accepted (CONTEXT amendment, consumer-defined underrun/overrun). A4 accepted (CONTEXT amendment, proportional throttle with self-relative duty). A5 deferred to the post-first-CI calibration change (Open Question 3). A6 unchanged (low risk). Pitfall 5's `produced` definition is superseded by the CONTEXT amendment that derives `produced_derived` from guest cycles.
+**Assumption status (2026-12-05 revision):** A1 accepted (CONTEXT amendment, SYSTEM_RAM export). A2 accepted (CONTEXT amendment, `video_frame_ok`, delivery not capture completeness). A3 accepted (CONTEXT amendment, consumer-defined underrun/overrun). A4 accepted (CONTEXT amendment, proportional throttle with self-relative duty). A5 deferred to the post-first-CI calibration change (Open Question 3). A6 unchanged (low risk). Pitfall 5's `produced` definition is superseded by the CONTEXT amendment that derives `produced_derived` from guest cycles.
 
 ## Open Questions (RESOLVED)
 
