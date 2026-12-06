@@ -4,19 +4,19 @@ milestone: v13.0
 milestone_name: Session Measurement and In-Game Throughput
 current_phase: 44
 current_phase_name: Golden Sun Stop Attribution
-current_plan: 9
-status: planning
-stopped_at: Phase 43 complete, ready to plan Phase 44
-last_updated: "2026-12-06T05:31:54.290Z"
+current_plan: 13
+status: completed
+stopped_at: Phase 44 complete — all phases complete
+last_updated: "2026-12-06T17:50:06.576Z"
 last_activity: 2026-12-06
-last_activity_desc: Phase 43 complete, transitioned to Phase 44
-state_head: 019e172b3573d5a71b0b24edcdc7c244ab4c40ce
+last_activity_desc: Phase 44 complete
+state_head: a4ace7df019915b3bf7c113b5c8cc617b77bd473
 progress:
   total_phases: 3
-  completed_phases: 2
-  total_plans: 15
-  completed_plans: 15
-  percent: 67
+  completed_phases: 3
+  total_plans: 28
+  completed_plans: 28
+  percent: 100
 ---
 
 # Project State
@@ -32,11 +32,11 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 
 Phase: 44 of 44 (Golden Sun Stop Attribution)
 Current Plan: Not started
-Total Plans in Phase: 9
-Status: Ready to plan
-Last activity: 2026-12-06 — Phase 43 complete, transitioned to Phase 44
+Total Plans in Phase: 13
+Status: All phases complete
+Last activity: 2026-12-06 — Phase 44 complete
 
-Progress: [███████░░░] 67% (phase 43: 9 of 9 plans; phase 42: 6 of 6)
+Progress: [██████████] 100% (phase 44: 13 of 13 plans; phase 43: 9 of 9; phase 42: 6 of 6)
 
 ## Progress
 
@@ -63,6 +63,15 @@ No plans completed yet in v13.0.
 | Phase 43 P07 | 90min | 3 tasks | 3 files |
 | Phase 43 P08 | 60min | 3 tasks | 3 files |
 | Phase 43 P09 | 45min | 3 tasks | 2 files |
+| Phase 44 P01 | 25min | 2 tasks | 2 files |
+| Phase 44 P02 | 40min | 3 tasks | 2 files |
+| Phase 44 P03 | 15min | 2 tasks | 4 files |
+| Phase 44 P04 | 35min | 3 tasks | 3 files |
+| Phase 44 P05 | 55min | 3 tasks | 6 files |
+| Phase 44 P06 | 70min | 2 tasks | 4 files |
+| Phase 44 P07 | 75min | 2 tasks | 4 files |
+| Phase 44 P09 | 10min | 2 tasks | 0 files |
+| Phase 44 P13 | 20min | 2 tasks | 1 files |
 
 ## Accumulated Context
 
@@ -79,6 +88,9 @@ No plans completed yet in v13.0.
 - [Phase 43]: [43-06] PROF-03 triggered with only the planned leaves; compare result is a local characterization rule (median gain above baseline spread), no CI constant
 
 - [Phase 43-09]: In-game profile documented in docs/verification.md from the tracked record (verdict promote, both leaves kept); hermetic DocsTests tie the section to 43-DECISION.md; phase gate green on a clean tree (diagnostics-arm, fast script, ci, hygiene; asan via the 43-08 container pass). Local-network flakiness in the pinned-source fetch caused transient witness failures, not a code issue.
+- [Phase 44]: 44-02: render-record validates its own output before writing; Observations table is a pure function of the header
+- [Phase 44]: 44-04: blocked record with rom_sha256 not-run renders the digest as omitted; header missing decision/status/gate refused as options-status
+- [Phase 44]: 44-07: inspect-mismatch blocked records keep binary digest and toolchain not-run (container never started); validator relaxed accordingly
 
 ### Pending Todos
 
@@ -91,8 +103,8 @@ None.
 
 ## Session Continuity
 
-**Last session:** 2026-12-06T03:22:16.987Z
-**Stopped At:** Phase 43 complete, ready to plan Phase 44
+**Last session:** 2026-12-06T17:24:43.283Z
+**Stopped At:** Phase 44 complete — all phases complete
 **Resume File:** None
 
 ## Operator Next Steps

@@ -9,7 +9,7 @@
 
 - [x] **Phase 42: Libretro Session Instrumentation** — headless Libretro consumer reports real-time ratio, frames, duplicates and audio queue counters; validator has a failing control (completed 2026-12-05)
 - [x] **Phase 43: In-Game Profile and Bounded Fix** — new in-game profile harness, promote-or-stop decision at the 20% leaf bar, at most one bounded change per promoted leaf (completed 2026-12-06)
-- [ ] **Phase 44: Golden Sun Stop Attribution** — local, owner-authorized trace names the first stop and records the options it opens for G4
+- [x] **Phase 44: Golden Sun Stop Attribution** — local, owner-authorized trace names the first stop and records the options it opens for G4 (completed 2026-12-06)
 
 ## Phase Details
 
@@ -68,7 +68,22 @@
 **Boundaries**: Local-only, existing owner authorization only; regular `.gba` files directly in `private/owner-roms/gameplay-test/`; no BIOS or save files; G4 stays deferred until the owner reads the decision note.
 **Human gate** (`blocking-human`): The G4 BIOS/HLE choice is owner authority over authored BIOS-stub code; this phase prepares the options and does not decide.
 **Verification direction**: Automated local run and record validation; the only human step is the owner's G4 decision after the milestone.
-**Plans**: TBD
+**Plans**: 13/13 plans complete
+
+Plans:
+- [x] 44-01-PLAN.md — tracer: parse one real runner result into a separated observation; decode, backup scan, needs-driver rule, tests
+- [x] 44-02-PLAN.md — observation schema, record renderer and validator, mutation battery
+- [x] 44-03-PLAN.md — register gates.phase44.trace.unit (one inventory row, Phase 43 ROW_AFTER)
+- [x] 44-04-PLAN.md — outcome classes, G4 option taxonomy, options renderer and validator, no-code-change check
+- [x] 44-05-PLAN.md — container argument builder, inspect gate, Docker client, name-guarded cleanup, stub
+- [x] 44-06-PLAN.md — pinned Dockerfile, decoy-proven save-denial controls, Linux versus host parity
+- [x] 44-07-PLAN.md — ROM authorization guard, blocking pre-launch gate, three attempts, observation assembly
+- [x] 44-08-PLAN.md — real image build and real decoy controls (no owner file)
+- [x] 44-09-PLAN.md — OWNER FILE: blocking gate, then the three attempts
+- [x] 44-10-PLAN.md — conditional read-only driver, only if attempt 1 needs it
+- [x] 44-11-PLAN.md — cleanup of task Docker resources, finalize, tracked 44-TRACE.md
+- [x] 44-12-PLAN.md — tracked 44-G4-OPTIONS.md, docs/verification.md section, docs claim check
+- [x] 44-13-PLAN.md — phase gate: unit, CTest, fast command, ci workflow, hygiene, boundary diffs, sign-off
 
 ## Progress
 
@@ -76,7 +91,7 @@
 |-------|----------------|--------|-----------|
 | 42. Libretro Session Instrumentation | 6/6 | Complete    | 2026-12-05 |
 | 43. In-Game Profile and Bounded Fix | 9/9 | Complete    | 2026-12-06 |
-| 44. Golden Sun Stop Attribution | 0/0 | Not started | - |
+| 44. Golden Sun Stop Attribution | 13/13 | Complete    | 2026-12-06 |
 
 ## Rolling Horizon
 

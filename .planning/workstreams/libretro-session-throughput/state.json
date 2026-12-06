@@ -16,13 +16,13 @@
     {
       "number": "44",
       "name": "Golden Sun Stop Attribution",
-      "status": "pending"
+      "status": "complete"
     }
   ],
   "next": {
-    "command": "/gsd-progress --next",
-    "label": "Advance to the next step (plan phase 44)",
-    "reason": "Phase 3 of 3 — needs a plan"
+    "command": "/gsd-new-milestone",
+    "label": "Start a new milestone",
+    "reason": "All phases complete — start a new milestone"
   },
-  "updated_at": "2026-12-06T05:31:54.298Z"
+  "updated_at": "2026-12-06T17:50:06.586Z"
 }

@@ -935,3 +935,90 @@ The session report is evidence at the Libretro consumer callback boundary. It is
 not evidence of how RetroArch paces, presents or plays audio. RetroArch
 qualification remains the separate `blocking-human` gate described in the
 RetroArch first-use guide.
+
+## Golden Sun stop attribution
+
+Phase 44 attributes the first stop of one owner-supplied Golden Sun file under
+the Gamebloke core without a BIOS. It reports where the core stopped. It does
+not report why the game stops there.
+
+### Stop attribution claim ceiling
+
+The claim is exactly this sentence, enforced by the record validator and by the
+docs tests: this run only, one local file named in the owner authorization,
+profile agb direct-start BIOS none rom-only, one Linux container build; the stop
+and trace say where the Gamebloke core stopped and make no compatibility,
+accuracy, playability or presentation claim
+
+The stop names where the Gamebloke core stopped without a BIOS. It is not a
+compatibility, accuracy or presentation statement. Valid-frame status is the
+Gamebloke capture contract and is not what a viewer would see. Presentation was
+not observed, and the owner's black screen is an owner observation, not a
+measurement. Save-device access is reported only as none observed up to the
+first stop or trace record N, and that never shows the game lacks a save
+device.
+
+### Stop attribution method
+
+The run is local only. It uses one named owner file under the existing owner
+authorization, the BIOS-none agb direct-start profile, no BIOS and no save
+file. The core runs in a Linux container with a read-only root, no network, one
+read-only single-file mount and a memory-only scratch directory. Save denial was
+proven on a decoy file by controls before the owner file was mounted, and the
+owner accepted that arrangement on 2026-12-06. There are three bounded attempts
+(no trace, exception trace, then bus plus DMA plus exception trace); a read-only
+driver would be added only when the evidence required it, and it was not
+required. Raw evidence stays in ignored private storage. The task image and
+containers were removed afterwards.
+
+### How to run the stop attribution
+
+All forms use the helper under `tests/gates`. These need Docker and the ignored
+private evidence tree, and refuse in a fresh clone with
+`private-evidence-missing`:
+
+- `python3 -B tests/gates/phase44_trace.py build`
+- `python3 -B tests/gates/phase44_trace.py controls`
+- `python3 -B tests/gates/phase44_trace.py run` (and `run --gate-only` to stop
+  after the pre-launch gate)
+- `python3 -B tests/gates/phase44_trace.py cleanup`
+
+These work on tracked or private files with no Docker:
+
+- `python3 -B tests/gates/phase44_trace.py finalize-observation`
+- `python3 -B tests/gates/phase44_trace.py render-record`
+- `python3 -B tests/gates/phase44_trace.py validate-record`
+- `python3 -B tests/gates/phase44_trace.py render-options`
+- `python3 -B tests/gates/phase44_trace.py validate-options`
+- `python3 -B tests/gates/phase44_trace.py check-no-code-change`
+
+Exit status 0 is success or a recorded blocked outcome, 2 is a refusal with a
+stable code, and 3 means the owner file changed during the run.
+
+### Recorded stop attribution
+
+Copied from the tracked record `44-TRACE.md` (symbols and numbers only):
+
+- outcome: executed, three attempts, controls pass, cleanup image-removed
+- loader admission: admitted
+- stop_reason: no-bios-swi, 34935 cycles, 265 instructions
+- first_stop_kind: swi, ISA thumb, raw comment field 0x0b, instruction address
+  0x08006864 (exception-trace)
+- valid-frame status: incomplete, frame reason incomplete (capture contract
+  values, not what a viewer saw)
+- backup-region access: none observed up to the first stop (12118 trace
+  records); this does not establish that the game lacks a save device
+- build identity: commit 9d4b74e5e457867e3870805d314fd55828a2ce53, base image
+  digest sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c,
+  binary sha256 3bbd904fe7030ea8082bb0105816043a89badbb45a3488d786822e236f7974be
+
+The decision note `44-G4-OPTIONS.md` is keyed by the outcome class swi-stop. The
+G4 choice among its listed options is a pending `blocking-human` owner decision.
+No BIOS, HLE or save code was added by this phase, and the 2026-11-30 file
+permission does not authorize BIOS support.
+
+### Stop attribution CI scope
+
+Only `gates.phase44.trace.unit` runs in CI. It is hermetic: it uses no Docker,
+no private evidence and no speed check, and it validates the tracked record and
+note. The real run is local only.
