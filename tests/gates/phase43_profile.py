@@ -58,7 +58,7 @@ BOUND_EPOCH_NAME = "WITNESS_BOUND_EPOCH"
 SCHEMA = "gamebloke.phase43-capture/1"
 RECEIPT_NAME = "capture.json"
 PRIVATE_DEPENDENT_COMMANDS = frozenset({"capture", "decide"})
-PRIVATE_FREE_COMMANDS = frozenset({"validate-receipt", "validate-decision"})
+PRIVATE_FREE_COMMANDS = frozenset({"validate-receipt", "validate-decision", "prof03-gate"})
 PARTIAL_EXIT = measure.PARTIAL_EXIT
 RECEIPT_LIMIT = measure.RECEIPT_LIMIT
 MIN_CAPTURES = 2
@@ -910,6 +910,7 @@ PERCENT_TEXT = re.compile(r"^[0-9]{1,3}\.[0-9]$")
 HEADER_LINE_TEXT = re.compile(r"^([a-z0-9_]+): (\S.*)$")
 LEAF_REF = re.compile(r"^(.+) \(in ([^()]+)\)$")
 VERDICTS = ("promote", "no-cheap-win")
+KNOWN_FIX_LEAVES = ("_platform_memmove", "__bzero")
 PROF03_STATES = ("triggered", "not-triggered")
 # Hygiene intent of scripts/hygiene.sh; the literals are split so that this file is not a hit.
 HOME_PATTERN = re.compile(
@@ -1192,8 +1193,8 @@ def validate_decision(text: str, root: Path) -> Dict[str, Any]:
     return {"verdict": verdict, "promoted": promoted, "captures": len(totals)}
 
 
-def validate_decision_command(args: argparse.Namespace) -> int:
-    record = Path(args.record)
+def load_decision(record_text: str) -> Dict[str, Any]:
+    record = Path(record_text)
     path = record if record.is_absolute() else measure.ROOT / record
     try:
         raw = read_regular(path, DECISION_LIMIT, "record")
@@ -1203,9 +1204,28 @@ def validate_decision_command(args: argparse.Namespace) -> int:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         raise malformed("the record is not UTF-8 text")
-    result = validate_decision(text, measure.ROOT)
+    return validate_decision(text, measure.ROOT)
+
+
+def validate_decision_command(args: argparse.Namespace) -> int:
+    result = load_decision(args.record)
     print("phase43-profile: validate-decision ok verdict=%s promoted=%s" % (
         result["verdict"], ",".join(result["promoted"]) if result["promoted"] else "none"))
+    return 0
+
+
+def prof03_gate_command(args: argparse.Namespace) -> int:
+    """Validate the tracked decision record, then state whether PROF-03 is triggered."""
+    result = load_decision(args.decision)
+    symbols = [split_leaf_ref(ref)[0] for ref in result["promoted"]]
+    print("phase43-profile: prof03: %s" % ("triggered" if symbols else "not-triggered"))
+    print("phase43-profile: promoted: %s" % (",".join(symbols) if symbols else "none"))
+    if args.leaf is not None:
+        print("phase43-profile: leaf %s: %s" % (
+            args.leaf, "promoted" if args.leaf in symbols else "not-promoted"))
+    unexpected = [name for name in symbols if name not in KNOWN_FIX_LEAVES]
+    print("phase43-profile: unexpected-leaves: %s" % (",".join(unexpected) if unexpected
+                                                      else "none"))
     return 0
 
 
@@ -1360,6 +1380,10 @@ def build_parser() -> argparse.ArgumentParser:
     decision = sub.add_parser("validate-decision",
                               help="recompute a decision record from its counts")
     decision.add_argument("--record", required=True)
+    gate = sub.add_parser("prof03-gate",
+                          help="validate the decision record and report whether PROF-03 is triggered")
+    gate.add_argument("--decision", required=True)
+    gate.add_argument("--leaf", default=None)
     decide = sub.add_parser("decide", help="render the decision record from a capture receipt")
     decide.add_argument("--receipt", required=True)
     decide.add_argument("--out", required=True)
@@ -1382,6 +1406,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return validate_decision_command(args)
         if args.command == "decide":
             return decide_command(args)
+        if args.command == "prof03-gate":
+            return prof03_gate_command(args)
         raise MeasureError("arguments", "arguments-invalid",
                            "subcommand not available: %s" % (args.command,))
     except MeasureError as exc:

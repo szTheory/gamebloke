@@ -1048,7 +1048,7 @@ class ReceiptValidateTests(ValidateCase):
                 choices = set(action.choices)
         self.assertEqual(profile.PRIVATE_DEPENDENT_COMMANDS, frozenset({"capture", "decide"}))
         self.assertEqual(profile.PRIVATE_FREE_COMMANDS,
-                         frozenset({"validate-receipt", "validate-decision"}))
+                         frozenset({"validate-receipt", "validate-decision", "prof03-gate"}))
         self.assertEqual(profile.PRIVATE_DEPENDENT_COMMANDS | profile.PRIVATE_FREE_COMMANDS,
                          choices)
 
@@ -1452,6 +1452,65 @@ class DecideTests(StubCase):
         self.assertIn("decide", profile.PRIVATE_DEPENDENT_COMMANDS)
         self.assertIn("validate-decision", profile.PRIVATE_FREE_COMMANDS)
         self.assertNotIn("validate-decision", profile.PRIVATE_DEPENDENT_COMMANDS)
+
+
+class GateTests(DecisionCase):
+    def gate(self, text: str, *extra: str) -> Tuple[int, str, str]:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "record.md"
+            path.write_text(text)
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = profile.main(["prof03-gate", "--decision", str(path)] + list(extra))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_promote_record_with_both_leaves_is_triggered_with_no_unexpected(self):
+        code, out, _err = self.gate(self.valid().text(), "--leaf", "_platform_memmove")
+        self.assertEqual(code, 0)
+        self.assertIn("phase43-profile: prof03: triggered\n", out)
+        self.assertIn("phase43-profile: promoted: __bzero,_platform_memmove\n", out)
+        self.assertIn("phase43-profile: leaf _platform_memmove: promoted\n", out)
+        self.assertIn("phase43-profile: unexpected-leaves: none\n", out)
+
+    def test_one_promoted_leaf_reports_the_other_as_not_promoted(self):
+        counts = [{MEMMOVE: 390, BZERO: 150, OTHER: 100}, {MEMMOVE: 340, BZERO: 140, OTHER: 90}]
+        code, out, _err = self.gate(Parts(counts, [1000, 1000]).text(), "--leaf", "__bzero")
+        self.assertEqual(code, 0)
+        self.assertIn("promoted: _platform_memmove\n", out)
+        self.assertIn("phase43-profile: leaf __bzero: not-promoted\n", out)
+        self.assertIn("unexpected-leaves: none\n", out)
+
+    def test_no_cheap_win_record_is_not_triggered(self):
+        code, out, _err = self.gate(Parts(copy.deepcopy(NO_WIN_COUNTS), [1000, 1000]).text())
+        self.assertEqual(code, 0)
+        self.assertIn("phase43-profile: prof03: not-triggered\n", out)
+        self.assertIn("phase43-profile: promoted: none\n", out)
+        self.assertIn("unexpected-leaves: none\n", out)
+
+    def test_promoted_unknown_leaf_is_listed_as_unexpected(self):
+        counts = [{MEMMOVE: 390, BZERO: 340, OTHER: 250}, {MEMMOVE: 340, BZERO: 350, OTHER: 240}]
+        code, out, _err = self.gate(Parts(counts, [1000, 1000]).text())
+        self.assertEqual(code, 0)
+        self.assertIn("phase43-profile: prof03: triggered\n", out)
+        self.assertIn("unexpected-leaves: gbl_other\n", out)
+
+    def test_invalid_record_exits_2_without_a_prof03_line(self):
+        text = self.valid().text().replace("verdict: promote", "verdict: no-cheap-win")
+        code, out, err = self.gate(text)
+        self.assertEqual(code, 2)
+        self.assertNotIn("prof03:", out)
+        self.assertIn("decision-verdict-mismatch", err)
+
+    def test_missing_record_exits_2(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = profile.main(["prof03-gate", "--decision", "build/no-such-record.md"])
+        self.assertEqual(code, 2)
+        self.assertIn("decision-malformed", err.getvalue())
+
+    def test_classification_marks_prof03_gate_private_free(self):
+        self.assertIn("prof03-gate", profile.PRIVATE_FREE_COMMANDS)
+        self.assertNotIn("prof03-gate", profile.PRIVATE_DEPENDENT_COMMANDS)
 
 
 TEST_NAME = "gates.phase43.profile.unit"
