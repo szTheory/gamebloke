@@ -82,6 +82,7 @@ The real run steps (plans 08, 09, 10 task 3, 11 task 2) need Docker and the igno
 - [ ] `tests/gates/phase44_trace.py` - helper created by plan 01 (tracer)
 - [ ] `tests/gates/test_phase44_trace.py` - unit module created by plan 01, extended by every later plan
 - [ ] `tests/gates/phase44_container.py` and `tests/gates/test_phase44_container.py` - container module and its tests created by plan 05 (star-imported by the registered test module)
+- [ ] `tests/gates/phase44_testutil.py` - shared repo-local-identity temporary git repository helper created by plan 04
 - [ ] `tests/gates/phase44_docker_stub.sh` and `phase44_docker_stub.py` - hermetic Docker stub and in-process fake created by plan 05
 
 No framework install: the module uses only the Python standard library and the existing CTest setup.
