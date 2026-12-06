@@ -2327,5 +2327,195 @@ class TrackedDecisionTests(unittest.TestCase):
         self.refused("decision-claim-missing", "\n".join(lines))
 
 
+class DocsTests(unittest.TestCase):
+    """Claim-ceiling guard for the In-game profile section of docs/verification.md.
+
+    This is a conservative guard, not a prose grader: it checks the fixed headings, the verbatim
+    claim sentence, that each sentence naming a forbidden claim word is negated, that documented
+    subcommands exist in the parser, and that the stated verdict and promoted leaves equal the
+    tracked decision record. It reads repository files only (no private/ and no host tool).
+    """
+
+    HEADINGS = ("Profile claim ceiling", "Profile window and method", "How to run the profile",
+                "Decision record", "Bounded fix outcome", "Profile CI scope")
+    NEGATION = re.compile(r"\b(no|not|never|without|nothing|neither)\b", re.I)
+    ALWAYS = ("capture", "validate-receipt", "decide", "validate-decision", "prof03-gate")
+    NOT_TRIGGERED = ("PROF-03 was not triggered: no leaf cleared 20 percent of sampled time in "
+                     "every capture, and no code change was made.")
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        text = (REPO / "docs/verification.md").read_text()
+        cls.section = cls.extract(text)
+        found = sorted((REPO / ".planning").rglob("43-DECISION.md"))
+        if len(found) != 1:
+            raise AssertionError("expected exactly one 43-DECISION.md under .planning, found %d"
+                                 % len(found))
+        record = found[0].read_text()
+        cls.verdict = re.search(r"^verdict: (promote|no-cheap-win)$", record, re.M).group(1)
+        promoted = re.search(r"^promoted_leaves: (.*)$", record, re.M).group(1)
+        cls.leaves = [] if promoted == "none" else [
+            part.split(" (in ")[0].strip() for part in promoted.split(",")]
+
+    @staticmethod
+    def extract(text: str) -> str:
+        if len(re.findall(r"^## In-game profile$", text, re.M)) != 1:
+            raise AssertionError("expected exactly one In-game profile heading")
+        return re.search(r"^## In-game profile$.*?(?=^## |\Z)", text, re.M | re.S).group(0)
+
+    @staticmethod
+    def flatten(section: str) -> str:
+        return " ".join(section.replace("> ", " ").replace("`", "").split())
+
+    @staticmethod
+    def sentences(section: str) -> List[str]:
+        blocks: List[str] = []
+        current: List[str] = []
+        in_code = False
+        for line in section.split("\n"):
+            if line.startswith("```"):
+                in_code = not in_code
+                continue
+            if in_code:
+                continue
+            starts = line.startswith(("- ", "| ", "#"))
+            if not line.strip() or starts:
+                if current:
+                    blocks.append(" ".join(current))
+                current = [] if not line.strip() else [line.strip()]
+            else:
+                current.append(line.strip().lstrip("> ").strip())
+        if current:
+            blocks.append(" ".join(current))
+        out: List[str] = []
+        for block in blocks:
+            out.extend(part for part in re.split(r"(?<=[.!?])\s+", block) if part)
+        return out
+
+    @classmethod
+    def check(cls, section: str, verdict: str, leaves: List[str]) -> str:
+        """Return an empty string when the section passes, else the first refusal code."""
+        positions = [section.find("\n### %s\n" % heading) for heading in cls.HEADINGS]
+        if min(positions) < 0 or positions != sorted(positions):
+            return "docs-heading"
+        if section.count("\n### ") != len(cls.HEADINGS):
+            return "docs-heading"
+        flat = cls.flatten(section)
+        if profile.CLAIM not in flat:
+            return "docs-claim-missing"
+        if "gates.phase43.profile.unit" not in section:
+            return "docs-ci-scope"
+        if re.search(r"/Users/|/home/|@[A-Za-z0-9.-]+\.[a-z]{2,}|ghp_|AKIA", section):
+            return "docs-private-text"
+        for sentence in cls.sentences(section):
+            if profile.FORBIDDEN_CLAIM_WORDS.search(sentence) is None:
+                continue
+            if cls.NEGATION.search(sentence) is None and \
+                    profile.CLAIM not in sentence.replace("`", ""):
+                return "docs-claim-overreach"
+        parser = profile.build_parser()
+        real = set(next(a for a in parser._actions
+                        if isinstance(a, argparse._SubParsersAction)).choices)
+        documented = set(re.findall(r"phase43_profile\.py ([a-z][a-z0-9-]*)", section))
+        if not documented <= real or not set(cls.ALWAYS) <= documented:
+            return "docs-subcommand"
+        both = {"compare", "build-variant"}
+        if verdict == "no-cheap-win":
+            if documented & both:
+                return "docs-subcommand"
+        elif not both <= documented:
+            return "docs-subcommand"
+        stated = re.search(r"^Recorded verdict: (\S+)\.$", section, re.M)
+        if stated is None or stated.group(1) != verdict:
+            return "docs-verdict"
+        listed = re.search(r"^Promoted leaves: (.*)\.$", section, re.M)
+        names = [] if listed is None else re.findall(r"`([^`]+)`", listed.group(1))
+        if (listed is None) or sorted(names) != sorted(leaves) or (not leaves and "none" not in
+                                                                    listed.group(1)):
+            return "docs-verdict"
+        if verdict == "no-cheap-win":
+            if cls.NOT_TRIGGERED not in flat:
+                return "docs-prof03"
+        elif "PROF-03 was triggered" not in flat or not all(leaf in section for leaf in leaves):
+            return "docs-prof03"
+        return ""
+
+    def test_real_section_passes(self):
+        self.assertEqual(self.check(self.section, self.verdict, self.leaves), "")
+
+    def test_headings_in_order_and_claim_verbatim(self):
+        positions = [self.section.find("\n### %s\n" % heading) for heading in self.HEADINGS]
+        self.assertEqual(positions, sorted(positions))
+        self.assertTrue(all(pos > 0 for pos in positions))
+        self.assertIn(profile.CLAIM, self.flatten(self.section))
+
+    def test_names_ci_scope_and_states_no_threshold(self):
+        self.assertIn("gates.phase43.profile.unit", self.section)
+        self.assertRegex(self.section, r"no speed threshold")
+
+    def test_documented_subcommands_exist_in_the_parser(self):
+        parser = profile.build_parser()
+        real = set(next(a for a in parser._actions
+                        if isinstance(a, argparse._SubParsersAction)).choices)
+        documented = set(re.findall(r"phase43_profile\.py ([a-z][a-z0-9-]*)", self.section))
+        self.assertTrue(documented <= real, documented - real)
+        self.assertTrue(set(self.ALWAYS) <= documented)
+
+    def test_verdict_and_leaves_equal_the_tracked_record(self):
+        self.assertIn("Recorded verdict: %s." % self.verdict, self.section)
+        for leaf in self.leaves:
+            self.assertIn("`%s`" % leaf, self.section)
+
+    def mutated(self, old: str, new: str) -> str:
+        self.assertIn(old, self.section)
+        return self.section.replace(old, new, 1)
+
+    def refused(self, code: str, text: str, verdict: Optional[str] = None,
+                leaves: Optional[List[str]] = None) -> None:
+        got = self.check(text, self.verdict if verdict is None else verdict,
+                         self.leaves if leaves is None else leaves)
+        self.assertEqual(got, code)
+
+    def test_invented_subcommand_is_refused(self):
+        self.refused("docs-subcommand",
+                     self.section + "\nRun `python3 -B tests/gates/phase43_profile.py ghost`.\n")
+
+    def test_documenting_compare_in_no_cheap_win_record_is_refused(self):
+        self.refused("docs-subcommand", self.section, verdict="no-cheap-win", leaves=[])
+
+    def test_unnegated_forbidden_claim_words_are_refused(self):
+        self.refused("docs-claim-overreach",
+                     self.section + "\nThe profile shows real-time playability.\n")
+        self.refused("docs-claim-overreach",
+                     self.section + "\nHosted runner variance is known.\n")
+
+    def test_negated_forbidden_word_is_accepted(self):
+        self.assertEqual(self.check(
+            self.section + "\nThere is no frontend claim.\n", self.verdict, self.leaves), "")
+
+    def test_changed_verdict_is_refused(self):
+        other = "no-cheap-win" if self.verdict == "promote" else "promote"
+        self.refused("docs-verdict", self.mutated("Recorded verdict: %s." % self.verdict,
+                                                  "Recorded verdict: %s." % other))
+
+    def test_changed_promoted_leaves_are_refused(self):
+        self.refused("docs-verdict", self.section, leaves=self.leaves[:-1] + ["invented_leaf"])
+
+    def test_deleted_heading_is_refused(self):
+        self.refused("docs-heading", self.mutated("### Profile CI scope\n", ""))
+
+    def test_removed_claim_sentence_is_refused(self):
+        flat = self.section.replace("> ", "")
+        start = flat.index("this fixture only")
+        end = flat.index("hosted-runner claim") + len("hosted-runner claim")
+        self.refused("docs-claim-missing", flat[:start] + "see the record" + flat[end:])
+
+    def test_home_path_is_refused(self):
+        self.refused("docs-private-text", self.section + "\nSample at /Users/someone/x.\n")
+
+    def test_removed_prof03_sentence_is_refused(self):
+        self.refused("docs-prof03", self.mutated("PROF-03 was triggered", "PROF-03 ran"))
+
+
 if __name__ == "__main__":
     unittest.main()
