@@ -5,6 +5,7 @@ is synthetic and built from the helper's own control ROM bytes.
 """
 from __future__ import annotations
 
+import argparse
 import contextlib
 import io
 import json
@@ -789,7 +790,8 @@ class RecordTests(RefusalCase):
     def test_every_record_code_in_the_module_is_exercised(self) -> None:
         source = Path(trace.__file__).read_text()
         in_module = set(re.findall(r'"(record-[a-z-]+)"', source))
-        exercised = {code for _, _, code in mutation_cases()} | {"record-write-failed"}
+        exercised = {code for _, _, code in mutation_cases()}
+        exercised.add("record-write-failed")
         self.assertEqual(in_module - exercised, set())
         self.assertGreaterEqual(len(in_module), 12)
 
@@ -818,6 +820,224 @@ class RecordTests(RefusalCase):
         self.assert_code("", "record-malformed")
         self.assert_code(rendered("executed-arm")[:-1], "record-malformed")
         self.assert_code("---\nschema: x\n", "record-malformed")
+
+
+GATES = Path(__file__).resolve().parent
+REPO = GATES.parents[1]
+P44 = "phase" + "44"
+P43 = "phase" + "43"
+P41 = "phase" + "41"
+TEST_NAME = "gates." + P44 + ".trace.unit"
+INVENTORY_ROW = TEST_NAME + " gate,unit"
+ROW_BEFORE = "gates." + P43 + ".profile.unit gate,unit"
+ROW_AFTER = "gates.python.nc.broken_arm control,gate"
+SCRIPT_PATH = GATES / (P44 + "_trace.py")
+ALLOWED_TIMEOUTS = ("60", "90", "120")
+
+
+def check_inventory(text: str) -> Optional[str]:
+    """Return the first reason the inventory text is wrong, or None."""
+    rows = text.splitlines()
+    if rows.count(INVENTORY_ROW) != 1:
+        return "row-count"
+    index = rows.index(INVENTORY_ROW)
+    if index == 0 or index + 1 >= len(rows) or rows[index - 1] != ROW_BEFORE or \
+            rows[index + 1] != ROW_AFTER:
+        return "row-position"
+    keys = [row.encode("utf-8") for row in rows]
+    if keys != sorted(keys):
+        return "not-sorted"
+    if [row for row in rows if row.startswith("gates." + P44 + ".")] != [INVENTORY_ROW]:
+        return "other-" + P44 + "-row"
+    return None
+
+
+def check_registration(text: str) -> Optional[str]:
+    """Return the first reason the cmake registration text is wrong, or None."""
+    names = re.findall(r"gates\." + P44 + r"\.[A-Za-z0-9_.${}-]+", text)
+    if names != [TEST_NAME] * len(names) or len(names) != 2:
+        return "name-count"
+    block = re.search(r"gbl_add_test\(\s*NAME " + re.escape(TEST_NAME) + r"\s+(.*?)\)\n", text,
+                      re.S)
+    if block is None:
+        return "not-registered"
+    body = " ".join(block.group(1).split())
+    for part in ("LABELS gate unit", "-B -m unittest -v test_" + P44 + "_trace",
+                 'WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates"'):
+        if part not in body:
+            return "missing-" + part.split()[0].lower()
+    found = re.findall(r"set_tests_properties\(" + re.escape(TEST_NAME) +
+                       r" PROPERTIES TIMEOUT ([0-9]+)\)", text)
+    if len(found) != 1 or found[0] not in ALLOWED_TIMEOUTS:
+        return "timeout"
+    return None
+
+
+class RegistrationTests(unittest.TestCase):
+    def inventory(self) -> str:
+        return (REPO / "tests" / "inventory" / "ci.txt").read_text()
+
+    def registration(self) -> str:
+        return (REPO / "tests" / "ci_gates.cmake").read_text()
+
+    def test_repository_files_pass_the_checks(self) -> None:
+        self.assertIsNone(check_inventory(self.inventory()))
+        self.assertIsNone(check_registration(self.registration()))
+
+    def test_inventory_mutations_are_refused(self) -> None:
+        text = self.inventory()
+        row = INVENTORY_ROW + "\n"
+        rows = text.splitlines(keepends=True)
+        swapped = list(rows)
+        at = swapped.index(row)
+        swapped[at - 1], swapped[at] = swapped[at], swapped[at - 1]
+        extra = text.replace(row, "gates." + P44 + ".other.unit gate,unit\n" + row)
+        cases = (("missing", text.replace(row, ""), "row-count"),
+                 ("duplicated", text.replace(row, row + row), "row-count"),
+                 ("swapped", "".join(swapped), "row-position"),
+                 ("moved to the end", text.replace(row, "") + row, "row-position"),
+                 ("second row", extra, "row-position"))
+        for name, mutated, reason in cases:
+            with self.subTest(case=name):
+                self.assertTrue(mutated != text)
+                self.assertEqual(check_inventory(mutated), reason)
+        other = text.replace(rows[0], "", 1) + rows[0]
+        self.assertTrue(other != text)
+        self.assertEqual(check_inventory(other), "not-sorted")
+        keys = [r.encode("utf-8") for r in text.splitlines()]
+        self.assertEqual(keys, sorted(keys))
+
+    def test_registration_mutations_are_refused(self) -> None:
+        text = self.registration()
+        props = "set_tests_properties(%s PROPERTIES TIMEOUT 60)" % TEST_NAME
+        module = "-m unittest -v test_" + P44 + "_trace"
+        cases = (
+            ("renamed", text.replace("NAME " + TEST_NAME, "NAME gates." + P44 + ".renamed"),
+             "name-count"),
+            ("wrong module", text.replace(module, "-m unittest -v test_phase37_arm"),
+             "missing--b"),
+            ("wrong labels", text.replace("NAME %s\n    LABELS gate unit" % TEST_NAME,
+                                          "NAME %s\n    LABELS gate" % TEST_NAME),
+             "missing-labels"),
+            ("timeout 600", text.replace(props, props.replace("60", "600")), "timeout"),
+            ("timeout 61", text.replace(props, props.replace("60", "61")), "timeout"),
+            ("second test", text + "\ngbl_add_test(NAME gates." + P44 + ".speed.unit)\n",
+             "name-count"),
+        )
+        for name, mutated, reason in cases:
+            with self.subTest(case=name):
+                self.assertTrue(mutated != text)
+                self.assertEqual(check_registration(mutated), reason)
+
+    def test_allowed_timeouts_pass_and_others_are_refused(self) -> None:
+        text = self.registration()
+        props = "set_tests_properties(%s PROPERTIES TIMEOUT 60)" % TEST_NAME
+        for value in range(1, 700):
+            mutated = text.replace(props, props.replace("60", str(value)))
+            expected = None if str(value) in ALLOWED_TIMEOUTS else "timeout"
+            self.assertEqual(check_registration(mutated), expected, value)
+
+
+class Phase43CouplingTests(unittest.TestCase):
+    def test_coupling_from_this_side(self) -> None:
+        text = (REPO / "tests" / "inventory" / "ci.txt").read_text()
+        rows = text.splitlines()
+        index = rows.index(ROW_BEFORE)
+        self.assertEqual(rows[index + 1], INVENTORY_ROW)
+        old = (GATES / ("test_" + P43 + "_profile.py")).read_text()
+        self.assertIn('ROW_AFTER = "%s"' % INVENTORY_ROW, old)
+        self.assertNotIn('ROW_AFTER = "%s"' % ROW_AFTER, old)
+        cmake = (REPO / "tests" / "ci_gates.cmake").read_text()
+        for token in (P44, P43, P41):
+            self.assertEqual(len(re.findall(token, cmake)), 3, token)
+        for path in (REPO / "tests").rglob("*.cmake"):
+            if path.name == "ci_gates.cmake":
+                continue
+            body = path.read_text()
+            for token in (P44, P43, P41):
+                self.assertNotIn(token, body, path.name)
+
+    def test_pasted_token_is_detected(self) -> None:
+        cmake = (REPO / "tests" / "ci_gates.cmake").read_text()
+        mutated = cmake.replace("# Phase 44 trace", "# " + P43 + " trace")
+        self.assertTrue(mutated != cmake)
+        self.assertEqual(len(re.findall(P43, mutated)), 4)
+        mutated = cmake.replace("# Phase 44 trace", "# " + P41 + " trace")
+        self.assertTrue(mutated != cmake)
+        self.assertEqual(len(re.findall(P41, mutated)), 4)
+
+
+class NoThresholdTests(unittest.TestCase):
+    def test_no_threshold_or_speedup_option_or_name(self) -> None:
+        options: List[str] = []
+        for action in trace.build_parser()._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for sub in action.choices.values():
+                    for inner in sub._actions:
+                        options.extend(inner.option_strings)
+        self.assertTrue(options)
+        for text in options:
+            self.assertNotRegex(text, r"(?i)threshold|speedup")
+        names = [n for n in dir(trace) if re.search(r"threshold|speedup", n, re.I)]
+        self.assertEqual(names, [])
+
+    def test_registered_test_carries_no_extras(self) -> None:
+        text = (REPO / "tests" / "ci_gates.cmake").read_text()
+        start = text.index("NAME " + TEST_NAME)
+        end = text.index("PROPERTIES TIMEOUT ", start)
+        region = text[start:end]
+        self.assertNotIn("ENVIRONMENT", region)
+        self.assertNotIn("budget", region.lower())
+        self.assertNotIn("docker", region.lower())
+        self.assertEqual(len(re.findall(r"set_tests_properties\(", text[start:end + 40])), 1)
+        self.assertIn("-B -m unittest -v test_" + P44 + "_trace\n", region)
+        timeout = re.match(r"PROPERTIES TIMEOUT ([0-9]+)\)", text[end:])
+        self.assertIsNotNone(timeout)
+        assert timeout is not None
+        self.assertIn(timeout.group(1), ALLOWED_TIMEOUTS)
+        mutated = text.replace("PROPERTIES TIMEOUT 60)", "PROPERTIES ENVIRONMENT X=1 TIMEOUT 60)")
+        self.assertTrue(mutated != text)
+        self.assertEqual(check_registration(mutated), "timeout")
+        self.assertEqual(check_registration(text), None)
+
+    def test_threshold_scan_detects_a_planted_option(self) -> None:
+        self.assertRegex("--min-" + "speed" + "up", r"(?i)threshold|speedup")
+        self.assertRegex("--" + "Thresh" + "old", r"(?i)threshold|speedup")
+
+
+class CompatTests(unittest.TestCase):
+    def pattern(self) -> "re.Pattern[str]":
+        parts = [
+            r"\." + "remove" + "prefix" + r"\(", r"\." + "remove" + "suffix" + r"\(",
+            "math" + r"\." + "pro" + "d", "math" + r"\." + "lc" + "m",
+            "functools" + r"\." + "cache" + r"\b", "zone" + "info", "is_relative" + "_to",
+            r"\." + "read" + "link" + r"\(", "waitstatus" + "_to_exitcode", "rand" + "bytes",
+            "itertools" + r"\." + "pair" + "wise", "datetime" + r"\." + "U" + "TC",
+            "str" + "ict=", r"\b(li" + "st|dic" + "t|tup" + "le|s" + "et|frozen" + "set|ty" + "pe)" + r"\[",
+            r"\} *\| *\{", r"\|= *\{", r"^ *ma" + "tch +.*:$",
+        ]
+        return re.compile("|".join(parts))
+
+    def test_future_annotations_first_statement(self) -> None:
+        for path in (SCRIPT_PATH, Path(__file__)):
+            lines = path.read_text().splitlines()
+            self.assertEqual(sum(1 for l in lines if l == "from __future__ import annotations"), 1,
+                             str(path))
+
+    def test_no_python39_api_outside_comments(self) -> None:
+        pattern = self.pattern()
+        for path in (SCRIPT_PATH, Path(__file__)):
+            text = path.read_text()
+            self.assertTrue(text)
+            for number, line in enumerate(text.splitlines(), 1):
+                if line.lstrip().startswith("#"):
+                    continue
+                self.assertIsNone(pattern.search(line), "%s:%d" % (path.name, number))
+
+    def test_scan_pattern_detects_a_planted_api(self) -> None:
+        planted = "x = y." + "remove" + "prefix(" + "'a')"
+        self.assertIsNotNone(self.pattern().search(planted))
+        self.assertIsNotNone(self.pattern().search("v: li" + "st[int] = []"))
 
 
 if __name__ == "__main__":
