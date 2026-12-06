@@ -492,9 +492,16 @@ static bool session_read_rom(const char *path, uint8_t **bytes_out,
 
 /* -------------------------------------------------------------- callbacks */
 
+/*
+ * Video. frames_delivered counts every callback, NULL included. video_frame_ok
+ * (computed per run in main) observes delivery of a non-NULL 240x160 frame
+ * with pitch 960 and no ERROR log; it does NOT observe capture completeness,
+ * because the adapter delivers stale pixels when capture is incomplete.
+ */
 static void RETRO_CALLCONV session_video(const void *data, unsigned width,
                                          unsigned height, size_t pitch)
 {
+    char digest[GBL_SHA256_HEX_CAPACITY];
     g_state.frames_delivered += 1u;
     if (data == NULL) {
         g_state.video_null_callbacks += 1u;
@@ -505,7 +512,19 @@ static void RETRO_CALLCONV session_video(const void *data, unsigned width,
         g_state.run_frame_shape_ok = false;
         return;
     }
-    (void)data;
+    if (!gbl_sha256_span((const uint8_t *)data, (size_t)SESSION_PITCH * SESSION_HEIGHT,
+                         digest)) {
+        g_state.run_frame_shape_ok = false;
+        return;
+    }
+    if (g_state.previous_frame_valid &&
+        strcmp(digest, g_state.previous_frame_sha256) == 0) {
+        g_state.video_hash_duplicates += 1u;
+    }
+    memcpy(g_state.previous_frame_sha256, digest, sizeof(digest));
+    memcpy(g_state.run_frame_sha256, digest, sizeof(digest));
+    g_state.previous_frame_valid = true;
+    g_state.run_frame_seen = true;
 }
 
 static void RETRO_CALLCONV session_audio_sample(int16_t left, int16_t right)
@@ -515,10 +534,15 @@ static void RETRO_CALLCONV session_audio_sample(int16_t left, int16_t right)
     g_state.single_sample_calls += 1u;
 }
 
+/* The sink accepts every offered frame in this schedule (sink_accept "all"). */
 static size_t RETRO_CALLCONV session_audio_batch(const int16_t *data,
                                                  size_t frames)
 {
     (void)data;
+    g_state.run_offered += (uint64_t)frames;
+    g_state.run_accepted += (uint64_t)frames;
+    g_state.offered_total += (uint64_t)frames;
+    g_state.consumed += (uint64_t)frames;
     return frames;
 }
 
@@ -527,10 +551,10 @@ static void RETRO_CALLCONV session_input_poll(void) {}
 static int16_t RETRO_CALLCONV session_input_state(unsigned port, unsigned device,
                                                   unsigned index, unsigned id)
 {
-    (void)port;
-    (void)device;
-    (void)index;
-    (void)id;
+    if (port == 0u && device == RETRO_DEVICE_JOYPAD && index == 0u &&
+        id == RETRO_DEVICE_ID_JOYPAD_START && g_state.start_pressed) {
+        return 1;
+    }
     return 0;
 }
 
@@ -616,6 +640,214 @@ static const char *session_basename(const char *path)
     return slash == NULL ? path : slash + 1;
 }
 
+/* ------------------------------------------------------- schedule/report */
+
+typedef struct session_report {
+    char core_version[64];
+    session_sample samples[SESSION_RUNS_MAX];
+    unsigned overrun_runs;
+    unsigned underrun_runs;
+    uint64_t wall_ns;
+    uint64_t core_run_ns;
+} session_report;
+
+static uint64_t session_now_ns(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0u;
+    return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
+}
+
+static unsigned session_count_word(const uint8_t *window, uint32_t length,
+                                   uint32_t expected)
+{
+    unsigned count = 0u;
+    uint32_t offset;
+    for (offset = 0u; offset + 4u <= length; offset += 4u) {
+        const uint32_t word = (uint32_t)window[offset] |
+                              ((uint32_t)window[offset + 1u] << 8) |
+                              ((uint32_t)window[offset + 2u] << 16) |
+                              ((uint32_t)window[offset + 3u] << 24);
+        if (word == expected) ++count;
+    }
+    return count;
+}
+
+/* Samples the IWRAM window the facts name; every span is range-checked. */
+static bool session_sample_iwram(const core_api *api, const session_facts *facts,
+                                 session_sample *sample)
+{
+    /* Re-fetched after every run: never cached across load or reset. */
+    const uint8_t *ram = (const uint8_t *)api->get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
+    const size_t size = api->get_memory_size(RETRO_MEMORY_SYSTEM_RAM);
+    const uint32_t blocks_offset = facts->blocks_address - SESSION_IWRAM_BASE;
+    const uint32_t stack_offset = facts->stack_address - SESSION_IWRAM_BASE;
+    uint32_t block;
+    if (ram == NULL || size != SESSION_IWRAM_SIZE) return false;
+    if (blocks_offset > SESSION_IWRAM_SIZE ||
+        facts->blocks_size > SESSION_IWRAM_SIZE - blocks_offset ||
+        stack_offset > SESSION_IWRAM_SIZE ||
+        facts->stack_length > SESSION_IWRAM_SIZE - stack_offset) return false;
+    sample->menu_ret_count = session_count_word(ram + stack_offset,
+                                                facts->stack_length, facts->ret_menu);
+    sample->game_ret_count = session_count_word(ram + stack_offset,
+                                                facts->stack_length, facts->ret_game);
+    sample->blocks_total = facts->blocks_size / facts->block_size;
+    sample->blocks_bonusx_nonzero = 0u;
+    for (block = 0u; block < sample->blocks_total; ++block) {
+        const uint8_t *word = ram + blocks_offset +
+                              (size_t)block * facts->block_size + facts->bonusx_offset;
+        if ((word[0] | word[1]) != 0u) ++sample->blocks_bonusx_nonzero;
+    }
+    return true;
+}
+
+/* Runs the schedule; returns NULL on success or a refusal reason. */
+static const char *session_run_schedule(const core_api *api,
+                                        const session_args *args,
+                                        const session_facts *facts,
+                                        session_report *report)
+{
+    unsigned run;
+    uint64_t wall_start = 0u;
+    uint64_t wall_end = 0u;
+    uint64_t previous_offered = 0u;
+    uint64_t previous_accepted = 0u;
+    memset(report, 0, sizeof(*report));
+    g_state.run_frame_shape_ok = true;
+    for (run = 1u; run <= args->runs; ++run) {
+        session_sample *sample = &report->samples[run - 1u];
+        uint64_t before;
+        uint64_t after;
+        g_state.current_run = run;
+        g_state.start_pressed = args->press_run != 0u && run >= args->press_run &&
+                                run < args->press_run + args->hold_runs;
+        g_state.run_offered = 0u;
+        g_state.run_accepted = 0u;
+        g_state.run_frame_seen = false;
+        g_state.run_frame_shape_ok = true;
+        g_state.run_error_logged = false;
+        before = session_now_ns();
+        if (run == 1u) wall_start = before;
+        api->run();
+        after = session_now_ns();
+        report->core_run_ns += after - before;
+        wall_end = after;
+        if (!session_sample_iwram(api, facts, sample)) return "run-failed";
+        /*
+         * Delivery of a frame, not capture completeness: the adapter delivers
+         * stale pixels when capture is incomplete, and the PPU state itself is
+         * not readable through Libretro.
+         */
+        sample->video_frame_ok = (g_state.run_frame_seen &&
+                                  g_state.run_frame_shape_ok &&
+                                  !g_state.run_error_logged) ? 1u : 0u;
+        memcpy(sample->frame_sha256, g_state.run_frame_sha256,
+               sizeof(sample->frame_sha256));
+        sample->audio_offered = g_state.run_offered;
+        sample->audio_accepted = g_state.run_accepted;
+        /* Consumer-defined lower bounds. */
+        if (g_state.run_offered == SESSION_QUEUE_FRAMES) ++report->overrun_runs;
+        if (run >= 2u && previous_accepted == previous_offered &&
+            g_state.run_offered < SESSION_NOMINAL_FRAMES) {
+            ++report->underrun_runs;
+        }
+        previous_offered = g_state.run_offered;
+        previous_accepted = g_state.run_accepted;
+    }
+    report->wall_ns = wall_end - wall_start;
+    if (g_state.frames_delivered == 0u) return "run-failed";
+    return NULL;
+}
+
+static void session_json_string(const char *text)
+{
+    const unsigned char *cursor = (const unsigned char *)text;
+    putchar('"');
+    for (; *cursor != '\0'; ++cursor) {
+        if (*cursor == '"' || *cursor == '\\') {
+            putchar('\\');
+            putchar((int)*cursor);
+        } else if (*cursor < 0x20u) {
+            printf("\\u%04x", (unsigned)*cursor);
+        } else {
+            putchar((int)*cursor);
+        }
+    }
+    putchar('"');
+}
+
+/*
+ * frames_delivered counts every video callback (NULL included);
+ * video_null_callbacks counts the core's NULL (dupe) callbacks;
+ * video_hash_duplicates counts consecutive non-NULL frames with equal SHA-256
+ * (expected during the static menu: reported, never gated). produced_derived
+ * is guest_cycles_derived / 512 (integer division), computed from the frame
+ * count alone and never from the audio counters. overrun_runs and
+ * underrun_runs are consumer-defined lower bounds.
+ */
+static void session_print_report(const session_args *args,
+                                 const session_report *report, const char *module,
+                                 const char *rom_sha, size_t rom_length)
+{
+    const uint64_t frames = g_state.frames_delivered;
+    const uint64_t cycles = SESSION_FIRST_RUN_CYCLES +
+                            (frames - 1u) * SESSION_FRAME_CYCLES;
+    const uint64_t wall = report->wall_ns == 0u ? 1u : report->wall_ns;
+    uint64_t duty = report->core_run_ns * UINT64_C(1000) / wall;
+    const double guest_ns = (double)cycles * 1e9 / (double)SESSION_CPU_HZ;
+    const uint64_t ratio_ppm = (uint64_t)(guest_ns / (double)wall * 1e6);
+    unsigned run;
+    if (duty > UINT64_C(1000)) duty = UINT64_C(1000);
+    printf("{\"schema_version\":\"gamebloke.libretro-session/1\",\"label\":");
+    session_json_string(args->label);
+    printf(",\"build\":{\"core_version\":");
+    session_json_string(report->core_version);
+    printf(",\"module\":");
+    session_json_string(module);
+    printf("},\"fixture\":{\"image_sha256\":\"%s\",\"bytes\":%zu}", rom_sha, rom_length);
+    printf(",\"profile\":{\"machine\":\"agb\",\"boot\":\"direct-start\","
+           "\"bios\":\"none\"}");
+    printf(",\"schedule\":{\"runs\":%u,\"press_run\":%u,\"hold_runs\":%u,"
+           "\"mask\":%u,\"sink_accept\":\"all\",\"throttle_k\":0}",
+           args->runs, args->press_run, args->hold_runs, SESSION_START_MASK);
+    printf(",\"deterministic\":{\"frames_delivered\":%" PRIu64
+           ",\"video_null_callbacks\":%" PRIu64
+           ",\"video_hash_duplicates\":%" PRIu64
+           ",\"guest_cycles_derived\":%" PRIu64,
+           frames, g_state.video_null_callbacks, g_state.video_hash_duplicates, cycles);
+    printf(",\"memory\":{\"system_ram_before_load\":0,\"system_ram_size\":%u,"
+           "\"save_ram_size\":0}", SESSION_IWRAM_SIZE);
+    printf(",\"audio\":{\"offered_total\":%" PRIu64 ",\"consumed\":%" PRIu64
+           ",\"queued_end\":%" PRIu64 ",\"produced_derived\":%" PRIu64
+           ",\"produced_is_derived\":true,\"overrun_runs\":%u,\"underrun_runs\":%u,"
+           "\"overrun_warning_seen\":%s,\"single_sample_calls\":%" PRIu64 "}",
+           g_state.offered_total, g_state.consumed,
+           g_state.offered_total - g_state.consumed,
+           cycles / SESSION_CYCLES_PER_AUDIO_FRAME, report->overrun_runs,
+           report->underrun_runs, g_state.overrun_warning_seen ? "true" : "false",
+           g_state.single_sample_calls);
+    printf(",\"samples\":[");
+    for (run = 1u; run <= args->runs; ++run) {
+        const session_sample *sample = &report->samples[run - 1u];
+        printf("%s{\"run\":%u,\"video_frame_ok\":%u,\"menu_ret_count\":%u,"
+               "\"game_ret_count\":%u,\"blocks_total\":%u,"
+               "\"blocks_bonusx_nonzero\":%u,\"frame_sha256\":\"%s\","
+               "\"audio_offered\":%" PRIu64 ",\"audio_accepted\":%" PRIu64 "}",
+               run == 1u ? "" : ",", run, sample->video_frame_ok,
+               sample->menu_ret_count, sample->game_ret_count, sample->blocks_total,
+               sample->blocks_bonusx_nonzero, sample->frame_sha256,
+               sample->audio_offered, sample->audio_accepted);
+    }
+    printf("]},\"observation\":{\"clock\":\"CLOCK_MONOTONIC\",\"wall_ns\":%" PRIu64
+           ",\"core_run_ns\":%" PRIu64 ",\"core_duty_permille\":%" PRIu64
+           ",\"ratio_ppm\":%" PRIu64 "}}\n",
+           report->wall_ns, report->core_run_ns, duty, ratio_ppm);
+    fprintf(stderr, "libretro-session: label=%s runs=%u frames=%" PRIu64
+                    " ratio_ppm=%" PRIu64 " core_duty_permille=%" PRIu64 "\n",
+            args->label, args->runs, frames, ratio_ppm, duty);
+}
+
 /* ------------------------------------------------------------------- main */
 
 int main(int argc, char **argv)
@@ -636,6 +868,7 @@ int main(int argc, char **argv)
     const void *before_load_data;
     size_t system_ram_size;
     const void *system_ram;
+    session_report report;
 
     if (argc < 2) return session_usage("usage");
     bad = session_parse(argc, argv, &args);
@@ -707,13 +940,21 @@ int main(int argc, char **argv)
     if (failure == NULL && args.probe) {
         fprintf(stderr, "libretro-session: probe-ok system_ram_before_load=0 "
                         "system_ram_size=32768 save_ram_size=0\n");
+    } else if (failure == NULL) {
+        failure = session_run_schedule(&api, &args, &facts, &report);
+        if (failure == NULL) {
+            snprintf(report.core_version, sizeof(report.core_version), "%s",
+                     info.library_version != NULL ? info.library_version : "");
+        }
     }
     api.unload_game();
     api.deinit();
     (void)dlclose(library);
     free(rom);
-    (void)session_basename;
-    (void)info;
     if (failure != NULL) return session_refuse(failure);
+    if (!args.probe) {
+        session_print_report(&args, &report, session_basename(args.module), rom_sha,
+                             rom_length);
+    }
     return 0;
 }
