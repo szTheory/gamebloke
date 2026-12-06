@@ -3025,6 +3025,27 @@ static bool gbl_dma_sound_binding_valid(
     return true;
 }
 
+/* reset and assign split the preview at ppu_row_captures: a head copy/zero
+ * over [0, ppu_row_captures) and a tail over [ppu_memory_write_count, end).
+ * Pin the field order they assume so a field inserted between the array and
+ * ppu_memory_write_count (or a moved array) fails the build instead of being
+ * silently skipped. */
+_Static_assert(offsetof(gbl_machine_time_preview, ppu_row_capture_count) <
+                   offsetof(gbl_machine_time_preview, ppu_row_captures),
+               "ppu_row_capture_count must precede ppu_row_captures");
+_Static_assert(offsetof(gbl_machine_time_preview, ppu_memory_write_count) >=
+                   offsetof(gbl_machine_time_preview, ppu_row_captures) +
+                       sizeof(((gbl_machine_time_preview *)0)
+                                  ->ppu_row_captures),
+               "ppu_memory_write_count must follow the ppu_row_captures array");
+_Static_assert(offsetof(gbl_machine_time_preview, ppu_memory_write_count) -
+                       (offsetof(gbl_machine_time_preview, ppu_row_captures) +
+                        sizeof(((gbl_machine_time_preview *)0)
+                                   ->ppu_row_captures)) <
+                   _Alignof(size_t),
+               "no field may sit between ppu_row_captures and "
+               "ppu_memory_write_count");
+
 /* Zero every byte of a time preview except the ppu_row_captures array (the
  * dominant 28 KB of the struct). The head (through ppu_row_capture_count) and
  * the trailing memory-write fields end up exactly as a whole-struct zero would
