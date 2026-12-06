@@ -14,6 +14,7 @@ import datetime
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -1061,6 +1062,195 @@ class ReceiptValidateTests(ValidateCase):
         for text in options:
             self.assertNotRegex(text, r"threshold|verdict|speedup")
         self.assertEqual([n for n in dir(profile) if "THRESHOLD" in n.upper()], [])
+
+
+TEST_NAME = "gates.phase43.profile.unit"
+INVENTORY_ROW = TEST_NAME + " gate,unit"
+ROW_BEFORE = "gates.phase41.measure.unit gate,unit"
+ROW_AFTER = "gates.python.nc.broken_arm control,gate"
+SCRIPT_PATH = GATES / "phase43_profile.py"
+
+
+def check_inventory(text: str) -> Optional[str]:
+    """Return the first reason the inventory text is wrong, or None."""
+    rows = text.splitlines()
+    if rows.count(INVENTORY_ROW) != 1:
+        return "row-count"
+    index = rows.index(INVENTORY_ROW)
+    if index == 0 or index + 1 >= len(rows) or rows[index - 1] != ROW_BEFORE or \
+            rows[index + 1] != ROW_AFTER:
+        return "row-position"
+    keys = [row.encode("utf-8") for row in rows]
+    if keys != sorted(keys):
+        return "not-sorted"
+    if [row for row in rows if row.startswith("gates.phase43.")] != [INVENTORY_ROW]:
+        return "other-phase43-row"
+    return None
+
+
+def check_registration(text: str) -> Optional[str]:
+    """Return the first reason the cmake registration text is wrong, or None."""
+    names = re.findall(r"gates\.phase43\.[A-Za-z0-9_.${}-]+", text)
+    if names != [TEST_NAME] * len(names) or len(names) != 2:
+        return "name-count"
+    block = re.search(r"gbl_add_test\(\s*NAME " + re.escape(TEST_NAME) + r"\s+(.*?)\)\n", text, re.S)
+    if block is None:
+        return "not-registered"
+    body = " ".join(block.group(1).split())
+    for part in ("LABELS gate unit", "-B -m unittest -v test_phase43_profile",
+                 'WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates"'):
+        if part not in body:
+            return "missing-" + part.split()[0].lower()
+    if "set_tests_properties(%s PROPERTIES TIMEOUT 60)" % TEST_NAME not in text:
+        return "timeout"
+    return None
+
+
+class RegistrationTests(unittest.TestCase):
+    def inventory(self) -> str:
+        return (REPO / "tests" / "inventory" / "ci.txt").read_text()
+
+    def registration(self) -> str:
+        return (REPO / "tests" / "ci_gates.cmake").read_text()
+
+    def test_repository_files_pass_the_checks(self):
+        self.assertIsNone(check_inventory(self.inventory()))
+        self.assertIsNone(check_registration(self.registration()))
+
+    def test_inventory_mutations_are_refused(self):
+        text = self.inventory()
+        row = INVENTORY_ROW + "\n"
+        rows = text.splitlines(keepends=True)
+        swapped = list(rows)
+        at = swapped.index(row)
+        swapped[at - 1], swapped[at] = swapped[at], swapped[at - 1]
+        extra = text.replace(row, "gates.phase43.other.unit gate,unit\n" + row)
+        cases = (("missing", text.replace(row, ""), "row-count"),
+                 ("duplicated", text.replace(row, row + row), "row-count"),
+                 ("out of order", "".join(swapped), "row-position"),
+                 ("moved to the end", text.replace(row, "") + row, "row-position"),
+                 ("another phase43 row", extra, "row-position"))
+        for name, mutated, reason in cases:
+            with self.subTest(case=name):
+                self.assertTrue(mutated != text)
+                self.assertEqual(check_inventory(mutated), reason)
+        other = text.replace(rows[0], "", 1) + rows[0]
+        self.assertTrue(other != text)
+        self.assertEqual(check_inventory(other), "not-sorted")
+        keys = [r.encode("utf-8") for r in text.splitlines()]
+        self.assertEqual(keys, sorted(keys))
+
+    def test_registration_mutations_are_refused(self):
+        text = self.registration()
+        props = "set_tests_properties(%s PROPERTIES TIMEOUT 60)" % TEST_NAME
+        cases = (
+            ("not registered", text.replace("NAME " + TEST_NAME, "NAME gates.phase43.renamed"),
+             "name-count"),
+            ("wrong module", text.replace("-m unittest -v test_phase43_profile",
+                                          "-m unittest -v test_phase37_arm"),
+             "missing--b"),
+            ("wrong labels", text.replace("NAME %s\n    LABELS gate unit" % TEST_NAME,
+                                          "NAME %s\n    LABELS gate" % TEST_NAME),
+             "missing-labels"),
+            ("timeout", text.replace(props, props.replace("60", "600")), "timeout"),
+            ("second test", text + "\ngbl_add_test(NAME gates.phase43.speed.unit)\n", "name-count"),
+        )
+        for name, mutated, reason in cases:
+            with self.subTest(case=name):
+                self.assertTrue(mutated != text)
+                self.assertEqual(check_registration(mutated), reason)
+
+    def test_phase41_coupling_from_this_side(self):
+        rows = self.inventory().splitlines()
+        index = rows.index(ROW_BEFORE)
+        self.assertEqual(rows[index + 1], INVENTORY_ROW)
+        old = (GATES / "test_phase41_measure.py").read_text()
+        self.assertIn('ROW_AFTER = "%s"' % INVENTORY_ROW, old)
+        self.assertNotIn('ROW_AFTER = "%s"' % ROW_AFTER, old)
+        text = self.registration()
+        self.assertEqual(len(re.findall("phase" + "43", text)), 3)
+        self.assertEqual(len(re.findall("phase" + "41", text)), 3)
+        mutated = text.replace(TEST_NAME + " PROPERTIES", "gates.phase" + "41.x PROPERTIES")
+        self.assertTrue(mutated != text)
+        for path in (REPO / "tests").rglob("*.cmake"):
+            if path.name == "ci_gates.cmake":
+                continue
+            body = path.read_text()
+            self.assertNotIn("phase" + "43", body, path.name)
+            self.assertNotIn("phase" + "41", body, path.name)
+
+    def test_phase41_token_count_mutation_is_detected(self):
+        text = self.registration()
+        mutated = text.replace("# Phase 43 profile", "# phase" + "41 profile")
+        self.assertTrue(mutated != text)
+        self.assertEqual(len(re.findall("phase" + "41", mutated)), 4)
+
+
+class NoThresholdTests(unittest.TestCase):
+    def test_no_threshold_or_speedup_option_or_name(self):
+        options: List[str] = []
+        for action in profile.build_parser()._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for sub in action.choices.values():
+                    for inner in sub._actions:
+                        options.extend(inner.option_strings)
+        self.assertTrue(options)
+        for text in options:
+            self.assertNotRegex(text, r"(?i)threshold|speedup")
+        names = [n for n in dir(profile) if re.search(r"threshold|speedup", n, re.I)]
+        self.assertEqual(names, [])
+
+    def test_registered_test_carries_no_extras(self):
+        text = (REPO / "tests" / "ci_gates.cmake").read_text()
+        start = text.index("NAME " + TEST_NAME)
+        end = text.index("PROPERTIES TIMEOUT 60)", start)
+        region = text[start:end]
+        self.assertNotIn("ENVIRONMENT", region)
+        self.assertNotIn("budget", region.lower())
+        self.assertEqual(len(re.findall(r"set_tests_properties\(", text[start:end + 40])), 1)
+        self.assertIn("-B -m unittest -v test_phase43_profile\n", region)
+        mutated = text.replace("PROPERTIES TIMEOUT 60)", "PROPERTIES ENVIRONMENT X=1 TIMEOUT 60)")
+        self.assertTrue(mutated != text)
+        self.assertEqual(check_registration(mutated), "timeout")
+        self.assertEqual(check_registration(text), None)
+        self.assertEqual(
+            check_registration(text.replace("PROPERTIES TIMEOUT 60)", "PROPERTIES TIMEOUT 61)")),
+            "timeout")
+
+
+class CompatTests(unittest.TestCase):
+    def pattern(self) -> "re.Pattern[str]":
+        parts = [
+            r"\." + "remove" + "prefix" + r"\(", r"\." + "remove" + "suffix" + r"\(",
+            "math" + r"\." + "pro" + "d", "math" + r"\." + "lc" + "m",
+            "functools" + r"\." + "cache" + r"\b", "zone" + "info", "is_relative" + "_to",
+            r"\." + "read" + "link" + r"\(", "waitstatus" + "_to_exitcode", "rand" + "bytes",
+            "itertools" + r"\." + "pair" + "wise", "datetime" + r"\." + "U" + "TC",
+            "str" + "ict=", r"\b(li" + "st|dic" + "t|tup" + "le|s" + "et|frozen" + "set|ty" + "pe)" + r"\[",
+            r"\} *\| *\{", r"\|= *\{", r"^ *ma" + "tch +.*:$",
+        ]
+        return re.compile("|".join(parts))
+
+    def test_future_annotations_first_statement(self):
+        for path in (SCRIPT_PATH, Path(__file__)):
+            lines = path.read_text().splitlines()
+            self.assertEqual(sum(1 for l in lines if l == "from __future__ import annotations"), 1,
+                             str(path))
+
+    def test_no_python39_api_outside_comments(self):
+        pattern = self.pattern()
+        for path in (SCRIPT_PATH, Path(__file__)):
+            text = path.read_text()
+            self.assertTrue(text)
+            for number, line in enumerate(text.splitlines(), 1):
+                if line.lstrip().startswith("#"):
+                    continue
+                self.assertIsNone(pattern.search(line), "%s:%d" % (path.name, number))
+
+    def test_scan_pattern_detects_a_planted_api(self):
+        planted = "x = y." + "remove" + "prefix(" + "'a')"
+        self.assertIsNotNone(self.pattern().search(planted))
+        self.assertIsNotNone(self.pattern().search("v: li" + "st[int] = []"))
 
 
 if __name__ == "__main__":
