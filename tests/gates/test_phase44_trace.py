@@ -1584,6 +1584,155 @@ class TrackedOptionsTests(RefusalCase):
         self.assertIsNone(trace.CREDENTIAL_PATTERN.search(self.note))
 
 
+DOCS_FILE = "docs/verification.md"
+DOCS_HEADING = "## Golden Sun stop attribution"
+DOCS_SUBHEADINGS = ("### Stop attribution claim ceiling", "### Stop attribution method",
+                    "### How to run the stop attribution", "### Recorded stop attribution",
+                    "### Stop attribution CI scope")
+DOCS_COMMANDS = ("build", "controls", "run", "cleanup", "finalize-observation",
+                 "render-record", "validate-record", "render-options", "validate-options",
+                 "check-no-code-change")
+DOCS_FORBIDDEN = re.compile(r"compatib|accura|playab|audible|hardware|real-time|frontend|"
+                            r"presentation", re.I)
+DOCS_NEGATION = re.compile(r"\b(no|not|never|without|nothing|neither|none)\b", re.I)
+DOCS_PENDING = "is a pending `blocking-human` owner decision"
+
+
+def docs_section(text: str) -> str:
+    """The section from its heading to the next second-level heading or end of file."""
+    parts = text.split("\n" + DOCS_HEADING + "\n")
+    if len(parts) != 2:
+        raise AssertionError("expected exactly one %s heading" % DOCS_HEADING)
+    return DOCS_HEADING + "\n" + re.split(r"\n## ", parts[1])[0]
+
+
+def docs_sentences(section: str) -> List[str]:
+    """Simple punctuation, blank-line and list-item splitting; deliberately conservative."""
+    out: List[str] = []
+    for block in re.split(r"\n\s*\n|\n- ", section):
+        for piece in re.split(r"(?<=[.!?])\s+", " ".join(block.split())):
+            if piece:
+                out.append(piece)
+    return out
+
+
+def check_docs(section: str, fields: Dict[str, str], klass: str, commands: Any) -> Optional[str]:
+    """Claim-ceiling guard over the docs section; not a prose grader."""
+    positions = [section.find("\n" + h + "\n") for h in DOCS_SUBHEADINGS]
+    if min(positions) < 0 or positions != sorted(positions):
+        return "docs-heading"
+    if trace.CLAIM not in " ".join(section.split()):
+        return "docs-claim-missing"
+    if "gates.phase44.trace.unit" not in section:
+        return "docs-ci-scope"
+    if DOCS_PENDING not in " ".join(section.split()):
+        return "docs-pending"
+    for sentence in docs_sentences(section):
+        if trace.CLAIM in sentence:
+            continue
+        if DOCS_FORBIDDEN.search(sentence) and not DOCS_NEGATION.search(sentence):
+            return "docs-claim-overreach"
+    used = set(re.findall(r"phase44_trace\.py ([a-z][a-z-]*)", section))
+    if not used <= set(commands):
+        return "docs-subcommand"
+    if not set(DOCS_COMMANDS) <= used:
+        return "docs-subcommand"
+    for key in ("outcome", "stop_reason", "first_stop_kind"):
+        if "%s: %s" % (key, fields[key]) not in section:
+            return "docs-outcome"
+    if "outcome class %s" % klass not in " ".join(section.split()):
+        return "docs-outcome"
+    if trace.HOME_PATTERN.search(section) or trace.CREDENTIAL_PATTERN.search(section):
+        return "docs-hygiene"
+    if re.search(r"ratio_ppm|core_duty|threshold of", section):
+        return "docs-threshold"
+    return None
+
+
+class DocsTests(unittest.TestCase):
+    """Claim-ceiling guard for the docs section; it is not a prose grader."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.section = docs_section((REPO / DOCS_FILE).read_text(encoding="utf-8"))
+        record = locate_tracked(REPO / ".planning", PHASE44_RECORD).read_text(encoding="utf-8")
+        cls.header = trace.parse_record(record)[0]
+        cls.klass = trace.outcome_class(cls.header)
+        action = trace.build_parser()._subparsers._group_actions[0]  # type: ignore
+        cls.commands = set(action.choices)
+
+    def check(self, text: str) -> Optional[str]:
+        return check_docs(text, self.header, self.klass, self.commands)
+
+    def refused(self, text: str, code: str) -> None:
+        self.assertNotEqual(text, self.section)
+        self.assertEqual(self.check(text), code)
+
+    def swap(self, old: str, new: str) -> str:
+        self.assertIn(old, self.section)
+        return self.section.replace(old, new, 1)
+
+    def test_real_section_passes(self) -> None:
+        self.assertIsNone(self.check(self.section))
+        self.assertEqual(self.section.count(DOCS_HEADING), 1)
+
+    def test_section_is_the_last_one(self) -> None:
+        text = (REPO / DOCS_FILE).read_text(encoding="utf-8")
+        self.assertEqual(text.split(DOCS_HEADING)[1].count("\n## "), 0)
+
+    def test_headings_are_in_order(self) -> None:
+        for heading in DOCS_SUBHEADINGS:
+            self.assertEqual(self.section.count("\n" + heading + "\n"), 1)
+
+    def test_documented_subcommands_exist_in_the_parser(self) -> None:
+        used = set(re.findall(r"phase44_trace\.py ([a-z][a-z-]*)", self.section))
+        self.assertTrue(set(DOCS_COMMANDS) <= used)
+        self.assertTrue(used <= self.commands, used - self.commands)
+
+    def test_outcome_and_class_equal_the_tracked_record(self) -> None:
+        for key in ("outcome", "stop_reason", "first_stop_kind"):
+            self.assertIn("%s: %s" % (key, self.header[key]), self.section)
+        self.assertEqual(self.klass, "swi-stop")
+
+    def test_mutation_invented_subcommand(self) -> None:
+        self.refused(self.swap("phase44_trace.py cleanup", "phase44_trace.py conquer"),
+                     "docs-subcommand")
+
+    def test_mutation_overclaim_sentences(self) -> None:
+        self.refused(self.section + "\nThe profile shows playability.\n",
+                     "docs-claim-overreach")
+        self.refused(self.section + "\nHardware compatibility is established.\n",
+                     "docs-claim-overreach")
+
+    def test_negated_sentence_is_allowed(self) -> None:
+        self.assertIsNone(self.check(self.section + "\nThere is no hardware claim.\n"))
+
+    def test_mutation_changed_outcome(self) -> None:
+        self.refused(self.swap("outcome: executed", "outcome: blocked"), "docs-outcome")
+        self.refused(self.swap("stop_reason: no-bios-swi", "stop_reason: no-bios-irq"),
+                     "docs-outcome")
+        self.refused(self.swap("outcome class swi-stop", "outcome class core-stop"),
+                     "docs-outcome")
+
+    def test_mutation_missing_heading(self) -> None:
+        self.refused(self.swap("\n### Stop attribution method\n", "\n"), "docs-heading")
+
+    def test_mutation_missing_claim_sentence(self) -> None:
+        self.refused(self.swap("profile agb direct-start BIOS none rom-only",
+                               "profile agb"), "docs-claim-missing")
+
+    def test_mutation_missing_pending_sentence(self) -> None:
+        self.refused(self.swap(DOCS_PENDING, "is settled"), "docs-pending")
+
+    def test_mutation_missing_ci_scope(self) -> None:
+        self.refused(self.section.replace("gates.phase44.trace.unit", "gates.other"),
+                     "docs-ci-scope")
+
+    def test_mutation_hygiene_and_threshold(self) -> None:
+        self.refused(self.section + "\nSee " + HOME_EXAMPLE + ".\n", "docs-hygiene")
+        self.refused(self.section + "\nA threshold of 2 applies.\n", "docs-threshold")
+
+
 class SubprocessEntryTests(unittest.TestCase):
     SCRIPT = str(Path(trace.__file__).resolve())
 
