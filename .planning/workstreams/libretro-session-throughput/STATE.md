@@ -2,20 +2,21 @@
 gsd_state_version: "1.0"
 milestone: v13.0
 milestone_name: Session Measurement and In-Game Throughput
-current_phase: 43
-current_phase_name: In-Game Profile and Bounded Fix
+current_phase: 44
+current_phase_name: Golden Sun Stop Attribution
 current_plan: 9
-status: phase-complete
-stopped_at: Completed 43-09-PLAN.md
-last_updated: "2026-12-06T03:22:17.029Z"
-last_activity: 2026-12-05
-last_activity_desc: Completed 43-09 in-game profile docs and phase gate; Phase 43 complete
-state_head: c6c6e2ccc7fc9c0b27004cdfeb7d880c4250d2a5
+status: planning
+stopped_at: Phase 43 complete, ready to plan Phase 44
+last_updated: "2026-12-06T05:31:54.290Z"
+last_activity: 2026-12-06
+last_activity_desc: Phase 43 complete, transitioned to Phase 44
+state_head: 019e172b3573d5a71b0b24edcdc7c244ab4c40ce
 progress:
   total_phases: 3
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 15
   completed_plans: 15
+  percent: 67
 ---
 
 # Project State
@@ -29,13 +30,13 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 
 ## Current Position
 
-Phase: 43 of 44 (In-Game Profile and Bounded Fix)
-Current Plan: 9
+Phase: 44 of 44 (Golden Sun Stop Attribution)
+Current Plan: Not started
 Total Plans in Phase: 9
-Status: Phase 43 complete (ready for verification)
-Last activity: 2026-12-05 — Completed 43-09 in-game profile docs, docs claim check and phase gate (clean tree, all gates green); Phase 43 complete
+Status: Ready to plan
+Last activity: 2026-12-06 — Phase 43 complete, transitioned to Phase 44
 
-Progress: [██████████] 100% (phase 43: 9 of 9 plans; phase 42: 6 of 6)
+Progress: [███████░░░] 67% (phase 43: 9 of 9 plans; phase 42: 6 of 6)
 
 ## Progress
 
@@ -91,7 +92,7 @@ None.
 ## Session Continuity
 
 **Last session:** 2026-12-06T03:22:16.987Z
-**Stopped At:** Completed 43-08-PLAN.md
+**Stopped At:** Phase 43 complete, ready to plan Phase 44
 **Resume File:** None
 
 ## Operator Next Steps
