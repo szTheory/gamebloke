@@ -1490,6 +1490,100 @@ class TrackedRecordTests(unittest.TestCase):
         self.refused("record-hygiene", self.text + "\n/" + "Users" + "/someone/private\n")
 
 
+PHASE44_OPTIONS = "44-G4-OPTIONS.md"
+
+
+def locate_tracked(planning: Path, name: str) -> Path:
+    """The one tracked file of this name under .planning; zero or several matches fail."""
+    found = sorted(path for path in planning.glob("**/" + name) if path.is_file())
+    if len(found) != 1:
+        raise AssertionError("expected exactly one %s under .planning, found %d"
+                             % (name, len(found)))
+    return found[0]
+
+
+class TrackedOptionsTests(RefusalCase):
+    """Validates the real tracked G4 options note against the tracked record, hermetically."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        planning = REPO / ".planning"
+        cls.record = locate_tracked(planning, PHASE44_RECORD).read_text(encoding="utf-8")
+        cls.note = locate_tracked(planning, PHASE44_OPTIONS).read_text(encoding="utf-8")
+        cls.header = trace.parse_record(cls.record)[0]
+
+    def refused_note(self, text: str, code: str) -> None:
+        self.assertNotEqual(text, self.note)
+        self.refusal(lambda: trace.validate_options(self.record, text), code)
+
+    def test_locator_refuses_zero_and_several_matches(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(AssertionError):
+                locate_tracked(root, PHASE44_OPTIONS)
+            for name in ("a", "b"):
+                (root / name).mkdir()
+                (root / name / PHASE44_OPTIONS).write_text("x")
+            with self.assertRaises(AssertionError):
+                locate_tracked(root, PHASE44_OPTIONS)
+
+    def test_note_validates_and_decides_nothing(self) -> None:
+        klass = trace.outcome_class(self.header)
+        self.assertEqual(trace.validate_options(self.record, self.note), klass)
+        self.assertIn("outcome_class: %s\n" % klass, self.note)
+        for line in ("decision: owner-pending", "status: blocking-human", "gate: G4"):
+            self.assertEqual(self.note.split("\n").count(line), 1)
+        self.assertEqual(self.note, trace.render_options(self.record))
+
+    def test_every_option_row_states_what_it_does_not_establish(self) -> None:
+        section = self.note.split("## Options for this outcome")[1].split("## Other")[0]
+        rows = [l for l in section.split("\n") if l.startswith("| ")
+                and not l.startswith("| ---") and not l.startswith("| option")]
+        self.assertGreaterEqual(len(rows), 2)
+        for row in rows:
+            cells = row[2:-2].split(" | ")
+            self.assertEqual(len(cells), 5, row)
+            self.assertTrue(cells[3].strip(), row)
+
+    def test_mutations_of_the_real_note_are_refused(self) -> None:
+        first = self.note.split("## Options for this outcome")[1].split("\n| ")[3].split(" | ")[0]
+        bullet = "- The 2026-11-30 permission for the local BIOS file covers"
+        cases = [
+            ("decision", edit(self.note, "decision: owner-pending", "decision: option-S1"),
+             "options-status"),
+            ("status", edit(self.note, "status: blocking-human", "status: approved"),
+             "options-status"),
+            ("class forged", edit(self.note, "outcome_class: swi-stop",
+                                  "outcome_class: core-stop"), "options-class-mismatch"),
+            ("emptied cell", row_cell_edit(self.note, first, 3, ""),
+             "options-does-not-establish"),
+            ("no-code sentence", drop_line(self.note, "- No BIOS, HLE or save code was added"),
+             "options-boundaries"),
+            ("permission softened", edit(self.note, "it does not authorize BIOS support, a "
+                                         "profile change, or clearing G4.",
+                                         "it does not authorize BIOS support."),
+             "options-boundaries"),
+            ("permission bullet deleted", drop_line(self.note, bullet), "options-boundaries"),
+            ("decision language", self.note + "We recommend adopting S1.\n",
+             "options-decision-language"),
+            ("implementation claim", self.note + "The HLE stub was added.\n",
+             "options-bios-claim"),
+            ("home path", self.note + "See " + HOME_EXAMPLE + " for details.\n",
+             "options-hygiene"),
+        ]
+        for name, text, code in cases:
+            with self.subTest(case=name):
+                self.refused_note(text, code)
+
+    def test_note_against_a_record_of_another_class_is_refused(self) -> None:
+        self.refusal(lambda: trace.validate_options(options_record("core-stop"), self.note),
+                     "options-class-mismatch")
+
+    def test_note_is_hygienic(self) -> None:
+        self.assertIsNone(trace.HOME_PATTERN.search(self.note))
+        self.assertIsNone(trace.CREDENTIAL_PATTERN.search(self.note))
+
+
 class SubprocessEntryTests(unittest.TestCase):
     SCRIPT = str(Path(trace.__file__).resolve())
 
