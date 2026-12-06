@@ -68,11 +68,11 @@
 **Boundaries**: Local-only, existing owner authorization only; regular `.gba` files directly in `private/owner-roms/gameplay-test/`; no BIOS or save files; G4 stays deferred until the owner reads the decision note.
 **Human gate** (`blocking-human`): The G4 BIOS/HLE choice is owner authority over authored BIOS-stub code; this phase prepares the options and does not decide.
 **Verification direction**: Automated local run and record validation; the only human step is the owner's G4 decision after the milestone.
-**Plans**: 1/13 plans executed
+**Plans**: 2/13 plans executed
 
 Plans:
 - [x] 44-01-PLAN.md — tracer: parse one real runner result into a separated observation; decode, backup scan, needs-driver rule, tests
-- [ ] 44-02-PLAN.md — observation schema, record renderer and validator, mutation battery
+- [x] 44-02-PLAN.md — observation schema, record renderer and validator, mutation battery
 - [ ] 44-03-PLAN.md — register gates.phase44.trace.unit (one inventory row, Phase 43 ROW_AFTER)
 - [ ] 44-04-PLAN.md — outcome classes, G4 option taxonomy, options renderer and validator, no-code-change check
 - [ ] 44-05-PLAN.md — container argument builder, inspect gate, Docker client, name-guarded cleanup, stub
@@ -91,7 +91,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 42. Libretro Session Instrumentation | 6/6 | Complete    | 2026-12-05 |
 | 43. In-Game Profile and Bounded Fix | 9/9 | Complete    | 2026-12-06 |
-| 44. Golden Sun Stop Attribution | 1/13 | In Progress | - |
+| 44. Golden Sun Stop Attribution | 2/13 | In Progress | - |
 
 ## Rolling Horizon
 
