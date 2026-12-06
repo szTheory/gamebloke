@@ -288,6 +288,15 @@ class BackupScanTests(unittest.TestCase):
         self.assertEqual(got["first_sram_flash"], "0x0e000010")
         self.assertEqual(got["eeprom_candidate"], 0)
 
+    def test_sram_flash_window_is_bounded(self) -> None:
+        got = trace.scan_backup(parsed(bus_line(0, 0x0FFFFFFF)))
+        self.assertEqual((got["sram_flash"], got["first_sram_flash"]), (1, "0x0fffffff"))
+        for address in (0x10000000, 0x7FFFFFFF, 0xFFFFFFFF):
+            got = trace.scan_backup(parsed(bus_line(0, address)))
+            self.assertEqual((got["sram_flash"], got["eeprom_candidate"]), (0, 0), hex(address))
+        got = trace.scan_backup(parsed(bus_line(0, 0x0DFFFFFF), bus_line(1, 0x0E000000)))
+        self.assertEqual((got["eeprom_candidate"], got["sram_flash"]), (1, 1))
+
     def test_eeprom_candidate(self) -> None:
         got = trace.scan_backup(parsed(bus_line(0, 0x0D000004)))
         self.assertEqual((got["eeprom_candidate"], got["first_eeprom_candidate"]),
@@ -736,6 +745,13 @@ def mutation_cases() -> List[Any]:
         ("attempt cycles differ", _row_edit(arm, "2", "| 15 | 1 |", "| 16 | 1 |"),
          "record-attempts"),
         ("baseline reason differs", _row_edit(arm, "1", "| no-bios-swi |", "| other-stop |"),
+         "record-attempts"),
+        ("free-text status on every runner row", arm.replace(
+            "| GUEST_STOP |", "| GUEST_STOP the game reads its cartridge save fine |"),
+         "record-attempts"),
+        ("free-text reason on every runner row", arm.replace(
+            "| no-bios-swi | 15 |", "| No BIOS SWI here | 15 |"), "record-attempts"),
+        ("unknown status token", arm.replace("| GUEST_STOP |", "| STOPPED |"),
          "record-attempts"),
         ("refused loader with three rows", _refused_with_three_rows(), "record-attempts"),
         ("attempts header count", edit(arm, "attempts: 3", "attempts: 4"), "record-attempts"),

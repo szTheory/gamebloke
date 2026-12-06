@@ -44,6 +44,9 @@ CATEGORY_EXCEPTION = 4
 CATEGORY_DMA = 8
 EXCEPTION_SWI = 3
 SRAM_FLASH_BASE = 0x0E000000
+SRAM_FLASH_END = 0x0FFFFFFF
+RUNNER_STATUSES = ("PASS", "GUEST_FAIL", "GUEST_STOP", "HARNESS_FAIL", "TIMEOUT", "CANCELLED",
+                   "MISSING", "SKIPPED", "REFUSED")
 EEPROM_WINDOW = (0x0D000000, 0x0DFFFFFF)
 TRACE_FULL = "trace-output-full"
 CONTROL_KINDS = ("arm-swi", "thumb-swi")
@@ -373,7 +376,7 @@ def scan_backup(records: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
 
     def classify(address: int) -> None:
         nonlocal sram, eeprom, first_sram, first_eeprom
-        if address >= SRAM_FLASH_BASE:
+        if SRAM_FLASH_BASE <= address <= SRAM_FLASH_END:
             sram += 1
             if first_sram is None:
                 first_sram = "0x%08x" % address
@@ -1166,6 +1169,8 @@ def _check_attempts(header: Dict[str, str], rows: Sequence[Sequence[str]]) -> No
     for index, row in enumerate(rows):
         if row[1] != ATTEMPT_TOOLS[index] or row[2] != ATTEMPT_ROLES[index]:
             raise bad("attempt %d has the wrong tool or role" % (index + 1))
+        if row[3] not in RUNNER_STATUSES or re.fullmatch(TOKEN, row[4]) is None:
+            raise bad("status is not a runner status or reason is not a stable symbol")
         for cell in (row[5], row[6]):
             if DECIMAL.match(cell) is None:
                 raise bad("cycles or instructions is not a decimal")
