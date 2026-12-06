@@ -1,0 +1,238 @@
+cmake_minimum_required(VERSION 3.25)
+
+# Include-only judge for the Libretro session report (schema
+# gamebloke.libretro-session/1). Constants and functions only: the including
+# gate or validator decides when anything runs. Report text is read only
+# through string(JSON ... ERROR_VARIABLE), every field is type-checked before
+# use, and the text is never evaluated.
+#
+# The Phase 40 oracle supplies the START mask, the epoch window constants and
+# the sample classifier. The Libretro boundary never exposes master cycles, so
+# this file adds a run-index judge instead of reusing the cycle-based
+# transition judge: run k corresponds to oracle epoch k-1.
+
+include("${CMAKE_CURRENT_LIST_DIR}/rkanoid_witness_oracle.cmake")
+
+set(SESSION_SCHEMA "gamebloke.libretro-session/1")
+math(EXPR SESSION_FIRST_RUN "${WITNESS_FIRST_EPOCH} + 1")
+set(SESSION_JUDGED_RUNS "${WITNESS_EPOCHS}")
+math(EXPR SESSION_BOUND_RUN "${WITNESS_BOUND_EPOCH} + 1")
+math(EXPR SESSION_MIN_RUNS "${SESSION_FIRST_RUN} + ${SESSION_JUDGED_RUNS} - 1")
+
+# Seconds the gate worker may spend before it must report a stage-named
+# failure itself (the supervisor limit and the CTest limit sit above it).
+set(SESSION_WORKER_BUDGET 150)
+
+# Check TYPE:dotted.path specs against a report. NUMBER specs must also be
+# unsigned decimal text so later math() calls cannot misread them. The out
+# variable receives PASS or "FAIL report-malformed:PATH".
+function(session_check_fields out json)
+  foreach(spec IN LISTS ARGN)
+    if(NOT spec MATCHES "^([A-Z]+):(.+)$")
+      message(FATAL_ERROR "session_check_fields: bad spec '${spec}'")
+    endif()
+    set(wanted_type "${CMAKE_MATCH_1}")
+    set(dotted "${CMAKE_MATCH_2}")
+    string(REPLACE "." ";" path "${dotted}")
+    string(JSON actual_type ERROR_VARIABLE type_error TYPE "${json}" ${path})
+    if(NOT type_error STREQUAL "NOTFOUND" OR NOT actual_type STREQUAL wanted_type)
+      set(${out} "FAIL report-malformed:${dotted}" PARENT_SCOPE)
+      return()
+    endif()
+    if(wanted_type STREQUAL "NUMBER")
+      string(JSON value ERROR_VARIABLE value_error GET "${json}" ${path})
+      if(NOT value_error STREQUAL "NOTFOUND" OR NOT value MATCHES "^[0-9]+$")
+        set(${out} "FAIL report-malformed:${dotted}" PARENT_SCOPE)
+        return()
+      endif()
+    endif()
+  endforeach()
+  set(${out} PASS PARENT_SCOPE)
+endfunction()
+
+# Judge one report. The out variable receives PASS, or FAIL followed by a space
+# and one stable reason. On PASS the parent scope also receives
+# <out>_FIRST_RUN (first IN_GAME run) and <out>_STABLE (IN_GAME runs from there
+# to the last judged run).
+function(session_evaluate_report out report_json expected_image_sha expected_blocks)
+  # --- stage 1: shape ---------------------------------------------------------
+  string(JSON root_type ERROR_VARIABLE root_error TYPE "${report_json}")
+  if(NOT root_error STREQUAL "NOTFOUND" OR NOT root_type STREQUAL "OBJECT")
+    set(${out} "FAIL report-malformed:root" PARENT_SCOPE)
+    return()
+  endif()
+  session_check_fields(shape "${report_json}"
+    STRING:schema_version STRING:label
+    STRING:build.core_version STRING:build.module
+    STRING:fixture.image_sha256 NUMBER:fixture.bytes
+    STRING:profile.machine STRING:profile.boot STRING:profile.bios
+    NUMBER:schedule.runs NUMBER:schedule.press_run NUMBER:schedule.hold_runs
+    NUMBER:schedule.mask STRING:schedule.sink_accept NUMBER:schedule.throttle_k
+    NUMBER:deterministic.frames_delivered NUMBER:deterministic.video_null_callbacks
+    NUMBER:deterministic.video_hash_duplicates NUMBER:deterministic.guest_cycles_derived
+    NUMBER:deterministic.memory.system_ram_before_load
+    NUMBER:deterministic.memory.system_ram_size NUMBER:deterministic.memory.save_ram_size
+    NUMBER:deterministic.audio.offered_total NUMBER:deterministic.audio.consumed
+    NUMBER:deterministic.audio.queued_end NUMBER:deterministic.audio.produced_derived
+    BOOLEAN:deterministic.audio.produced_is_derived
+    NUMBER:deterministic.audio.overrun_runs NUMBER:deterministic.audio.underrun_runs
+    BOOLEAN:deterministic.audio.overrun_warning_seen
+    NUMBER:deterministic.audio.single_sample_calls
+    ARRAY:deterministic.samples
+    NUMBER:observation.wall_ns NUMBER:observation.core_run_ns
+    NUMBER:observation.core_duty_permille NUMBER:observation.ratio_ppm)
+  if(NOT shape STREQUAL "PASS")
+    set(${out} "${shape}" PARENT_SCOPE)
+    return()
+  endif()
+  string(JSON schema GET "${report_json}" schema_version)
+  if(NOT schema STREQUAL SESSION_SCHEMA)
+    set(${out} "FAIL report-malformed:schema_version" PARENT_SCOPE)
+    return()
+  endif()
+  string(JSON runs GET "${report_json}" schedule runs)
+  string(JSON sample_count LENGTH "${report_json}" deterministic samples)
+  if(NOT runs EQUAL sample_count OR runs EQUAL 0)
+    set(${out} "FAIL report-malformed:deterministic.samples" PARENT_SCOPE)
+    return()
+  endif()
+  set(sample_run_fields NUMBER:run NUMBER:video_frame_ok NUMBER:menu_ret_count
+    NUMBER:game_ret_count NUMBER:blocks_total NUMBER:blocks_bonusx_nonzero
+    STRING:frame_sha256 NUMBER:audio_offered NUMBER:audio_accepted)
+  math(EXPR last_sample "${sample_count} - 1")
+  foreach(index RANGE ${last_sample})
+    string(JSON sample ERROR_VARIABLE sample_error GET "${report_json}" deterministic samples ${index})
+    if(NOT sample_error STREQUAL "NOTFOUND")
+      set(${out} "FAIL report-malformed:deterministic.samples.${index}" PARENT_SCOPE)
+      return()
+    endif()
+    session_check_fields(sample_shape "${sample}" ${sample_run_fields})
+    if(NOT sample_shape STREQUAL "PASS")
+      string(REGEX REPLACE "^FAIL report-malformed:" "" bad_field "${sample_shape}")
+      set(${out} "FAIL report-malformed:deterministic.samples.${index}.${bad_field}" PARENT_SCOPE)
+      return()
+    endif()
+    string(JSON sample_run GET "${sample}" run)
+    math(EXPR expected_run "${index} + 1")
+    if(NOT sample_run EQUAL expected_run)
+      set(${out} "FAIL report-malformed:deterministic.samples.${index}.run" PARENT_SCOPE)
+      return()
+    endif()
+    string(JSON frame_ok GET "${sample}" video_frame_ok)
+    if(NOT frame_ok EQUAL 0 AND NOT frame_ok EQUAL 1)
+      set(${out} "FAIL report-malformed:deterministic.samples.${index}.video_frame_ok" PARENT_SCOPE)
+      return()
+    endif()
+  endforeach()
+
+  # --- stage 2: binding, profile and schedule ---------------------------------
+  string(JSON image_sha GET "${report_json}" fixture image_sha256)
+  if(NOT image_sha STREQUAL "${expected_image_sha}")
+    set(${out} "FAIL image-sha-mismatch" PARENT_SCOPE)
+    return()
+  endif()
+  string(JSON machine GET "${report_json}" profile machine)
+  string(JSON boot GET "${report_json}" profile boot)
+  string(JSON bios GET "${report_json}" profile bios)
+  if(NOT machine STREQUAL "agb" OR NOT boot STREQUAL "direct-start" OR
+     NOT bios STREQUAL "none")
+    set(${out} "FAIL profile-mismatch" PARENT_SCOPE)
+    return()
+  endif()
+  string(JSON mask GET "${report_json}" schedule mask)
+  if(NOT mask EQUAL WITNESS_START_MASK)
+    set(${out} "FAIL schedule-mismatch" PARENT_SCOPE)
+    return()
+  endif()
+
+  # --- extension point: plan 04 inserts the duty, frame and audio rules here,
+  # --- so throttled and starved reports fail on their own reason before the
+  # --- transition stage below.
+
+  # --- stage 3: transition (run-index judge) ----------------------------------
+  if(runs LESS SESSION_MIN_RUNS)
+    set(${out} "FAIL too-few-runs" PARENT_SCOPE)
+    return()
+  endif()
+  string(JSON press_run GET "${report_json}" schedule press_run)
+  math(EXPR last_judged "${SESSION_FIRST_RUN} + ${SESSION_JUDGED_RUNS} - 1")
+  set(classes "")
+  foreach(run RANGE ${SESSION_FIRST_RUN} ${last_judged})
+    math(EXPR index "${run} - 1")
+    string(JSON sample GET "${report_json}" deterministic samples ${index})
+    # video_frame_ok is frame delivery, not capture completeness: the adapter
+    # delivers stale pixels when a capture is incomplete, so this maps to the
+    # oracle capture_state 2 (frame delivered) or 0, and claims nothing about
+    # per-run capture completeness.
+    string(JSON frame_ok GET "${sample}" video_frame_ok)
+    if(frame_ok EQUAL 1)
+      set(capture_state 2)
+    else()
+      set(capture_state 0)
+    endif()
+    set(oracle_sample "{}")
+    string(JSON oracle_sample SET "${oracle_sample}" capture_state "${capture_state}")
+    foreach(field IN ITEMS menu_ret_count game_ret_count blocks_total blocks_bonusx_nonzero)
+      string(JSON value GET "${sample}" ${field})
+      string(JSON oracle_sample SET "${oracle_sample}" ${field} "${value}")
+    endforeach()
+    witness_classify_sample(class "${oracle_sample}" "${expected_blocks}")
+    list(APPEND classes "${class}")
+  endforeach()
+
+  # Per-run rules in listed order; the lowest failing run reports first.
+  set(position 0)
+  foreach(run RANGE ${SESSION_FIRST_RUN} ${last_judged})
+    list(GET classes ${position} class)
+    if(class STREQUAL "INVALID")
+      set(${out} "FAIL invalid-frame:${run}" PARENT_SCOPE)
+      return()
+    elseif(class STREQUAL "ANOMALY")
+      set(${out} "FAIL anomalous-sample:${run}" PARENT_SCOPE)
+      return()
+    elseif(class STREQUAL "BOOT")
+      set(${out} "FAIL boot-in-window:${run}" PARENT_SCOPE)
+      return()
+    elseif(class STREQUAL "IN_GAME" AND (press_run EQUAL 0 OR run LESS press_run))
+      set(${out} "FAIL in-game-before-input:${run}" PARENT_SCOPE)
+      return()
+    endif()
+    math(EXPR position "${position} + 1")
+  endforeach()
+
+  list(GET classes 0 first_class)
+  if(NOT first_class STREQUAL "MENU")
+    set(${out} "FAIL menu-not-observed-before-transition:${SESSION_FIRST_RUN}" PARENT_SCOPE)
+    return()
+  endif()
+  list(FIND classes IN_GAME first_game_position)
+  if(first_game_position LESS 0)
+    set(${out} "FAIL no-transition-observed" PARENT_SCOPE)
+    return()
+  endif()
+  math(EXPR first_game_run "${SESSION_FIRST_RUN} + ${first_game_position}")
+  if(first_game_run GREATER SESSION_BOUND_RUN)
+    set(${out} "FAIL first-in-game-after-bound:${first_game_run}" PARENT_SCOPE)
+    return()
+  endif()
+  list(LENGTH classes class_count)
+  math(EXPR last_position "${class_count} - 1")
+  set(stable 0)
+  foreach(position RANGE ${first_game_position} ${last_position})
+    list(GET classes ${position} class)
+    if(NOT class STREQUAL "IN_GAME")
+      math(EXPR bad_run "${SESSION_FIRST_RUN} + ${position}")
+      set(${out} "FAIL regressed-from-in-game:${bad_run}" PARENT_SCOPE)
+      return()
+    endif()
+    math(EXPR stable "${stable} + 1")
+  endforeach()
+  if(stable LESS WITNESS_MIN_STABLE)
+    set(${out} "FAIL in-game-not-stable" PARENT_SCOPE)
+    return()
+  endif()
+
+  set(${out} PASS PARENT_SCOPE)
+  set(${out}_FIRST_RUN "${first_game_run}" PARENT_SCOPE)
+  set(${out}_STABLE "${stable}" PARENT_SCOPE)
+endfunction()
