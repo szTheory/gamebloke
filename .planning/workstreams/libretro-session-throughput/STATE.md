@@ -4,18 +4,18 @@ milestone: v13.0
 milestone_name: Session Measurement and In-Game Throughput
 current_phase: 42
 current_phase_name: Libretro Session Instrumentation
-current_plan: 4
+current_plan: 5
 status: Executing
-stopped_at: Completed 42-03-PLAN.md
-last_updated: "2026-12-06T00:47:41.548Z"
+stopped_at: Completed 42-04-PLAN.md
+last_updated: "2026-12-06T00:56:31.040Z"
 last_activity: 2026-12-05
 last_activity_desc: Roadmap created for v13.0 (phases 42-44)
-state_head: ac6c68b50a952dfa957aa5b95b57d10a48550547
+state_head: 375b04e4b85d5f75ece1739cd5ba2cb648127b6c
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 6
-  completed_plans: 3
+  completed_plans: 4
 ---
 
 # Project State
@@ -30,12 +30,12 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 ## Current Position
 
 Phase: 42 of 44 (Libretro Session Instrumentation)
-Current Plan: 4
+Current Plan: 5
 Total Plans in Phase: 6
-Status: Executing Phase 42 (plans 42-01, 42-02, 42-03 complete)
-Last activity: 2026-12-05 — Completed 42-03 (owner pin narrowed for adapter)
+Status: Executing Phase 42 (plans 42-01, 42-02, 42-03, 42-04 complete)
+Last activity: 2026-12-05 — Completed 42-04 (session validator negative controls)
 
-Progress: [█████░░░░░] 50% (phase 42: 3 of 6 plans)
+Progress: [███████░░░] 67% (phase 42: 4 of 6 plans)
 
 ## Progress
 
@@ -51,6 +51,7 @@ No plans completed yet in v13.0.
 |------|----------|-------|-------|
 | Phase 42 P01 | 25min | 2 tasks | 3 files |
 | Phase 42 P02 | 20min | 2 tasks | 3 files |
+| Phase 42 P04 | 30min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -61,6 +62,7 @@ No plans completed yet in v13.0.
 - [Roadmap]: Three phases, 11/11 requirements mapped. Phase 43 stops with a recorded "no cheap win" if no leaf clears 20%; PROF-03 is conditional.
 - [Roadmap]: Phase 43 depends on Phase 42 (session ratio is the baseline); Phase 44 is independent and local-only.
 - [Phase 42]: [42-02] video_frame_ok maps to oracle capture_state 2/0: frame delivery, not capture completeness
+- [Phase 42]: [42-04] offered_total counts frames offered for the first time (batch length minus carried backlog) so queued_end is the real queue backlog
 
 ### Pending Todos
 
@@ -73,8 +75,8 @@ None.
 
 ## Session Continuity
 
-**Last session:** 2026-12-06T00:47:41.518Z
-**Stopped At:** Completed 42-02-PLAN.md
+**Last session:** 2026-12-06T00:56:31.018Z
+**Stopped At:** Completed 42-04-PLAN.md
 **Resume File:** None
 
 ## Operator Next Steps
