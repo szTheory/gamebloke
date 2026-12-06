@@ -1199,6 +1199,61 @@ def finalize_cleanup(observation: Dict[str, Any]) -> Dict[str, Any]:
     return done
 
 
+def _image_built(observation: Dict[str, Any]) -> bool:
+    identity = observation.get("identity")
+    value = identity.get("task_image_id") if isinstance(identity, dict) else None
+    return isinstance(value, str) and IMAGE_ID_RE.match(value) is not None
+
+
+def finalize_observation(observation: Any, receipt: Any) -> Dict[str, Any]:
+    """A copy whose pending cleanup is replaced by the recorded state, or a refusal."""
+    if not isinstance(observation, dict):
+        raise refuse("observation-malformed", "the observation must be an object")
+    if observation.get("cleanup") != "pending":
+        raise refuse("cleanup-mismatch", "the observation cleanup is not pending")
+    built = _image_built(observation)
+    done = json.loads(json.dumps(observation))
+    if receipt is None:
+        if built:
+            raise refuse("cleanup-incomplete", "a task image id is recorded; a receipt is required")
+        done["cleanup"] = "nothing-created"
+        return done
+    if not isinstance(receipt, dict):
+        raise refuse("cleanup-incomplete", "the cleanup receipt must be an object")
+    removed = receipt.get("containers_removed")
+    if receipt.get("clean") is not True or receipt.get("failed") != [] \
+            or receipt.get("leftovers") != [] \
+            or not isinstance(receipt.get("image_removed"), bool) \
+            or not isinstance(removed, int) or isinstance(removed, bool):
+        raise refuse("cleanup-incomplete", "the cleanup receipt is not clean")
+    if built:
+        if receipt["image_removed"] is not True:
+            raise refuse("cleanup-incomplete", "the recorded task image was not removed")
+        done["cleanup"] = "image-removed"
+        return done
+    if receipt["image_removed"] or removed:
+        raise refuse("cleanup-mismatch", "resources were removed but the identity records none")
+    done["cleanup"] = "nothing-created"
+    return done
+
+
+def command_finalize_observation(args: argparse.Namespace) -> int:
+    if bool(args.cleanup_receipt) == bool(args.nothing_created):
+        raise refuse("cleanup-incomplete", "give exactly one of the receipt or --nothing-created")
+    obs = _load_observation(args.observation)
+    receipt = None
+    if args.cleanup_receipt:
+        receipt = _load_observation(args.cleanup_receipt)
+    elif _image_built(obs if isinstance(obs, dict) else {}):
+        raise refuse("cleanup-incomplete", "--nothing-created with a recorded task image id")
+    done = finalize_observation(obs, receipt)
+    _trace.validate_record(_trace.render_record(done))
+    _write_private(Path(args.out), (json.dumps(done, sort_keys=True, indent=2) + "\n").encode(
+        "utf-8"), "observation-exists")
+    print("finalize-observation ok")
+    return 0
+
+
 def _valid_receipt_identity(receipt: Any) -> Dict[str, str]:
     """build_commit and base_image_digest of a build receipt when they hold real values."""
     out: Dict[str, str] = {}
@@ -1544,4 +1599,12 @@ def register_commands(subparsers: Any) -> Tuple[str, ...]:
         "check-observation", help="validate an observation in memory; writes nothing")
     check.add_argument("--observation", required=True)
     check.set_defaults(handler=command_check_observation)
+    fin = subparsers.add_parser(
+        "finalize-observation",
+        help="replace the pending cleanup of an observation with the recorded state")
+    fin.add_argument("--observation", required=True)
+    fin.add_argument("--cleanup-receipt")
+    fin.add_argument("--nothing-created", action="store_true")
+    fin.add_argument("--out", required=True)
+    fin.set_defaults(handler=command_finalize_observation)
     return ("cleanup", "build", "controls", "run")

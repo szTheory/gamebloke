@@ -748,6 +748,37 @@ class CleanupTests(Workspace):
         self.assertTrue(receipt["failed"])
         self.assertEqual(receipt["containers_removed"], 0)
 
+    def test_every_tag_of_the_repository_is_removed(self) -> None:
+        transport = self.transport(foreign="other-app")
+        client = container.DockerClient(transport=transport)
+        tags = [container.IMAGE_REPO + suffix for suffix in (":t1", ":t1-driver", ":t2")]
+        for tag in tags:
+            self.build_image(client, tag)
+        self.build_image(client, "other-repo:keep", True)
+        names: List[str] = []
+        receipt = container.cleanup_resources(client, names, tags)
+        self.assertTrue(receipt["clean"])
+        self.assertTrue(receipt["image_removed"])
+        self.assertEqual(receipt["leftovers"], [])
+        state = json.loads((transport.state_dir / "state.json").read_text())
+        self.assertEqual(sorted(state["images"]), ["other-repo:keep"])
+
+    def test_one_failing_tag_removal_is_reported(self) -> None:
+        class FailRmi(stub.InProcessTransport):
+            def call(self, args: Any, timeout: float, stdin_bytes: Any) -> Any:
+                if args[0] == "rmi" and args[-1].endswith(":t2"):
+                    return 1, b""
+                return super().call(args, timeout, stdin_bytes)
+        base = self.transport()
+        client = container.DockerClient(transport=FailRmi(base.state_dir, "ok", base.env))
+        tags = [container.IMAGE_REPO + ":t1", container.IMAGE_REPO + ":t2"]
+        for tag in tags:
+            self.build_image(client, tag)
+        receipt = container.cleanup_resources(client, [], tags)
+        self.assertFalse(receipt["clean"])
+        self.assertEqual(receipt["failed"], ["image-rmi-failed"])
+        self.assertEqual(receipt["leftovers"], [container.IMAGE_REPO + ":t2"])
+
     def test_missing_container_is_not_an_error(self) -> None:
         client = container.DockerClient(transport=self.transport())
         receipt = container.cleanup_resources(
@@ -783,6 +814,104 @@ class CleanupTests(Workspace):
         finally:
             container.DockerClient = original
         self.assertEqual(caught.exception.code, "cleanup-receipt-failed")
+
+
+class FinalizeTests(Workspace):
+    CLEAN = {"clean": True, "containers_removed": 2, "failed": [], "image_removed": True,
+             "leftovers": []}
+    NOTHING = {"clean": True, "containers_removed": 0, "failed": [], "image_removed": False,
+               "leftovers": []}
+
+    def pending(self, kind: str) -> Dict[str, Any]:
+        obs = trace.synthetic_observation(kind)
+        obs["cleanup"] = "pending"
+        return obs
+
+    def refused(self, obs: Any, receipt: Any) -> str:
+        with self.assertRaises(trace.TraceError) as caught:
+            container.finalize_observation(obs, receipt)
+        return caught.exception.code
+
+    def test_clean_receipt_gives_image_removed_and_renders(self) -> None:
+        for kind in ("executed-arm", "blocked-control-failed", "blocked-parity-failed",
+                     "blocked-rom-missing", "executed-thumb"):
+            done = container.finalize_observation(self.pending(kind), dict(self.CLEAN))
+            self.assertEqual(done["cleanup"], "image-removed", kind)
+            trace.validate_record(trace.render_record(done))
+
+    def test_nothing_created_for_unbuilt_blocked_kinds(self) -> None:
+        for kind in ("blocked-docker-unavailable", "blocked-base-image-unavailable",
+                     "blocked-image-build-failed"):
+            for receipt in (None, dict(self.NOTHING)):
+                done = container.finalize_observation(self.pending(kind), receipt)
+                self.assertEqual(done["cleanup"], "nothing-created", kind)
+                trace.validate_record(trace.render_record(done))
+
+    def test_pending_is_not_rendered(self) -> None:
+        with self.assertRaises(trace.TraceError) as caught:
+            trace.render_record(self.pending("executed-arm"))
+        self.assertEqual(caught.exception.code, "observation-cleanup-pending")
+
+    def test_incomplete_receipts_are_refused(self) -> None:
+        for change in ({"leftovers": ["gamebloke-golden-sun-x"]},
+                       {"failed": ["image-rmi-failed"]}, {"clean": False},
+                       {"image_removed": False}):
+            receipt = dict(self.CLEAN)
+            receipt.update(change)
+            self.assertEqual(self.refused(self.pending("executed-arm"), receipt),
+                             "cleanup-incomplete", change)
+        self.assertEqual(self.refused(self.pending("executed-arm"), None), "cleanup-incomplete")
+        self.assertEqual(self.refused(self.pending("executed-arm"), []), "cleanup-incomplete")
+
+    def test_mismatching_states_are_refused(self) -> None:
+        self.assertEqual(self.refused(self.pending("blocked-docker-unavailable"),
+                                      dict(self.CLEAN)), "cleanup-mismatch")
+        final = trace.synthetic_observation("executed-arm")
+        self.assertEqual(self.refused(final, dict(self.CLEAN)), "cleanup-mismatch")
+
+    def run_command(self, obs: Dict[str, Any], receipt: Any, nothing: bool) -> Path:
+        obs_path = self.tmp / "obs.json"
+        obs_path.write_text(json.dumps(obs))
+        rec_path = None
+        if receipt is not None:
+            rec_path = self.tmp / "cleanup.json"
+            rec_path.write_text(json.dumps(receipt))
+        out = self.tmp / "final.json"
+        args = container.argparse.Namespace(
+            observation=str(obs_path), cleanup_receipt=str(rec_path) if rec_path else None,
+            nothing_created=nothing, out=str(out))
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(container.command_finalize_observation(args), 0)
+        self.assertEqual(printed.getvalue().strip(), "finalize-observation ok")
+        return out
+
+    def test_command_writes_mode_0600_and_never_overwrites(self) -> None:
+        out = self.run_command(self.pending("executed-arm"), dict(self.CLEAN), False)
+        self.assertEqual(stat.S_IMODE(os.stat(out).st_mode), 0o600)
+        self.assertEqual(json.loads(out.read_text())["cleanup"], "image-removed")
+        with self.assertRaises(trace.TraceError) as caught:
+            self.run_command(self.pending("executed-arm"), dict(self.CLEAN), False)
+        self.assertEqual(caught.exception.code, "observation-exists")
+
+    def test_command_nothing_created(self) -> None:
+        out = self.run_command(self.pending("blocked-docker-unavailable"), None, True)
+        self.assertEqual(json.loads(out.read_text())["cleanup"], "nothing-created")
+
+    def test_command_refuses_nothing_created_with_an_image_id(self) -> None:
+        with self.assertRaises(trace.TraceError) as caught:
+            self.run_command(self.pending("executed-arm"), None, True)
+        self.assertEqual(caught.exception.code, "cleanup-incomplete")
+        self.assertFalse((self.tmp / "final.json").exists())
+
+    def test_command_requires_exactly_one_source(self) -> None:
+        with self.assertRaises(trace.TraceError) as caught:
+            self.run_command(self.pending("executed-arm"), dict(self.CLEAN), True)
+        self.assertEqual(caught.exception.code, "cleanup-incomplete")
+
+    def test_subcommand_is_registered(self) -> None:
+        parsed = trace.build_parser().parse_args(
+            ["finalize-observation", "--observation", "a", "--nothing-created", "--out", "b"])
+        self.assertIs(parsed.handler, container.command_finalize_observation)
 
 
 class HookTests(Workspace):
