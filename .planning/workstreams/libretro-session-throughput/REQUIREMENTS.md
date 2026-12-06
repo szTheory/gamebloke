@@ -7,8 +7,8 @@
 
 ### Libretro session
 
-- [ ] **SESS-01**: A headless Libretro consumer runs the Arkanoid fixture through the built core and reports the real-time ratio, frames delivered, and duplicate-frame count as JSON.
-- [ ] **SESS-02**: The same run reports audio frames produced against consumed, plus queue underrun and overrun counters.
+- [x] **SESS-01**: A headless Libretro consumer runs the Arkanoid fixture through the built core and reports the real-time ratio, frames delivered, and duplicate-frame count as JSON.
+- [x] **SESS-02**: The same run reports audio frames produced against consumed, plus queue underrun and overrun counters.
 - [ ] **SESS-03**: A validator checks the session JSON against the Phase 40 oracle (the run reaches IN_GAME), and a throttled or stalled control run fails it.
 - [ ] **SESS-04**: The docs state the core's behavior when it runs slower than real time and claim no playability, audible output, or frontend qualification.
 
@@ -43,8 +43,8 @@ Deferred, not in the current roadmap: BIOS-less SWI/HLE, backup media, test-ROM 
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| SESS-01 | Phase 42 | Pending |
-| SESS-02 | Phase 42 | Pending |
+| SESS-01 | Phase 42 | Complete |
+| SESS-02 | Phase 42 | Complete |
 | SESS-03 | Phase 42 | Pending |
 | SESS-04 | Phase 42 | Pending |
 | PROF-01 | Phase 43 | Pending |
