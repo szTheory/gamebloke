@@ -68,7 +68,7 @@
 **Boundaries**: Local-only, existing owner authorization only; regular `.gba` files directly in `private/owner-roms/gameplay-test/`; no BIOS or save files; G4 stays deferred until the owner reads the decision note.
 **Human gate** (`blocking-human`): The G4 BIOS/HLE choice is owner authority over authored BIOS-stub code; this phase prepares the options and does not decide.
 **Verification direction**: Automated local run and record validation; the only human step is the owner's G4 decision after the milestone.
-**Plans**: 6/13 plans executed
+**Plans**: 7/13 plans executed
 
 Plans:
 - [x] 44-01-PLAN.md — tracer: parse one real runner result into a separated observation; decode, backup scan, needs-driver rule, tests
@@ -77,7 +77,7 @@ Plans:
 - [x] 44-04-PLAN.md — outcome classes, G4 option taxonomy, options renderer and validator, no-code-change check
 - [x] 44-05-PLAN.md — container argument builder, inspect gate, Docker client, name-guarded cleanup, stub
 - [x] 44-06-PLAN.md — pinned Dockerfile, decoy-proven save-denial controls, Linux versus host parity
-- [ ] 44-07-PLAN.md — ROM authorization guard, blocking pre-launch gate, three attempts, observation assembly
+- [x] 44-07-PLAN.md — ROM authorization guard, blocking pre-launch gate, three attempts, observation assembly
 - [ ] 44-08-PLAN.md — real image build and real decoy controls (no owner file)
 - [ ] 44-09-PLAN.md — OWNER FILE: blocking gate, then the three attempts
 - [ ] 44-10-PLAN.md — conditional read-only driver, only if attempt 1 needs it
@@ -91,7 +91,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 42. Libretro Session Instrumentation | 6/6 | Complete    | 2026-12-05 |
 | 43. In-Game Profile and Bounded Fix | 9/9 | Complete    | 2026-12-06 |
-| 44. Golden Sun Stop Attribution | 6/13 | In Progress | - |
+| 44. Golden Sun Stop Attribution | 7/13 | In Progress | - |
 
 ## Rolling Horizon
 
