@@ -50,7 +50,13 @@ OWNER_FILES = (
 # tests/inventory/ci.txt only enumerates ci-lane tests: the ARM route builds the
 # diagnostics lane and rebuilds baseline/candidate from supplement bytes (never live
 # ci.txt), so live drift is recorded, not refused.
-LIVE_UNCHECKED = frozenset({"AGENTS.md", "tests/inventory/ci.txt"})
+# adapters/libretro/gamebloke_libretro.c: reconstruction takes it from the supplement,
+# where it stays covered by candidate_rows_sha256, so live drift is recorded, not refused.
+# The local fast command must survive an intentional owner-approved edit; the Phase 42
+# change is a read-only SYSTEM_RAM export outside retro_run (owner decision recorded in
+# 42-CONTEXT [O], 2026-12-05). docs/retroarch-first-use.md stays pinned.
+LIVE_UNCHECKED = frozenset({"AGENTS.md", "tests/inventory/ci.txt",
+                            "adapters/libretro/gamebloke_libretro.c"})
 TASK_FILES = (
     ".planning/config.json", "scripts/verify-phase37-fast.sh",
     "scripts/check-workflow.sh", "tests/gates/phase37_arm.py",

@@ -123,6 +123,24 @@ if(GBL_LANE STREQUAL "diagnostics" AND GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
       "-DMANIFEST=${CMAKE_SOURCE_DIR}/tests/fixtures/manifest.json"
       -P "${CMAKE_SOURCE_DIR}/tests/gates/rkanoid_witness_controls.cmake")
   set_tests_properties(homebrew.rkanoid.witness-controls PROPERTIES TIMEOUT 60)
+  gbl_add_test(
+    NAME homebrew.rkanoid.libretro-session
+    LABELS core game guest homebrew integration
+    COMMAND "${CMAKE_COMMAND}"
+      "-DBIN=${CMAKE_BINARY_DIR}"
+      "-DMANIFEST=${CMAKE_SOURCE_DIR}/tests/fixtures/manifest.json"
+      "-DTOOLCHAIN_ROOT=${GBL_TOOLCHAIN_ROOT_ABSOLUTE}/arm-none-eabi/${GBL_DIAGNOSTIC_HOST}-15.2.1-1.1"
+      "-DMODULE=$<TARGET_FILE:gamebloke_libretro>"
+      -P "${CMAKE_SOURCE_DIR}/tests/gates/libretro_session.cmake")
+  # Supervisor timeout is 160 s inside the gate; CTest must outlast it.
+  set_tests_properties(homebrew.rkanoid.libretro-session PROPERTIES TIMEOUT 180)
+  gbl_add_test(
+    NAME homebrew.rkanoid.libretro-session-controls
+    LABELS control homebrew
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSRC=${CMAKE_SOURCE_DIR}"
+      -P "${CMAKE_SOURCE_DIR}/tests/gates/libretro_session_controls.cmake")
+  set_tests_properties(homebrew.rkanoid.libretro-session-controls PROPERTIES TIMEOUT 60)
   if(GBL_DIAGNOSTIC_STAGE STREQUAL "admitted" AND
      CMAKE_BUILD_TYPE STREQUAL "Release")
     add_executable(phase35_rkanoid
@@ -144,6 +162,13 @@ if(GBL_LANE STREQUAL "diagnostics" AND GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
       runner/sha256.c)
     target_include_directories(rkanoid_measure PRIVATE include src runner)
     target_link_libraries(rkanoid_measure PRIVATE gamebloke_core gbl_warnings)
+    # Headless Libretro session consumer: exercises only the built module, so
+    # it links no core library and needs no gamebloke include directory.
+    add_executable(libretro_session
+      tests/libretro_session.c
+      runner/sha256.c)
+    target_include_directories(libretro_session PRIVATE runner third_party/libretro)
+    target_link_libraries(libretro_session PRIVATE gbl_warnings ${CMAKE_DL_LIBS})
     set_tests_properties(homebrew.rkanoid.gameplay PROPERTIES
       ENVIRONMENT
         "GBL_PHASE35_OUTPUT=${CMAKE_BINARY_DIR}/phase35-armed/collection.json;GBL_PHASE35_SAMPLES=1")
@@ -153,6 +178,8 @@ if(GBL_LANE STREQUAL "diagnostics" AND GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
     set_tests_properties(homebrew.rkanoid.gameplay PROPERTIES DISABLED TRUE)
     set_tests_properties(homebrew.rkanoid.witness PROPERTIES DISABLED TRUE)
     set_tests_properties(homebrew.rkanoid.witness-controls PROPERTIES DISABLED TRUE)
+    set_tests_properties(homebrew.rkanoid.libretro-session PROPERTIES DISABLED TRUE)
+    set_tests_properties(homebrew.rkanoid.libretro-session-controls PROPERTIES DISABLED TRUE)
   endif()
 endif()
 # Snapshot actual registration for evidence/review. The checked-in inventories

@@ -30,7 +30,8 @@ COPY_GLOBS = (
 CLEAN_TARGETS = ("test_phase37_arm", "test_phase37_compare", "test_phase37_fresh_clone",
                  "test_phase37_receipts")
 
-ARM_ANCHOR = 'LIVE_UNCHECKED = frozenset({"AGENTS.md", "tests/inventory/ci.txt"})'
+ARM_ANCHOR = ('LIVE_UNCHECKED = frozenset({"AGENTS.md", "tests/inventory/ci.txt",\n'
+              '                            "adapters/libretro/gamebloke_libretro.c"})')
 COMPARE_ANCHOR = 'refuse("ci-test-result-masking-property", f"{name}: {prop_name}")'
 GUARD_ANCHOR = "def require_private_evidence(root: Path) -> None:"
 SCHEMA_ANCHOR = 'if doc.get("schema") != RECEIPT_SCHEMAS[kind]:'
@@ -48,7 +49,8 @@ CASES = {
     "broken_arm": {
         "file": "tests/gates/phase37_arm.py",
         "anchor": ARM_ANCHOR,
-        "replacement": 'LIVE_UNCHECKED = frozenset({"AGENTS.md", "tests/inventory/ci.txt", "CMakeLists.txt"})',
+        "replacement": ('LIVE_UNCHECKED = frozenset({"AGENTS.md", "tests/inventory/ci.txt",\n'
+                        '                            "adapters/libretro/gamebloke_libretro.c", "CMakeLists.txt"})'),
         "targets": ("test_phase37_arm",),
         "expect": (
             "test_widening_guard",

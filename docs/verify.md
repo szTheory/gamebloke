@@ -631,6 +631,38 @@ failure paths with clean source-built companions. It reuses only the real
 aggregate builder's matching parent verification, avoiding repeated whole-ledger
 audits; it never manufactures a successful guest or hosted-proof receipt.
 
+### Libretro session gates
+
+Two tests in the diagnostics ARM group cover the Libretro session report
+(see the Libretro session report section of `docs/verification.md`):
+
+- `homebrew.rkanoid.libretro-session` builds the patched Arkanoid image, drives
+  the built `gamebloke_libretro` module through the headless consumer and judges
+  the report (menu-to-game transition, frame delivery, audio identity, duty).
+  It also replays the run and executes the stalled, early-press, throttled,
+  sink-starved and corrupted-image controls, each of which must fail for its
+  own stable reason. TIMEOUT 180 (above the 160 s supervisor limit).
+- `homebrew.rkanoid.libretro-session-controls` is the offline twin: it needs
+  only `-DSRC`, proves every validator rule and the docs claim check can fail
+  on synthetic input, and runs in a fraction of a second. TIMEOUT 60.
+
+Both are in the same lane as `homebrew.rkanoid.gameplay`: `diagnostics-arm`,
+admitted, Release only, and DISABLED in every other configuration. The session
+gate carries the labels core, game, guest, homebrew and integration; the twin
+carries control and homebrew. The ratio of guest
+time to wall time is recorded in the report and never thresholded; the only
+host-clock rule is the self-relative core duty. Local measurements (Apple
+Silicon macOS, Release, one run, not a bound for any other host): about 26
+seconds for the session gate and 0.28 seconds for the controls twin.
+
+No CI budget was changed. Recalibration waits for the first hosted run under the
+1.5x-observed rule. After the owner-approved Phase 42 narrowing, the local
+owner-pin route treats `adapters/libretro/gamebloke_libretro.c` as live-unchecked,
+so the local fast route no longer attests that one file (see the plan 03
+summary of Phase 42).
+
+This is not a playability, audible-output, or RetroArch frontend-qualification claim.
+
 ## Slow-lane checks
 
 - `sh scripts/linux-lane.sh asan`: runs the sanitizer workflow in the project's

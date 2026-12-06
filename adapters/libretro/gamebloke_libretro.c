@@ -650,14 +650,25 @@ RETRO_API unsigned retro_get_region(void)
     return RETRO_REGION_NTSC;
 }
 
+/*
+ * Read-only diagnostic window onto IWRAM through RETRO_MEMORY_SYSTEM_RAM.
+ * It is not save memory. EWRAM, VRAM and save RAM stay unexported, and every
+ * other id (including SAVE_RAM) and every unloaded state returns NULL/0.
+ */
 RETRO_API void *retro_get_memory_data(unsigned id)
 {
-    (void)id;
+    if (id == RETRO_MEMORY_SYSTEM_RAM && gbl_retro_loaded &&
+        gbl_retro_machine != NULL) {
+        return gbl_retro_machine->iwram;
+    }
     return NULL;
 }
 
 RETRO_API size_t retro_get_memory_size(unsigned id)
 {
-    (void)id;
+    if (id == RETRO_MEMORY_SYSTEM_RAM && gbl_retro_loaded &&
+        gbl_retro_machine != NULL) {
+        return (size_t)GBL_IWRAM_SIZE;
+    }
     return 0u;
 }

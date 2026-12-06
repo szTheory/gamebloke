@@ -7,7 +7,7 @@
 
 ## Phases
 
-- [ ] **Phase 42: Libretro Session Instrumentation** — headless Libretro consumer reports real-time ratio, frames, duplicates and audio queue counters; validator has a failing control
+- [x] **Phase 42: Libretro Session Instrumentation** — headless Libretro consumer reports real-time ratio, frames, duplicates and audio queue counters; validator has a failing control (completed 2026-12-05)
 - [ ] **Phase 43: In-Game Profile and Bounded Fix** — new in-game profile harness, promote-or-stop decision at the 20% leaf bar, at most one bounded change per promoted leaf
 - [ ] **Phase 44: Golden Sun Stop Attribution** — local, owner-authorized trace names the first stop and records the options it opens for G4
 
@@ -24,7 +24,13 @@
   3. The session validator passes the real run (it reaches IN_GAME per the Phase 40 oracle) and fails a throttled or stalled control run; both outcomes run in CTest.
   4. The docs state what the core does when it runs slower than real time, and make no playability, audible-output, or frontend-qualification claim.
 **Verification direction**: Fully automated (consumer, validator, negative control in CTest); no human gate, because no subjective or frontend judgment is claimed.
-**Plans**: TBD
+**Plans**: 6/6 plans complete
+- [x] 42-01-PLAN.md — tracer: SYSTEM_RAM export and consumer front end proven by probe on the real image, then run loop, sampling and a printed JSON report
+- [x] 42-02-PLAN.md — oracle run-index judge and validator, then supervised gate: rebuild pinned image, pass run, digest and facts binding, replay determinism, local receipt
+- [x] 42-03-PLAN.md — owner-approved narrowing of the local owner pin (LIVE_UNCHECKED) for the adapter only, with tests and mutation control
+- [x] 42-04-PLAN.md — negative controls: offline synthetic twin with cycle-anchored audio identity, stalled, early-press, throttled, sink-starved, corrupted image
+- [x] 42-05-PLAN.md — register both tests in the diagnostics ARM group, inventory, DISABLED branch
+- [x] 42-06-PLAN.md — docs in verification.md and verify.md (slower-than-real-time behavior, session report, gates) plus machine-checked no-claim ceiling
 
 ### Phase 43: In-Game Profile and Bounded Fix
 
@@ -59,7 +65,7 @@
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 42. Libretro Session Instrumentation | 0/0 | Not started | - |
+| 42. Libretro Session Instrumentation | 6/6 | Complete    | 2026-12-05 |
 | 43. In-Game Profile and Bounded Fix | 0/0 | Not started | - |
 | 44. Golden Sun Stop Attribution | 0/0 | Not started | - |
 

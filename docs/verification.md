@@ -669,3 +669,136 @@ in-game workload with same-runner repeatability.
 Hosted CI runs only the hermetic unit tests, registered as
 `gates.phase41.measure.unit`. There is no speed gate, no threshold and no
 private evidence in CI. The measurement and its validation are local.
+
+## Libretro session report
+
+Subject: the built `gamebloke_libretro` module, driven by the headless consumer
+`tests/libretro_session.c`, running the patched Arkanoid fixture
+(`rkanoid-fast-smoke`) on one host with the BIOS-none profile. The consumer calls
+`retro_run` a fixed number of times and records what crosses the Libretro
+callback boundary. The validator reuses the Phase 40 sample classifier through
+run-index sampling: the Libretro boundary never exposes master cycles, so run
+`k` stands for oracle epoch `k-1`.
+
+This is not a playability, audible-output, or RetroArch frontend-qualification claim.
+
+### Report shape
+
+The consumer prints one JSON object (schema `gamebloke.libretro-session/1`) with
+nested `build`, `fixture`, `profile`, `schedule`, `deterministic` and
+`observation` sections. The `deterministic` object holds everything that must
+repeat byte for byte; the `observation` object holds the one host-clock section
+(wall time, core time, duty and ratio). Replay equality compares only the
+deterministic object, so differing wall-clock values never break it.
+
+### Counters
+
+- `frames_delivered` counts every video callback, NULL callbacks included.
+  `video_null_callbacks` counts the NULL ones. `video_hash_duplicates` counts
+  consecutive identical frame hashes; duplicates are expected during the static
+  menu and are never gated.
+- `guest_cycles_derived` is derived, not read from the machine: the first run is
+  a short frame of 197120 cycles and every later run is 280896, so
+  `197120 + (frames_delivered - 1) x 280896`. It is flagged derived in the report.
+- Audio. `produced_derived` is derived from the guest cycles by the frame count
+  alone (one audio frame per 512 guest cycles, 32768 Hz against 16777216 cycles
+  per second), flagged derived. The validator recomputes it and requires
+  `consumed + queued_end` to be within 2 frames of it. A shortfall beyond that
+  tolerance means the core dropped frames and is reported as
+  `audio-queue-overrun`; an excess is `audio-counters-inconsistent`. The
+  overrun and underrun counters are consumer-defined lower bounds: a push core
+  has no underrun concept, so the consumer counts only what it can observe.
+- `video_frame_ok` observes frame delivery (a video callback with no ERROR log,
+  mapped to the oracle capture state 2 or 0). It does not observe per-run
+  capture completeness: when capture is incomplete the adapter delivers stale
+  pixels, which this field cannot tell apart. Per-run capture completeness is
+  therefore not observed, and the PPU state itself is not read.
+- `SYSTEM_RAM` is exported through `retro_get_memory_data` as IWRAM only
+  (32768 bytes), and only while a game is loaded; before load it is NULL.
+  `SAVE_RAM` is unchanged.
+
+### The one host-clock rule
+
+`core_duty_permille` must be at or above 500. It compares two spans of the same
+report (time spent inside `retro_run` over wall time), so it does not depend on
+host speed. It detects a consumer that starved the core; it says nothing about
+whether the core is fast enough. `ratio_ppm` (guest time over wall time, in
+parts per million) is recorded and never thresholded: no rule reads it.
+
+### Controls
+
+Each control must fail for its own stable reason on the real image:
+
+| Control | Mutation | Expected reason |
+| ------- | -------- | --------------- |
+| stalled | no Start press | `no-transition-observed` |
+| early-press | Start pressed before the menu accepts it | `no-transition-observed` |
+| throttled | consumer sleeps in proportion to core time (`--throttle-k`) | `core-duty-low` |
+| sink-starved | audio sink accepts nothing (`--sink-accept none`) | `audio-queue-overrun` |
+| corrupted image | one image byte changed | refused, `image-sha-mismatch` |
+
+An offline twin, `tests/gates/libretro_session_controls.cmake`, needs only
+`-DSRC` and proves every validator rule can fail on a one-field mutation of a
+synthetic report.
+
+### Running it locally
+
+The two tests live in the diagnostics ARM group and are admitted only in the
+Release configuration:
+
+```sh
+cmake --workflow --preset diagnostics-arm
+ctest --test-dir build/diagnostics-arm -R 'homebrew.rkanoid.libretro-session'
+cmake -DSRC="$PWD" -P tests/gates/libretro_session_controls.cmake
+```
+
+### Characterization (one local run, not a threshold)
+
+One local run on the development host (Apple Silicon macOS, Release build of the
+Arkanoid fixture, 11 runs): `ratio_ppm` was about 98559 to 102696 across runs
+(about 0.10 times real time for this fixture, core build and host),
+`core_duty_permille` 999, and the audio identity was exact (offered, consumed
+and produced 5871, delta 0). The gate takes about 26 seconds of wall time end to
+end, most of it the negatives stage. These numbers describe that one run only;
+they are not a bound for any other host, build or profile.
+
+### What the report does not establish
+
+It does not establish playability, audible output, correct audio content, how
+RetroArch or any other frontend paces or presents frames, per-run capture
+completeness, or compatibility beyond this fixture and profile.
+
+## When the core runs slower than real time
+
+This section is read from `adapters/libretro/gamebloke_libretro.c`. This is not a playability, audible-output, or RetroArch frontend-qualification claim.
+
+- Each `retro_run` advances guest time by exactly one frame regardless of how
+  long it took. The first run is a short frame of 197120 cycles; later runs are
+  280896.
+- The core has no internal pacing, no wall clock, no frame skipping, no
+  catch-up and no sleeping. A core slower than real time simply runs in slow
+  motion relative to the wall clock; the frontend owns pacing.
+- Video is one callback per `retro_run`. A NULL duplicate callback is issued only
+  after a terminal guest stop, when a frame already exists and the frontend
+  permits duplicate frames.
+- Audio is captured at 32768 Hz into an 8192-frame audio queue. The whole queue is
+  offered to the frontend's batch callback on every run; frames the frontend
+  does not consume stay queued. When the queue is full the oldest frame is
+  dropped and one warning is logged.
+- The core never pads silence, resamples or stretches audio. A frontend that
+  needs audio faster than a slow core produces must handle its own shortage.
+
+Measured against that behavior (one local run on the development host, Apple
+Silicon macOS, Release build, BIOS-none, patched Arkanoid fixture; never a
+threshold): the passing run measured `ratio_ppm` about 98559 to 102696, so the
+core ran at roughly 0.10 times real time while still delivering one video
+callback per run and an exact audio identity (delta 0, no overrun). The
+sink-starved control, whose sink accepts nothing, saturated the queue at 8192
+frames with consumed 0, an identity delta of 1519 frames, 3 overrun runs and the
+overrun warning seen, over 18 runs. The throttled control measured
+`core_duty_permille` 248 against a passing run near 999.
+
+The session report is evidence at the Libretro consumer callback boundary. It is
+not evidence of how RetroArch paces, presents or plays audio. RetroArch
+qualification remains the separate `blocking-human` gate described in the
+RetroArch first-use guide.

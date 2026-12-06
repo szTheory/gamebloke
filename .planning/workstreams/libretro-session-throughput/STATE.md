@@ -2,19 +2,21 @@
 gsd_state_version: "1.0"
 milestone: v13.0
 milestone_name: Session Measurement and In-Game Throughput
-current_plan: N/A
-status: Ready to plan
-stopped_at: Roadmap created; next is /gsd-discuss-phase 42
-last_updated: "2026-12-05T23:30:00.000Z"
+current_phase: 43
+current_phase_name: In-Game Profile and Bounded Fix
+current_plan: 6
+status: planning
+stopped_at: Phase 42 complete, ready to plan Phase 43
+last_updated: "2026-12-06T01:51:22.519Z"
 last_activity: 2026-12-05
-last_activity_desc: Roadmap created for v13.0 (phases 42-44)
+last_activity_desc: Phase 42 complete, transitioned to Phase 43
+state_head: 07c28fd46ca606c536b722a38f2e3083c9f1ce3f
 progress:
   total_phases: 3
-  completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
-  percent: 0
-current_phase: 42
+  completed_phases: 1
+  total_plans: 6
+  completed_plans: 6
+  percent: 33
 ---
 
 # Project State
@@ -28,12 +30,13 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 
 ## Current Position
 
-Phase: 42 of 44 (Libretro Session Instrumentation)
-Plan: Not started
+Phase: 43 of 44 (In-Game Profile and Bounded Fix)
+Current Plan: Not started
+Total Plans in Phase: 6
 Status: Ready to plan
-Last activity: 2026-12-05 — Roadmap created for v13.0 (phases 42-44)
+Last activity: 2026-12-05 — Phase 42 complete, transitioned to Phase 43
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [███░░░░░░░] 33% (phase 42: 6 of 6 plans)
 
 ## Progress
 
@@ -43,6 +46,15 @@ Progress: [░░░░░░░░░░] 0%
 ## Performance Metrics
 
 No plans completed yet in v13.0.
+**Per-Plan Metrics:**
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 42 P01 | 25min | 2 tasks | 3 files |
+| Phase 42 P02 | 20min | 2 tasks | 3 files |
+| Phase 42 P04 | 30min | 2 tasks | 4 files |
+| Phase 42 P05 | 25min | 1 tasks | 2 files |
+| Phase 42 P06 | 20min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -52,6 +64,8 @@ No plans completed yet in v13.0.
 - [Owner 2026-12-05]: BIOS/HLE authority (G4) stays deferred until the Golden Sun trace names the first SWI or stop.
 - [Roadmap]: Three phases, 11/11 requirements mapped. Phase 43 stops with a recorded "no cheap win" if no leaf clears 20%; PROF-03 is conditional.
 - [Roadmap]: Phase 43 depends on Phase 42 (session ratio is the baseline); Phase 44 is independent and local-only.
+- [Phase 42]: [42-02] video_frame_ok maps to oracle capture_state 2/0: frame delivery, not capture completeness
+- [Phase 42]: [42-04] offered_total counts frames offered for the first time (batch length minus carried backlog) so queued_end is the real queue backlog
 
 ### Pending Todos
 
@@ -64,8 +78,8 @@ None.
 
 ## Session Continuity
 
-**Last session:** 2026-12-05
-**Stopped At:** Roadmap created; next is /gsd-discuss-phase 42
+**Last session:** 2026-12-06T01:08:43.358Z
+**Stopped At:** Phase 42 complete, ready to plan Phase 43
 **Resume File:** None
 
 ## Operator Next Steps
