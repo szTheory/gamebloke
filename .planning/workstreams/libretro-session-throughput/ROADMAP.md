@@ -44,14 +44,14 @@
   4. CI stays characterization-only: no speed threshold is added.
 **Stop rule**: If no leaf clears 20% of sampled time, or it does not repeat across captures, stop at the decision record. PROF-03 is conditional.
 **Verification direction**: Automated receipt binding, digest and guest-cycle equality checks, and a matched Release measurement; no human gate.
-**Plans**: 6/9 plans executed
+**Plans**: 7/9 plans executed
 - [x] 43-01-PLAN.md — tracer: driver epoch cap raise plus one real in-game capture under sample(1), then driver and image binding, guest-work equality and the private receipt
 - [x] 43-02-PLAN.md — hermetic unit tests with negative controls for the report parser, identity binding and capture orchestration, plus validate-receipt
 - [x] 43-03-PLAN.md — CI registration of the one hermetic unit test (inventory row, Phase 41 coupling), registration and no-threshold checks
 - [x] 43-04-PLAN.md — decision record validator (recomputed verdict, mutation controls) and the record generator
 - [x] 43-05-PLAN.md — three local 190-epoch captures, tracked 43-DECISION.md and its CTest unit test
 - [x] 43-06-PLAN.md — conditional PROF-03 gate (not-triggered branch proves no src/ diff), compare and build-variant instruments for the promote branch
-- [ ] 43-07-PLAN.md — conditional bounded fix for the memmove leaf with identical guest work, full suites and at least 6 matched ABBA pairs
+- [x] 43-07-PLAN.md — conditional bounded fix for the memmove leaf with identical guest work, full suites and at least 6 matched ABBA pairs
 - [ ] 43-08-PLAN.md — conditional bounded fix for the bzero leaf after the first is measured, same rules
 - [ ] 43-09-PLAN.md — in-game profile section in docs/verification.md, docs claim check, phase gate
 
@@ -75,7 +75,7 @@
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 42. Libretro Session Instrumentation | 6/6 | Complete    | 2026-12-05 |
-| 43. In-Game Profile and Bounded Fix | 6/9 | In Progress | - |
+| 43. In-Game Profile and Bounded Fix | 7/9 | In Progress | - |
 | 44. Golden Sun Stop Attribution | 0/0 | Not started | - |
 
 ## Rolling Horizon
