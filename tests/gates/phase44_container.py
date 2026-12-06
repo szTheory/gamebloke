@@ -554,12 +554,12 @@ HOST_RUN_TIMEOUT = 120.0
 BASE_DIGEST = BASE_IMAGE.split("@", 1)[1]
 
 
-def _write_private(path: Path, data: bytes) -> None:
+def _write_private(path: Path, data: bytes, exists_code: str = "receipt-exists") -> None:
     """Exclusive create with mode 0600; an existing file is a refusal, never overwritten."""
     try:
         fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
-        raise refuse("receipt-exists", "a receipt or log of that name already exists")
+        raise refuse(exists_code, "a receipt or log of that name already exists")
     except OSError as exc:
         raise refuse("receipt-write-failed", "%s: %s" % (path.name, exc.strerror))
     with os.fdopen(fd, "wb") as stream:
@@ -890,12 +890,14 @@ class _Session:
             raise refuse("container-start-failed", "docker start did not succeed")
         return out
 
-    def remove(self, name: str) -> None:
+    def remove(self, name: str) -> bool:
+        """Guarded removal; True when docker reported the container removed."""
         if NAME_RE.match(name) is None:
             raise refuse("container-name-invalid", "refusing to remove a foreign name")
         if name in self.live:
             self.live.remove(name)
-        self.client.run(["rm", "-f", name], 120.0)
+        status, _out = self.client.run(["rm", "-f", name], 120.0)
+        return status == 0
 
     def remove_all(self) -> None:
         for name in list(self.live):
@@ -1100,6 +1102,268 @@ def command_controls(args: argparse.Namespace) -> int:
     return 0
 
 
+# ---- run: ROM guard, blocking pre-launch gate ---------------------------------------------
+
+ROM_DIR = "private/owner-roms/gameplay-test"
+ROM_FILENAME = OWNER_FILE_NAME
+ROM_REL = ROM_DIR + "/" + ROM_FILENAME
+ROM_MIN_SIZE = 0xC0
+ROM_MAX_SIZE = 32 * 1024 * 1024
+PRELAUNCH_SCHEMA = "gamebloke.phase44-prelaunch/1"
+BINARY_INPUT_PATHS = ("src", "include", "runner", "CMakeLists.txt", "CMakePresets.json",
+                      "cmake", "third_party", "scripts/golden-sun")
+ATTEMPT_SPECS = (("attempt-1", 0, 0), ("attempt-2", 4, 64), ("attempt-3", 14, 65536))
+ATTEMPT_TIMEOUT = 300.0
+OBSERVATION_SCHEMA = _trace.OBSERVATION_SCHEMA
+
+
+def _not_authorized(detail: str) -> TraceError:
+    return refuse("rom-not-authorized", detail)
+
+
+def validate_rom_path(repo_root: Any, text: Any) -> str:
+    """The absolute path of the one authorized file, by exact name and lstat only.
+
+    The text must equal the authorized repo-relative path; every other spelling (another
+    name, extension, subdirectory, dot-dot, absolute path) is refused without looking at
+    the file system. Existing path components are lstat-ed by exact name: a symlink or a
+    non-regular final component is refused. A missing file is allowed here (the gate
+    decides rom-missing after the controls). Nothing is opened, listed or matched.
+    """
+    if not isinstance(text, str) or text != ROM_REL:
+        raise _not_authorized("the ROM must be the one authorized file")
+    root = os.path.realpath(str(repo_root))
+    current = root
+    parts = ROM_REL.split("/")
+    for index, part in enumerate(parts):
+        current = os.path.join(current, part)
+        try:
+            info = os.lstat(current)
+        except FileNotFoundError:
+            break
+        except OSError:
+            raise _not_authorized("the ROM location could not be checked")
+        if stat.S_ISLNK(info.st_mode):
+            raise _not_authorized("a path component is a symbolic link")
+        last = index == len(parts) - 1
+        if last and not stat.S_ISREG(info.st_mode):
+            raise _not_authorized("the ROM is not a regular file")
+        if not last and not stat.S_ISDIR(info.st_mode):
+            raise _not_authorized("a path component is not a directory")
+    return os.path.join(root, *parts)
+
+
+def stat_rom(path: str) -> Optional[Dict[str, Any]]:
+    """lstat only: size, permission bits and mtime_ns; None when the path is absent."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise refuse("rom-stat-failed", "the ROM could not be checked")
+    size = info.st_size
+    return {"size": size, "mode": stat.S_IMODE(info.st_mode), "mtime_ns": info.st_mtime_ns,
+            "size_plausible": ROM_MIN_SIZE <= size <= ROM_MAX_SIZE and size % 2 == 0}
+
+
+def binary_inputs_changed(build_commit: str, repo_root: Any = None) -> bool:
+    """True when binary-relevant paths differ between the build commit and HEAD."""
+    if not isinstance(build_commit, str) or COMMIT_RE.match(build_commit) is None:
+        raise refuse("build-receipt-invalid", "the build commit is not a full hash")
+    repo = REPO_ROOT if repo_root is None else repo_root
+    status, out = _git(repo, ["diff", "--name-only", build_commit, "HEAD", "--"]
+                       + list(BINARY_INPUT_PATHS))
+    if status != 0:
+        return True
+    return bool(out.strip())
+
+
+def _not_run_rows() -> List[Dict[str, str]]:
+    return [_not_run_row(control_id) for control_id in CONTROL_IDS]
+
+
+def blocked_observation(reason: str, identity: Dict[str, str],
+                        rows: Sequence[Dict[str, str]]) -> Dict[str, Any]:
+    return {"schema": OBSERVATION_SCHEMA, "outcome": "blocked", "blocked_reason": reason,
+            "identity": dict(identity), "controls": [dict(row) for row in rows],
+            "attempts": [], "cleanup": "pending"}
+
+
+def finalize_cleanup(observation: Dict[str, Any]) -> Dict[str, Any]:
+    """A copy with a pending cleanup replaced by what the later cleanup step will have done."""
+    done = json.loads(json.dumps(observation))
+    if done.get("cleanup") == "pending":
+        built = isinstance(done.get("identity"), dict) and \
+            bool(done["identity"].get("task_image_id"))
+        done["cleanup"] = "image-removed" if built else "nothing-created"
+    return done
+
+
+def _valid_receipt_identity(receipt: Any) -> Dict[str, str]:
+    """build_commit and base_image_digest of a build receipt when they hold real values."""
+    out: Dict[str, str] = {}
+    if isinstance(receipt, dict):
+        commit, digest = receipt.get("build_commit"), receipt.get("base_image_digest")
+        if isinstance(commit, str) and COMMIT_RE.match(commit):
+            out["build_commit"] = commit
+        if isinstance(digest, str) and re.match(r"^sha256:[0-9a-f]{64}$", digest):
+            out["base_image_digest"] = digest
+    return out
+
+
+def _gate_blocked(reason: str, identity: Dict[str, str], rows: Sequence[Dict[str, str]],
+                  rom_stat: Optional[Dict[str, Any]], user: str = NR,
+                  image_id: str = NR) -> Dict[str, Any]:
+    return {"ok": False, "reason": reason, "observation": blocked_observation(
+        reason, identity, rows), "rom_stat": rom_stat, "user": user, "image_id": image_id}
+
+
+def run_gate(client: DockerClient, build_receipt: Any, private_root: Any, repo_root: Any,
+             rom_text: Any, host_runner: Any) -> Dict[str, Any]:
+    """The blocking pre-launch gate: every failure is a recorded blocked outcome.
+
+    No ROM path reaches any docker argument here: the controls use decoys only. The result
+    is {"ok": False, "observation": blocked observation, ...} or {"ok": True, "ready": ...}.
+    image-stale is the one refusal: the answer to a stale image is to rebuild.
+    """
+    rom_path = validate_rom_path(repo_root, rom_text)
+    rom_stat = stat_rom(rom_path)
+    mode = 0o600 if rom_stat is None else rom_stat["mode"] & 0o755
+    if not client.available():
+        return _gate_blocked("docker-unavailable", {}, _not_run_rows(), rom_stat)
+    usable = True
+    try:
+        _check_build_receipt(build_receipt)
+    except TraceError:
+        usable = False
+    if not usable:
+        recorded = build_receipt.get("blocked_reason") if isinstance(build_receipt, dict) \
+            and build_receipt.get("outcome") == "blocked" else None
+        reason = recorded if recorded in NO_BUILD_REASONS else "image-build-failed"
+        identity = _valid_receipt_identity(build_receipt) if reason == "image-build-failed" \
+            else {}
+        return _gate_blocked(reason, identity, _not_run_rows(), rom_stat)
+    known = _valid_receipt_identity(build_receipt)
+    if _image_id(client, build_receipt["task_image_ref"]) != build_receipt["task_image_id"]:
+        return _gate_blocked("image-build-failed", known, _not_run_rows(), rom_stat)
+    if binary_inputs_changed(build_receipt["build_commit"], repo_root):
+        raise refuse("image-stale", "binary inputs changed since the image was built; rebuild")
+    receipt = run_controls(client, build_receipt, private_root, host_runner, mode)
+    fields = observation_fields(receipt)
+    if receipt["outcome"] != "pass":
+        return _gate_blocked(receipt["blocked_reason"], fields["identity"], fields["controls"],
+                             rom_stat, receipt["container_user"],
+                             build_receipt["task_image_id"])
+    if rom_stat is None:
+        return _gate_blocked("rom-missing", fields["identity"], fields["controls"], rom_stat,
+                             receipt["container_user"], build_receipt["task_image_id"])
+    ready = {"image_ref": build_receipt["task_image_ref"],
+             "image_id": build_receipt["task_image_id"], "user": receipt["container_user"],
+             "rom_path": rom_path, "rom_stat": rom_stat, "identity": fields["identity"],
+             "controls": fields["controls"]}
+    return {"ok": True, "reason": "none", "ready": ready, "rom_stat": rom_stat,
+            "user": receipt["container_user"], "image_id": build_receipt["task_image_id"]}
+
+
+def _rom_summary(rom_stat: Optional[Dict[str, Any]]) -> Any:
+    if rom_stat is None:
+        return None
+    return {key: rom_stat[key] for key in ("size", "mode", "mtime_ns")}
+
+
+def prelaunch_doc(gate: Dict[str, Any]) -> Dict[str, Any]:
+    return {"schema": PRELAUNCH_SCHEMA, "outcome": "pass" if gate["ok"] else "blocked",
+            "blocked_reason": gate["reason"], "container_user": gate["user"],
+            "task_image_id": gate["image_id"], "rom": _rom_summary(gate["rom_stat"])}
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _name_ok(value: Any) -> bool:
+    return isinstance(value, str) and RECEIPT_NAME.match(value) is not None
+
+
+def _gate_status_line(gate: Dict[str, Any]) -> str:
+    if gate["ok"]:
+        return "gate-outcome: ready"
+    return "gate-outcome: blocked reason=%s" % gate["reason"]
+
+
+def execute_run(client: DockerClient, args: argparse.Namespace) -> int:
+    """The run subcommand body; the client is injected so tests use the stub transport."""
+    for value in (args.build_receipt, args.prelaunch_name, args.observation_name,
+                  args.evidence_dir):
+        if not _name_ok(value):
+            raise refuse("run-name-invalid", "file and directory names must be plain names")
+    repo_root = Path(args.repo_root)
+    validate_rom_path(repo_root, args.rom)
+    root = Path(args.private_root)
+    if not root.parent.is_dir():
+        raise refuse("private-evidence-missing", "the private evidence root is not available")
+    if not callable(args.host_runner) and not os.access(args.host_runner, os.X_OK):
+        raise refuse("host-runner-missing", "the host runner is not an executable file")
+    prelaunch_path = root / args.prelaunch_name
+    observation_path = root / args.observation_name
+    if args.gate_only:
+        if os.path.lexists(str(prelaunch_path)):
+            raise refuse("evidence-exists", "the prelaunch receipt already exists")
+    elif os.path.lexists(str(observation_path)):
+        raise refuse("evidence-exists", "the observation file already exists")
+    root.mkdir(mode=0o700, exist_ok=True)
+    build_receipt = _read_json(root / args.build_receipt)
+    gate = run_gate(client, build_receipt, root, repo_root, args.rom, args.host_runner)
+    doc = prelaunch_doc(gate)
+    if args.gate_only:
+        _write_private(prelaunch_path, _receipt_bytes(doc), "evidence-exists")
+        if not gate["ok"]:
+            _write_private(observation_path, _receipt_bytes(gate["observation"]),
+                           "evidence-exists")
+        print(_gate_status_line(gate))
+        return 0
+    if os.path.lexists(str(prelaunch_path)):
+        if _read_json(prelaunch_path) != doc:
+            raise refuse("prelaunch-mismatch", "the gate result differs from the receipt")
+    else:
+        _write_private(prelaunch_path, _receipt_bytes(doc), "evidence-exists")
+    if not gate["ok"]:
+        _write_private(observation_path, _receipt_bytes(gate["observation"]),
+                       "evidence-exists")
+        print("run-outcome: blocked reason=%s" % gate["reason"])
+        return 0
+    return complete_run(client, args, root, gate["ready"], observation_path)
+
+
+def complete_run(client: DockerClient, args: argparse.Namespace, root: Path,
+                 ready: Dict[str, Any], observation_path: Path) -> int:
+    raise refuse("run-not-implemented", "the attempts are added in the next task")
+
+
+def command_run(args: argparse.Namespace) -> int:
+    return execute_run(DockerClient(args.docker), args)
+
+
+def _add_run_arguments(run: Any) -> None:
+    run.add_argument("--docker", default="docker", help="docker executable")
+    run.add_argument("--private-root", default=PRIVATE_ROOT)
+    run.add_argument("--repo-root", default=str(REPO_ROOT))
+    run.add_argument("--rom", default=ROM_REL)
+    run.add_argument("--build-receipt", default="build.json")
+    run.add_argument("--prelaunch-name", default="controls-prelaunch.json")
+    run.add_argument("--observation-name", default="observation.json")
+    run.add_argument("--evidence-dir", default="evidence")
+    run.add_argument("--host-runner", default="build/ci/gamebloke-run")
+    run.add_argument("--record-rom-digest", action="store_true",
+                     help="record the runner-reported ROM digest in the tracked record")
+    run.add_argument("--gate-only", action="store_true",
+                     help="run the pre-launch gate only and write the prelaunch receipt")
+    run.set_defaults(handler=command_run)
+
+
 def register_commands(subparsers: Any) -> Tuple[str, ...]:
     """Add the private-dependent subcommands; return their names."""
     build = subparsers.add_parser(
@@ -1124,4 +1388,6 @@ def register_commands(subparsers: Any) -> Tuple[str, ...]:
     clean.add_argument("--receipt-name", default="cleanup.json")
     clean.add_argument("--image", help="task image reference to remove")
     clean.set_defaults(handler=command_cleanup)
-    return ("cleanup", "build", "controls")
+    _add_run_arguments(subparsers.add_parser(
+        "run", help="run the pre-launch gate and the three attempts on the authorized file"))
+    return ("cleanup", "build", "controls", "run")

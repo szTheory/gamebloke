@@ -877,6 +877,48 @@ def check_registration(text: str) -> Optional[str]:
     return None
 
 
+class InspectMismatchIdentityTests(RefusalCase):
+    """Plan 07 decision: a container that failed inspect was never started, so its digest and
+    toolchain stay not-run; the other identity fields remain required."""
+
+    def blocked(self, kind: str, drop: tuple = ()) -> str:
+        obs = trace.synthetic_observation(kind)
+        for key in drop:
+            del obs["identity"][key]
+        return trace.render_record(obs)
+
+    def test_unread_digest_and_toolchain_validate_for_the_first_row_inspect_failure(self) -> None:
+        text = self.blocked("blocked-inspect-mismatch", ("binary_sha256", "toolchain"))
+        self.assertIn("binary_sha256: not-run", text)
+        trace.validate_record(text)
+
+    def test_the_other_identity_fields_stay_required(self) -> None:
+        for key in ("task_image_id", "container_user", "build_commit", "base_image_digest"):
+            text = self.blocked("blocked-inspect-mismatch", (key,))
+            self.refusal(lambda t=text: trace.validate_record(t), "record-blocked-inconsistent")
+
+    def test_other_reasons_still_need_digest_and_toolchain(self) -> None:
+        for kind in ("blocked-control-failed", "blocked-parity-failed",
+                     "blocked-rom-unreadable", "blocked-rom-missing"):
+            text = self.blocked(kind, ("binary_sha256",))
+            self.refusal(lambda t=text: trace.validate_record(t), "record-blocked-inconsistent")
+
+    def test_an_attempt_time_inspect_mismatch_with_passing_controls_validates(self) -> None:
+        obs = trace.synthetic_observation("blocked-rom-missing")
+        obs["blocked_reason"] = "inspect-mismatch"
+        trace.validate_record(trace.render_record(obs))
+
+    def test_inspect_mismatch_needs_a_pass_or_an_inspect_failure(self) -> None:
+        obs = trace.synthetic_observation("blocked-control-failed")
+        obs["blocked_reason"] = "inspect-mismatch"
+        self.refusal(lambda: trace.validate_record(trace.render_record(obs)),
+                     "record-blocked-inconsistent")
+        obs = trace.synthetic_observation("blocked-docker-unavailable")
+        obs["blocked_reason"] = "inspect-mismatch"
+        self.refusal(lambda: trace.validate_record(trace.render_record(obs)),
+                     "record-blocked-inconsistent")
+
+
 class RegistrationTests(unittest.TestCase):
     def inventory(self) -> str:
         return (REPO / "tests" / "inventory" / "ci.txt").read_text()

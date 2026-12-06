@@ -52,7 +52,8 @@ PRIVATE_DEPENDENT_COMMANDS = frozenset()
 PRIVATE_FREE_COMMANDS = frozenset({"observe", "write-control-roms", "render-record",
                                    "synthetic-observation", "validate-record",
                                    "render-options", "validate-options",
-                                   "check-no-code-change"})
+                                   "check-no-code-change", "needs-driver",
+                                   "check-observation"})
 
 OBSERVATION_SCHEMA = "gamebloke.phase44-observation/1"
 CONTROL_IDS = (
@@ -1067,8 +1068,13 @@ def _check_blocked(header: Dict[str, str], controls: Sequence[Sequence[str]]) ->
             if header[key] != NR and key not in allowed:
                 raise bad("identity key %s exists for a build that never happened" % key)
     else:
+        # An inspect-config failure means the controls container was never started, so its
+        # binary digest and toolchain were never read; they stay not-run (plan 07 decision).
+        failing_ids = [row[0] for row in controls if row[3] == "fail"]
+        unread = ("binary_sha256", "toolchain") \
+            if reason == "inspect-mismatch" and failing_ids[:1] == ["inspect-config"] else ()
         for key in IDENTITY_KEYS:
-            if header[key] == NR:
+            if header[key] == NR and key not in unread:
                 raise bad("identity key %s is missing after the build" % key)
     derived = _derived_controls(controls)
     if derived != header["controls"]:
@@ -1079,6 +1085,9 @@ def _check_blocked(header: Dict[str, str], controls: Sequence[Sequence[str]]) ->
         return
     failing = [row[0] for row in controls if row[3] == "fail"]
     if reason in ("control-failed", "inspect-mismatch", "parity-failed"):
+        # A real-file container whose inspect check failed leaves every decoy control passing.
+        if reason == "inspect-mismatch" and not failing and derived == "pass":
+            return
         if not failing or CONTROL_REASON.get(failing[0]) != reason:
             raise bad("blocked_reason does not match the first failing control")
     elif reason == "rom-unreadable-in-container":
