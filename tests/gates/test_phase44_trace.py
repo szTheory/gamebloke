@@ -1406,15 +1406,34 @@ class ImportedSuiteTests(unittest.TestCase):
 
 
 PHASE44_RECORD = "44-TRACE.md"
+PHASE44_OPTIONS = "44-G4-OPTIONS.md"
+PHASE44_DIR = "44-golden-sun-stop-attribution"
+PHASE44_BASE = "workstreams/libretro-session-throughput/phases/" + PHASE44_DIR + "/"
+
+
+def locate_tracked(planning: Path, name: str) -> Path:
+    """One tracked Phase 44 file, found deterministically.
+
+    The phase directory path is the answer while the phase is active. After a milestone archive
+    moves the directory, the file is the single distinct copy at <anything>/<phase dir>/<name>
+    under the planning root; identical archived copies are tolerated, different ones, a missing
+    file, and copies outside a Phase 44 directory are not. A phase archive or a second
+    workstream copy therefore cannot turn the gate red by itself."""
+    primary = planning / (PHASE44_BASE + name)
+    if primary.is_file():
+        return primary
+    found = sorted(path for path in planning.glob("**/" + PHASE44_DIR + "/" + name)
+                   if path.is_file())
+    if not found:
+        raise AssertionError("no %s at %s or in a phase archive" % (name, PHASE44_BASE + name))
+    if len({path.read_bytes() for path in found}) != 1:
+        raise AssertionError("archived %s copies differ: %s" % (name, ", ".join(
+            str(path.relative_to(planning)) for path in found)))
+    return found[0]
 
 
 def locate_tracked_record(planning: Path) -> Path:
-    """The one tracked 44-TRACE.md under .planning; zero or several matches fail loudly."""
-    found = sorted(path for path in planning.glob("**/" + PHASE44_RECORD) if path.is_file())
-    if len(found) != 1:
-        raise AssertionError("expected exactly one %s under .planning, found %d"
-                             % (PHASE44_RECORD, len(found)))
-    return found[0]
+    return locate_tracked(planning, PHASE44_RECORD)
 
 
 class TrackedRecordTests(unittest.TestCase):
@@ -1437,16 +1456,38 @@ class TrackedRecordTests(unittest.TestCase):
         self.assertIn(old, self.text)
         return self.text.replace(old, new, 1)
 
-    def test_locator_refuses_zero_and_several_matches(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            with self.assertRaises(AssertionError):
-                locate_tracked_record(root)
-            for name in ("a", "b"):
-                (root / name).mkdir()
-                (root / name / PHASE44_RECORD).write_text("x")
-            with self.assertRaises(AssertionError):
-                locate_tracked_record(root)
+    def test_locator_is_deterministic_and_archive_aware(self) -> None:
+        for name in (PHASE44_RECORD, PHASE44_OPTIONS):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                with self.assertRaises(AssertionError):
+                    locate_tracked(root, name)
+                live = root / (PHASE44_BASE + name)
+                live.parent.mkdir(parents=True)
+                live.write_text("live")
+                old = root / "milestones" / "v1" / PHASE44_DIR / name
+                old.parent.mkdir(parents=True)
+                old.write_text("old")
+                self.assertEqual(locate_tracked(root, name), live)
+                live.unlink()
+                self.assertEqual(locate_tracked(root, name), old)
+                twin = root / "milestones" / "v2" / PHASE44_DIR / name
+                twin.parent.mkdir(parents=True)
+                twin.write_text("old")
+                self.assertTrue(locate_tracked(root, name).is_file())
+                twin.write_text("different")
+                with self.assertRaises(AssertionError):
+                    locate_tracked(root, name)
+                twin.unlink()
+                stray = root / "notes" / name
+                stray.parent.mkdir(parents=True)
+                stray.write_text("stray")
+                self.assertEqual(locate_tracked(root, name), old)
+
+    def test_the_real_tree_resolves_to_the_phase_directory(self) -> None:
+        planning = REPO / ".planning"
+        for name in (PHASE44_RECORD, PHASE44_OPTIONS):
+            self.assertEqual(locate_tracked(planning, name), planning / (PHASE44_BASE + name))
 
     def test_tracked_record_validates_and_is_consistent(self) -> None:
         trace.validate_record(self.text)
@@ -1506,18 +1547,6 @@ class TrackedRecordTests(unittest.TestCase):
         self.refused("record-hygiene", self.text + "\n/" + "Users" + "/someone/private\n")
 
 
-PHASE44_OPTIONS = "44-G4-OPTIONS.md"
-
-
-def locate_tracked(planning: Path, name: str) -> Path:
-    """The one tracked file of this name under .planning; zero or several matches fail."""
-    found = sorted(path for path in planning.glob("**/" + name) if path.is_file())
-    if len(found) != 1:
-        raise AssertionError("expected exactly one %s under .planning, found %d"
-                             % (name, len(found)))
-    return found[0]
-
-
 class TrackedOptionsTests(RefusalCase):
     """Validates the real tracked G4 options note against the tracked record, hermetically."""
 
@@ -1531,17 +1560,6 @@ class TrackedOptionsTests(RefusalCase):
     def refused_note(self, text: str, code: str) -> None:
         self.assertNotEqual(text, self.note)
         self.refusal(lambda: trace.validate_options(self.record, text), code)
-
-    def test_locator_refuses_zero_and_several_matches(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            with self.assertRaises(AssertionError):
-                locate_tracked(root, PHASE44_OPTIONS)
-            for name in ("a", "b"):
-                (root / name).mkdir()
-                (root / name / PHASE44_OPTIONS).write_text("x")
-            with self.assertRaises(AssertionError):
-                locate_tracked(root, PHASE44_OPTIONS)
 
     def test_note_validates_and_decides_nothing(self) -> None:
         klass = trace.outcome_class(self.header)
