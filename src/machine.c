@@ -3724,6 +3724,39 @@ static gbl_time_status gbl_preview_bus_write(
     return GBL_TIME_STATUS_OK;
 }
 
+/* Publish a successfully prepared candidate into a caller-owned preview.
+ * Only the live prefix of ppu_row_captures (the dominant array) is copied;
+ * entries at or beyond ppu_row_capture_count keep the caller's prior bytes.
+ * Every reader bounds the array by the count and the writer zeroes an entry
+ * before filling it, so those bytes are never observed. Called only on the
+ * success path: a refused prepare leaves the destination untouched. */
+void gbl_machine_time_preview_assign(
+    gbl_machine_time_preview *destination,
+    const gbl_machine_time_preview *source)
+{
+    const size_t live = source->ppu_row_capture_count;
+    size_t index;
+
+    if (live > GBL_PPU_ROW_CAPTURE_MAX) {
+        *destination = *source;
+        return;
+    }
+    gbl_machine_copy_bytes(destination, source,
+                           offsetof(gbl_machine_time_preview,
+                                    ppu_row_captures));
+    for (index = 0u; index < live; ++index) {
+        destination->ppu_row_captures[index] =
+            source->ppu_row_captures[index];
+    }
+    gbl_machine_copy_bytes(
+        (uint8_t *)destination +
+            offsetof(gbl_machine_time_preview, ppu_memory_write_count),
+        (const uint8_t *)source +
+            offsetof(gbl_machine_time_preview, ppu_memory_write_count),
+        sizeof(*source) -
+            offsetof(gbl_machine_time_preview, ppu_memory_write_count));
+}
+
 static gbl_time_status gbl_machine_prepare_operations_audio_internal(
     const gbl_machine *machine,
     const gbl_time_operation *operations,
@@ -3820,7 +3853,7 @@ static gbl_time_status gbl_machine_prepare_operations_audio_internal(
     candidate.audio_fifo_reset_mask_prepared =
         candidate.audio_fifo_reset_mask;
     gbl_dma_bind_sound_channels(&candidate);
-    *preview = candidate;
+    gbl_machine_time_preview_assign(preview, &candidate);
     if (staged_bytes_out != NULL) {
         *staged_bytes_out = staged_bytes;
     }

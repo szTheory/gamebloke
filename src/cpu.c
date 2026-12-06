@@ -4288,7 +4288,7 @@ static bool gbl_cpu_build_time_operations(
         unit->timing_prepared = false;
         return false;
     }
-    *prepared_time = candidate;
+    gbl_machine_time_preview_assign(prepared_time, &candidate);
     *time_status = GBL_TIME_STATUS_OK;
     return true;
 }
