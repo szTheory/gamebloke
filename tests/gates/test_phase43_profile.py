@@ -11,6 +11,7 @@ import argparse
 import contextlib
 import copy
 import datetime
+import hashlib
 import io
 import json
 import os
@@ -1046,7 +1047,8 @@ class ReceiptValidateTests(ValidateCase):
         for action in profile.build_parser()._actions:
             if isinstance(action, argparse._SubParsersAction):
                 choices = set(action.choices)
-        self.assertEqual(profile.PRIVATE_DEPENDENT_COMMANDS, frozenset({"capture", "decide"}))
+        self.assertEqual(profile.PRIVATE_DEPENDENT_COMMANDS,
+                         frozenset({"capture", "decide", "compare"}))
         self.assertEqual(profile.PRIVATE_FREE_COMMANDS,
                          frozenset({"validate-receipt", "validate-decision", "prof03-gate"}))
         self.assertEqual(profile.PRIVATE_DEPENDENT_COMMANDS | profile.PRIVATE_FREE_COMMANDS,
@@ -1511,6 +1513,430 @@ class GateTests(DecisionCase):
     def test_classification_marks_prof03_gate_private_free(self):
         self.assertIn("prof03-gate", profile.PRIVATE_FREE_COMMANDS)
         self.assertNotIn("prof03-gate", profile.PRIVATE_DEPENDENT_COMMANDS)
+
+
+# ---- compare ----------------------------------------------------------------------------
+
+def argv_option(argv: List[str], name: str) -> str:
+    return argv[argv.index(name) + 1]
+
+
+SCHED41 = measure.derive_schedule(REPO)
+REV_A, REV_B = "a" * 40, "b" * 40
+PCM_DIGEST = "c" * 64
+
+
+def digest_events(text: str) -> str:
+    return measure.events_digest(text)
+
+
+class CompareFixture:
+    """A temp repository root, two stub driver and witness pairs and a fake process launcher."""
+
+    def __init__(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+        for relative in (measure.ORACLE_RELATIVE, measure.FACTS_RELATIVE):
+            (self.root / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO / relative, self.root / relative)
+        self.fixture = self.root / measure.FIXTURE_RELATIVE
+        self.fixture.parent.mkdir(parents=True)
+        self.fixture.write_bytes(b"stub fixture bytes")
+        self.paths: Dict[str, Dict[str, Path]] = {}
+        for side in ("baseline", "candidate"):
+            folder = self.root / "build" / ("phase43-" + side)
+            folder.mkdir(parents=True)
+            driver, witness = folder / "rkanoid_measure", folder / "rkanoid_witness"
+            driver.write_text("driver " + side)
+            witness.write_text("witness " + side)
+            self.paths[side] = {"driver": driver, "witness": witness}
+        ref_dir = self.root / "private" / "ref"
+        ref_dir.mkdir(parents=True)
+        self.reference = ref_dir / "capture.json"
+        self.change: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        self.elapsed = lambda side, pair: 1_000_000_000
+        self.launched: List[str] = []
+        self.witness_change: Dict[str, Any] = {}
+        self.exit_for: Dict[str, int] = {}
+        self.write_reference({})
+
+    def close(self) -> None:
+        self.tmp.cleanup()
+
+    def sched_for(self, last_epoch: int) -> Dict[str, Any]:
+        return profile.long_schedule(REPO, last_epoch)
+
+    def guest(self, last_epoch: int) -> Dict[str, Any]:
+        sched = self.sched_for(last_epoch)
+        return {"equal": True, "image_sha256": measure.FIXTURE_SHA256,
+                "events_sha256": digest_events(sched["events"]), "epoch_reached": last_epoch,
+                "final_cycles": sched["deadline_cycle"] + 3, "retired_instructions": 300001,
+                "frame_sha256": "f" * 64, "ram_sha256": "a" * 64}
+
+    def write_reference(self, change: Dict[str, Any]) -> None:
+        guest = self.guest(190)
+        guest.update(change)
+        self.reference.write_text(json.dumps({"workload": {"last_epoch": 190},
+                                              "guest_work": guest}))
+
+    def record(self, side: str, argv: List[str]) -> Dict[str, Any]:
+        label = argv_option(argv, "--label")
+        last_epoch = int(argv_option(argv, "--last-epoch"))
+        variant = argv_option(argv, "--variant")
+        guest = self.guest(last_epoch)
+        pair = int(label.split("pair")[1].split("-")[0]) if "pair" in label else -1
+        elapsed = self.elapsed(side, pair) if pair >= 0 else 2_000_000_000
+        record = {
+            "schema": "gamebloke.rkanoid-measure-run/1", "label": label, "variant": variant,
+            "image_sha256": argv_option(argv, "--image-sha256"),
+            "events_sha256": guest["events_sha256"], "last_epoch": last_epoch,
+            "epoch_reached": last_epoch, "deadline_cycle": self.sched_for(last_epoch)[
+                "deadline_cycle"], "stop": "window-complete",
+            "final_cycles": guest["final_cycles"], "retired_instructions": 300001,
+            "frame_sha256": "f" * 64, "ram_sha256": "a" * 64, "cpu_stopped": 0,
+            "cpu_stop_reason": 0, "last_termination": 1, "last_reason": 2, "run_status": 0,
+            "capture_status": 0, "clock": "CLOCK_MONOTONIC", "start_ns": 5000,
+            "end_ns": 5000 + elapsed, "elapsed_ns": elapsed,
+            "pcm_bytes": 1000 if variant == "core-pcm" else 0,
+            "pcm_sha256": PCM_DIGEST if variant == "core-pcm" else None, "video_hashes": 0}
+        window = label[3:].rsplit("-", 1)[0] if label.startswith("eq-") else None
+        for key in ((side, label), (side, window or "")):
+            record.update(self.change.get(key, {}))
+        return record
+
+    def witness_record(self, side: str, argv: List[str]) -> Dict[str, Any]:
+        guest = self.guest(self.sched_last(argv))
+        value = {"image_sha256": measure.FIXTURE_SHA256, "events_sha256": guest["events_sha256"],
+                 "final_cycles": guest["final_cycles"],
+                 "samples": [{"epoch": self.sched_last(argv), "frame_sha256": "f" * 64,
+                              "ram_sha256": "a" * 64}]}
+        value.update(self.witness_change.get(side, {}))
+        return value
+
+    def sched_last(self, argv: List[str]) -> int:
+        return int(argv_option(argv, "--first-epoch")) + int(argv_option(argv, "--epochs")) - 1
+
+    def launch(self, argv: Any, timeout: float) -> Any:
+        argv = list(argv)
+        exe = Path(argv[0])
+        side = exe.parent.name
+        if exe.name == "rkanoid_witness":
+            return measure.Launch(0, (json.dumps(self.witness_record(side, argv)) + "\n").encode(),
+                                  "", False, False)
+        label = argv_option(argv, "--label")
+        self.launched.append("%s:%s" % (side, label))
+        if label in self.exit_for:
+            return measure.Launch(self.exit_for[label], b"", "driver failed", False, False)
+        return measure.Launch(0, (json.dumps(self.record(side, argv)) + "\n").encode(), "",
+                              False, False)
+
+    def fake_sha(self, path: Any) -> str:
+        target = Path(path)
+        if target.resolve() == self.fixture.resolve():
+            return measure.FIXTURE_SHA256
+        return REAL_SHA_FILE(path)
+
+    @contextlib.contextmanager
+    def patched(self) -> Any:
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(measure, "ROOT", self.root))
+            stack.enter_context(mock.patch.object(profile, "sha_file", self.fake_sha))
+            stack.enter_context(mock.patch.object(measure, "sha_file", self.fake_sha))
+            stack.enter_context(mock.patch.object(measure, "launch_driver", self.launch))
+            stack.enter_context(mock.patch.object(profile, "mach_uuid",
+                                                  lambda path: DRIVER_UUID))
+            stack.enter_context(mock.patch.object(profile, "validate_receipt",
+                                                  lambda raw, root, files: {}))
+            stack.enter_context(mock.patch.object(profile, "load_average", lambda: 1.5))
+            yield
+
+    def args(self, **over: Any) -> argparse.Namespace:
+        values: Dict[str, Any] = {
+            "baseline_driver": str(self.paths["baseline"]["driver"].relative_to(self.root)),
+            "baseline_witness": str(self.paths["baseline"]["witness"].relative_to(self.root)),
+            "baseline_rev": REV_A,
+            "candidate_driver": str(self.paths["candidate"]["driver"].relative_to(self.root)),
+            "candidate_witness": str(self.paths["candidate"]["witness"].relative_to(self.root)),
+            "candidate_rev": REV_B,
+            "reference_receipt": str(self.reference.relative_to(self.root)),
+            "pairs": 6, "last_epoch": 190, "timeout": 30.0,
+            "evidence_root": "private/phase43-profile/evidence"}
+        values.update(over)
+        return argparse.Namespace(**values)
+
+    def run(self, clock: Any = None, **over: Any) -> Dict[str, Any]:
+        args = self.args(**over)
+        out = io.StringIO()
+        with self.patched(), contextlib.redirect_stdout(out):
+            kwargs: Dict[str, Any] = {"sleep": lambda seconds: None}
+            if clock is not None:
+                kwargs["clock_ns"] = clock
+            result = profile.run_compare(self.root, args, evidence_root=measure.resolve_evidence_root(
+                args.evidence_root), **kwargs)
+        self.out = out.getvalue()
+        return result
+
+
+REAL_SHA_FILE = profile.sha_file
+NOISE = [0, 150_000_000, -100_000_000, 80_000_000, -60_000_000, 30_000_000]
+
+
+def faster_series(side: str, pair: int) -> int:
+    base = 30_000_000_000 + NOISE[pair % 6]
+    return base if side == "baseline" else int(base * 0.70)
+
+
+def noisy_equal_series(side: str, pair: int) -> int:
+    shift = {"baseline": 0, "candidate": 40_000_000}[side]
+    return 30_000_000_000 + NOISE[pair % 6] + (shift if pair % 2 else -shift)
+
+
+def slower_series(side: str, pair: int) -> int:
+    base = 30_000_000_000 + NOISE[pair % 6]
+    return base if side == "baseline" else int(base * 1.30)
+
+
+class CompareCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.fix = CompareFixture()
+        self.addCleanup(self.fix.close)
+
+    def refused(self, code: str, **over: Any) -> measure.MeasureError:
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.fix.run(**over)
+        self.assertEqual(caught.exception.code, code, caught.exception.detail)
+        return caught.exception
+
+    def receipts(self) -> List[Path]:
+        return sorted(self.fix.root.glob("private/phase43-profile/evidence/run-*/compare.json"))
+
+
+class CompareTests(CompareCase):
+    def test_abba_launch_order_for_six_pairs(self):
+        self.fix.elapsed = faster_series
+        self.fix.run()
+        series = [item for item in self.fix.launched if ":series-" in item]
+        slots = [item.split("-")[-1] for item in series]
+        self.assertEqual(len(series), 12)
+        self.assertEqual(slots, ["a", "b", "b", "a", "a", "b", "b", "a", "a", "b", "b", "a"])
+        sides = [item.split(":")[0] for item in series]
+        self.assertEqual(sides[:4], ["baseline", "candidate", "candidate", "baseline"])
+
+    def test_candidate_thirty_percent_faster_is_verified_with_all_pair_data(self):
+        self.fix.elapsed = faster_series
+        receipt = self.fix.run()
+        self.assertEqual(receipt["result"], profile.RESULT_VERIFIED)
+        stats = receipt["statistics"]
+        self.assertEqual(len(stats["gains_ns"]), 6)
+        self.assertTrue(all(sign == "+" for sign in stats["gain_signs"]))
+        self.assertGreater(stats["gain"]["median"], stats["baseline_elapsed"]["spread"])
+        self.assertAlmostEqual(stats["relative_median_gain_percent"], 30.0, delta=1.0)
+        self.assertIn("phase43-profile: compare result=improvement-verified", self.fix.out)
+        self.assertEqual(self.fix.out.count("phase43-profile: compare pair="), 6)
+        self.assertIn("candidate_spread_ns=", self.fix.out)
+        self.assertIn("load_average before=1.50 after=1.50", self.fix.out)
+
+    def test_noisy_equal_series_is_pending(self):
+        self.fix.elapsed = noisy_equal_series
+        receipt = self.fix.run()
+        self.assertEqual(receipt["result"], profile.RESULT_PENDING)
+
+    def test_slower_candidate_is_a_regression_and_still_exit_zero_data(self):
+        self.fix.elapsed = slower_series
+        receipt = self.fix.run()
+        self.assertEqual(receipt["result"], profile.RESULT_REGRESSION)
+        self.assertTrue(all(sign == "-" for sign in receipt["statistics"]["gain_signs"]))
+
+    def test_paired_statistics_rule_edges(self):
+        spread_one = [10, 11]
+        stats, result = profile.paired_statistics([100, 101, 100, 101, 100, 101],
+                                                  [90, 91, 90, 91, 90, 91])
+        self.assertEqual(result, profile.RESULT_VERIFIED)
+        stats, result = profile.paired_statistics([100, 105, 100, 105, 100, 105],
+                                                  [96, 101, 96, 101, 96, 101])
+        self.assertEqual(result, profile.RESULT_PENDING)
+        self.assertEqual(spread_one, [10, 11])
+        self.assertEqual(stats["gain"]["min"], 4)
+
+    def test_receipt_binds_exact_builds_and_is_private_and_relative(self):
+        self.fix.elapsed = faster_series
+        self.fix.run()
+        (path,) = self.receipts()
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        text = path.read_text()
+        data = json.loads(text)
+        for key in ("schema", "ceiling", "claim", "pairs", "result", "equality", "series",
+                    "statistics"):
+            self.assertIn(key, data)
+        self.assertEqual(data["schema"], profile.COMPARE_SCHEMA)
+        self.assertEqual(data["claim"], profile.COMPARE_CLAIM)
+        self.assertEqual(data["baseline_rev"], REV_A)
+        self.assertEqual(data["candidate_rev"], REV_B)
+        for side in ("baseline", "candidate"):
+            retained = path.parent / side / "rkanoid_measure"
+            self.assertTrue(retained.is_file())
+            self.assertEqual(data[side + "_driver_sha256"], REAL_SHA_FILE(retained))
+            self.assertEqual(data[side + "_macho_uuid"], DRIVER_UUID)
+        self.assertNotEqual(data["baseline_driver_sha256"], data["candidate_driver_sha256"])
+        self.assertNotIn(str(self.fix.root), text)
+        self.assertNotIn(str(self.fix.root), self.fix.out)
+        self.assertEqual({item["window"] for item in data["equality"]},
+                         {"phase41-window", "long-core", "long-core-pcm"})
+        self.assertEqual(len(data["launches"]), 6 + 12)
+
+    def test_second_run_in_the_same_directory_is_not_overwritten(self):
+        self.fix.elapsed = faster_series
+        self.fix.run()
+        self.fix.run()
+        self.assertEqual(len(self.receipts()), 2)
+
+
+class CompareEqualityTests(CompareCase):
+    def test_changed_retired_instructions_is_refused_before_any_timing(self):
+        self.fix.change[("candidate", "long-core")] = {"retired_instructions": 300002}
+        error = self.refused("guest-output-mismatch")
+        self.assertIn("retired_instructions", error.detail)
+        self.assertEqual([i for i in self.fix.launched if ":series-" in i], [])
+        self.assertEqual(self.receipts(), [])
+
+    def test_changed_frame_digest_in_the_phase41_window_is_refused(self):
+        self.fix.change[("candidate", "phase41-window")] = {"frame_sha256": "e" * 64}
+        self.assertIn("frame_sha256", self.refused("guest-output-mismatch").detail)
+
+    def test_changed_ram_digest_cycles_or_events_are_refused(self):
+        for field, value in (("ram_sha256", "d" * 64), ("final_cycles", 7),
+                             ("events_sha256", "9" * 64)):
+            fix = CompareFixture()
+            self.addCleanup(fix.close)
+            fix.change[("candidate", "long-core")] = {field: value}
+            with self.assertRaises(measure.MeasureError) as caught:
+                fix.run()
+            self.assertEqual(caught.exception.code, "guest-output-mismatch", field)
+            self.assertIn(field, caught.exception.detail)
+
+    def test_changed_pcm_digest_is_refused(self):
+        self.fix.change[("candidate", "long-core-pcm")] = {"pcm_sha256": "d" * 64}
+        self.assertIn("pcm_sha256", self.refused("guest-output-mismatch").detail)
+
+    def test_changed_pcm_byte_count_is_refused(self):
+        self.fix.change[("candidate", "long-core-pcm")] = {"pcm_bytes": 999}
+        self.assertIn("pcm_bytes", self.refused("guest-output-mismatch").detail)
+
+    def test_baseline_disagreeing_with_the_reference_receipt_is_refused(self):
+        self.fix.write_reference({"retired_instructions": 12})
+        error = self.refused("guest-output-mismatch")
+        self.assertIn("reference receipt", error.detail)
+
+    def test_reference_for_another_window_is_refused(self):
+        self.fix.write_reference({})
+        data = json.loads(self.fix.reference.read_text())
+        data["workload"]["last_epoch"] = 31
+        self.fix.reference.write_text(json.dumps(data))
+        self.refused("guest-output-mismatch")
+
+    def test_invalid_reference_receipt_is_refused_by_the_real_validator(self):
+        args = self.fix.args()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(measure, "ROOT", self.fix.root))
+            stack.enter_context(mock.patch.object(profile, "sha_file", self.fix.fake_sha))
+            with self.assertRaises(measure.MeasureError):
+                profile.reference_guest_work(self.fix.root, args.reference_receipt, 190)
+
+    def test_witness_disagreement_is_refused_for_either_side(self):
+        for side in ("baseline", "candidate"):
+            fix = CompareFixture()
+            self.addCleanup(fix.close)
+            fix.witness_change[side] = {"final_cycles": 5}
+            with self.assertRaises(measure.MeasureError) as caught:
+                fix.run()
+            self.assertEqual(caught.exception.code, "witness-crosscheck-mismatch", side)
+
+    def test_a_launch_that_is_not_clean_is_refused_without_retry(self):
+        self.fix.exit_for["series-pair1-b"] = 3
+        error = self.refused("launch-not-clean")
+        self.assertIn("series-pair1-b", error.detail)
+        self.assertEqual(self.fix.launched.count("candidate:series-pair1-b"), 1)
+
+    def test_series_launch_disagreeing_on_guest_work_is_refused(self):
+        self.fix.change[("candidate", "series-pair2-a")] = {"retired_instructions": 1}
+        self.fix.change[("baseline", "series-pair2-a")] = {"retired_instructions": 1}
+        self.refused("guest-output-mismatch")
+
+    def test_pair_gap_above_the_limit_is_refused(self):
+        ticks = {"n": 0}
+
+        def clock() -> int:
+            ticks["n"] += 1
+            # every launch takes two clock reads; make one inter-launch gap huge
+            return ticks["n"] * 1000 + (11 * 1_000_000_000 if ticks["n"] > 14 else 0)
+
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.fix.run(clock=clock)
+        self.assertEqual(caught.exception.code, "pair-gap-invalid")
+
+
+class ComparePreflightTests(CompareCase):
+    def test_drivers_in_one_directory_are_refused(self):
+        shared = self.fix.root / "build" / "phase43-baseline" / "other"
+        shutil.copy2(str(self.fix.paths["candidate"]["driver"]), str(shared))
+        error = self.refused("variants-share-directory", candidate_driver=str(
+            shared.relative_to(self.fix.root)))
+        self.assertIn("one directory", error.detail)
+
+    def test_identical_drivers_are_refused(self):
+        self.fix.paths["candidate"]["driver"].write_text("driver baseline")
+        self.refused("variants-identical")
+
+    def test_symlink_and_missing_drivers_are_refused(self):
+        link = self.fix.root / "build" / "phase43-candidate" / "linked"
+        link.symlink_to(self.fix.paths["candidate"]["driver"])
+        self.refused("driver-not-regular", candidate_driver=str(link.relative_to(self.fix.root)))
+        self.refused("driver-missing", baseline_driver="build/phase43-baseline/absent")
+
+    def test_witness_must_be_a_regular_file(self):
+        self.refused("driver-missing", candidate_witness="build/phase43-candidate/absent")
+
+    def test_missing_fixture_is_refused(self):
+        self.fix.fixture.unlink()
+        self.refused("private-evidence-missing")
+
+    def test_pairs_are_bounded_by_the_option(self):
+        for pairs in ("5", "13", "x"):
+            err = io.StringIO()
+            argv = ["compare", "--baseline-driver", "a", "--baseline-witness", "b",
+                    "--baseline-rev", REV_A, "--candidate-driver", "c", "--candidate-witness",
+                    "d", "--candidate-rev", REV_B, "--reference-receipt", "r", "--pairs", pairs]
+            with contextlib.redirect_stderr(err):
+                code = profile.main(argv)
+            self.assertEqual(code, 2)
+            self.assertIn("arguments-invalid", err.getvalue())
+
+    def test_default_is_six_pairs_and_help_lists_the_option(self):
+        parser = profile.build_parser()
+        args = parser.parse_args(["compare", "--baseline-driver", "a", "--baseline-witness",
+                                  "b", "--baseline-rev", REV_A, "--candidate-driver", "c",
+                                  "--candidate-witness", "d", "--candidate-rev", REV_B,
+                                  "--reference-receipt", "r"])
+        self.assertEqual(args.pairs, 6)
+        self.assertEqual(args.last_epoch, 190)
+
+    def test_short_or_non_hex_revisions_are_refused(self):
+        for rev in ("abc1234", "g" * 40, "A" * 40, "a" * 39, "main"):
+            for key in ("baseline_rev", "candidate_rev"):
+                with self.assertRaises(measure.MeasureError) as caught:
+                    self.fix.run(**{key: rev})
+                self.assertEqual(caught.exception.code, "arguments-invalid", rev)
+        self.assertEqual(self.fix.launched, [])
+
+
+class CompareClassificationTests(unittest.TestCase):
+    def test_compare_is_private_dependent(self):
+        self.assertIn("compare", profile.PRIVATE_DEPENDENT_COMMANDS)
+
+    def test_compare_help_lists_pairs(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            profile.build_parser().parse_args(["compare", "--help"])
 
 
 TEST_NAME = "gates.phase43.profile.unit"

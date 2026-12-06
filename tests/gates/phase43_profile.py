@@ -24,9 +24,10 @@ import signal
 import stat
 import subprocess
 import sys
+import time
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -57,7 +58,7 @@ LAUNCH_TOLERANCE_SECONDS = 1.5
 BOUND_EPOCH_NAME = "WITNESS_BOUND_EPOCH"
 SCHEMA = "gamebloke.phase43-capture/1"
 RECEIPT_NAME = "capture.json"
-PRIVATE_DEPENDENT_COMMANDS = frozenset({"capture", "decide"})
+PRIVATE_DEPENDENT_COMMANDS = frozenset({"capture", "decide", "compare"})
 PRIVATE_FREE_COMMANDS = frozenset({"validate-receipt", "validate-decision", "prof03-gate"})
 PARTIAL_EXIT = measure.PARTIAL_EXIT
 RECEIPT_LIMIT = measure.RECEIPT_LIMIT
@@ -1357,6 +1358,302 @@ def decide_command(args: argparse.Namespace) -> int:
     return 0
 
 
+COMPARE_SCHEMA = "gamebloke.phase43-compare/1"
+COMPARE_RECEIPT_NAME = "compare.json"
+PAIRS_MIN = 6
+PAIRS_MAX = 12
+REV_TEXT = re.compile(r"^[0-9a-f]{40}$")
+REV_INPUT = re.compile(r"^[0-9a-f]{7,40}$")
+SIDES = ("baseline", "candidate")
+COMPARE_CLAIM = ("this fixture only (patched fast-boot Arkanoid image, sha256 %s), one host "
+                 "class (Darwin arm64), the Release core profile (agb, direct-start, BIOS none, "
+                 "ROM only, no save) and the two named builds; a local paired characterization "
+                 "with no real-time, frontend, audio, hardware or hosted-runner claim"
+                 % measure.FIXTURE_SHA256)
+RESULT_VERIFIED = "improvement-verified"
+RESULT_REGRESSION = "regression"
+RESULT_PENDING = "pending-gain-does-not-clear-spread"
+
+
+def load_average() -> float:
+    """The one-minute load average (the seam for the host load)."""
+    return os.getloadavg()[0]
+
+
+def compare_refusal(code: str, detail: str) -> MeasureError:
+    return MeasureError("compare", code, detail)
+
+
+def check_regular(path: Path, what: str) -> None:
+    try:
+        info = path.lstat()
+    except OSError:
+        raise compare_refusal("driver-missing", "%s is missing" % what)
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise compare_refusal("driver-not-regular", "%s is not a regular non-symlink file" % what)
+
+
+def retain_side(run_dir: Path, side: str, driver: Path, witness: Path) -> Tuple[Path, Path]:
+    """Copy one side's binaries into its own run subdirectory (same filesystem)."""
+    folder = run_dir / side
+    measure.mkdir_private(folder)
+    measure.mkdir_private(folder / "records")
+    copies = []
+    for source in (driver, witness):
+        copy = folder / source.name
+        if copy.exists() or copy.is_symlink():
+            raise refuse("receipt-already-exists", "retained binary already exists", "compare")
+        shutil.copyfile(str(source), str(copy))
+        os.chmod(str(copy), 0o700)
+        check_regular(copy, "retained binary")
+        copies.append(copy)
+    return copies[0], copies[1]
+
+
+def launch_clean(driver: Path, fixture: Path, sched: Dict[str, Any], variant: str, label: str,
+                 timeout: float, side_dir: Path,
+                 clock_ns: Callable[[], int]) -> Tuple[Dict[str, Any], int, int]:
+    """One fresh unsampled launch; a launch that is not clean is refused, never retried."""
+    argv = measure.driver_argv(driver, sched, fixture, measure.FIXTURE_SHA256, variant, label)
+    began = clock_ns()
+    outcome = measure.launch_driver(argv, timeout)
+    ended = clock_ns()
+    measure.retain_raw(side_dir, label, outcome.stdout)
+    record, stop = measure.classify_sample(label, outcome, sched)
+    if stop is not None:
+        raise compare_refusal("launch-not-clean", "%s: %s: %s" % (label, stop["kind"],
+                                                                  stop["cause"]))
+    assert record is not None
+    if record["variant"] != variant:
+        raise compare_refusal("launch-not-clean", "%s: variant differs" % label)
+    record["sample_id"] = label
+    record["record_sha256"] = hashlib.sha256(outcome.stdout).hexdigest()
+    return record, began, ended
+
+
+def reference_guest_work(root: Path, text: str, last_epoch: int) -> Dict[str, Any]:
+    path = Path(text)
+    path = path if path.is_absolute() else root / path
+    try:
+        raw = read_regular(path, RECEIPT_LIMIT, "receipt")
+    except BenchError as exc:
+        raise compare_refusal("reference-receipt-unreadable", exc.code)
+    validate_receipt(raw, root, False)
+    data = strict_json_bytes(raw, RECEIPT_LIMIT, "receipt")
+    if data["workload"]["last_epoch"] != last_epoch:
+        raise compare_refusal("guest-output-mismatch",
+                              "the reference receipt covers a different last epoch")
+    return {"path": measure.rel(path, root), "guest_work": data["guest_work"]}
+
+
+def paired_statistics(base: Sequence[int], cand: Sequence[int]) -> Tuple[Dict[str, Any], str]:
+    gains = [b - c for b, c in zip(base, cand)]
+    gain_stats = measure.stats(gains)
+    base_stats = measure.stats(base)
+    cand_stats = measure.stats(cand)
+    median_gain = gain_stats["median"]
+    if median_gain > 0 and median_gain > base_stats["spread"]:
+        result = RESULT_VERIFIED
+    elif median_gain < 0 and -median_gain > base_stats["spread"]:
+        result = RESULT_REGRESSION
+    else:
+        result = RESULT_PENDING
+    return {
+        "gains_ns": gains, "gain_signs": [measure.sign_of(g) for g in gains],
+        "gain": gain_stats, "baseline_elapsed": base_stats, "candidate_elapsed": cand_stats,
+        "relative_median_gain_percent": round(median_gain * 100.0 / base_stats["median"], 2),
+    }, result
+
+
+def check_revision(text: str, what: str) -> str:
+    if not isinstance(text, str) or REV_TEXT.match(text) is None:
+        raise MeasureError("arguments", "arguments-invalid",
+                           "%s is not a full lowercase 40-hex commit" % what)
+    return text
+
+
+def preflight_compare(root: Path, args: argparse.Namespace) -> Dict[str, Dict[str, Path]]:
+    revs = (check_revision(args.baseline_rev, "--baseline-rev"),
+            check_revision(args.candidate_rev, "--candidate-rev"))
+    del revs
+    measure.require_private_evidence(root)
+    paths: Dict[str, Dict[str, Path]] = {}
+    for side in SIDES:
+        entry = {}
+        for kind in ("driver", "witness"):
+            raw = Path(getattr(args, "%s_%s" % (side, kind)))
+            path = raw if raw.is_absolute() else root / raw
+            check_regular(path, "%s %s" % (side, kind))
+            measure.rel(path, root)
+            entry[kind] = path
+        paths[side] = entry
+    first, second = (paths[side]["driver"] for side in SIDES)
+    if Path(os.path.abspath(str(first))).parent == Path(os.path.abspath(str(second))).parent or \
+            first.resolve().parent == second.resolve().parent:
+        raise compare_refusal("variants-share-directory",
+                              "baseline and candidate drivers resolve into one directory")
+    if sha_file(first) == sha_file(second):
+        raise compare_refusal("variants-identical", "the two drivers have the same digest")
+    fixture = root / measure.FIXTURE_RELATIVE
+    if sha_file(fixture) != measure.FIXTURE_SHA256:
+        raise MeasureError("fixture", "image-sha-mismatch", measure.rel(fixture, root))
+    return paths
+
+
+def run_compare(root: Path, args: argparse.Namespace, *, evidence_root: Path,
+                sleep: Callable[[float], None] = time.sleep,
+                clock_ns: Callable[[], int] = time.monotonic_ns) -> Dict[str, Any]:
+    paths = preflight_compare(root, args)
+    fixture = root / measure.FIXTURE_RELATIVE
+    long_sched = long_schedule(root, args.last_epoch)
+    short_sched = measure.derive_schedule(root)
+    reference = reference_guest_work(root, args.reference_receipt, args.last_epoch)
+    load_before = load_average()
+    run_dir = measure.make_run_dir(evidence_root)
+    retained: Dict[str, Dict[str, Path]] = {}
+    for side in SIDES:
+        driver, witness = retain_side(run_dir, side, paths[side]["driver"],
+                                      paths[side]["witness"])
+        retained[side] = {"driver": driver, "witness": witness, "dir": run_dir / side}
+    measure.preflight_paths(root, retained["baseline"]["driver"], fixture,
+                            retained["baseline"]["witness"], run_dir)
+    digests = {side: {kind: sha_file(retained[side][kind]) for kind in ("driver", "witness")}
+               for side in SIDES}
+    uuids = {side: mach_uuid(retained[side]["driver"]) for side in SIDES}
+    equality: List[Dict[str, Any]] = []
+    launches: List[Dict[str, Any]] = []
+    windows = (("phase41-window", short_sched, "core"), ("long-core", long_sched, "core"),
+               ("long-core-pcm", long_sched, "core-pcm"))
+    long_core: Dict[str, Dict[str, Any]] = {}
+    for name, sched, variant in windows:
+        records: Dict[str, Dict[str, Any]] = {}
+        for side in SIDES:
+            label = "eq-%s-%s" % (name, side)
+            record, _began, _ended = launch_clean(
+                retained[side]["driver"], fixture, sched, variant, label, args.timeout,
+                retained[side]["dir"], clock_ns)
+            records[side] = record
+            launches.append({"id": label, "side": side, "stage": "equality", "window": name,
+                             "elapsed_ns": record["elapsed_ns"],
+                             "record_sha256": record["record_sha256"]})
+        work = measure.check_guest_work_equal(
+            [records["baseline"], records["candidate"]], measure.FIXTURE_SHA256,
+            measure.events_digest(sched["events"]))
+        if variant == "core-pcm":
+            for field in ("pcm_bytes", "pcm_sha256"):
+                work[field] = records["baseline"][field]
+        if name == "phase41-window":
+            for side in SIDES:
+                measure.witness_crosscheck(
+                    root, sched, retained[side]["witness"], fixture, measure.FIXTURE_SHA256,
+                    records[side], retained[side]["dir"], args.timeout)
+            work["witness_crosscheck"] = "both sides equal the witness"
+        if name == "long-core":
+            long_core = records
+            ref = reference["guest_work"]
+            for field in ("image_sha256", "events_sha256", "epoch_reached", "final_cycles",
+                          "retired_instructions", "frame_sha256", "ram_sha256"):
+                if records["baseline"][field] != ref[field]:
+                    raise compare_refusal("guest-output-mismatch",
+                                          "%s differs from the reference receipt" % field)
+        equality.append({"window": name, "variant": variant, "last_epoch": sched["last_epoch"],
+                         "work": work})
+    series: List[Dict[str, Any]] = []
+    base_elapsed: List[int] = []
+    cand_elapsed: List[int] = []
+    previous_end: Optional[int] = None
+    first_launch = True
+    pair_records: Dict[str, Dict[str, Any]] = {}
+    for pair, slots in enumerate(measure.abba_order(args.pairs)):
+        pair_records = {}
+        for slot in slots:
+            side = SIDES[0] if slot == "a" else SIDES[1]
+            label = "series-pair%d-%s" % (pair, slot)
+            if not first_launch:
+                sleep(measure.LAUNCH_GAP_SECONDS)
+            first_launch = False
+            record, began, ended = launch_clean(
+                retained[side]["driver"], fixture, long_sched, "core", label, args.timeout,
+                retained[side]["dir"], clock_ns)
+            if previous_end is not None and began - previous_end > measure.PAIR_GAP_MAX_NS:
+                raise compare_refusal("pair-gap-invalid", "gap before %s exceeds the limit"
+                                      % label)
+            previous_end = ended
+            measure.check_guest_work_equal([long_core["baseline"], record])
+            pair_records[slot] = record
+            launches.append({"id": label, "side": side, "stage": "series", "pair": pair,
+                             "slot": slot, "elapsed_ns": record["elapsed_ns"],
+                             "record_sha256": record["record_sha256"]})
+        base_elapsed.append(pair_records["a"]["elapsed_ns"])
+        cand_elapsed.append(pair_records["b"]["elapsed_ns"])
+        series.append({"pair": pair, "order": "".join(slots),
+                       "baseline_elapsed_ns": base_elapsed[-1],
+                       "candidate_elapsed_ns": cand_elapsed[-1],
+                       "gain_ns": base_elapsed[-1] - cand_elapsed[-1]})
+    statistics, result = paired_statistics(base_elapsed, cand_elapsed)
+    load_after = load_average()
+    for entry in series:
+        print("phase43-profile: compare pair=%d order=%s baseline_ns=%d candidate_ns=%d "
+              "gain_ns=%d sign=%s" % (entry["pair"], entry["order"], entry["baseline_elapsed_ns"],
+                                      entry["candidate_elapsed_ns"], entry["gain_ns"],
+                                      measure.sign_of(entry["gain_ns"])))
+    gain, base = statistics["gain"], statistics["baseline_elapsed"]
+    print("phase43-profile: compare gain_ns median=%s min=%s max=%s" % (
+        gain["median"], gain["min"], gain["max"]))
+    print("phase43-profile: compare baseline_ns median=%s min=%s max=%s spread=%s" % (
+        base["median"], base["min"], base["max"], base["spread"]))
+    print("phase43-profile: compare candidate_spread_ns=%s relative_median_gain_percent=%s" % (
+        statistics["candidate_elapsed"]["spread"], statistics["relative_median_gain_percent"]))
+    print("phase43-profile: compare load_average before=%.2f after=%.2f" % (
+        load_before, load_after))
+    print("phase43-profile: compare result=%s" % result)
+    receipt = {
+        "schema": COMPARE_SCHEMA,
+        "created_utc": datetime.datetime.now(datetime.timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"),
+        "ceiling": compare_ceiling(), "claim": COMPARE_CLAIM, "pairs": args.pairs,
+        "result": result, "equality": equality, "series": series, "statistics": statistics,
+        "reference_receipt": reference["path"], "launches": launches,
+        "host": {"system": platform.system(), "machine": platform.machine(),
+                 "load_average_before": round(load_before, 2),
+                 "load_average_after": round(load_after, 2)},
+        "baseline_rev": args.baseline_rev,
+        "baseline_driver_sha256": digests["baseline"]["driver"],
+        "baseline_macho_uuid": uuids["baseline"],
+        "baseline_witness_sha256": digests["baseline"]["witness"],
+        "candidate_rev": args.candidate_rev,
+        "candidate_driver_sha256": digests["candidate"]["driver"],
+        "candidate_macho_uuid": uuids["candidate"],
+        "candidate_witness_sha256": digests["candidate"]["witness"],
+        "retained": {side: {kind: measure.rel(retained[side][kind], root)
+                            for kind in ("driver", "witness")} for side in SIDES},
+    }
+    for side in SIDES:
+        for kind in ("driver", "witness"):
+            if sha_file(retained[side][kind]) != digests[side][kind]:
+                raise compare_refusal("profile-binary-changed",
+                                      "a retained binary changed during the run")
+    target = run_dir / COMPARE_RECEIPT_NAME
+    measure.write_receipt(target, receipt)
+    print("phase43-profile: compare ok receipt=%s" % measure.rel(target, root))
+    return receipt
+
+
+def compare_ceiling() -> Dict[str, Any]:
+    ceiling = ceiling_object()
+    ceiling["kind"] = "characterization-compare"
+    ceiling["scope"] = ("patched fast-boot image (sha256 %s), one host, headless, BIOS-none, "
+                        "ROM-only, two named builds on this workload on this host and nothing "
+                        "more" % measure.FIXTURE_SHA256)
+    return ceiling
+
+
+def compare_command(args: argparse.Namespace) -> int:
+    run_compare(measure.ROOT, args, evidence_root=measure.resolve_evidence_root(
+        args.evidence_root))
+    return 0
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:  # type: ignore[override]
         raise MeasureError("arguments", "arguments-invalid", message)
@@ -1384,6 +1681,18 @@ def build_parser() -> argparse.ArgumentParser:
                           help="validate the decision record and report whether PROF-03 is triggered")
     gate.add_argument("--decision", required=True)
     gate.add_argument("--leaf", default=None)
+    cmp_ = sub.add_parser("compare", help="matched ABBA comparison of two Release builds")
+    for side in SIDES:
+        cmp_.add_argument("--%s-driver" % side, required=True)
+        cmp_.add_argument("--%s-witness" % side, required=True)
+        cmp_.add_argument("--%s-rev" % side, required=True)
+    cmp_.add_argument("--reference-receipt", required=True)
+    cmp_.add_argument("--pairs", type=measure.bounded_int(PAIRS_MIN, PAIRS_MAX),
+                      default=PAIRS_MIN)
+    cmp_.add_argument("--last-epoch", type=measure.bounded_int(1, 255),
+                      default=DEFAULT_LAST_EPOCH)
+    cmp_.add_argument("--timeout", type=measure.bounded_float(1, 600), default=DEFAULT_TIMEOUT)
+    cmp_.add_argument("--evidence-root", default=DEFAULT_EVIDENCE_ROOT)
     decide = sub.add_parser("decide", help="render the decision record from a capture receipt")
     decide.add_argument("--receipt", required=True)
     decide.add_argument("--out", required=True)
@@ -1408,6 +1717,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return decide_command(args)
         if args.command == "prof03-gate":
             return prof03_gate_command(args)
+        if args.command == "compare":
+            return compare_command(args)
         raise MeasureError("arguments", "arguments-invalid",
                            "subcommand not available: %s" % (args.command,))
     except MeasureError as exc:
