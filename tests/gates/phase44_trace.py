@@ -877,6 +877,379 @@ SYNTHETIC_KINDS = (
     "blocked-rom-missing")
 
 
+# ---------------------------------------------------------------------------------------
+# Record validator (hermetic: reads only the record text; no Docker, no private evidence)
+# ---------------------------------------------------------------------------------------
+
+TOKEN = r"[a-z0-9]+(?:-[a-z0-9]+)*"
+NR = "not-run"
+NA = "not-applicable"
+HEX64 = r"[0-9a-f]{64}"
+HEADER_GRAMMAR = {
+    "schema": r"gamebloke\.phase44-trace/1",
+    "outcome": r"executed|blocked",
+    "blocked_reason": "none|" + "|".join(BLOCKED_REASONS),
+    "build_commit": r"[0-9a-f]{40}|" + NR,
+    "base_image_digest": r"sha256:" + HEX64 + "|" + NR,
+    "task_image_id": r"sha256:" + HEX64 + "|" + NR,
+    "binary_sha256": HEX64 + "|" + NR,
+    "toolchain": r"cmake=[A-Za-z0-9.+~-]+;gcc=[A-Za-z0-9.+~-]+;arch=[A-Za-z0-9_.+~-]+|" + NR,
+    "container_user": r"65534:65534|0:0|" + NR,
+    "profile": re.escape(PROFILE_TEXT) + "|" + NR,
+    "profile_version": str(PROFILE_VERSION) + "|" + NR,
+    "rom_sha256": HEX64 + "|omitted|" + NR,
+    "loader_admission": r"admitted|refused:" + TOKEN + "|" + NR,
+    "stop_reason": TOKEN + "|" + NA + "|" + NR,
+    "termination": TOKEN + "|" + NA + "|" + NR,
+    "cycles": r"(?:0|[1-9][0-9]*)|" + NA + "|" + NR,
+    "instructions": r"(?:0|[1-9][0-9]*)|" + NA + "|" + NR,
+    "first_stop_kind": r"swi|other|none|" + NA + "|" + NR,
+    "swi_isa": r"arm|thumb|" + NA + "|" + NR,
+    "swi_opcode": r"0x[0-9a-f]{8}|" + NA + "|" + NR,
+    "swi_comment": r"0x[0-9a-f]{6}|0x[0-9a-f]{2}|" + NA + "|" + NR,
+    "stop_pc": r"0x[0-9a-f]{8} \((?:exception-trace|driver)\)|not-observed|" + NA + "|" + NR,
+    "frame_state": r"invalid|incomplete|valid|" + NA + "|" + NR,
+    "frame_reason": TOKEN + "|" + NA + "|" + NR,
+    "presentation": r"not-observed",
+    "backup_region_access": r"none-observed|observed|indeterminate|" + NA + "|" + NR,
+    "backup_scope": (r"up-to-first-stop records=[0-9]+|up-to-trace-record [0-9]+|no-bus-trace|"
+                     + NA + "|" + NR),
+    "attempts": r"[0-9]+",
+    "controls": r"pass|fail|not-run",
+    "cleanup": r"image-removed|nothing-created",
+}
+HEADER_PINNED = {"presentation_reason": PRESENTATION_REASON,
+                 "owner_observation": OWNER_OBSERVATION, "claim": CLAIM}
+OVERREACH_TERMS = ("playab", "compatib", "accura", "hardware", "audible", "real-time",
+                   "frontend", "black screen is", "caused by")
+BACKUP_PHRASES = ("no save device", "does not use a save", "save-less", "uses no save",
+                  "none observed")
+PINNED_LINES = frozenset(
+    ["claim: " + CLAIM, "presentation_reason: " + PRESENTATION_REASON,
+     "| presentation | not-observed | %s; %s |" % (PRESENTATION_REASON, OWNER_OBSERVATION)]
+    + ["- " + text for text in LIMITATIONS])
+HEADER_RE = re.compile(r"^([a-z0-9_]+): (.+)$")
+HASH_RE = re.compile("^" + HEX64 + "$")
+FIRST_SCOPE = re.compile(r"^up-to-first-stop records=([0-9]+)$")
+TRACE_SCOPE = re.compile(r"^up-to-trace-record ([0-9]+)$")
+
+
+def record_refusal(code: str, detail: str) -> TraceError:
+    return refuse(code, detail)
+
+
+def check_record_hygiene(text: str) -> None:
+    bad = HOME_PATTERN.search(text) is not None or CREDENTIAL_PATTERN.search(text) is not None \
+        or CREDENTIAL_ASSIGN.search(text) is not None
+    for found in EMAIL_PATTERN.finditer(text):
+        if EMAIL_ALLOWED.search(found.group(0)) is None:
+            bad = True
+    if bad:
+        raise record_refusal("record-hygiene", "the record holds a home path, an email "
+                             "address or a credential-shaped token")
+
+
+def _split_row(line: str) -> List[str]:
+    if not (line.startswith("| ") and line.endswith(" |")):
+        raise record_refusal("record-malformed", "a table row is not delimited by pipes")
+    return line[2:-2].split(" | ")
+
+
+def parse_record(text: str) -> Any:
+    """Return (header dict, {section: [data rows]}, limitation bullets) or refuse."""
+    if not text.endswith("\n"):
+        raise record_refusal("record-malformed", "the record does not end in a newline")
+    lines = text[:-1].split("\n")
+    if not lines or lines[0] != "---" or "---" not in lines[1:]:
+        raise record_refusal("record-malformed", "front matter is missing or unclosed")
+    close = lines.index("---", 1)
+    header: Dict[str, str] = {}
+    order: List[str] = []
+    for line in lines[1:close]:
+        found = HEADER_RE.match(line)
+        if found is None:
+            raise record_refusal("record-malformed", "a header line is not 'key: value'")
+        order.append(found.group(1))
+        header[found.group(1)] = found.group(2)
+    if len(set(order)) != len(order):
+        raise record_refusal("record-malformed", "a header key is repeated")
+    if order != list(HEADER_KEYS):
+        if order == [k for k in HEADER_KEYS if k != "claim"]:
+            raise record_refusal("record-claim-changed", "the claim line is missing")
+        raise record_refusal("record-malformed", "header keys differ from the fixed ordered set")
+    body = lines[close + 1:]
+    sections: Dict[str, List[str]] = {}
+    names: List[str] = []
+    current: Optional[str] = None
+    for line in body:
+        if line.startswith("## "):
+            current = line[3:]
+            names.append(current)
+            sections[current] = []
+        elif line == "":
+            continue
+        elif current is None:
+            raise record_refusal("record-malformed", "text before the first section")
+        else:
+            sections[current].append(line)
+    if names != list(SECTIONS):
+        raise record_refusal("record-malformed", "sections differ from the fixed ordered set")
+    tables: Dict[str, List[List[str]]] = {}
+    for name, columns in (("Observations", OBSERVATION_COLUMNS), ("Controls", CONTROL_COLUMNS),
+                          ("Attempts", ATTEMPT_COLUMNS)):
+        rows = sections[name]
+        if len(rows) < 2 or _split_row(rows[0]) != list(columns) \
+                or _split_row(rows[1]) != ["---"] * len(columns):
+            raise record_refusal("record-malformed", name + " table columns are wrong")
+        parsed = [_split_row(row) for row in rows[2:]]
+        if any(len(row) != len(columns) for row in parsed):
+            raise record_refusal("record-malformed", name + " table row width is wrong")
+        tables[name] = parsed
+    bullets = sections["Limitations"]
+    if any(not bullet.startswith("- ") for bullet in bullets):
+        raise record_refusal("record-malformed", "Limitations holds a non-bullet line")
+    return header, tables, [bullet[2:] for bullet in bullets]
+
+
+def _check_header_values(header: Dict[str, str]) -> None:
+    for key, pattern in HEADER_GRAMMAR.items():
+        if re.fullmatch(pattern, header[key]) is None:
+            raise record_refusal("record-header-value", "grammar violation in " + key)
+    if header["outcome"] != "executed":
+        return
+    if header["loader_admission"].startswith("refused:"):
+        for key in OBSERVATION_KEYS[1:]:
+            if header[key] != NA:
+                raise record_refusal("record-header-value",
+                                     "a refused loader leaves %s not-applicable" % key)
+    elif header["loader_admission"] == "admitted":
+        for key in ("stop_reason", "termination", "cycles", "instructions", "frame_state",
+                    "frame_reason", "backup_region_access", "backup_scope"):
+            if header[key] in (NA, NR):
+                raise record_refusal("record-header-value", "an admitted run needs " + key)
+        if header["first_stop_kind"] not in ("swi", "other", "none"):
+            raise record_refusal("record-header-value", "an admitted run needs a stop kind")
+
+
+def _derived_controls(rows: Sequence[Sequence[str]]) -> str:
+    results = [row[3] for row in rows]
+    if "fail" in results:
+        return "fail"
+    if results and all(result == "pass" for result in results):
+        return "pass"
+    return NR
+
+
+def _check_blocked(header: Dict[str, str], controls: Sequence[Sequence[str]]) -> None:
+    def bad(detail: str) -> TraceError:
+        return record_refusal("record-blocked-inconsistent", detail)
+
+    outcome, reason = header["outcome"], header["blocked_reason"]
+    if outcome == "executed":
+        if reason != "none":
+            raise bad("an executed record carries a blocked_reason")
+        for key in IDENTITY_KEYS + OBSERVATION_KEYS + ("rom_sha256",):
+            if header[key] == NR:
+                raise bad("an executed record holds a not-run value in " + key)
+        return
+    if reason == "none":
+        raise bad("a blocked record needs a blocked_reason")
+    for key in OBSERVATION_KEYS + ("rom_sha256",):
+        if header[key] != NR:
+            raise bad("a blocked record holds an observation value in " + key)
+    if header["attempts"] != "0":
+        raise bad("a blocked record has attempts")
+    if reason in NO_BUILD_REASONS:
+        allowed = ("build_commit", "base_image_digest") if reason == "image-build-failed" else ()
+        for key in IDENTITY_KEYS:
+            if header[key] != NR and key not in allowed:
+                raise bad("identity key %s exists for a build that never happened" % key)
+    else:
+        for key in IDENTITY_KEYS:
+            if header[key] == NR:
+                raise bad("identity key %s is missing after the build" % key)
+    derived = _derived_controls(controls)
+    if derived != header["controls"]:
+        raise bad("the controls header disagrees with the Controls table")
+    if reason in NO_BUILD_REASONS:
+        if header["controls"] != NR:
+            raise bad("controls cannot have run for a build that never happened")
+        return
+    failing = [row[0] for row in controls if row[3] == "fail"]
+    if reason in ("control-failed", "inspect-mismatch", "parity-failed"):
+        if not failing or CONTROL_REASON.get(failing[0]) != reason:
+            raise bad("blocked_reason does not match the first failing control")
+    elif reason == "rom-unreadable-in-container":
+        if failing and CONTROL_REASON.get(failing[0]) != reason:
+            raise bad("blocked_reason does not match the first failing control")
+        if not failing and derived != "pass":
+            raise bad("rom-unreadable-in-container needs the controls to pass or decoy to fail")
+    else:
+        if derived != "pass":
+            raise bad("rom-missing needs every control to pass")
+
+
+def _check_controls(header: Dict[str, str], rows: Sequence[Sequence[str]]) -> None:
+    def bad(detail: str) -> TraceError:
+        return record_refusal("record-controls", detail)
+
+    if [row[0] for row in rows] != list(CONTROL_IDS):
+        raise bad("the Controls table lacks a control id or lists it out of order")
+    for row in rows:
+        control_id, expect, observed, result = row
+        if expect != CONTROL_EXPECT[control_id]:
+            raise bad("expect differs from the fixed value for " + control_id)
+        if result not in ("pass", "fail", "not-run"):
+            raise bad("result is not pass, fail or not-run for " + control_id)
+        if result == "pass" and observed != expect:
+            raise bad("a pass row observed something else for " + control_id)
+        if result == "fail" and observed in (expect, NR):
+            raise bad("a fail row observed the expected value for " + control_id)
+        if result == "not-run" and observed != NR:
+            raise bad("a not-run row has an observed value for " + control_id)
+        if header["outcome"] == "executed" and result != "pass":
+            raise bad("an executed record needs every control to pass")
+
+
+def _check_swi(header: Dict[str, str]) -> None:
+    def bad(detail: str) -> TraceError:
+        return record_refusal("record-swi-mismatch", detail)
+
+    if header["loader_admission"] != "admitted":
+        return
+    kind = header["first_stop_kind"]
+    if (kind == "swi") != (header["stop_reason"] == "no-bios-swi"):
+        raise bad("first_stop_kind and stop_reason disagree about an SWI stop")
+    fields = (header["swi_isa"], header["swi_opcode"], header["swi_comment"])
+    if kind != "swi":
+        if any(value != NA for value in fields):
+            raise bad("SWI fields are present although the first stop is not an SWI")
+        return
+    if any(value in (NA, NR) for value in fields):
+        raise bad("an SWI stop needs the isa, opcode and comment")
+    decoded = decode_swi({"category": CATEGORY_EXCEPTION, "exception_kind": EXCEPTION_SWI,
+                          "opcode": int(header["swi_opcode"], 16), "instruction_address": 0})
+    if decoded is None or decoded["isa"] != header["swi_isa"] \
+            or decoded["comment"] != header["swi_comment"]:
+        raise bad("isa and comment do not recompute from the opcode")
+    if header["stop_pc"].startswith("0x") is False:
+        raise bad("an SWI stop needs a stop_pc with its source")
+
+
+def _check_attempts(header: Dict[str, str], rows: Sequence[Sequence[str]]) -> None:
+    def bad(detail: str) -> TraceError:
+        return record_refusal("record-attempts", detail)
+
+    if header["outcome"] == "blocked":
+        if rows:
+            raise bad("a blocked record has attempt rows")
+        return
+    if [row[0] for row in rows] != [str(i + 1) for i in range(len(rows))] \
+            or str(len(rows)) != header["attempts"]:
+        raise bad("rows are not numbered 1..N or differ from the attempts header")
+    refused = header["loader_admission"].startswith("refused:")
+    if refused and len(rows) != 1:
+        raise bad("a refused loader has exactly one attempt")
+    if not refused and len(rows) not in (3, 4):
+        raise bad("an admitted run has three or four attempts")
+    for index, row in enumerate(rows):
+        if row[1] != ATTEMPT_TOOLS[index] or row[2] != ATTEMPT_ROLES[index]:
+            raise bad("attempt %d has the wrong tool or role" % (index + 1))
+        for cell in (row[5], row[6]):
+            if DECIMAL.match(cell) is None:
+                raise bad("cycles or instructions is not a decimal")
+        if row[1] == "driver" or index > 0:
+            counted = row[7] == "none"
+            if counted != (row[8] == "none") or (not counted and (
+                    DECIMAL.match(row[7]) is None or row[8] not in ("true", "false"))):
+                raise bad("trace_count and trace_complete are inconsistent")
+        elif row[7] != "none" or row[8] != "none":
+            raise bad("the baseline trace columns must be none")
+        if HASH_RE.match(row[9]) is None or (row[10] != "none"
+                                              and HASH_RE.match(row[10]) is None):
+            raise bad("a digest column is malformed")
+    base = rows[0]
+    if refused:
+        return
+    if base[4] != header["stop_reason"] or base[5] != header["cycles"] \
+            or base[6] != header["instructions"]:
+        raise bad("the baseline row differs from the header")
+    if (header["first_stop_kind"] == "none") != (base[3] == "TIMEOUT"):
+        raise bad("a cycle-budget stop and the baseline status disagree")
+    solid = [row for row in rows if row[4] != TRACE_FULL]
+    for other in solid[1:]:
+        if (other[3], other[4], other[5], other[6]) != (solid[0][3], solid[0][4], solid[0][5],
+                                                       solid[0][6]):
+            raise bad("attempts disagree on status, reason, cycles or instructions")
+    pc = header["stop_pc"]
+    if pc.endswith("(exception-trace)"):
+        if rows[1][7] == "none" or int(rows[1][7]) < 1:
+            raise bad("the stop_pc source exception attempt has no trace record")
+    elif pc.endswith("(driver)") and len(rows) != 4:
+        raise bad("the stop_pc source is a driver attempt that does not exist")
+
+
+def _check_backup(header: Dict[str, str], rows: Sequence[Sequence[str]]) -> None:
+    def bad(detail: str) -> TraceError:
+        return record_refusal("record-backup", detail)
+
+    if header["outcome"] == "blocked" or header["loader_admission"].startswith("refused:"):
+        return
+    access, scope = header["backup_region_access"], header["backup_scope"]
+    source = rows[3] if len(rows) > 3 else rows[2]
+    if access == "indeterminate" or scope == "no-bus-trace":
+        if access != "indeterminate" or scope != "no-bus-trace" or source[7] != "none":
+            raise bad("indeterminate needs no-bus-trace and no bus trace row")
+        return
+    first, within = FIRST_SCOPE.match(scope), TRACE_SCOPE.match(scope)
+    if access not in ("none-observed", "observed") or (first is None and within is None):
+        raise bad("a backup statement needs a scope of the allowed grammar")
+    found = first or within
+    assert found is not None
+    if source[7] == "none" or int(found.group(1)) != int(source[7]):
+        raise bad("the scope record count differs from the source attempt row")
+    if first is not None and (source[4] == TRACE_FULL or source[8] != "true"
+                              or header["first_stop_kind"] not in ("swi", "other")):
+        raise bad("up-to-first-stop needs a complete trace and a guest stop")
+
+
+def validate_record(text: str) -> str:
+    """Hermetic validation of one tracked record; returns a one-line summary or refuses."""
+    check_record_hygiene(text)
+    for line in text.split("\n"):
+        if line in PINNED_LINES:
+            continue
+        lowered = line.lower()
+        if any(term in lowered for term in OVERREACH_TERMS):
+            raise record_refusal("record-claim-overreach",
+                                 "a line outside the pinned text makes an unsupported claim")
+        if any(phrase in lowered for phrase in BACKUP_PHRASES):
+            raise record_refusal("record-backup-overclaim",
+                                 "a line states a save-device conclusion the trace cannot support")
+    header, tables, bullets = parse_record(text)
+    _check_header_values(header)
+    for key, pinned in HEADER_PINNED.items():
+        if header[key] != pinned:
+            raise record_refusal("record-claim-changed", key + " differs from the pinned text")
+    if bullets != list(LIMITATIONS):
+        raise record_refusal("record-claim-changed", "the Limitations bullets differ")
+    _check_blocked(header, tables["Controls"])
+    _check_controls(header, tables["Controls"])
+    _check_swi(header)
+    _check_attempts(header, tables["Attempts"])
+    _check_backup(header, tables["Attempts"])
+    if tables["Observations"] != observation_rows(header):
+        raise record_refusal("record-observations",
+                             "the Observations table differs from the header")
+    if header["outcome"] == "executed" and header["cleanup"] != "image-removed":
+        raise record_refusal("record-cleanup", "an executed record needs cleanup image-removed")
+    if header["outcome"] == "blocked":
+        return "outcome=blocked blocked_reason=" + header["blocked_reason"]
+    return "outcome=executed stop_reason=" + header["stop_reason"] \
+        if header["loader_admission"] == "admitted" else "outcome=executed " \
+        + header["loader_admission"]
+
+
 def canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, indent=2, ensure_ascii=True, allow_nan=False)
 
@@ -911,6 +1284,7 @@ def command_synthetic_observation(args: argparse.Namespace) -> int:
 def command_render_record(args: argparse.Namespace) -> int:
     raw = read_regular(Path(args.observation), STDOUT_LIMIT, "observation file")
     text = render_record(strict_json_bytes(raw, STDOUT_LIMIT, "observation"))
+    validate_record(text)
     try:
         fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     except OSError as exc:
@@ -918,6 +1292,17 @@ def command_render_record(args: argparse.Namespace) -> int:
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
         stream.write(text)
     os.chmod(args.out, 0o644)
+    return 0
+
+
+def command_validate_record(args: argparse.Namespace) -> int:
+    raw = read_regular(Path(args.record), STDOUT_LIMIT, "record file")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise record_refusal("record-malformed", "the record is not UTF-8")
+    print("validate-record ok")
+    print(validate_record(text))
     return 0
 
 
@@ -936,6 +1321,9 @@ def build_parser() -> argparse.ArgumentParser:
                            help="print a synthetic observation object of one kind")
     synth.add_argument("--kind", required=True, choices=SYNTHETIC_KINDS)
     synth.set_defaults(handler=command_synthetic_observation)
+    check = sub.add_parser("validate-record", help="validate a tracked record hermetically")
+    check.add_argument("--record", required=True)
+    check.set_defaults(handler=command_validate_record)
     render = sub.add_parser("render-record", help="render a tracked record from an observation")
     render.add_argument("--observation", required=True)
     render.add_argument("--out", required=True)
@@ -948,7 +1336,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         return int(args.handler(args))
     except BenchError as exc:
-        print("refused: %s" % exc.code, file=sys.stderr)
+        print("refused: %s: %s" % (exc.code, exc.detail), file=sys.stderr)
         return int(getattr(exc, "exit_code", 2))
 
 
