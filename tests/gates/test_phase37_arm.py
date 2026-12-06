@@ -45,12 +45,13 @@ class OverlayTests(unittest.TestCase):
         self.tree = Tree(self._tmp.name)
 
     def test_widening_guard(self):
-        self.assertEqual(arm.LIVE_UNCHECKED, frozenset({"AGENTS.md", "tests/inventory/ci.txt"}))
+        self.assertEqual(arm.LIVE_UNCHECKED, frozenset({"AGENTS.md", "tests/inventory/ci.txt",
+                                                     "adapters/libretro/gamebloke_libretro.c"}))
 
     def test_identical_tree_passes(self):
         overlays, unchecked = arm.verify_owner_overlays(self.tree.root, self.tree.supplement)
         self.assertEqual(set(overlays), set(arm.OWNER_FILES))
-        self.assertEqual(set(unchecked), {"AGENTS.md", "tests/inventory/ci.txt"})
+        self.assertEqual(set(unchecked), {"AGENTS.md", "tests/inventory/ci.txt", "adapters/libretro/gamebloke_libretro.c"})
         self.assertTrue(all(info["matches"] for info in unchecked.values()))
 
     def test_agents_drift_passes_and_is_recorded(self):
@@ -75,6 +76,33 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(info["live_sha256"], live)
         self.assertEqual(info["supplement_sha256"], pinned)
         self.assertEqual(overlays[rel], live)
+
+    def test_adapter_drift_passes_and_is_recorded(self):
+        rel = "adapters/libretro/gamebloke_libretro.c"
+        self.tree.drift_live(rel)
+        overlays, unchecked = arm.verify_owner_overlays(self.tree.root, self.tree.supplement)
+        info = unchecked[rel]
+        self.assertFalse(info["matches"])
+        live = hashlib.sha256(content(rel, "drift")).hexdigest()
+        pinned = hashlib.sha256(content(rel)).hexdigest()
+        self.assertEqual(info["live_sha256"], live)
+        self.assertEqual(info["supplement_sha256"], pinned)
+        self.assertEqual(overlays[rel], live)
+
+    def test_first_use_doc_drift_still_refuses(self):
+        rel = "docs/retroarch-first-use.md"
+        self.tree.drift_live(rel)
+        with self.assertRaises(arm.ArmError) as caught:
+            arm.verify_owner_overlays(self.tree.root, self.tree.supplement)
+        self.assertEqual(caught.exception.code, "owner-overlay-mismatch")
+        self.assertEqual(caught.exception.detail, rel)
+
+    def test_combined_adapter_and_cmakelists_drift_names_cmakelists(self):
+        self.tree.drift_live("adapters/libretro/gamebloke_libretro.c")
+        self.tree.drift_live("CMakeLists.txt")
+        with self.assertRaises(arm.ArmError) as caught:
+            arm.verify_owner_overlays(self.tree.root, self.tree.supplement)
+        self.assertEqual(caught.exception.detail, "CMakeLists.txt")
 
     def test_every_other_owner_file_still_refuses(self):
         for rel in arm.OWNER_FILES:
@@ -138,6 +166,19 @@ class PreflightTests(unittest.TestCase):
         result = arm.owner_preflight(self.tree.root)
         self.assertEqual(result["owner_files"], len(arm.OWNER_FILES))
         self.assertFalse(result["live_unchecked"]["tests/inventory/ci.txt"]["matches"])
+
+    def test_adapter_drift_passes(self):
+        rel = "adapters/libretro/gamebloke_libretro.c"
+        self.tree.drift_live(rel)
+        result = arm.owner_preflight(self.tree.root)
+        self.assertEqual(result["owner_files"], len(arm.OWNER_FILES))
+        self.assertFalse(result["live_unchecked"][rel]["matches"])
+
+    def test_first_use_doc_drift_refuses(self):
+        self.tree.drift_live("docs/retroarch-first-use.md")
+        error = self.refusal()
+        self.assertEqual(error.code, "owner-file-drifted")
+        self.assertIn("docs/retroarch-first-use.md", error.detail)
 
     def test_build_file_drift_refuses(self):
         self.tree.drift_live("CMakeLists.txt")
