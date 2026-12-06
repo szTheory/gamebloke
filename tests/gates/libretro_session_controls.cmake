@@ -319,5 +319,81 @@ foreach(dups IN ITEMS 0 140)
   expect_pass(video-hash-duplicates-${dups} "${r}")
 endforeach()
 
+# --- doc-claim: the docs state their ceiling and make no overclaim ------------
+# Fixed-string checks only (string(FIND)); doc text never becomes a pattern.
+set(DOC_CEILING
+  "This is not a playability, audible-output, or RetroArch frontend-qualification claim.")
+set(DOC_FORBIDDEN
+  "is playable" "plays correctly" "playable in retroarch"
+  "audible output is verified" "qualified in retroarch" "runs at full speed"
+  "meets real time" "real-time speed is achieved"
+  "frontend qualification is established")
+
+# out receives PASS or "FAIL <reason>" with reason one of doc-heading-missing,
+# doc-fragment-missing, doc-ceiling-missing, doc-overclaim.
+function(doc_claim_check out text heading)
+  set(padded "\n${text}\n")
+  string(FIND "${padded}" "\n${heading}\n" at)
+  if(at EQUAL -1)
+    set(${out} "FAIL doc-heading-missing" PARENT_SCOPE)
+    return()
+  endif()
+  foreach(fragment IN LISTS ARGN)
+    string(FIND "${text}" "${fragment}" at)
+    if(at EQUAL -1)
+      set(${out} "FAIL doc-fragment-missing" PARENT_SCOPE)
+      return()
+    endif()
+  endforeach()
+  string(FIND "${text}" "${DOC_CEILING}" at)
+  if(at EQUAL -1)
+    set(${out} "FAIL doc-ceiling-missing" PARENT_SCOPE)
+    return()
+  endif()
+  string(TOLOWER "${text}" lowered)
+  foreach(phrase IN LISTS DOC_FORBIDDEN)
+    string(FIND "${lowered}" "${phrase}" at)
+    if(NOT at EQUAL -1)
+      set(${out} "FAIL doc-overclaim" PARENT_SCOPE)
+      return()
+    endif()
+  endforeach()
+  set(${out} PASS PARENT_SCOPE)
+endfunction()
+
+# Synthetic negative controls first: the check must be able to fail.
+set(syn_head "## Synthetic heading")
+set(syn_good "intro\n${syn_head}\nalpha beta gamma\n${DOC_CEILING}\n")
+doc_claim_check(r "${syn_good}" "${syn_head}" "alpha" "gamma")
+expect_pass(doc-claim-synthetic-good "${r}")
+doc_claim_check(r "intro\nalpha beta gamma\n${DOC_CEILING}\n" "${syn_head}" "alpha")
+expect_fail(doc-claim-heading-missing "${r}" "doc-heading-missing")
+doc_claim_check(r "${syn_good}" "${syn_head}" "alpha" "delta")
+expect_fail(doc-claim-fragment-missing "${r}" "doc-fragment-missing")
+doc_claim_check(r "intro\n${syn_head}\nalpha beta gamma\n" "${syn_head}" "alpha")
+expect_fail(doc-claim-ceiling-missing "${r}" "doc-ceiling-missing")
+doc_claim_check(r "${syn_good}The core PLAYS CORRECTLY.\n" "${syn_head}" "alpha")
+expect_fail(doc-claim-overclaim-case-insensitive "${r}" "doc-overclaim")
+foreach(phrase IN LISTS DOC_FORBIDDEN)
+  doc_claim_check(r "${syn_good}x ${phrase} y\n" "${syn_head}" "alpha")
+  expect_fail("doc-claim-overclaim:${phrase}" "${r}" "doc-overclaim")
+endforeach()
+
+# Real docs.
+file(READ "${SRC}/docs/verification.md" doc_verification)
+file(READ "${SRC}/docs/verify.md" doc_verify)
+doc_claim_check(r "${doc_verification}" "## Libretro session report"
+  "core_duty_permille" "never thresholded" "consumer-defined" "derived"
+  "within 2 frames" "capture completeness")
+expect_pass(doc-claim-verification-session "${r}")
+doc_claim_check(r "${doc_verify}" "### Libretro session gates"
+  "homebrew.rkanoid.libretro-session"
+  "homebrew.rkanoid.libretro-session-controls" "diagnostics-arm"
+  "never thresholded")
+expect_pass(doc-claim-verify-gates "${r}")
+doc_claim_check(r "${doc_verification}" "## When the core runs slower than real time"
+  "no internal pacing" "8192-frame audio queue" "retro_run")
+expect_pass(doc-claim-verification-slow-core "${r}")
+
 get_property(total GLOBAL PROPERTY CTL_CASES)
 message(STATUS "libretro-session-controls: cases=${total} all-ok")
