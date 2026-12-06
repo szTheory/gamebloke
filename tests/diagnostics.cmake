@@ -144,6 +144,13 @@ if(GBL_LANE STREQUAL "diagnostics" AND GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
       runner/sha256.c)
     target_include_directories(rkanoid_measure PRIVATE include src runner)
     target_link_libraries(rkanoid_measure PRIVATE gamebloke_core gbl_warnings)
+    # Headless Libretro session consumer: exercises only the built module, so
+    # it links no core library and needs no gamebloke include directory.
+    add_executable(libretro_session
+      tests/libretro_session.c
+      runner/sha256.c)
+    target_include_directories(libretro_session PRIVATE runner third_party/libretro)
+    target_link_libraries(libretro_session PRIVATE gbl_warnings ${CMAKE_DL_LIBS})
     set_tests_properties(homebrew.rkanoid.gameplay PROPERTIES
       ENVIRONMENT
         "GBL_PHASE35_OUTPUT=${CMAKE_BINARY_DIR}/phase35-armed/collection.json;GBL_PHASE35_SAMPLES=1")
