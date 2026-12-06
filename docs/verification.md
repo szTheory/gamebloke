@@ -733,6 +733,13 @@ clone has no private evidence, so `capture` refuses with
 after the driver rebuild and is not repaired. `build-variant` and `compare`
 exist because a leaf was promoted; they build a committed revision in its own
 build directory and run matched ABBA pairs after an equal-guest-work stage.
+`decide` refuses a receipt captured with `--driver` or from a non-Release
+build. A variant directory is one-shot: a failed `build-variant` removes its
+partial directories, and a successful one writes `variant.json` (revision and
+binary digests) next to the driver. `compare` requires each revision to resolve
+to a commit, checks it against that file when present, and records the result
+as `baseline_rev_binding` and `candidate_rev_binding` (`variant-sidecar` or
+`unbound`).
 
 ### Decision record
 

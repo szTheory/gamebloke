@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import hashlib
+import json
 import math
 import os
 import platform
@@ -1380,6 +1381,10 @@ def decide_command(args: argparse.Namespace) -> int:
     target = safe_output(root, args.out)
     validate_receipt(raw, root, True)
     data = strict_json_bytes(raw, RECEIPT_LIMIT, "receipt")
+    if data["driver"]["override"] is not False or data["host"]["build_type"] != "Release":
+        raise decision_refusal("decision-driver-override", "the receipt was captured from an "
+                               "override driver or a non-Release build; a decision record is "
+                               "made only from a Release build the capture built itself")
     text, verdict, promoted = render_from_receipt(data)
     validate_decision(text, root)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
@@ -1510,14 +1515,62 @@ def check_revision(text: str, what: str) -> str:
     return text
 
 
-def preflight_compare(root: Path, args: argparse.Namespace) -> Dict[str, Dict[str, Path]]:
-    revs = (check_revision(args.baseline_rev, "--baseline-rev"),
-            check_revision(args.candidate_rev, "--candidate-rev"))
-    del revs
+VARIANT_SCHEMA = "gamebloke.phase43-variant/1"
+VARIANT_SIDECAR = "variant.json"
+VARIANT_KEYS = frozenset(("schema", "rev", "driver_sha256", "witness_sha256"))
+
+
+def rev_resolves(root: Path, rev: str) -> bool:
+    """True when the full revision names a commit in this repository (the seam for git)."""
+    code, _text = run_process(["git", "cat-file", "-e", rev + "^{commit}"], root, 60.0)
+    return code == 0
+
+
+def read_variant_identity(driver: Path) -> Optional[Dict[str, str]]:
+    """The identity `build-variant` recorded next to a driver, or None when there is none."""
+    path = driver.parent / VARIANT_SIDECAR
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_size > 4096:
+        raise compare_refusal("variant-identity-invalid", "the variant sidecar is not a small "
+                              "regular file")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise compare_refusal("variant-identity-invalid", "the variant sidecar is not JSON")
+    if not isinstance(data, dict) or set(data) != VARIANT_KEYS or \
+            data["schema"] != VARIANT_SCHEMA or any(not isinstance(v, str)
+                                                    for v in data.values()):
+        raise compare_refusal("variant-identity-invalid", "the variant sidecar keys differ")
+    return data
+
+
+def check_side_identity(root: Path, side: str, rev: str, driver: Path, witness: Path
+                        ) -> str:
+    """Bind a side's revision to its build: the revision must resolve, and when the driver
+    came from `build-variant` its recorded revision and digests must equal the arguments."""
+    if not rev_resolves(root, rev):
+        raise compare_refusal("revision-unresolved", "%s revision is not a commit in this "
+                              "repository" % side)
+    identity = read_variant_identity(driver)
+    if identity is None:
+        return "unbound"
+    if identity["rev"] != rev or identity["driver_sha256"] != sha_file(driver) or \
+            identity["witness_sha256"] != sha_file(witness):
+        raise compare_refusal("variant-identity-mismatch", "%s revision or binaries differ from "
+                              "what build-variant recorded" % side)
+    return "variant-sidecar"
+
+
+def preflight_compare(root: Path, args: argparse.Namespace) -> Dict[str, Dict[str, Any]]:
+    revs = {"baseline": check_revision(args.baseline_rev, "--baseline-rev"),
+            "candidate": check_revision(args.candidate_rev, "--candidate-rev")}
     measure.require_private_evidence(root)
-    paths: Dict[str, Dict[str, Path]] = {}
+    paths: Dict[str, Dict[str, Any]] = {}
     for side in SIDES:
-        entry = {}
+        entry: Dict[str, Any] = {}
         for kind in ("driver", "witness"):
             raw = Path(getattr(args, "%s_%s" % (side, kind)))
             path = raw if raw.is_absolute() else root / raw
@@ -1525,6 +1578,8 @@ def preflight_compare(root: Path, args: argparse.Namespace) -> Dict[str, Dict[st
             measure.rel(path, root)
             entry[kind] = path
         paths[side] = entry
+        entry["binding"] = check_side_identity(root, side, revs[side], entry["driver"],
+                                               entry["witness"])
     first, second = (paths[side]["driver"] for side in SIDES)
     if Path(os.path.abspath(str(first))).parent == Path(os.path.abspath(str(second))).parent or \
             first.resolve().parent == second.resolve().parent:
@@ -1655,11 +1710,11 @@ def run_compare(root: Path, args: argparse.Namespace, *, evidence_root: Path,
         "host": {"system": platform.system(), "machine": platform.machine(),
                  "load_average_before": round(load_before, 2),
                  "load_average_after": round(load_after, 2)},
-        "baseline_rev": args.baseline_rev,
+        "baseline_rev": args.baseline_rev, "baseline_rev_binding": paths["baseline"]["binding"],
         "baseline_driver_sha256": digests["baseline"]["driver"],
         "baseline_macho_uuid": uuids["baseline"],
         "baseline_witness_sha256": digests["baseline"]["witness"],
-        "candidate_rev": args.candidate_rev,
+        "candidate_rev": args.candidate_rev, "candidate_rev_binding": paths["candidate"]["binding"],
         "candidate_driver_sha256": digests["candidate"]["driver"],
         "candidate_macho_uuid": uuids["candidate"],
         "candidate_witness_sha256": digests["candidate"]["witness"],
@@ -1711,6 +1766,49 @@ def must_run(argv: Sequence[str], cwd: Path, what: str) -> str:
     return text
 
 
+def remove_worktree(root: Path, src_dir: Path) -> Optional[str]:
+    """Remove the temporary worktree; return a description of a failure, never raise."""
+    try:
+        code, text = run_process(["git", "worktree", "remove", "--force", str(src_dir)],
+                                 root, 120.0)
+    except Exception as exc:  # noqa: BLE001 - cleanup must not replace the real error
+        return "worktree remove: %s" % str(getattr(exc, "detail", exc))[-300:]
+    if code != 0:
+        return "worktree remove exit %d: %s" % (code, text[-300:])
+    return None
+
+
+def discard_variant(root: Path, out_dir: Path, src_dir: Path) -> None:
+    """Leave no partial variant behind (a retry would refuse with variant-exists). Best effort
+    and never raising: both paths are build/phase43-<validated name>[-src] children of build/
+    that this call created, and a symlink is unlinked rather than followed."""
+    had_src = os.path.lexists(str(src_dir))
+    for path in (src_dir, out_dir):
+        try:
+            if os.path.islink(str(path)):
+                os.unlink(str(path))
+            elif os.path.isdir(str(path)):
+                shutil.rmtree(str(path), ignore_errors=True)
+        except OSError:
+            pass
+    if had_src:
+        try:
+            run_process(["git", "worktree", "prune"], root, 120.0)
+        except Exception:  # noqa: BLE001 - best effort
+            pass
+
+
+def write_variant_identity(out_dir: Path, built: Dict[str, str]) -> None:
+    payload = {"schema": VARIANT_SCHEMA, "rev": built["rev"],
+               "driver_sha256": built["driver_sha256"],
+               "witness_sha256": built["witness_sha256"]}
+    path = out_dir / VARIANT_SIDECAR
+    descriptor = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL |
+                         getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(payload, sort_keys=True) + "\n")
+
+
 def build_variant(root: Path, rev: str, name: str) -> Dict[str, str]:
     if VARIANT_NAME.match(name) is None:
         raise MeasureError("arguments", "arguments-invalid",
@@ -1728,6 +1826,7 @@ def build_variant(root: Path, rev: str, name: str) -> Dict[str, str]:
                     "git rev-parse").strip()
     check_revision(full, "the resolved revision")
     added = False
+    built_ok = False
     try:
         must_run(["git", "worktree", "add", "--detach", str(src_dir), full], root,
                  "git worktree add")
@@ -1741,20 +1840,24 @@ def build_variant(root: Path, rev: str, name: str) -> Dict[str, str]:
                                "CMAKE_BUILD_TYPE is %r" % cache.get("CMAKE_BUILD_TYPE"))
         must_run(["cmake", "--build", str(out_dir), "--target", measure.DRIVER_TARGET,
                   measure.WITNESS_TARGET], src_dir, "cmake build")
+        built_ok = True
     finally:
-        if added:
-            code, text = run_process(["git", "worktree", "remove", "--force", str(src_dir)],
-                                     root, 120.0)
-            if code != 0 and sys.exc_info()[0] is None:
-                raise MeasureError("build", "build-variant-failed",
-                                   "worktree remove exit %d: %s" % (code, text[-300:]))
+        # Never raise from here: an exception in flight is the real failure and must survive.
+        removal_error = remove_worktree(root, src_dir) if added else None
+        if not built_ok or removal_error is not None:
+            discard_variant(root, out_dir, src_dir)
+    if removal_error is not None:
+        raise MeasureError("build", "build-variant-failed", removal_error)
     driver = out_dir / measure.DRIVER_TARGET
     witness = out_dir / measure.WITNESS_TARGET
     for path in (driver, witness):
         if not path.is_file():
             raise MeasureError("build", "driver-missing", measure.rel(path, root))
-    return {"rev": full, "driver": measure.rel(driver, root), "driver_sha256": sha_file(driver),
-            "witness": measure.rel(witness, root), "witness_sha256": sha_file(witness)}
+    built = {"rev": full, "driver": measure.rel(driver, root),
+             "driver_sha256": sha_file(driver), "witness": measure.rel(witness, root),
+             "witness_sha256": sha_file(witness)}
+    write_variant_identity(out_dir, built)
+    return built
 
 
 def build_variant_command(args: argparse.Namespace) -> int:

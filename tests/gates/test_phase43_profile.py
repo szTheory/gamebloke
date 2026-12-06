@@ -1409,7 +1409,16 @@ class DecideTests(StubCase):
         outcome = self.stub.run_main()
         self.assertEqual(outcome.code, 0, outcome.err)
         (self.stub.root / "decision").mkdir(exist_ok=True)
-        return outcome.receipts[0]
+        return self.as_release(outcome.receipts[0])
+
+    @staticmethod
+    def as_release(path: Path, override: bool = False, build_type: str = "Release") -> Path:
+        """The stub captures with a driver override; restate it as a Release build capture."""
+        data = json.loads(path.read_text())
+        data["driver"]["override"] = override
+        data["host"]["build_type"] = build_type
+        path.write_text(json.dumps(data))
+        return path
 
     def decide(self, receipt: Path, out: str) -> "Outcome":
         argv = ["decide", "--receipt", measure.rel(receipt, self.stub.root), "--out", out]
@@ -1422,6 +1431,18 @@ class DecideTests(StubCase):
     def revalidate(self, text: str) -> Dict[str, Any]:
         with self.stub.patched():
             return profile.validate_decision(text, self.stub.root)
+
+    def test_override_or_non_release_receipt_is_refused_and_leaves_no_record(self):
+        for override, build_type, code in ((True, "Release", "decision-driver-override"),
+                                           (True, "Debug", "decision-driver-override"),
+                                           (False, "Debug", "receipt-ceiling-violated")):
+            receipt = self.as_release(self.make_receipt(), override, build_type)
+            outcome = self.decide(receipt, "decision/override.md")
+            self.assertEqual(outcome.code, 2, (override, build_type))
+            self.assertIn(code, outcome.err)
+            self.assertFalse((self.stub.root / "decision/override.md").exists())
+        outcome = self.decide(self.make_receipt(), "decision/release.md")
+        self.assertEqual(outcome.code, 0, outcome.err)
 
     def test_promote_receipt_round_trips_through_validate_decision(self):
         receipt = self.make_receipt()
@@ -1627,6 +1648,7 @@ class CompareFixture:
         self.change: Dict[Tuple[str, str], Dict[str, Any]] = {}
         self.elapsed = lambda side, pair: 1_000_000_000
         self.launched: List[str] = []
+        self.resolvable = {REV_A, REV_B}
         self.witness_change: Dict[str, Any] = {}
         self.exit_for: Dict[str, int] = {}
         self.write_reference({})
@@ -1719,6 +1741,8 @@ class CompareFixture:
             stack.enter_context(mock.patch.object(profile, "validate_receipt",
                                                   lambda raw, root, files: {}))
             stack.enter_context(mock.patch.object(profile, "load_average", lambda: 1.5))
+            stack.enter_context(mock.patch.object(profile, "rev_resolves",
+                                                  lambda root, rev: rev in self.resolvable))
             yield
 
     def args(self, **over: Any) -> argparse.Namespace:
@@ -1991,6 +2015,54 @@ class ComparePreflightTests(CompareCase):
         self.assertEqual(args.pairs, 6)
         self.assertEqual(args.last_epoch, 190)
 
+    def write_sidecar(self, side: str, rev: str, **over: Any) -> Path:
+        paths = self.fix.paths[side]
+        data = {"schema": profile.VARIANT_SCHEMA, "rev": rev,
+                "driver_sha256": REAL_SHA_FILE(paths["driver"]),
+                "witness_sha256": REAL_SHA_FILE(paths["witness"])}
+        data.update(over)
+        sidecar = paths["driver"].parent / profile.VARIANT_SIDECAR
+        sidecar.write_text(json.dumps(data))
+        return sidecar
+
+    def test_revision_that_does_not_resolve_is_refused_before_any_launch(self):
+        for key, rev in (("baseline_rev", "c" * 40), ("candidate_rev", "d" * 40)):
+            error = self.refused("revision-unresolved", **{key: rev})
+            self.assertIn(key.split("_")[0], error.detail)
+        self.assertEqual(self.fix.launched, [])
+
+    def test_matching_variant_sidecar_binds_the_revision(self):
+        self.write_sidecar("baseline", REV_A)
+        self.write_sidecar("candidate", REV_B)
+        receipt = self.fix.run()
+        self.assertEqual(receipt["baseline_rev_binding"], "variant-sidecar")
+        self.assertEqual(receipt["candidate_rev_binding"], "variant-sidecar")
+
+    def test_driver_without_a_sidecar_is_recorded_as_unbound(self):
+        receipt = self.fix.run()
+        self.assertEqual(receipt["baseline_rev_binding"], "unbound")
+        self.assertEqual(receipt["candidate_rev_binding"], "unbound")
+
+    def test_sidecar_that_disagrees_with_the_revision_or_binaries_is_refused(self):
+        self.write_sidecar("baseline", REV_B)
+        self.refused("variant-identity-mismatch")
+        sidecar = self.fix.paths["baseline"]["driver"].parent / profile.VARIANT_SIDECAR
+        sidecar.unlink()
+        self.write_sidecar("baseline", REV_A, driver_sha256="0" * 64)
+        self.refused("variant-identity-mismatch")
+        (self.fix.paths["baseline"]["driver"].parent / profile.VARIANT_SIDECAR).unlink()
+        self.write_sidecar("baseline", REV_A, witness_sha256="0" * 64)
+        self.refused("variant-identity-mismatch")
+        self.assertEqual(self.fix.launched, [])
+
+    def test_malformed_sidecar_is_refused(self):
+        sidecar = self.fix.paths["candidate"]["driver"].parent / profile.VARIANT_SIDECAR
+        sidecar.write_text("{not json")
+        self.refused("variant-identity-invalid")
+        sidecar.unlink()
+        self.write_sidecar("candidate", REV_B, extra="x")
+        self.refused("variant-identity-invalid")
+
     def test_short_or_non_hex_revisions_are_refused(self):
         for rev in ("abc1234", "g" * 40, "A" * 40, "a" * 39, "main"):
             for key in ("baseline_rev", "candidate_rev"):
@@ -2001,7 +2073,8 @@ class ComparePreflightTests(CompareCase):
 
 
 class BuildFixture:
-    def __init__(self, cache: str = "Release", failing: Optional[str] = None) -> None:
+    def __init__(self, cache: str = "Release", failing: Optional[str] = None,
+                 raising: Optional[str] = None) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name).resolve()
         (self.root / "build").mkdir()
@@ -2009,6 +2082,7 @@ class BuildFixture:
         self.cwds: List[Path] = []
         self.cache = cache
         self.failing = failing
+        self.raising = raising
         self.full = "1234567890abcdef1234567890abcdef12345678"
 
     def close(self) -> None:
@@ -2018,6 +2092,10 @@ class BuildFixture:
         argv = list(argv)
         self.calls.append(argv)
         self.cwds.append(cwd)
+        if argv[:3] == ["git", "worktree", "add"]:
+            Path(argv[4]).mkdir()  # git creates the checkout directory before it can fail
+        if self.raising and self.raising in " ".join(argv):
+            raise measure.MeasureError("build", "build-variant-failed", "runner raised")
         if self.failing and self.failing in " ".join(argv):
             return 1, "boom"
         if argv[:2] == ["git", "rev-parse"]:
@@ -2083,20 +2161,62 @@ class BuildVariantTests(unittest.TestCase):
         with self.assertRaises(measure.MeasureError) as caught:
             fix.call("1234567", "base")
         self.assertEqual(caught.exception.code, "build-variant-failed")
-        self.assertEqual(fix.calls[-1][:4], ["git", "worktree", "remove", "--force"])
+        self.assertIn(["git", "worktree", "remove", "--force"], [c[:4] for c in fix.calls])
 
     def test_worktree_is_removed_after_a_build_failure(self):
         fix = self.make(failing="--build")
         with self.assertRaises(measure.MeasureError):
             fix.call("1234567", "base")
-        self.assertEqual(fix.calls[-1][:3], ["git", "worktree", "remove"])
+        self.assertIn(["git", "worktree", "remove"], [c[:3] for c in fix.calls])
 
-    def test_failed_worktree_add_never_runs_remove(self):
+    def test_failed_worktree_add_never_runs_remove_but_clears_the_partial_directory(self):
         fix = self.make(failing="worktree add")
         with self.assertRaises(measure.MeasureError):
             fix.call("1234567", "base")
         self.assertEqual([c[:3] for c in fix.calls if c[:2] == ["git", "worktree"]],
-                         [["git", "worktree", "add"]])
+                         [["git", "worktree", "add"], ["git", "worktree", "prune"]])
+        self.assertEqual(list((fix.root / "build").iterdir()), [])
+
+    def test_a_failed_build_leaves_no_variant_so_the_retry_is_not_refused(self):
+        for failing in ("--preset", "--build"):
+            fix = self.make(failing=failing)
+            with self.assertRaises(measure.MeasureError) as caught:
+                fix.call("1234567", "base")
+            self.assertEqual(caught.exception.code, "build-variant-failed")
+            self.assertEqual(list((fix.root / "build").iterdir()), [], failing)
+            fix.failing = None
+            self.assertEqual(fix.call("1234567", "base")["rev"], fix.full)
+
+    def test_debug_cache_failure_removes_the_configured_directory(self):
+        fix = self.make(cache="Debug")
+        with self.assertRaises(measure.MeasureError):
+            fix.call("1234567", "base")
+        self.assertEqual(list((fix.root / "build").iterdir()), [])
+
+    def test_a_raising_worktree_remove_never_masks_the_build_failure(self):
+        fix = self.make(failing="--build", raising="worktree remove")
+        with self.assertRaises(measure.MeasureError) as caught:
+            fix.call("1234567", "base")
+        self.assertIn("boom", caught.exception.detail)
+        self.assertNotIn("runner raised", caught.exception.detail)
+        self.assertEqual(list((fix.root / "build").iterdir()), [])
+
+    def test_a_failed_remove_after_a_good_build_is_reported_and_cleans_up(self):
+        fix = self.make(failing="worktree remove")
+        with self.assertRaises(measure.MeasureError) as caught:
+            fix.call("1234567", "base")
+        self.assertIn("worktree remove exit 1", caught.exception.detail)
+        self.assertEqual(list((fix.root / "build").iterdir()), [])
+
+    def test_success_writes_the_identity_sidecar_compare_checks(self):
+        fix = self.make()
+        built = fix.call("1234567", "base")
+        sidecar = fix.root / "build" / "phase43-base" / profile.VARIANT_SIDECAR
+        self.assertEqual(json.loads(sidecar.read_text()), {
+            "schema": profile.VARIANT_SCHEMA, "rev": fix.full,
+            "driver_sha256": built["driver_sha256"], "witness_sha256": built["witness_sha256"]})
+        self.assertEqual(profile.read_variant_identity(
+            fix.root / "build" / "phase43-base" / "rkanoid_measure")["rev"], fix.full)
 
     def test_bad_names_are_refused_before_any_command(self):
         fix = self.make()
@@ -2128,7 +2248,7 @@ class BuildVariantTests(unittest.TestCase):
         with self.assertRaises(measure.MeasureError) as caught:
             fix.call("1234567", "base")
         self.assertEqual(caught.exception.code, "build-not-release")
-        self.assertEqual(fix.calls[-1][:3], ["git", "worktree", "remove"])
+        self.assertIn(["git", "worktree", "remove"], [c[:3] for c in fix.calls])
         self.assertFalse(any(c[:2] == ["cmake", "--build"] for c in fix.calls))
 
     def test_unresolvable_revision_stops_before_the_worktree(self):
