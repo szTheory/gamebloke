@@ -38,25 +38,25 @@ The remaining risk is that safety depends on two unchecked invariants: the layou
 
 ## Warnings
 
-### WR-01: Public `gbl_machine_prepare_operations` no longer fully defines the caller's preview
+### WR-01: Public `gbl_machine_prepare_operations` no longer fully defines the caller's preview [FIXED]
 
 **File:** `src/machine.c:3763-3794` (consumers: `include/gamebloke/gamebloke.h:1031`, `tests/*_test.c`)
 **Issue:** `gbl_machine_prepare_operations` is public API. After a successful prepare it used to leave every byte of `*preview` defined (`*preview = candidate`). Now the bytes of `ppu_row_captures[count..MAX)` keep the caller's prior content. For an uninitialized caller preview that content is indeterminate stack. The header contract ("simulates ... and leaves preview unchanged on refusal") says nothing about this. Any consumer that whole-struct memcmps, hashes, serializes or copies a prepared preview (several tests do `memcmp(&preview, ...)` or `changed = preview`) now has nondeterministic tail bytes. That is invisible today only because the existing comparisons are self-vs-self or bounded by the count. A twin-run `memcmp` of two independently prepared previews would be flaky, and MSan would flag reads of the uninitialized tail.
 **Fix:** Document the contract on the public declaration: "bytes of ppu_row_captures at or beyond ppu_row_capture_count are unspecified; compare or hash only the live prefix." Better, keep the full-copy semantics on the public entry point and use `assign` only on the internal cpu path, where `prepared_time` is private to `gbl_cpu_run_audio`.
 
-### WR-02: `reset` and `assign` hard-code the field order with no compile-time check
+### WR-02: `reset` and `assign` hard-code the field order with no compile-time check [FIXED]
 
 **File:** `src/machine.c:3036-3047`, `src/machine.c:3772-3794`
 **Issue:** Both functions rely on the layout `... ppu_row_capture_count, ppu_row_captures[], ppu_memory_write_count, ...` (`gamebloke.h:405-409`). The head copy covers `[0, offsetof(ppu_row_captures))` and the tail covers `[offsetof(ppu_memory_write_count), end)`. A field later inserted between the array and `ppu_memory_write_count`, or the array moved, is silently neither zeroed nor copied. For `assign` that means a candidate field is dropped from the published preview. For `reset` it leaves stale state in a field that a whole-struct zero used to clear. Nothing fails at build time.
 **Fix:** Add `_Static_assert(offsetof(gbl_machine_time_preview, ppu_row_capture_count) < offsetof(gbl_machine_time_preview, ppu_row_captures), "...")`. Add a second assert that `offsetof(ppu_memory_write_count) >= offsetof(ppu_row_captures) + sizeof(((gbl_machine_time_preview*)0)->ppu_row_captures)`. Add a third that `ppu_memory_write_count` is the first field after the array (for example, assert `offsetof(ppu_memory_write_count) - offsetof(ppu_row_captures) - sizeof(array)` is less than `_Alignof(size_t)`).
 
-### WR-03: `validate-decision` and `prof03-gate` cannot detect omitted leaves
+### WR-03: `validate-decision` and `prof03-gate` cannot detect omitted leaves [FIXED]
 
 **File:** `tests/gates/phase43_profile.py:1100-1135, 1184-1193`
 **Issue:** The verdict is recomputed only over rows present in the Leaves table. `check_leaves_table` bounds only `sum(listed) <= total`. A record that drops a leaf which cleared 20 percent (or has `no-cheap-win` while a hidden leaf was above the bar) still validates, and `prof03-gate` then reports `not-triggered`. `decide` is sound because it renders from the receipt, but the CI and tracked-record check (`TrackedDecisionTests`, `prof03-gate`) is described as recomputing the verdict, and it only recomputes over what the record chose to show.
 **Fix:** Require the Leaves table to be the receipt's top-N by mean share (`TOP_RECORD_LEAVES`) in the pinned order. At minimum require that the largest unlisted count (`total - listed - unresolved`) cannot reach the bar: refuse when `total - listed >= ceil(BAR_PERCENT * total / 100)` for a single unlisted leaf unless a residual row is declared.
 
-### WR-04: Decision and compare records are not bound to a Release build or to the stated revisions
+### WR-04: Decision and compare records are not bound to a Release build or to the stated revisions [FIXED]
 
 **File:** `tests/gates/phase43_profile.py:514-523, 1505-1530, 1622-1629`
 **Issue:**
@@ -64,7 +64,7 @@ The remaining risk is that safety depends on two unchecked invariants: the layou
 - `compare` stores `baseline_rev` and `candidate_rev` as caller-supplied strings (40-hex format-checked only). Nothing ties either driver or witness to its revision, so the receipt's "two named builds" provenance is an assertion.
 **Fix:** Make `decide` refuse a receipt with `driver.override` true (or put an `override`/`build_type` line in the decision header and validate it). For compare, have `build-variant` emit a sidecar with the revision and driver digest, and have `compare` verify it. Alternatively, drop the rev fields from the claim.
 
-### WR-05: `build-variant` leaves partial state that blocks retry and can mask the original error
+### WR-05: `build-variant` leaves partial state that blocks retry and can mask the original error [FIXED]
 
 **File:** `tests/gates/phase43_profile.py:1678-1721`
 **Issue:**
@@ -75,7 +75,7 @@ The remaining risk is that safety depends on two unchecked invariants: the layou
 - The configured `out_dir` records absolute paths into the removed `src_dir`, so a later incremental `cmake --build` of that directory fails.
 **Fix:** In the failure path, remove `out_dir` and `src_dir` (after `git worktree prune`). Wrap the cleanup call so it logs and never raises while an error is propagating. State in the docs that the variant directory is one-shot.
 
-### WR-06: CI unit tests depend on exactly one `43-DECISION.md` anywhere under `.planning/`
+### WR-06: CI unit tests depend on exactly one `43-DECISION.md` anywhere under `.planning/` [FIXED]
 
 **File:** `tests/gates/test_phase43_profile.py:2274-2279, 2348-2352`
 **Issue:** `TrackedDecisionTests` and `DocsTests` use `rglob("43-DECISION.md")` over all of `.planning` and raise if the count is not 1. A phase archive or milestone copy that duplicates the file (the repo already has archived copies of earlier phases under `.planning/milestones/...`) breaks the hermetic CI gate `gates.phase43.profile.unit`. A planning-state change that is unrelated to code then fails the gate, and `.planning` is not otherwise a code input to CI. The test also hard-codes the "no code change was made" prose in `NOT_TRIGGERED`, which is the opposite of the actual outcome (the record is `promote`).
