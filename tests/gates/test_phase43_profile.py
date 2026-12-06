@@ -1050,7 +1050,8 @@ class ReceiptValidateTests(ValidateCase):
         self.assertEqual(profile.PRIVATE_DEPENDENT_COMMANDS,
                          frozenset({"capture", "decide", "compare"}))
         self.assertEqual(profile.PRIVATE_FREE_COMMANDS,
-                         frozenset({"validate-receipt", "validate-decision", "prof03-gate"}))
+                         frozenset({"validate-receipt", "validate-decision", "prof03-gate",
+                                    "build-variant"}))
         self.assertEqual(profile.PRIVATE_DEPENDENT_COMMANDS | profile.PRIVATE_FREE_COMMANDS,
                          choices)
 
@@ -1929,9 +1930,148 @@ class ComparePreflightTests(CompareCase):
         self.assertEqual(self.fix.launched, [])
 
 
+class BuildFixture:
+    def __init__(self, cache: str = "Release", failing: Optional[str] = None) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+        (self.root / "build").mkdir()
+        self.calls: List[List[str]] = []
+        self.cwds: List[Path] = []
+        self.cache = cache
+        self.failing = failing
+        self.full = "1234567890abcdef1234567890abcdef12345678"
+
+    def close(self) -> None:
+        self.tmp.cleanup()
+
+    def run(self, argv: Any, cwd: Path, timeout: float) -> Tuple[int, str]:
+        argv = list(argv)
+        self.calls.append(argv)
+        self.cwds.append(cwd)
+        if self.failing and self.failing in " ".join(argv):
+            return 1, "boom"
+        if argv[:2] == ["git", "rev-parse"]:
+            return 0, self.full + "\n"
+        if argv[:3] == ["cmake", "--preset", "diagnostics-arm"]:
+            out = Path(argv[argv.index("-B") + 1])
+            out.mkdir()
+            (out / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=%s\n" % self.cache)
+        if argv[:2] == ["cmake", "--build"]:
+            out = Path(argv[2])
+            (out / "rkanoid_measure").write_text("driver")
+            (out / "rkanoid_witness").write_text("witness")
+        return 0, ""
+
+    def call(self, rev: str, name: str) -> Dict[str, str]:
+        with mock.patch.object(measure, "ROOT", self.root), \
+                mock.patch.object(profile, "run_process", self.run):
+            return profile.build_variant(self.root, rev, name)
+
+
+class BuildVariantTests(unittest.TestCase):
+    def make(self, **kwargs: Any) -> BuildFixture:
+        fix = BuildFixture(**kwargs)
+        self.addCleanup(fix.close)
+        return fix
+
+    def test_valid_call_issues_exactly_the_expected_commands_in_order(self):
+        fix = self.make()
+        built = fix.call("1234567", "candidate-1")
+        src = str(fix.root / "build" / "phase43-candidate-1-src")
+        out = str(fix.root / "build" / "phase43-candidate-1")
+        self.assertEqual(fix.calls, [
+            ["git", "rev-parse", "--verify", "1234567^{commit}"],
+            ["git", "worktree", "add", "--detach", src, fix.full],
+            ["cmake", "--preset", "diagnostics-arm", "-B", out,
+             "-DGBL_TOOLCHAIN_ROOT=" + str(fix.root / "build" / "toolchains")],
+            ["cmake", "--build", out, "--target", "rkanoid_measure", "rkanoid_witness"],
+            ["git", "worktree", "remove", "--force", src]])
+        self.assertEqual(fix.cwds[2], Path(src))
+        self.assertEqual(fix.cwds[3], Path(src))
+        for call in fix.calls:
+            self.assertTrue(all(isinstance(part, str) for part in call))
+        self.assertEqual(built["rev"], fix.full)
+        self.assertEqual(built["driver"], "build/phase43-candidate-1/rkanoid_measure")
+        self.assertEqual(built["witness"], "build/phase43-candidate-1/rkanoid_witness")
+
+    def test_command_prints_one_line_with_relative_paths_and_digests(self):
+        fix = self.make()
+        out = io.StringIO()
+        with mock.patch.object(measure, "ROOT", fix.root), \
+                mock.patch.object(profile, "run_process", fix.run), \
+                contextlib.redirect_stdout(out):
+            code = profile.main(["build-variant", "--rev", "1234567", "--name", "base"])
+        self.assertEqual(code, 0)
+        line = out.getvalue().strip()
+        self.assertRegex(line, r"^phase43-profile: build-variant ok name=base rev=[0-9a-f]{40} "
+                         r"driver=build/phase43-base/rkanoid_measure sha256=[0-9a-f]{64} "
+                         r"witness=build/phase43-base/rkanoid_witness sha256=[0-9a-f]{64}$")
+        self.assertNotIn(str(fix.root), line)
+
+    def test_worktree_is_removed_after_a_configure_failure(self):
+        fix = self.make(failing="--preset")
+        with self.assertRaises(measure.MeasureError) as caught:
+            fix.call("1234567", "base")
+        self.assertEqual(caught.exception.code, "build-variant-failed")
+        self.assertEqual(fix.calls[-1][:4], ["git", "worktree", "remove", "--force"])
+
+    def test_worktree_is_removed_after_a_build_failure(self):
+        fix = self.make(failing="--build")
+        with self.assertRaises(measure.MeasureError):
+            fix.call("1234567", "base")
+        self.assertEqual(fix.calls[-1][:3], ["git", "worktree", "remove"])
+
+    def test_failed_worktree_add_never_runs_remove(self):
+        fix = self.make(failing="worktree add")
+        with self.assertRaises(measure.MeasureError):
+            fix.call("1234567", "base")
+        self.assertEqual([c[:3] for c in fix.calls if c[:2] == ["git", "worktree"]],
+                         [["git", "worktree", "add"]])
+
+    def test_bad_names_are_refused_before_any_command(self):
+        fix = self.make()
+        for name in ("", "Base", "a b", "a/b", "..", "../x", "a_b", "x" * 41, "-x;ls", "é"):
+            with self.assertRaises(measure.MeasureError) as caught:
+                fix.call("1234567", name)
+            self.assertEqual(caught.exception.code, "arguments-invalid", name)
+        self.assertEqual(fix.calls, [])
+
+    def test_non_hex_or_short_revisions_are_refused(self):
+        fix = self.make()
+        for rev in ("main", "HEAD", "zzzzzzz", "abc", "-x", "a" * 41, "ABCDEF1", "1234567;ls"):
+            with self.assertRaises(measure.MeasureError) as caught:
+                fix.call(rev, "base")
+            self.assertEqual(caught.exception.code, "arguments-invalid", rev)
+        self.assertEqual(fix.calls, [])
+
+    def test_existing_directories_are_refused(self):
+        for suffix in ("", "-src"):
+            fix = self.make()
+            (fix.root / "build" / ("phase43-base" + suffix)).mkdir()
+            with self.assertRaises(measure.MeasureError) as caught:
+                fix.call("1234567", "base")
+            self.assertEqual(caught.exception.code, "variant-exists")
+            self.assertEqual(fix.calls, [])
+
+    def test_debug_cache_is_refused_and_worktree_removed(self):
+        fix = self.make(cache="Debug")
+        with self.assertRaises(measure.MeasureError) as caught:
+            fix.call("1234567", "base")
+        self.assertEqual(caught.exception.code, "build-not-release")
+        self.assertEqual(fix.calls[-1][:3], ["git", "worktree", "remove"])
+        self.assertFalse(any(c[:2] == ["cmake", "--build"] for c in fix.calls))
+
+    def test_unresolvable_revision_stops_before_the_worktree(self):
+        fix = self.make(failing="rev-parse")
+        with self.assertRaises(measure.MeasureError):
+            fix.call("1234567", "base")
+        self.assertEqual(len(fix.calls), 1)
+
+
 class CompareClassificationTests(unittest.TestCase):
-    def test_compare_is_private_dependent(self):
+    def test_compare_is_private_dependent_and_build_variant_private_free(self):
         self.assertIn("compare", profile.PRIVATE_DEPENDENT_COMMANDS)
+        self.assertIn("build-variant", profile.PRIVATE_FREE_COMMANDS)
 
     def test_compare_help_lists_pairs(self):
         out = io.StringIO()

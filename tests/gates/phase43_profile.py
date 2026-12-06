@@ -59,7 +59,8 @@ BOUND_EPOCH_NAME = "WITNESS_BOUND_EPOCH"
 SCHEMA = "gamebloke.phase43-capture/1"
 RECEIPT_NAME = "capture.json"
 PRIVATE_DEPENDENT_COMMANDS = frozenset({"capture", "decide", "compare"})
-PRIVATE_FREE_COMMANDS = frozenset({"validate-receipt", "validate-decision", "prof03-gate"})
+PRIVATE_FREE_COMMANDS = frozenset({"validate-receipt", "validate-decision", "prof03-gate",
+                                   "build-variant"})
 PARTIAL_EXIT = measure.PARTIAL_EXIT
 RECEIPT_LIMIT = measure.RECEIPT_LIMIT
 MIN_CAPTURES = 2
@@ -1364,6 +1365,7 @@ PAIRS_MIN = 6
 PAIRS_MAX = 12
 REV_TEXT = re.compile(r"^[0-9a-f]{40}$")
 REV_INPUT = re.compile(r"^[0-9a-f]{7,40}$")
+VARIANT_NAME = re.compile(r"^[a-z0-9-]{1,40}$")
 SIDES = ("baseline", "candidate")
 COMPARE_CLAIM = ("this fixture only (patched fast-boot Arkanoid image, sha256 %s), one host "
                  "class (Darwin arm64), the Release core profile (agb, direct-start, BIOS none, "
@@ -1654,6 +1656,79 @@ def compare_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_process(argv: Sequence[str], cwd: Path, timeout: float) -> Tuple[int, str]:
+    """Run one argv list to completion (the seam for git and cmake); never a shell."""
+    try:
+        code, out, err, _elapsed = run_bounded(list(argv), cwd=cwd, timeout=timeout,
+                                               output_limit=8_000_000, check=False)
+    except BenchError as exc:
+        raise MeasureError("build", "build-variant-failed", "%s: %s" % (exc.code,
+                                                                       exc.detail[-300:]))
+    return code, (out + err).decode("utf-8", "replace")
+
+
+def must_run(argv: Sequence[str], cwd: Path, what: str) -> str:
+    code, text = run_process(argv, cwd, measure.BUILD_TIMEOUT)
+    if code != 0:
+        raise MeasureError("build", "build-variant-failed", "%s exit %d: %s" % (
+            what, code, text[-300:]))
+    return text
+
+
+def build_variant(root: Path, rev: str, name: str) -> Dict[str, str]:
+    if VARIANT_NAME.match(name) is None:
+        raise MeasureError("arguments", "arguments-invalid",
+                           "--name must be 1 to 40 lowercase letters, digits or hyphens")
+    if REV_INPUT.match(rev) is None:
+        raise MeasureError("arguments", "arguments-invalid",
+                           "--rev must be 7 to 40 lowercase hex digits")
+    build_root = root / "build"
+    out_dir = build_root / ("phase43-" + name)
+    src_dir = build_root / ("phase43-" + name + "-src")
+    for path in (out_dir, src_dir):
+        if os.path.lexists(str(path)):
+            raise MeasureError("build", "variant-exists", measure.rel(path, root))
+    full = must_run(["git", "rev-parse", "--verify", rev + "^{commit}"], root,
+                    "git rev-parse").strip()
+    check_revision(full, "the resolved revision")
+    added = False
+    try:
+        must_run(["git", "worktree", "add", "--detach", str(src_dir), full], root,
+                 "git worktree add")
+        added = True
+        must_run(["cmake", "--preset", "diagnostics-arm", "-B", str(out_dir),
+                  "-DGBL_TOOLCHAIN_ROOT=" + str(build_root / "toolchains")], src_dir,
+                 "cmake configure")
+        cache = measure.read_cache(out_dir)
+        if cache.get("CMAKE_BUILD_TYPE") != "Release":
+            raise MeasureError("build", "build-not-release",
+                               "CMAKE_BUILD_TYPE is %r" % cache.get("CMAKE_BUILD_TYPE"))
+        must_run(["cmake", "--build", str(out_dir), "--target", measure.DRIVER_TARGET,
+                  measure.WITNESS_TARGET], src_dir, "cmake build")
+    finally:
+        if added:
+            code, text = run_process(["git", "worktree", "remove", "--force", str(src_dir)],
+                                     root, 120.0)
+            if code != 0 and sys.exc_info()[0] is None:
+                raise MeasureError("build", "build-variant-failed",
+                                   "worktree remove exit %d: %s" % (code, text[-300:]))
+    driver = out_dir / measure.DRIVER_TARGET
+    witness = out_dir / measure.WITNESS_TARGET
+    for path in (driver, witness):
+        if not path.is_file():
+            raise MeasureError("build", "driver-missing", measure.rel(path, root))
+    return {"rev": full, "driver": measure.rel(driver, root), "driver_sha256": sha_file(driver),
+            "witness": measure.rel(witness, root), "witness_sha256": sha_file(witness)}
+
+
+def build_variant_command(args: argparse.Namespace) -> int:
+    built = build_variant(measure.ROOT, args.rev, args.name)
+    print("phase43-profile: build-variant ok name=%s rev=%s driver=%s sha256=%s witness=%s "
+          "sha256=%s" % (args.name, built["rev"], built["driver"], built["driver_sha256"],
+                         built["witness"], built["witness_sha256"]))
+    return 0
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:  # type: ignore[override]
         raise MeasureError("arguments", "arguments-invalid", message)
@@ -1693,6 +1768,10 @@ def build_parser() -> argparse.ArgumentParser:
                       default=DEFAULT_LAST_EPOCH)
     cmp_.add_argument("--timeout", type=measure.bounded_float(1, 600), default=DEFAULT_TIMEOUT)
     cmp_.add_argument("--evidence-root", default=DEFAULT_EVIDENCE_ROOT)
+    variant = sub.add_parser("build-variant",
+                             help="build one committed revision in its own build directory")
+    variant.add_argument("--rev", required=True)
+    variant.add_argument("--name", required=True)
     decide = sub.add_parser("decide", help="render the decision record from a capture receipt")
     decide.add_argument("--receipt", required=True)
     decide.add_argument("--out", required=True)
@@ -1717,6 +1796,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return decide_command(args)
         if args.command == "prof03-gate":
             return prof03_gate_command(args)
+        if args.command == "build-variant":
+            return build_variant_command(args)
         if args.command == "compare":
             return compare_command(args)
         raise MeasureError("arguments", "arguments-invalid",
