@@ -1016,7 +1016,11 @@ gbl_time_status gbl_machine_set_input_timeline(
  * and leaves preview unchanged on refusal. commit_time applies a successful
  * preview. advance_to is the prepare+commit convenience path. Each call
  * dispatches at most GBL_MACHINE_MAX_EVENT_DISPATCH events; time and machine
- * state remain unchanged on every refusal. */
+ * state remain unchanged on every refusal. After a successful prepare, the
+ * bytes of preview->ppu_row_captures at or beyond preview->ppu_row_capture_count
+ * are unspecified (they may keep the caller's prior content); compare, hash,
+ * or serialize a prepared preview only through the count-bounded prefix of
+ * that array, never as a whole-struct memcmp or copy. */
 gbl_time_status gbl_machine_prepare_time(
     const gbl_machine *machine, uint64_t target,
     gbl_machine_time_preview *preview);
@@ -1024,7 +1028,10 @@ gbl_time_status gbl_machine_prepare_time(
  * may carry zero cycles and then do no work; reads/writes require widths 1, 2,
  * or 4 and a positive quoted cost. Timer/IF writes and unsupported PPU capture
  * controls are staged; bus reads are never performed. Invalid input or any
- * time/event/timer refusal leaves both machine and preview unchanged. */
+ * time/event/timer refusal leaves both machine and preview unchanged. On
+ * success, preview->ppu_row_captures entries at or beyond
+ * preview->ppu_row_capture_count are unspecified (they keep the caller's prior
+ * bytes); compare previews only through the count-bounded rows. */
 gbl_time_status gbl_machine_prepare_operations(
     const gbl_machine *machine,
     const gbl_time_operation *operations,
