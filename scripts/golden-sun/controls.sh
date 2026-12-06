@@ -24,11 +24,11 @@ printf 'control tmp-write-denied %s\n' "$v"
 # Denied only when the connect fails AND no interface except loopback is live. A network
 # namespace can carry unconfigured virtual tunnel devices (gre0, tunl0, sit0 ...) that are
 # operstate down and cannot route; those are not network access. An unreadable operstate
-# counts as live.
+# counts as live; plain files such as bonding_masters are not interfaces.
 v=denied
 if timeout 3 bash -c 'exec 3<>/dev/tcp/192.0.2.1/80' 2>/dev/null; then v=ok; fi
 for entry in /sys/class/net/*; do
-    if [ "${entry##*/}" != lo ]; then
+    if [ -d "$entry" ] && [ "${entry##*/}" != lo ]; then
         state=unreadable
         read -r state < "$entry/operstate" 2>/dev/null || state=unreadable
         if [ "$state" != down ]; then v=ok; fi

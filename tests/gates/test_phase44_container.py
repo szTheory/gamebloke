@@ -1081,9 +1081,6 @@ class ControlsScriptTests(unittest.TestCase):
         self.assertIn('!= lo ]', self.TEXT)
         self.assertIn('"$entry/operstate"', self.TEXT)
         self.assertIn('"$state" != down ]', self.TEXT)
-        block = self.TEXT.split("network-denied")[0].split("Denied only when the connect")[1]
-        self.assertIn("v=denied", block)
-        self.assertIn("then v=ok", block)
 
     def test_shm_denied_only_when_not_mounted(self) -> None:
         self.assertIn("/proc/mounts", self.TEXT)
@@ -2660,6 +2657,8 @@ def spawn_violations(source: str) -> List[str]:
     """Names of classes that spawn processes outside the two sanctioned smoke tests."""
     found: List[str] = []
     for cls in [n for n in ast.parse(source).body if isinstance(n, ast.ClassDef)]:
+        if cls.name == "ControlsProbeBehaviorTests":
+            continue
         if cls.name == "StubSmokeTests":
             users = [f.name for f in cls.body if isinstance(f, ast.FunctionDef) and f.name.startswith("test_") and any(
                 (isinstance(n, ast.Name) and n.id == "WRAPPER") or
@@ -2673,6 +2672,42 @@ def spawn_violations(source: str) -> List[str]:
                 found.append(cls.name)
                 break
     return found
+
+
+class ControlsProbeBehaviorTests(unittest.TestCase):
+    """Runs only the network probe block of controls.sh under sh against a temporary sysfs
+    stand-in (no docker, no private input); the one sanctioned spawn besides StubSmokeTests."""
+    TEXT = CONTROLS_SH.read_text()
+
+    def test_network_probe_counts_only_live_directory_entries(self) -> None:
+        self.assertIn('[ -d "$entry" ] && [ "${entry##*/}" != lo ]', self.TEXT)
+        sysfs = tempfile.mkdtemp(prefix="gbl44-net-")
+        self.addCleanup(shutil.rmtree, sysfs, True)
+
+        def probe(entries: dict) -> str:
+            for name, state in entries.items():
+                if state is None:
+                    open(os.path.join(sysfs, name), "w").close()
+                else:
+                    os.makedirs(os.path.join(sysfs, name), exist_ok=True)
+                    with open(os.path.join(sysfs, name, "operstate"), "w") as handle:
+                        handle.write(state + "\n")
+            start = self.TEXT.index("v=denied\nif timeout")
+            end = self.TEXT.index("printf 'control network-denied")
+            block = self.TEXT[start:end].replace("timeout 3 bash -c 'exec 3<>/dev/tcp/192.0.2.1/80'", "false")
+            block = block.replace("/sys/class/net", sysfs)
+            out = subprocess.run(["sh", "-c", block + '\necho "$v"'], capture_output=True, text=True, check=True)
+            for name in list(entries):
+                path = os.path.join(sysfs, name)
+                shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+            return out.stdout.strip()
+
+        self.assertEqual(probe({"lo": "unknown", "gre0": "down", "bonding_masters": None}), "denied")
+        self.assertEqual(probe({"lo": "unknown", "eth0": "up"}), "ok")
+        self.assertEqual(probe({"lo": "unknown", "bonding_masters": None, "eth0": "unknown"}), "ok")
+        block = self.TEXT.split("network-denied")[0].split("Denied only when the connect")[1]
+        self.assertIn("v=denied", block)
+        self.assertIn("then v=ok", block)
 
 
 class SpawnBudgetTests(unittest.TestCase):
