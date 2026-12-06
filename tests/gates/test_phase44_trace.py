@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -420,6 +421,403 @@ class ControlRomTests(RefusalCase):
             self.assertEqual(os.stat(paths[0]).st_mode & 0o777, 0o600)
             self.refusal(lambda: trace.write_control_roms(Path(tmp)),
                          "control-rom-write-failed")
+
+
+HOME_EXAMPLE = "/Us" + "ers/someone/x"
+EMAIL_EXAMPLE = "someone@" + "corp.invalid"
+
+
+def rendered(kind: str) -> str:
+    return trace.render_record(trace.synthetic_observation(kind))
+
+
+def edit(text: str, old: str, new: str) -> str:
+    assert old in text, old
+    out = text.replace(old, new, 1)
+    assert out != text
+    return out
+
+
+def drop_line(text: str, prefix: str) -> str:
+    lines = text.split("\n")
+    kept = [line for line in lines if not line.startswith(prefix)]
+    assert len(kept) == len(lines) - 1, prefix
+    return "\n".join(kept)
+
+
+def edit_line(text: str, prefix: str, old: str, new: str) -> str:
+    lines = text.split("\n")
+    hits = [i for i, line in enumerate(lines) if line.startswith(prefix)]
+    assert len(hits) == 1, prefix
+    assert old in lines[hits[0]], old
+    lines[hits[0]] = lines[hits[0]].replace(old, new, 1)
+    return "\n".join(lines)
+
+
+def header_of(text: str) -> Dict[str, str]:
+    return trace.parse_record(text)[0]
+
+
+class RenderTests(RefusalCase):
+    def test_every_kind_renders_and_validates(self) -> None:
+        for kind in trace.SYNTHETIC_KINDS:
+            with self.subTest(kind=kind):
+                text = rendered(kind)
+                self.assertTrue(text.startswith("---\nschema: gamebloke.phase44-trace/1\n"))
+                self.assertIn(trace.validate_record(text).split()[0], ("outcome=executed",
+                                                                        "outcome=blocked"))
+
+    def test_rendering_is_deterministic(self) -> None:
+        for kind in trace.SYNTHETIC_KINDS:
+            self.assertEqual(rendered(kind), rendered(kind))
+
+    def test_header_key_order_and_sections(self) -> None:
+        text = rendered("executed-arm")
+        keys = [line.split(":", 1)[0] for line in text.split("\n")[1:34]]
+        self.assertEqual(keys, list(trace.HEADER_KEYS))
+        sections = [line for line in text.split("\n") if line.startswith("## ")]
+        self.assertEqual(sections, ["## Observations", "## Controls", "## Attempts",
+                                    "## Limitations"])
+
+    def test_blocked_records_hold_only_not_run_observation_values(self) -> None:
+        for kind in trace.SYNTHETIC_KINDS:
+            if not kind.startswith("blocked-"):
+                continue
+            header = header_of(rendered(kind))
+            with self.subTest(kind=kind):
+                for key in trace.OBSERVATION_KEYS + ("rom_sha256",):
+                    self.assertEqual(header[key], "not-run")
+                self.assertEqual(header["attempts"], "0")
+                self.assertEqual(header["presentation"], "not-observed")
+
+    def test_no_home_path_or_email(self) -> None:
+        for kind in trace.SYNTHETIC_KINDS:
+            text = rendered(kind)
+            self.assertIsNone(trace.HOME_PATTERN.search(text))
+            self.assertIsNone(trace.EMAIL_PATTERN.search(text))
+
+    def test_observation_rows_match_header(self) -> None:
+        for kind in trace.SYNTHETIC_KINDS:
+            text = rendered(kind)
+            header, tables, _ = trace.parse_record(text)
+            self.assertEqual(tables["Observations"], trace.observation_rows(header))
+
+    def test_presentation_is_never_observed(self) -> None:
+        for kind in trace.SYNTHETIC_KINDS:
+            self.assertEqual(header_of(rendered(kind))["presentation"], "not-observed")
+
+    def test_rom_digest_policy(self) -> None:
+        self.assertEqual(header_of(rendered("executed-arm"))["rom_sha256"], "omitted")
+        self.assertRegex(header_of(rendered("executed-thumb"))["rom_sha256"], "^[0-9a-f]{64}$")
+        self.assertRegex(header_of(rendered("executed-driver"))["rom_sha256"],
+                         "^[0-9a-f]{64}$")
+
+    def test_isa_and_comment(self) -> None:
+        arm = header_of(rendered("executed-arm"))
+        thumb = header_of(rendered("executed-thumb"))
+        self.assertEqual((arm["swi_isa"], arm["swi_comment"], arm["stop_pc"]),
+                         ("arm", "0x0b0000", "0x08000000 (exception-trace)"))
+        self.assertEqual((thumb["swi_isa"], thumb["swi_comment"]), ("thumb", "0x0b"))
+
+    def test_stop_pc_sources_and_kinds(self) -> None:
+        driver = header_of(rendered("executed-driver"))
+        self.assertTrue(driver["stop_pc"].endswith("(driver)"))
+        self.assertEqual(driver["backup_region_access"], "observed")
+        other = header_of(rendered("executed-other-stop"))
+        self.assertEqual((other["first_stop_kind"], other["stop_pc"], other["swi_isa"]),
+                         ("other", "not-observed", "not-applicable"))
+        timeout = header_of(rendered("executed-timeout"))
+        self.assertEqual((timeout["first_stop_kind"], timeout["stop_pc"]),
+                         ("none", "not-applicable"))
+        self.assertEqual(timeout["backup_scope"], "up-to-trace-record 4096")
+
+    def test_loader_refusal_renders_not_applicable(self) -> None:
+        header = header_of(rendered("executed-refused"))
+        self.assertEqual(header["loader_admission"], "refused:rom-too-short")
+        for key in trace.OBSERVATION_KEYS[1:]:
+            self.assertEqual(header[key], "not-applicable")
+        self.assertEqual(header["attempts"], "1")
+
+    def test_cleanup_pending_refused(self) -> None:
+        obs = trace.synthetic_observation("executed-arm")
+        obs["cleanup"] = "pending"
+        self.refusal(lambda: trace.render_record(obs), "observation-cleanup-pending")
+
+    def test_open_failure_is_not_an_executed_record(self) -> None:
+        obs = trace.synthetic_observation("executed-arm")
+        att = obs["attempts"][0]["observed"]["attempt"]
+        att["ran"] = False
+        att["status"] = "MISSING"
+        self.refusal(lambda: trace.render_record(obs), "observation-open-failure-not-blocked")
+
+    def test_other_observation_refusals(self) -> None:
+        obs = trace.synthetic_observation("executed-arm")
+        obs["attempts"][1]["observed"]["exception"] = None
+        self.refusal(lambda: trace.render_record(obs), "observation-swi-unobserved")
+        obs = trace.synthetic_observation("executed-arm")
+        obs["attempts"][2]["observed"]["attempt"] = dict(
+            obs["attempts"][2]["observed"]["attempt"], cycles=99)
+        self.refusal(lambda: trace.render_record(obs), "observation-attempt-mismatch")
+        obs = trace.synthetic_observation("executed-arm")
+        obs["attempts"][1]["observed"]["attempt"]["profile_version"] = 15
+        self.refusal(lambda: trace.render_record(obs), "observation-profile-mismatch")
+        obs = trace.synthetic_observation("executed-arm")
+        obs["controls"][1]["result"] = "fail"
+        obs["controls"][1]["observed"] = "ok"
+        self.refusal(lambda: trace.render_record(obs), "observation-controls-not-passing")
+        obs = trace.synthetic_observation("executed-thumb")
+        obs["attempts"][0]["observed"]["attempt"]["rom_sha256"] = None
+        self.refusal(lambda: trace.render_record(obs), "observation-rom-sha-missing")
+        obs = trace.synthetic_observation("executed-other-stop")
+        obs["attempts"][1]["observed"]["exception"] = trace._swi_exception("arm")
+        self.refusal(lambda: trace.render_record(obs), "observation-stop-mismatch")
+        obs = trace.synthetic_observation("executed-arm")
+        obs["schema"] = "other"
+        self.refusal(lambda: trace.render_record(obs), "observation-malformed")
+
+    def test_no_bus_trace_is_indeterminate(self) -> None:
+        obs = trace.synthetic_observation("executed-arm")
+        bus = obs["attempts"][2]
+        bus["observed"]["trace"] = None
+        bus["observed"]["backup"] = None
+        bus["trace_sha256"] = None
+        text = trace.render_record(obs)
+        trace.validate_record(text)
+        header = header_of(text)
+        self.assertEqual((header["backup_region_access"], header["backup_scope"]),
+                         ("indeterminate", "no-bus-trace"))
+
+    def test_trace_cut_short_uses_trace_record_scope(self) -> None:
+        obs = trace.synthetic_observation("executed-arm")
+        obs["attempts"][2]["observed"]["trace"]["complete"] = False
+        header = header_of(trace.render_record(obs))
+        self.assertEqual(header["backup_scope"], "up-to-trace-record 1")
+
+    def test_blocked_reasons_and_controls_covered(self) -> None:
+        reasons = set()
+        for kind in trace.SYNTHETIC_KINDS:
+            if kind.startswith("blocked-"):
+                reasons.add(trace.synthetic_observation(kind)["blocked_reason"])
+        self.assertEqual(reasons, set(trace.BLOCKED_REASONS))
+        self.assertEqual(set(trace.CONTROL_REASON), set(trace.CONTROL_IDS))
+        self.assertEqual(set(trace.CONTROL_EXPECT), set(trace.CONTROL_IDS))
+        self.assertEqual(len(trace.CONTROL_IDS), 12)
+
+    def test_decoy_unreadable_control_maps_to_rom_unreadable(self) -> None:
+        obs = trace.synthetic_observation("blocked-rom-unreadable")
+        obs["controls"] = trace._controls_rows("decoy-readable")
+        text = trace.render_record(obs)
+        self.assertEqual(trace.validate_record(text),
+                         "outcome=blocked blocked_reason=rom-unreadable-in-container")
+
+    def test_cli_render_never_overwrites_and_validates(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="gamebloke-p44-unit-") as tmp:
+            src = Path(tmp) / "obs.json"
+            src.write_text(trace.canonical(trace.synthetic_observation("executed-arm")))
+            out = Path(tmp) / "record.md"
+            self.assertEqual(trace.main(["render-record", "--observation", str(src),
+                                         "--out", str(out)]), 0)
+            self.assertEqual(os.stat(out).st_mode & 0o777, 0o644)
+            self.assertEqual(out.read_text(), rendered("executed-arm"))
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                code = trace.main(["render-record", "--observation", str(src),
+                                   "--out", str(out)])
+            self.assertEqual(code, 2)
+            self.assertIn("record-write-failed", stderr.getvalue())
+
+    def test_cli_validate_reports_stable_code(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="gamebloke-p44-unit-") as tmp:
+            good = Path(tmp) / "good.md"
+            good.write_text(rendered("executed-arm"))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(trace.main(["validate-record", "--record", str(good)]), 0)
+            self.assertIn("validate-record ok", out.getvalue())
+            bad = Path(tmp) / "bad.md"
+            bad.write_text(edit(rendered("executed-arm"), "swi_comment: 0x0b0000",
+                                "swi_comment: 0x0c0000"))
+            err = io.StringIO()
+            out = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+                self.assertEqual(trace.main(["validate-record", "--record", str(bad)]), 2)
+            self.assertIn("record-swi-mismatch", err.getvalue())
+            self.assertNotIn("validate-record ok", out.getvalue())
+
+
+def _row_edit(text: str, attempt: str, old: str, new: str) -> str:
+    return edit_line(text, "| %s | " % attempt, old, new)
+
+
+def _refused_with_three_rows() -> str:
+    text = rendered("executed-refused")
+    text = edit(text, "attempts: 1", "attempts: 3")
+    row = [line for line in text.split("\n") if line.startswith("| 1 | runner")][0]
+    extra = row.replace("| 1 | runner | baseline", "| 2 | runner | exception", 1) + "\n" \
+        + row.replace("| 1 | runner | baseline", "| 3 | runner | bus-dma-exception", 1)
+    return text.replace(row, row + "\n" + extra, 1)
+
+
+def _claim_changed() -> str:
+    text = rendered("executed-arm")
+    line = [x for x in text.split("\n") if x.startswith("claim: ")][0]
+    return text.replace(line, "claim: this run only", 1)
+
+
+def mutation_cases() -> List[Any]:
+    arm = rendered("executed-arm")
+    return [
+        ("swi comment changed", edit(arm, "swi_comment: 0x0b0000", "swi_comment: 0x0c0000"),
+         "record-swi-mismatch"),
+        ("swi isa flipped", edit(arm, "swi_isa: arm", "swi_isa: thumb"), "record-swi-mismatch"),
+        ("swi opcode changed", edit(arm, "swi_opcode: 0xef0b0000", "swi_opcode: 0xef0c0000"),
+         "record-swi-mismatch"),
+        ("swi kind with other reason",
+         edit(arm, "stop_reason: no-bios-swi", "stop_reason: unsupported-instruction"),
+         "record-swi-mismatch"),
+        ("other kind with swi fields",
+         edit(rendered("executed-other-stop"), "swi_isa: not-applicable", "swi_isa: arm"),
+         "record-swi-mismatch"),
+        ("presentation changed", edit(arm, "presentation: not-observed",
+                                      "presentation: observed-black"), "record-header-value"),
+        ("presentation reason changed", edit(
+            arm, "presentation_reason: headless run, no frontend", "presentation_reason: headless"),
+         "record-claim-changed"),
+        ("owner observation changed", edit(
+            arm, "owner_observation: owner-reported black screen, not a measurement",
+            "owner_observation: owner reported"), "record-claim-changed"),
+        ("claim changed", _claim_changed(), "record-claim-changed"),
+        ("claim deleted", drop_line(arm, "claim: "), "record-claim-changed"),
+        ("limitation deleted", drop_line(arm, "- Save denial is"), "record-claim-changed"),
+        ("playable claim inserted", arm + "The game is playable.\n", "record-claim-overreach"),
+        ("compatibility claim inserted", arm + "Good compatibility.\n", "record-claim-overreach"),
+        ("no save device phrase", arm + "The game has no save device.\n",
+         "record-backup-overclaim"),
+        ("save-less phrase", arm + "A save-less game.\n", "record-backup-overclaim"),
+        ("none observed free text", arm + "None observed anywhere.\n", "record-backup-overclaim"),
+        ("executed with blocked reason", edit(arm, "blocked_reason: none",
+                                              "blocked_reason: rom-missing"),
+         "record-blocked-inconsistent"),
+        ("blocked with cycles", edit(rendered("blocked-docker-unavailable"), "cycles: not-run",
+                                     "cycles: 12"), "record-blocked-inconsistent"),
+        ("blocked with admission", edit(rendered("blocked-docker-unavailable"),
+                                        "loader_admission: not-run", "loader_admission: admitted"),
+         "record-blocked-inconsistent"),
+        ("blocked reason mismatch", edit(rendered("blocked-inspect-mismatch"),
+                                         "blocked_reason: inspect-mismatch",
+                                         "blocked_reason: control-failed"),
+         "record-blocked-inconsistent"),
+        ("blocked controls header disagrees", edit(
+            rendered("blocked-control-failed"), "controls: fail", "controls: pass"),
+         "record-blocked-inconsistent"),
+        ("blocked rom-missing with a failing control", edit(
+            rendered("blocked-control-failed"), "blocked_reason: control-failed",
+            "blocked_reason: rom-missing"), "record-blocked-inconsistent"),
+        ("no-build reason with controls run", edit(
+            rendered("blocked-control-failed"), "blocked_reason: control-failed",
+            "blocked_reason: docker-unavailable"), "record-blocked-inconsistent"),
+        ("blocked with attempts", edit(rendered("blocked-rom-missing"), "attempts: 0",
+                                       "attempts: 1"), "record-blocked-inconsistent"),
+        ("executed with not-run identity", edit(
+            arm, "container_user: 65534:65534", "container_user: not-run"),
+         "record-blocked-inconsistent"),
+        ("control row deleted", drop_line(arm, "| parity-thumb-swi |"), "record-controls"),
+        ("control pass changed to fail", edit(
+            arm, "| inspect-config | ok | ok | pass |", "| inspect-config | ok | denied | fail |"),
+         "record-controls"),
+        ("control expect changed", edit(
+            arm, "| shm-absent | denied | denied | pass |", "| shm-absent | ok | ok | pass |"),
+         "record-controls"),
+        ("attempt cycles differ", _row_edit(arm, "2", "| 15 | 1 |", "| 16 | 1 |"),
+         "record-attempts"),
+        ("baseline reason differs", _row_edit(arm, "1", "| no-bios-swi |", "| other-stop |"),
+         "record-attempts"),
+        ("refused loader with three rows", _refused_with_three_rows(), "record-attempts"),
+        ("attempts header count", edit(arm, "attempts: 3", "attempts: 4"), "record-attempts"),
+        ("exception row without trace", _row_edit(arm, "2", "| 1 | true |", "| 0 | true |"),
+         "record-attempts"),
+        ("timeout kind with a guest status", _row_edit(
+            rendered("executed-timeout"), "1", "| TIMEOUT |", "| GUEST_STOP |"),
+         "record-attempts"),
+        ("backup scope invented", edit(arm, "backup_scope: up-to-first-stop records=1",
+                                       "backup_scope: never-any-save"), "record-backup"),
+        ("backup scope count differs", edit(arm, "records=1", "records=2"), "record-backup"),
+        ("first-stop scope after a timeout", edit(
+            rendered("executed-timeout"), "up-to-trace-record 4096",
+            "up-to-first-stop records=4096"), "record-backup"),
+        ("indeterminate with a scope", edit(
+            arm, "backup_region_access: none-observed", "backup_region_access: indeterminate"),
+         "record-backup"),
+        ("cleanup nothing created", edit(arm, "cleanup: image-removed",
+                                         "cleanup: nothing-created"), "record-cleanup"),
+        ("observations edited", edit(arm, "termination=no-bios-swi cycles=15",
+                                     "termination=no-bios-swi cycles=16"),
+         "record-observations"),
+        ("home path in a detail", edit(arm, "rom_sha256=omitted", "rom_sha256=omitted "
+                                       + HOME_EXAMPLE), "record-hygiene"),
+        ("email in a detail", edit(arm, "rom_sha256=omitted", "rom_sha256=omitted "
+                                   + EMAIL_EXAMPLE), "record-hygiene"),
+        ("extra header key", edit(arm, "outcome: executed", "extra: 1\noutcome: executed"),
+         "record-malformed"),
+        ("missing header key", drop_line(arm, "cleanup: "), "record-malformed"),
+        ("header keys swapped", edit(arm, "outcome: executed\nblocked_reason: none",
+                                     "blocked_reason: none\noutcome: executed"),
+         "record-malformed"),
+        ("section removed", edit(arm, "## Attempts", "## Other"), "record-malformed"),
+        ("stray line in limitations", arm + "text without bullet\n", "record-malformed"),
+        ("bad toolchain grammar", edit(
+            arm, "toolchain: cmake=3.28.3;gcc=13.2.0;arch=x86_64", "toolchain: cmake 3"),
+         "record-header-value"),
+        ("bad profile version", edit(arm, "profile_version: 16", "profile_version: 15"),
+         "record-header-value"),
+        ("refused loader with a stop reason", edit(
+            rendered("executed-refused"), "stop_reason: not-applicable",
+            "stop_reason: no-bios-swi"), "record-header-value"),
+    ]
+
+
+class RecordTests(RefusalCase):
+    def assert_code(self, text: str, code: str) -> None:
+        self.refusal(lambda: trace.validate_record(text), code)
+
+    def test_mutation_battery(self) -> None:
+        for name, text, code in mutation_cases():
+            with self.subTest(case=name):
+                self.assertNotIn(text, [rendered(k) for k in trace.SYNTHETIC_KINDS])
+                self.assert_code(text, code)
+
+    def test_every_record_code_in_the_module_is_exercised(self) -> None:
+        source = Path(trace.__file__).read_text()
+        in_module = set(re.findall(r'"(record-[a-z-]+)"', source))
+        exercised = {code for _, _, code in mutation_cases()} | {"record-write-failed"}
+        self.assertEqual(in_module - exercised, set())
+        self.assertGreaterEqual(len(in_module), 12)
+
+    def test_pristine_records_validate(self) -> None:
+        for kind in trace.SYNTHETIC_KINDS:
+            trace.validate_record(rendered(kind))
+
+    def test_validate_is_hermetic(self) -> None:
+        text = rendered("executed-arm")
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory(prefix="gamebloke-p44-unit-") as tmp:
+            os.chdir(tmp)
+            try:
+                trace.validate_record(text)
+            finally:
+                os.chdir(cwd)
+
+    def test_pinned_text_is_free_of_banned_phrases(self) -> None:
+        for bullet in trace.LIMITATIONS:
+            lowered = bullet.lower()
+            for phrase in ("no save device", "does not use a save", "save-less",
+                           "uses no save"):
+                self.assertNotIn(phrase, lowered)
+
+    def test_truncated_and_empty_records(self) -> None:
+        self.assert_code("", "record-malformed")
+        self.assert_code(rendered("executed-arm")[:-1], "record-malformed")
+        self.assert_code("---\nschema: x\n", "record-malformed")
 
 
 if __name__ == "__main__":

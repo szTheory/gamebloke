@@ -912,8 +912,7 @@ HEADER_GRAMMAR = {
     "frame_reason": TOKEN + "|" + NA + "|" + NR,
     "presentation": r"not-observed",
     "backup_region_access": r"none-observed|observed|indeterminate|" + NA + "|" + NR,
-    "backup_scope": (r"up-to-first-stop records=[0-9]+|up-to-trace-record [0-9]+|no-bus-trace|"
-                     + NA + "|" + NR),
+    "backup_scope": r"[a-z0-9=-]+(?: [a-z0-9=-]+)*",
     "attempts": r"[0-9]+",
     "controls": r"pass|fail|not-run",
     "cleanup": r"image-removed|nothing-created",
@@ -1301,8 +1300,9 @@ def command_validate_record(args: argparse.Namespace) -> int:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         raise record_refusal("record-malformed", "the record is not UTF-8")
+    summary = validate_record(text)
     print("validate-record ok")
-    print(validate_record(text))
+    print(summary)
     return 0
 
 
