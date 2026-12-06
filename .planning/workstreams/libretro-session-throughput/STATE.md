@@ -4,18 +4,18 @@ milestone: v13.0
 milestone_name: Session Measurement and In-Game Throughput
 current_phase: 44
 current_phase_name: Golden Sun Stop Attribution
-current_plan: 8
+current_plan: 9
 status: executing
-stopped_at: Completed 44-07-PLAN.md
+stopped_at: Completed 44-08-PLAN.md
 last_updated: "2026-12-06T17:11:08.843Z"
 last_activity: 2026-12-06
-last_activity_desc: Completed 44-07 ROM guard, pre-launch gate and three attempts
+last_activity_desc: Completed 44-08 real image build; decoy controls blocked at network-denied probe defect
 state_head: 70cdd92d3072dc944a3871036f04bf7695a9a040
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 28
-  completed_plans: 22
+  completed_plans: 23
 ---
 
 # Project State
@@ -30,12 +30,12 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 ## Current Position
 
 Phase: 44 of 44 (Golden Sun Stop Attribution)
-Current Plan: 8
+Current Plan: 9
 Total Plans in Phase: 13
 Status: Executing
-Last activity: 2026-12-06 — Completed 44-07 ROM guard, pre-launch gate and three attempts
+Last activity: 2026-12-06 — Completed 44-08 real image build; decoy controls blocked at network-denied probe defect
 
-Progress: [████████░░] 79% (phase 44: 7 of 13 plans; phase 43: 9 of 9; phase 42: 6 of 6)
+Progress: [████████░░] 82% (phase 44: 8 of 13 plans; phase 43: 9 of 9; phase 42: 6 of 6)
 
 ## Progress
 
@@ -101,7 +101,7 @@ None.
 ## Session Continuity
 
 **Last session:** 2026-12-06T17:11:08.780Z
-**Stopped At:** Completed 44-07-PLAN.md
+**Stopped At:** Completed 44-08-PLAN.md
 **Resume File:** None
 
 ## Operator Next Steps
