@@ -12,6 +12,7 @@ Phase 35 and Phase 43 helpers are imported, never copied.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -47,7 +48,72 @@ TRACE_FULL = "trace-output-full"
 CONTROL_KINDS = ("arm-swi", "thumb-swi")
 CONTROL_ROM_SIZE = 512
 PRIVATE_DEPENDENT_COMMANDS = frozenset()
-PRIVATE_FREE_COMMANDS = frozenset({"observe", "write-control-roms"})
+PRIVATE_FREE_COMMANDS = frozenset({"observe", "write-control-roms", "render-record",
+                                   "synthetic-observation", "validate-record"})
+
+OBSERVATION_SCHEMA = "gamebloke.phase44-observation/1"
+CONTROL_IDS = (
+    "inspect-config", "mount-write-denied", "sibling-sav-denied", "sibling-srm-denied",
+    "rootfs-write-denied", "tmp-write-denied", "network-denied", "shm-absent",
+    "scratch-writable", "decoy-readable", "parity-arm-swi", "parity-thumb-swi")
+CONTROL_EXPECT = {
+    "inspect-config": "ok", "mount-write-denied": "denied", "sibling-sav-denied": "denied",
+    "sibling-srm-denied": "denied", "rootfs-write-denied": "denied",
+    "tmp-write-denied": "denied", "network-denied": "denied", "shm-absent": "denied",
+    "scratch-writable": "ok", "decoy-readable": "ok", "parity-arm-swi": "ok",
+    "parity-thumb-swi": "ok"}
+CONTROL_REASON = {
+    "inspect-config": "inspect-mismatch", "mount-write-denied": "control-failed",
+    "sibling-sav-denied": "control-failed", "sibling-srm-denied": "control-failed",
+    "rootfs-write-denied": "control-failed", "tmp-write-denied": "control-failed",
+    "network-denied": "control-failed", "shm-absent": "control-failed",
+    "scratch-writable": "control-failed", "decoy-readable": "rom-unreadable-in-container",
+    "parity-arm-swi": "parity-failed", "parity-thumb-swi": "parity-failed"}
+BLOCKED_REASONS = (
+    "docker-unavailable", "base-image-unavailable", "image-build-failed", "control-failed",
+    "inspect-mismatch", "parity-failed", "rom-unreadable-in-container", "rom-missing")
+NO_BUILD_REASONS = ("docker-unavailable", "base-image-unavailable", "image-build-failed")
+HEADER_KEYS = (
+    "schema", "outcome", "blocked_reason", "build_commit", "base_image_digest",
+    "task_image_id", "binary_sha256", "toolchain", "container_user", "profile",
+    "profile_version", "rom_sha256", "loader_admission", "stop_reason", "termination",
+    "cycles", "instructions", "first_stop_kind", "swi_isa", "swi_opcode", "swi_comment",
+    "stop_pc", "frame_state", "frame_reason", "presentation", "presentation_reason",
+    "owner_observation", "backup_region_access", "backup_scope", "attempts", "controls",
+    "cleanup", "claim")
+IDENTITY_KEYS = ("build_commit", "base_image_digest", "task_image_id", "binary_sha256",
+                 "toolchain", "container_user", "profile", "profile_version")
+OBSERVATION_KEYS = (
+    "loader_admission", "stop_reason", "termination", "cycles", "instructions",
+    "first_stop_kind", "swi_isa", "swi_opcode", "swi_comment", "stop_pc", "frame_state",
+    "frame_reason", "backup_region_access", "backup_scope")
+ATTEMPT_ROLES = ("baseline", "exception", "bus-dma-exception", "driver")
+ATTEMPT_TOOLS = ("runner", "runner", "runner", "driver")
+PRESENTATION_REASON = "headless run, no frontend"
+OWNER_OBSERVATION = "owner-reported black screen, not a measurement"
+CLAIM = (
+    "this run only, one local file named in the owner authorization, profile agb "
+    "direct-start BIOS none rom-only, one Linux container build; the stop and trace say "
+    "where the Gamebloke core stopped and make no compatibility, accuracy, playability or "
+    "presentation claim")
+LIMITATIONS = (
+    "A stop under the BIOS-none profile names where the core stopped. It does not establish "
+    "that the game needs a BIOS service, compatibility, accuracy or what a frontend would "
+    "show.",
+    "Save-device access is reported only as none observed up to the first stop or trace "
+    "record N. It never establishes that the game lacks a save device. SRAM and Flash appear "
+    "only as unmapped bus accesses and EEPROM only as a candidate address range.",
+    "Valid-frame status is the Gamebloke capture contract (phase10.frame) and is not "
+    "presentation.",
+    "The container build is Linux and differs from earlier host builds. Parity on synthetic "
+    "ARM and Thumb SWI ROMs is a control, not proof of equivalence.",
+    "Save denial is a container configuration proven by decoy controls before the file was "
+    "mounted, with a memory-only scratch filesystem accepted by the owner on 2026-12-06.")
+SECTIONS = ("Observations", "Controls", "Attempts", "Limitations")
+OBSERVATION_COLUMNS = ("observation", "result", "detail")
+CONTROL_COLUMNS = ("control", "expect", "observed", "result")
+ATTEMPT_COLUMNS = ("attempt", "tool", "role", "status", "reason", "cycles", "instructions",
+                   "trace_count", "trace_complete", "stdout_sha256", "trace_sha256")
 
 DECIMAL = re.compile(r"^(0|[1-9][0-9]{0,19})$")
 HEX_TEXT = re.compile(r"^0x[0-9A-Fa-f]{1,8}$")
@@ -382,6 +448,435 @@ def needs_driver(attempts: Sequence[Dict[str, Any]]) -> bool:
     return attempts[1].get("exception") is None
 
 
+def _sha_word(word: str) -> str:
+    return hashlib.sha256(word.encode("ascii")).hexdigest()
+
+
+def _obs_bad(detail: str) -> TraceError:
+    return refuse("observation-malformed", detail)
+
+
+def _derive_controls(rows: Sequence[Dict[str, Any]]) -> str:
+    results = [row["result"] for row in rows]
+    if "fail" in results:
+        return "fail"
+    if results and all(result == "pass" for result in results):
+        return "pass"
+    return "not-run"
+
+
+def _check_observation(obs: Any) -> Dict[str, Any]:
+    """Structural checks of the observation object; returns it unchanged when sound."""
+    if not isinstance(obs, dict) or obs.get("schema") != OBSERVATION_SCHEMA:
+        raise _obs_bad("schema is not " + OBSERVATION_SCHEMA)
+    outcome = obs.get("outcome")
+    if outcome not in ("executed", "blocked"):
+        raise _obs_bad("outcome must be executed or blocked")
+    reason = obs.get("blocked_reason")
+    if outcome == "blocked" and reason not in BLOCKED_REASONS:
+        raise _obs_bad("a blocked observation needs a known blocked_reason")
+    if outcome == "executed" and reason is not None:
+        raise _obs_bad("an executed observation has no blocked_reason")
+    if not isinstance(obs.get("identity"), dict):
+        raise _obs_bad("identity must be an object")
+    controls = obs.get("controls")
+    if not isinstance(controls, list) or len(controls) != len(CONTROL_IDS):
+        raise _obs_bad("controls needs one row per control id")
+    for row, control_id in zip(controls, CONTROL_IDS):
+        if not isinstance(row, dict) or row.get("id") != control_id \
+                or row.get("expect") != CONTROL_EXPECT[control_id] \
+                or row.get("result") not in ("pass", "fail", "not-run") \
+                or not isinstance(row.get("observed"), str) \
+                or re.match(r"^[a-z0-9]+(-[a-z0-9]+)*$", row["observed"]) is None:
+            raise _obs_bad("controls row for " + control_id + " is malformed")
+        if (row["result"] == "not-run") != (row["observed"] == "not-run"):
+            raise _obs_bad("controls row for " + control_id + " mixes not-run")
+    attempts = obs.get("attempts")
+    if not isinstance(attempts, list):
+        raise _obs_bad("attempts must be a list")
+    if obs.get("cleanup") == "pending":
+        raise refuse("observation-cleanup-pending", "cleanup is still pending")
+    if obs.get("cleanup") not in ("image-removed", "nothing-created"):
+        raise _obs_bad("cleanup must be image-removed or nothing-created")
+    if outcome == "blocked":
+        if attempts:
+            raise _obs_bad("a blocked observation has no attempts")
+        return obs
+    if _derive_controls(controls) != "pass":
+        raise refuse("observation-controls-not-passing", "an executed observation needs every "
+                     "control to pass")
+    if not attempts:
+        raise _obs_bad("an executed observation needs attempts")
+    for index, item in enumerate(attempts):
+        if not isinstance(item, dict) or item.get("n") != index + 1 or index > 3 \
+                or item.get("role") != ATTEMPT_ROLES[index] \
+                or item.get("tool") != ATTEMPT_TOOLS[index]:
+            raise _obs_bad("attempt %d has a wrong number, role or tool" % (index + 1))
+        observed = item.get("observed")
+        if not isinstance(observed, dict) or not isinstance(observed.get("attempt"), dict):
+            raise _obs_bad("attempt %d lacks the observed object" % (index + 1))
+        for key in ("stdout_sha256",):
+            if not isinstance(item.get(key), str) or SHA256_TEXT.match(item[key]) is None:
+                raise _obs_bad("attempt %d %s is not a digest" % (index + 1, key))
+        tsha = item.get("trace_sha256")
+        if tsha is not None and (not isinstance(tsha, str) or SHA256_TEXT.match(tsha) is None):
+            raise _obs_bad("attempt %d trace_sha256 is not a digest or null" % (index + 1))
+    baseline = attempts[0]["observed"]["attempt"]
+    if baseline["refusal_code"] is None and not baseline["ran"]:
+        raise refuse("observation-open-failure-not-blocked",
+                     "an open failure must be a blocked record, not an executed one")
+    refused = baseline["refusal_code"] is not None
+    if refused and len(attempts) != 1:
+        raise _obs_bad("a loader refusal has exactly one attempt")
+    if not refused and len(attempts) not in (3, 4):
+        raise _obs_bad("an admitted run has three or four attempts")
+    for item in attempts:
+        att = item["observed"]["attempt"]
+        if (att["machine"], att["boot"], att["bios_provider"], att["cart_kind"]) != (
+                "agb", "direct-start", "none", "rom-only") \
+                or att["profile_version"] != PROFILE_VERSION:
+            raise refuse("observation-profile-mismatch", "an attempt ran another profile")
+    mismatch = check_attempts([item["observed"] for item in attempts])
+    if mismatch is not None:
+        raise refuse("observation-" + mismatch, "attempts disagree")
+    return obs
+
+
+def _pick_stop_pc(obs: Dict[str, Any], kind: str, exceptions: Sequence[Any]):
+    """Return (record, source) for the first usable exception record, else (None, None)."""
+    for record, source in zip(exceptions, ("exception-trace", "driver")):
+        if record is None:
+            continue
+        if kind == "swi" and record["kind"] == "swi":
+            return record, source
+        if kind == "other":
+            if record["kind"] == "swi":
+                raise refuse("observation-stop-mismatch",
+                             "an SWI exception record disagrees with a non-SWI stop reason")
+            return record, source
+    return None, None
+
+
+def _header_from_observation(obs: Dict[str, Any]) -> Dict[str, str]:
+    header = {key: "not-run" for key in HEADER_KEYS}
+    header["schema"] = TRACE_SCHEMA
+    header["outcome"] = obs["outcome"]
+    header["blocked_reason"] = obs["blocked_reason"] or "none"
+    header["presentation"] = "not-observed"
+    header["presentation_reason"] = PRESENTATION_REASON
+    header["owner_observation"] = OWNER_OBSERVATION
+    header["claim"] = CLAIM
+    header["controls"] = _derive_controls(obs["controls"])
+    header["cleanup"] = obs["cleanup"]
+    header["attempts"] = str(len(obs["attempts"]))
+    identity = obs["identity"]
+
+    def ident(key: str) -> str:
+        value = identity.get(key)
+        return "not-run" if value in (None, "") else str(value)
+
+    if obs["outcome"] == "blocked":
+        reason = obs["blocked_reason"]
+        if reason == "image-build-failed":
+            keys = ("build_commit", "base_image_digest")
+        elif reason in NO_BUILD_REASONS:
+            keys = ()
+        else:
+            keys = ("build_commit", "base_image_digest", "task_image_id", "binary_sha256",
+                    "toolchain", "container_user")
+        for key in keys:
+            header[key] = ident(key)
+        if reason not in NO_BUILD_REASONS:
+            header["profile"] = PROFILE_TEXT
+            header["profile_version"] = str(PROFILE_VERSION)
+        return header
+    for key in ("build_commit", "base_image_digest", "task_image_id", "binary_sha256",
+                "toolchain", "container_user"):
+        header[key] = ident(key)
+    header["profile"] = PROFILE_TEXT
+    header["profile_version"] = str(PROFILE_VERSION)
+    attempts = obs["attempts"]
+    base_obs = attempts[0]["observed"]
+    base = base_obs["attempt"]
+    policy = identity.get("rom_sha256_policy")
+    if policy == "omit":
+        header["rom_sha256"] = "omitted"
+    elif policy == "record" and base["rom_sha256"] is not None:
+        header["rom_sha256"] = base["rom_sha256"]
+    else:
+        raise refuse("observation-rom-sha-missing",
+                     "rom_sha256_policy record needs a digest from the baseline attempt")
+    na = "not-applicable"
+    if base["refusal_code"] is not None:
+        header["loader_admission"] = "refused:" + base["refusal_code"]
+        for key in OBSERVATION_KEYS[1:]:
+            header[key] = na
+        return header
+    header["loader_admission"] = "admitted"
+    header["stop_reason"] = base["reason"]
+    header["termination"] = base["termination"]
+    header["cycles"] = str(base["cycles"])
+    header["instructions"] = str(base["instructions"])
+    header["frame_state"] = base["frame_state"] or na
+    header["frame_reason"] = base["frame_reason"] or na
+    if base["reason"] == "no-bios-swi":
+        kind = "swi"
+    elif base["status"] == "TIMEOUT":
+        kind = "none"
+    else:
+        kind = "other"
+    header["first_stop_kind"] = kind
+    exceptions = [attempts[1]["observed"]["exception"],
+                  attempts[3]["observed"]["exception"] if len(attempts) > 3 else None]
+    record, source = _pick_stop_pc(obs, kind, exceptions)
+    header["swi_isa"] = header["swi_opcode"] = header["swi_comment"] = na
+    if kind == "swi":
+        if record is None:
+            raise refuse("observation-swi-unobserved",
+                         "the SWI stop has no exception record in any attempt")
+        header["swi_isa"] = record["isa"]
+        header["swi_opcode"] = record["opcode"]
+        header["swi_comment"] = record["comment"]
+        header["stop_pc"] = "%s (%s)" % (record["pc"], source)
+    elif kind == "other":
+        header["stop_pc"] = "not-observed" if record is None else "%s (%s)" % (
+            record["pc"], source)
+    else:
+        header["stop_pc"] = na
+    source_attempt = attempts[3] if len(attempts) > 3 else attempts[2]
+    observed = source_attempt["observed"]
+    if observed["backup"] is None or observed["trace"] is None:
+        header["backup_region_access"] = "indeterminate"
+        header["backup_scope"] = "no-bus-trace"
+    else:
+        count = observed["backup"]["sram_flash"] + observed["backup"]["eeprom_candidate"]
+        header["backup_region_access"] = "observed" if count > 0 else "none-observed"
+        records = observed["trace"]["records"]
+        if observed["trace"]["complete"] and kind in ("swi", "other"):
+            header["backup_scope"] = "up-to-first-stop records=%d" % records
+        else:
+            header["backup_scope"] = "up-to-trace-record %d" % records
+    return header
+
+
+def observation_rows(header: Dict[str, str]) -> List[List[str]]:
+    """Observations table rows, a pure function of the header (the validator reuses it)."""
+    if header["first_stop_kind"] == "swi":
+        first = "isa=%s opcode=%s comment=%s pc=%s" % (
+            header["swi_isa"], header["swi_opcode"], header["swi_comment"], header["stop_pc"])
+    else:
+        first = "stop_pc=%s" % header["stop_pc"]
+    return [
+        ["loader admission", header["loader_admission"],
+         "rom_sha256=" + header["rom_sha256"]],
+        ["guest stop", header["stop_reason"],
+         "termination=%s cycles=%s instructions=%s" % (
+             header["termination"], header["cycles"], header["instructions"])],
+        ["valid-frame status", header["frame_state"],
+         "frame_reason=%s (Gamebloke capture contract phase10.frame, not presentation)"
+         % header["frame_reason"]],
+        ["presentation", header["presentation"],
+         "%s; %s" % (header["presentation_reason"], header["owner_observation"])],
+        ["first stop", header["first_stop_kind"], first],
+        ["backup-region access", header["backup_region_access"], header["backup_scope"]],
+    ]
+
+
+def _table(columns: Sequence[str], rows: Sequence[Sequence[str]]) -> List[str]:
+    out = ["| " + " | ".join(columns) + " |", "| " + " | ".join("---" for _ in columns) + " |"]
+    for row in rows:
+        out.append("| " + " | ".join(row) + " |")
+    return out
+
+
+def _attempt_rows(obs: Dict[str, Any]) -> List[List[str]]:
+    rows: List[List[str]] = []
+    for item in obs["attempts"]:
+        observed = item["observed"]
+        att = observed["attempt"]
+        tr = observed.get("trace")
+        if item["role"] == "baseline" or tr is None:
+            count, complete = "none", "none"
+        else:
+            count = str(tr["records"])
+            complete = "true" if tr["complete"] else "false"
+        rows.append([str(item["n"]), item["tool"], item["role"], att["status"], att["reason"],
+                     str(att["cycles"]), str(att["instructions"]), count, complete,
+                     item["stdout_sha256"], item["trace_sha256"] or "none"])
+    return rows
+
+
+def render_record(observation: Any) -> str:
+    """Full tracked record text from one observation object; never reads a value field."""
+    obs = _check_observation(observation)
+    header = _header_from_observation(obs)
+    lines = ["---"] + ["%s: %s" % (key, header[key]) for key in HEADER_KEYS] + ["---", ""]
+    lines += ["## Observations", ""] + _table(OBSERVATION_COLUMNS, observation_rows(header))
+    lines += ["", "## Controls", ""] + _table(CONTROL_COLUMNS, [
+        [row["id"], row["expect"], row["observed"], row["result"]] for row in obs["controls"]])
+    lines += ["", "## Attempts", ""] + _table(ATTEMPT_COLUMNS, _attempt_rows(obs))
+    lines += ["", "## Limitations", ""] + ["- " + text for text in LIMITATIONS]
+    return "\n".join(lines) + "\n"
+
+
+def _flat(status: str, reason: str, termination: str, cycles: int, instructions: int,
+          frame: Optional[Sequence[str]], rom_sha: Optional[str],
+          refusal: Optional[str] = None, ran: bool = True) -> Dict[str, Any]:
+    return {
+        "status": status, "reason": reason, "termination": termination,
+        "refusal_code": refusal, "ran": ran, "cycles": cycles, "instructions": instructions,
+        "rom_sha256": rom_sha, "machine": "agb", "boot": "direct-start",
+        "bios_provider": "none", "cart_kind": "rom-only", "profile_version": PROFILE_VERSION,
+        "frame_state": None if frame is None else frame[0],
+        "frame_reason": None if frame is None else frame[1], "trace": None}
+
+
+def _backup(scanned: int, sram: int = 0, eeprom: int = 0) -> Dict[str, Any]:
+    return {"records_scanned": scanned, "sram_flash": sram, "eeprom_candidate": eeprom,
+            "first_sram_flash": "0x0e000000" if sram else None,
+            "first_eeprom_candidate": "0x0d000000" if eeprom else None}
+
+
+def _observed(att: Dict[str, Any], records: Optional[int] = None, complete: bool = True,
+              mask: int = 4, exception: Optional[Dict[str, Any]] = None,
+              backup: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    return {"attempt": att,
+            "trace": None if records is None else
+            {"records": records, "complete": complete, "mask": mask},
+            "exception": exception, "backup": backup}
+
+
+def _swi_exception(kind: str) -> Dict[str, str]:
+    if kind == "arm":
+        record = {"category": CATEGORY_EXCEPTION, "exception_kind": EXCEPTION_SWI,
+                  "opcode": 0xEF0B0000, "instruction_address": 0x08000000}
+    else:
+        record = {"category": CATEGORY_EXCEPTION, "exception_kind": EXCEPTION_SWI,
+                  "opcode": 0x0000DF0B, "instruction_address": 0x08000008}
+    decoded = decode_swi(record)
+    assert decoded is not None
+    return decoded
+
+
+def _controls_rows(failing: Optional[str] = None, all_pass: bool = False) -> List[Dict[str, str]]:
+    """Rows all pass, or all not-run, or pass until failing then fail then not-run."""
+    rows: List[Dict[str, str]] = []
+    state = "pass" if all_pass or failing is not None else "not-run"
+    for control_id in CONTROL_IDS:
+        expect = CONTROL_EXPECT[control_id]
+        if failing == control_id:
+            observed = "ok" if expect == "denied" else "denied"
+            rows.append({"id": control_id, "expect": expect, "observed": observed,
+                         "result": "fail"})
+            state = "not-run"
+            continue
+        rows.append({"id": control_id, "expect": expect,
+                     "observed": expect if state == "pass" else "not-run", "result": state})
+    return rows
+
+
+def synthetic_observation(kind: str) -> Dict[str, Any]:
+    """Clearly synthetic observation objects; no owner content, fixed digests of fixed words."""
+    identity: Dict[str, Any] = {
+        "build_commit": hashlib.sha1(b"synthetic-commit").hexdigest(),
+        "base_image_digest": "sha256:" + _sha_word("synthetic-base-image"),
+        "task_image_id": "sha256:" + _sha_word("synthetic-task-image"),
+        "binary_sha256": _sha_word("synthetic-binary"),
+        "toolchain": "cmake=3.28.3;gcc=13.2.0;arch=x86_64",
+        "container_user": "65534:65534", "rom_sha256_policy": "omit"}
+    obs: Dict[str, Any] = {
+        "schema": OBSERVATION_SCHEMA, "outcome": "executed", "blocked_reason": None,
+        "identity": identity, "controls": _controls_rows(all_pass=True), "attempts": [],
+        "cleanup": "image-removed"}
+    blocked = {
+        "blocked-docker-unavailable": ("docker-unavailable", _controls_rows(), "nothing-created"),
+        "blocked-base-image-unavailable": ("base-image-unavailable", _controls_rows(),
+                                           "nothing-created"),
+        "blocked-image-build-failed": ("image-build-failed", _controls_rows(),
+                                       "nothing-created"),
+        "blocked-control-failed": ("control-failed", _controls_rows("mount-write-denied"),
+                                   "image-removed"),
+        "blocked-inspect-mismatch": ("inspect-mismatch", _controls_rows("inspect-config"),
+                                     "image-removed"),
+        "blocked-parity-failed": ("parity-failed", _controls_rows("parity-arm-swi"),
+                                  "image-removed"),
+        "blocked-rom-unreadable": ("rom-unreadable-in-container",
+                                   _controls_rows(all_pass=True), "image-removed"),
+        "blocked-rom-missing": ("rom-missing", _controls_rows(all_pass=True), "image-removed"),
+    }
+    if kind in blocked:
+        reason, rows, cleanup = blocked[kind]
+        obs.update({"outcome": "blocked", "blocked_reason": reason, "controls": rows,
+                    "cleanup": cleanup})
+        if reason in ("docker-unavailable", "base-image-unavailable"):
+            obs["identity"] = {}
+        elif reason == "image-build-failed":
+            obs["identity"] = {key: identity[key]
+                               for key in ("build_commit", "base_image_digest")}
+            if kind == "blocked-base-image-unavailable":
+                obs["identity"] = {}
+        return obs
+    thumb = kind in ("executed-thumb", "executed-driver")
+    if kind in ("executed-thumb", "executed-driver"):
+        identity["rom_sha256_policy"] = "record"
+    sha = _sha_word("synthetic-rom-" + kind)
+    arm = _swi_exception("thumb" if thumb else "arm")
+
+    def entry(n: int, att: Dict[str, Any], **kw: Any) -> Dict[str, Any]:
+        has_trace = kw.get("records") is not None
+        return {"n": n, "tool": "driver" if n == 4 else "runner",
+                "role": ATTEMPT_ROLES[n - 1], "observed": _observed(att, **kw),
+                "stdout_sha256": _sha_word("synthetic-stdout-%s-%d" % (kind, n)),
+                "trace_sha256": _sha_word("synthetic-trace-%s-%d" % (kind, n))
+                if has_trace else None}
+
+    if kind in ("executed-arm", "executed-thumb"):
+        cycles, instructions = (29, 3) if thumb else (15, 1)
+        att = _flat("GUEST_STOP", "no-bios-swi", "no-bios-swi", cycles, instructions,
+                    ("incomplete", "incomplete"), sha)
+        obs["attempts"] = [
+            entry(1, att),
+            entry(2, att, records=1, mask=4, exception=arm),
+            entry(3, att, records=1, mask=14, exception=arm, backup=_backup(1))]
+    elif kind == "executed-timeout":
+        att = _flat("TIMEOUT", "cycle-budget-exhausted", "cycle-budget-exhausted", 1000000,
+                    250000, ("incomplete", "incomplete"), sha)
+        obs["attempts"] = [
+            entry(1, att), entry(2, att, records=0, mask=4),
+            entry(3, att, records=4096, mask=14, backup=_backup(4096))]
+    elif kind == "executed-other-stop":
+        att = _flat("GUEST_STOP", "unsupported-instruction", "unsupported-instruction", 40, 5,
+                    ("incomplete", "incomplete"), sha)
+        obs["attempts"] = [
+            entry(1, att), entry(2, att, records=0, mask=4),
+            entry(3, att, records=7, mask=14, backup=_backup(7))]
+    elif kind == "executed-refused":
+        att = _flat("REFUSED", "rom-refused-by-loader", "refused-before-run", 0, 0, None, None,
+                    refusal="rom-too-short", ran=False)
+        obs["attempts"] = [entry(1, att)]
+    elif kind == "executed-driver":
+        att = _flat("GUEST_STOP", "no-bios-swi", "no-bios-swi", 5000, 900,
+                    ("incomplete", "incomplete"), sha)
+        full = _flat("GUEST_STOP", TRACE_FULL, TRACE_FULL, 4000, 700,
+                     ("incomplete", "incomplete"), sha)
+        obs["attempts"] = [
+            entry(1, att), entry(2, att, records=0, mask=4),
+            entry(3, full, records=MAX_TRACE_RECORDS, complete=False, mask=14,
+                  backup=_backup(MAX_TRACE_RECORDS)),
+            entry(4, att, records=1200, mask=14, exception=arm, backup=_backup(1200, sram=2))]
+    else:
+        raise refuse("unknown-synthetic-kind", "kind is not a synthetic observation kind")
+    return obs
+
+
+SYNTHETIC_KINDS = (
+    "executed-arm", "executed-thumb", "executed-timeout", "executed-other-stop",
+    "executed-refused", "executed-driver", "blocked-docker-unavailable",
+    "blocked-base-image-unavailable", "blocked-image-build-failed", "blocked-control-failed",
+    "blocked-inspect-mismatch", "blocked-parity-failed", "blocked-rom-unreadable",
+    "blocked-rom-missing")
+
+
 def canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, indent=2, ensure_ascii=True, allow_nan=False)
 
@@ -408,6 +903,24 @@ def command_write_control_roms(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_synthetic_observation(args: argparse.Namespace) -> int:
+    print(canonical(synthetic_observation(args.kind)))
+    return 0
+
+
+def command_render_record(args: argparse.Namespace) -> int:
+    raw = read_regular(Path(args.observation), STDOUT_LIMIT, "observation file")
+    text = render_record(strict_json_bytes(raw, STDOUT_LIMIT, "observation"))
+    try:
+        fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except OSError as exc:
+        raise refuse("record-write-failed", "output: %s" % exc.strerror)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+        stream.write(text)
+    os.chmod(args.out, 0o644)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -419,6 +932,14 @@ def build_parser() -> argparse.ArgumentParser:
                              help="write the synthetic ARM and Thumb SWI control ROMs")
     control.add_argument("--out", required=True, help="existing output directory")
     control.set_defaults(handler=command_write_control_roms)
+    synth = sub.add_parser("synthetic-observation",
+                           help="print a synthetic observation object of one kind")
+    synth.add_argument("--kind", required=True, choices=SYNTHETIC_KINDS)
+    synth.set_defaults(handler=command_synthetic_observation)
+    render = sub.add_parser("render-record", help="render a tracked record from an observation")
+    render.add_argument("--observation", required=True)
+    render.add_argument("--out", required=True)
+    render.set_defaults(handler=command_render_record)
     return parser
 
 
