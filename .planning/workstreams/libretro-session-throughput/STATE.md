@@ -9,7 +9,7 @@ status: executing
 stopped_at: Completed 44-08-PLAN.md
 last_updated: "2026-12-06T17:11:08.843Z"
 last_activity: 2026-12-06
-last_activity_desc: Completed 44-08 real image build; decoy controls blocked at network-denied probe defect
+last_activity_desc: Completed 44-08 real image build and decoy controls (all twelve rows pass)
 state_head: 70cdd92d3072dc944a3871036f04bf7695a9a040
 progress:
   total_phases: 3
@@ -33,7 +33,7 @@ Phase: 44 of 44 (Golden Sun Stop Attribution)
 Current Plan: 9
 Total Plans in Phase: 13
 Status: Executing
-Last activity: 2026-12-06 — Completed 44-08 real image build; decoy controls blocked at network-denied probe defect
+Last activity: 2026-12-06 — Completed 44-08 real image build and decoy controls (all twelve rows pass)
 
 Progress: [████████░░] 82% (phase 44: 8 of 13 plans; phase 43: 9 of 9; phase 42: 6 of 6)
 
