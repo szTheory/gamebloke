@@ -24,11 +24,13 @@
   3. The session validator passes the real run (it reaches IN_GAME per the Phase 40 oracle) and fails a throttled or stalled control run; both outcomes run in CTest.
   4. The docs state what the core does when it runs slower than real time, and make no playability, audible-output, or frontend-qualification claim.
 **Verification direction**: Fully automated (consumer, validator, negative control in CTest); no human gate, because no subjective or frontend judgment is claimed.
-**Plans**: 0/4 plans executed
-- [ ] 42-01-PLAN.md — tracer: SYSTEM_RAM export, headless consumer report, validator PASS, supervised gate with replay
-- [ ] 42-02-PLAN.md — negative controls: offline synthetic twin, stalled, early-press, throttled, sink-starved, corrupted image
-- [ ] 42-03-PLAN.md — register both tests in the diagnostics ARM group, inventory, DISABLED branch
-- [ ] 42-04-PLAN.md — docs (slower-than-real-time behavior, session report, gates) plus machine-checked no-claim ceiling
+**Plans**: 0/6 plans executed
+- [ ] 42-01-PLAN.md — tracer: SYSTEM_RAM export, headless consumer report on the real image, oracle run-index judge and validator PASS
+- [ ] 42-02-PLAN.md — supervised gate: rebuild pinned image, pass run, digest and facts binding, replay determinism, local receipt
+- [ ] 42-03-PLAN.md — narrow the local owner pin (LIVE_UNCHECKED) for the adapter and retroarch guide, with tests and mutation control
+- [ ] 42-04-PLAN.md — negative controls: offline synthetic twin with cycle-anchored audio identity, stalled, early-press, throttled, sink-starved, corrupted image
+- [ ] 42-05-PLAN.md — register both tests in the diagnostics ARM group, inventory, DISABLED branch
+- [ ] 42-06-PLAN.md — docs (slower-than-real-time behavior, session report, gates) plus machine-checked no-claim ceiling
 
 ### Phase 43: In-Game Profile and Bounded Fix
 
@@ -63,7 +65,7 @@
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 42. Libretro Session Instrumentation | 0/4 | Planned     | - |
+| 42. Libretro Session Instrumentation | 0/6 | Planned     | - |
 | 43. In-Game Profile and Bounded Fix | 0/0 | Not started | - |
 | 44. Golden Sun Stop Attribution | 0/0 | Not started | - |
 

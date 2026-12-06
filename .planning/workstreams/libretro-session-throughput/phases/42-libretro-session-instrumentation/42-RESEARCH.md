@@ -296,11 +296,13 @@ endfunction()
 | A5 | Hosted ARM-lane timing impact is modest (~40-60 s) | Pitfall 9 | May require a calibration PR after first hosted run |
 | A6 | Linux/GCC and AppleClang both build the consumer identically (POSIX `clock_gettime`, `nanosleep`, `dlopen`, module suffix `.so`/`.dylib`) | Environment | Existing consumer already does so on both hosts in the ARM matrix; low risk |
 
-## Open Questions
+**Assumption status (2026-12-05 revision):** A1 accepted (CONTEXT amendment, SYSTEM_RAM export). A2 accepted (CONTEXT amendment, `capture_state_derived`). A3 accepted (CONTEXT amendment, consumer-defined underrun/overrun). A4 accepted (CONTEXT amendment, proportional throttle with self-relative duty). A5 deferred to the post-first-CI calibration change (Open Question 3). A6 unchanged (low risk). Pitfall 5's `produced` definition is superseded by the CONTEXT amendment that derives `produced_derived` from guest cycles.
 
-1. **Adapter export vs. include-the-adapter** (A1). Recommendation: take the 8-line export; add a unit assertion that `SAVE_RAM` remains NULL/0 (existing) and `SYSTEM_RAM` is NULL before load and 32768 after.
-2. **Where do the pass/stalled/throttled runs live relative to the existing witness gate?** Recommendation: separate gate with its own scratch rebuild (cost ~15 s); do not hang them off `homebrew.rkanoid.witness`, to keep the new files deletable.
-3. **First-hosted timing** (A5): decide recalibration after the first CI run.
+## Open Questions (RESOLVED)
+
+1. **Adapter export vs. include-the-adapter** (A1). RESOLVED: take the small read-only SYSTEM_RAM export (CONTEXT amendment 2026-12-05, "Adapter exposes no memory"); the consumer asserts SYSTEM_RAM is NULL/0 before load and 32768 after load and SAVE_RAM stays NULL/0. The include-the-adapter alternative is not used.
+2. **Where do the pass/stalled/throttled runs live relative to the existing witness gate?** RESOLVED by plan design: a separate supervised gate (`tests/gates/libretro_session.cmake`) with its own scratch rebuild, an offline controls twin, and no edit to any `rkanoid_witness*` or `homebrew_rkanoid` file, so every new file stays deletable.
+3. **First-hosted timing** (A5). RESOLVED as deferred: no budget is pre-edited; local timings are recorded in the plan SUMMARY and any recalibration happens in a separate calibration change after the first hosted CI run, under the 1.5x-observed rule.
 
 ## Environment Availability
 
