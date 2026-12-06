@@ -52,14 +52,14 @@ created: "2026-12-05"
 | 43-06-01 | 06 | 6 | PROF-03 | T-43-11 | gate reads the record; no-cheap-win records PROF-03 not triggered and proves no src/ include/ diff | gate subcommand plus git diff proof | `prof03-gate`, `git diff --name-only` | exists (edited) | pending |
 | 43-06-02 | 06 | 6 | PROF-03 | T-43-11 | `compare` refuses any change in cycles, instructions, frame, RAM, events or PCM digest; ABBA, spread and verdict rule on synthetic series | unit (skipped and recorded when not triggered) | quick run | exists (edited) | pending |
 | 43-06-03 | 06 | 6 | PROF-03 | T-43-12 | `build-variant` builds a committed tree in its own build directory from `git archive` (argv and name validated) | unit on argv builder | quick run | exists (edited) | pending |
-| 43-07-01 | 07 | 7 | PROF-03 | T-43-12 | memmove leaf gate; baseline built in its own directory from the pre-change commit | gate plus real build | `prof03-gate --leaf`, `build-variant` | local | pending |
+| 43-07-01 | 07 | 7 | PROF-03 | T-43-13 | memmove leaf gate; baseline built in its own directory from the pre-change commit | gate plus real build | `prof03-gate --leaf`, `build-variant` | local | pending |
 | 43-07-02 | 07 | 7 | PROF-03 | T-43-13 | bounded change keeps commit-or-refuse atomicity; full CTest suites and the fast script green | CTest workflow | `cmake --workflow --preset diagnostics-arm`, `sh scripts/verify-phase37-fast.sh` | exists (edited) | pending |
 | 43-07-03 | 07 | 7 | PROF-03 | T-43-13 | guest cycles, retired instructions, frame and RAM digests, core-pcm digest and witness cross-check equal; at least 6 ABBA pairs with spread; keep only on verified gain | local real A/B | `compare` | local | pending |
 | 43-08-01 | 08 | 8 | PROF-03 | T-43-14 | bzero leaf gate and baseline (tree after leaf 1) | gate plus real build | same as 43-07-01 | local | pending |
-| 43-08-02 | 08 | 8 | PROF-03 | T-43-15 | bounded change; full suites green | CTest workflow | same as 43-07-02 | exists (edited) | pending |
-| 43-08-03 | 08 | 8 | PROF-03 | T-43-15 | same equality and A/B rules | local real A/B | `compare` | local | pending |
-| 43-09-01 | 09 | 9 | PROF-01, PROF-02, PROF-03, PROF-04 | T-43-16 | docs section states the claim ceiling and the recorded outcome; no host path | doc heading and claim check | `grep -c` heading gates, `scripts/hygiene.sh --tree` | exists (edited) | pending |
-| 43-09-02 | 09 | 9 | PROF-04 | T-43-16 | docs claim check proven able to fail; phase gate: full suites, hygiene, pinned-file diff | unit plus workflow | quick run, workflow, fast script | exists (edited) | pending |
+| 43-08-02 | 08 | 8 | PROF-03 | T-43-14 | bounded change; full suites green | CTest workflow | same as 43-07-02 | exists (edited) | pending |
+| 43-08-03 | 08 | 8 | PROF-03 | T-43-14 | same equality and A/B rules | local real A/B | `compare` | local | pending |
+| 43-09-01 | 09 | 9 | PROF-01, PROF-02, PROF-03, PROF-04 | T-43-15 | docs section states the claim ceiling and the recorded outcome; no host path | doc heading and claim check | `grep -c` heading gates, `scripts/hygiene.sh --tree` | exists (edited) | pending |
+| 43-09-02 | 09 | 9 | PROF-04 | T-43-15 | docs claim check proven able to fail, including documented subcommands that must exist in the parser; phase gate: full suites, ci and asan workflows, hygiene, pinned-file diff | unit plus workflow | quick run, diagnostics-arm and ci workflows, fast script | exists (edited) | pending |
 
 *Status: pending - green - red - flaky*
 
