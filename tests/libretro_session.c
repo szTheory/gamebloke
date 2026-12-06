@@ -701,6 +701,20 @@ static unsigned session_count_word(const uint8_t *window, uint32_t length,
     return count;
 }
 
+/* Only SYSTEM_RAM is exported: every other memory id is NULL/0. */
+static bool session_other_memory_absent(const core_api *api)
+{
+    static const unsigned ids[] = {RETRO_MEMORY_SAVE_RAM, RETRO_MEMORY_RTC,
+                                   RETRO_MEMORY_VIDEO_RAM, 4u, 5u, 6u, 7u, 0xFFFFu};
+    size_t i;
+    for (i = 0; i < sizeof(ids) / sizeof(ids[0]); i++) {
+        if (api->get_memory_data(ids[i]) != NULL || api->get_memory_size(ids[i]) != 0u) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Samples the IWRAM window the facts name; every span is range-checked. */
 static bool session_sample_iwram(const core_api *api, const session_facts *facts,
                                  session_sample *sample)
@@ -974,8 +988,7 @@ int main(int argc, char **argv)
     system_ram = api.get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
     system_ram_size = api.get_memory_size(RETRO_MEMORY_SYSTEM_RAM);
     if (system_ram == NULL || system_ram_size != SESSION_IWRAM_SIZE ||
-        api.get_memory_data(RETRO_MEMORY_SAVE_RAM) != NULL ||
-        api.get_memory_size(RETRO_MEMORY_SAVE_RAM) != 0u) {
+        !session_other_memory_absent(&api)) {
         failure = "system-ram-unexpected";
     }
 
@@ -990,6 +1003,10 @@ int main(int argc, char **argv)
         }
     }
     api.unload_game();
+    if (failure == NULL && (api.get_memory_data(RETRO_MEMORY_SYSTEM_RAM) != NULL ||
+                            api.get_memory_size(RETRO_MEMORY_SYSTEM_RAM) != 0u)) {
+        failure = "system-ram-unexpected";
+    }
     api.deinit();
     (void)dlclose(library);
     free(rom);
