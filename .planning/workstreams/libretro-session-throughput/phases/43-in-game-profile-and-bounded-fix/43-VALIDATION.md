@@ -1,9 +1,9 @@
 ---
 phase: "43"
 slug: in-game-profile-and-bounded-fix
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: approved
+nyquist_compliant: true
+wave_0_complete: true
 created: "2026-12-05"
 ---
 
@@ -69,11 +69,11 @@ created: "2026-12-05"
 
 Tracer-first ordering creates these inside the plans rather than in a separate scaffold wave; each is covered by the plan that owns it.
 
-- [ ] Driver cap raise in `tests/witness/rkanoid_measure.c` and a rebuilt local driver (plan 01 task 1)
-- [ ] `tests/gates/phase43_profile.py` (plan 01 tasks 1 and 2) and `tests/gates/test_phase43_profile.py` (plan 02 task 1)
-- [ ] `tests/ci_gates.cmake` registration, `tests/inventory/ci.txt` row and the `ROW_AFTER` adjustment in `tests/gates/test_phase41_measure.py` (plan 03)
-- [ ] `43-DECISION.md` in the phase directory (plan 05)
-- [ ] `docs/verification.md` "In-game profile" section (plan 09)
+- [x] Driver cap raise in `tests/witness/rkanoid_measure.c` and a rebuilt local driver (plan 01 task 1)
+- [x] `tests/gates/phase43_profile.py` (plan 01 tasks 1 and 2) and `tests/gates/test_phase43_profile.py` (plan 02 task 1)
+- [x] `tests/ci_gates.cmake` registration, `tests/inventory/ci.txt` row and the `ROW_AFTER` adjustment in `tests/gates/test_phase41_measure.py` (plan 03)
+- [x] `43-DECISION.md` in the phase directory (plan 05)
+- [x] `docs/verification.md` "In-game profile" section (plan 09)
 
 ---
 
@@ -85,11 +85,11 @@ All phase behaviors have automated verification. There is no human gate: no subj
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency acceptable (quick run about 2 seconds; real local runs acknowledged above)
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references
+- [x] No watch-mode flags
+- [x] Feedback latency acceptable (quick run about 2 seconds; real local runs acknowledged above)
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending
+**Approval:** approved 2026-12-05 after the 43-09 phase gate (clean tree, HEAD 0f78d04)

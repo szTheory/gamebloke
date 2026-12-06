@@ -5,17 +5,17 @@ milestone_name: Session Measurement and In-Game Throughput
 current_phase: 43
 current_phase_name: In-Game Profile and Bounded Fix
 current_plan: 9
-status: executing
-stopped_at: Completed 43-08-PLAN.md
+status: phase-complete
+stopped_at: Completed 43-09-PLAN.md
 last_updated: "2026-12-06T03:22:17.029Z"
 last_activity: 2026-12-05
-last_activity_desc: Completed 43-08 bzero leaf fix (improvement-verified, kept)
+last_activity_desc: Completed 43-09 in-game profile docs and phase gate; Phase 43 complete
 state_head: c6c6e2ccc7fc9c0b27004cdfeb7d880c4250d2a5
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 15
-  completed_plans: 14
+  completed_plans: 15
 ---
 
 # Project State
@@ -32,10 +32,10 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 Phase: 43 of 44 (In-Game Profile and Bounded Fix)
 Current Plan: 9
 Total Plans in Phase: 9
-Status: Executing Phase 43
-Last activity: 2026-12-05 — Completed 43-08 bzero leaf fix (improvement-verified, kept; median gain 52.16 percent over 6 ABBA pairs, this fixture/host/profile only)
+Status: Phase 43 complete (ready for verification)
+Last activity: 2026-12-05 — Completed 43-09 in-game profile docs, docs claim check and phase gate (clean tree, all gates green); Phase 43 complete
 
-Progress: [█████████▓] 93% (phase 43: 8 of 9 plans; phase 42: 6 of 6)
+Progress: [██████████] 100% (phase 43: 9 of 9 plans; phase 42: 6 of 6)
 
 ## Progress
 
@@ -61,6 +61,7 @@ No plans completed yet in v13.0.
 | Phase 43 P06 | 30min | 3 tasks | 2 files |
 | Phase 43 P07 | 90min | 3 tasks | 3 files |
 | Phase 43 P08 | 60min | 3 tasks | 3 files |
+| Phase 43 P09 | 45min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -75,6 +76,8 @@ No plans completed yet in v13.0.
 - [Phase 42]: [42-02] video_frame_ok maps to oracle capture_state 2/0: frame delivery, not capture completeness
 - [Phase 42]: [42-04] offered_total counts frames offered for the first time (batch length minus carried backlog) so queued_end is the real queue backlog
 - [Phase 43]: [43-06] PROF-03 triggered with only the planned leaves; compare result is a local characterization rule (median gain above baseline spread), no CI constant
+
+- [Phase 43-09]: In-game profile documented in docs/verification.md from the tracked record (verdict promote, both leaves kept); hermetic DocsTests tie the section to 43-DECISION.md; phase gate green on a clean tree (diagnostics-arm, fast script, ci, hygiene; asan via the 43-08 container pass). Local-network flakiness in the pinned-source fetch caused transient witness failures, not a code issue.
 
 ### Pending Todos
 
