@@ -1135,6 +1135,30 @@ def check_leaves_table(rows: Sequence[Sequence[str]], totals: Dict[str, int]
     return grid
 
 
+def unlisted_reaches_bar(totals: Dict[str, int], unresolved: Dict[str, int],
+                         listed: Dict[str, int]) -> bool:
+    """True when, in every capture, the samples the listed rows do not account for could still
+    hold one leaf at or above the bar (the minimum row rule: this must be false)."""
+    return all((totals[label] - unresolved[label] - listed[label]) * 100
+               >= BAR_PERCENT * totals[label] for label in totals)
+
+
+def check_leaf_completeness(grid: Dict[Tuple[str, str], Dict[str, int]],
+                            totals: Dict[str, int], unresolved: Dict[str, int]) -> None:
+    """Make an omitted leaf at or above the bar detectable from the record alone.
+
+    A leaf is promoted only when it clears the bar in every capture, so a hidden promotable leaf
+    needs, in each capture, at least ceil(bar * total / 100) samples that the listed rows and the
+    unresolved count do not account for. The minimum row rule is therefore: in at least one
+    capture the unaccounted samples (total - unresolved - listed) stay below the bar; `decide`
+    lists leaves beyond the top-N until that holds."""
+    listed = {label: sum(per[label] for per in grid.values()) for label in totals}
+    if unlisted_reaches_bar(totals, unresolved, listed):
+        raise decision_refusal("decision-leaves-incomplete",
+                               "the unlisted samples could hold a leaf at or above the %d "
+                               "percent bar in every capture" % BAR_PERCENT)
+
+
 def check_callers_table(rows: Sequence[Sequence[str]],
                         grid: Dict[Tuple[str, str], Dict[str, int]]) -> None:
     sums: Dict[Tuple[str, str, str], int] = {}
@@ -1181,6 +1205,8 @@ def validate_decision(text: str, root: Path) -> Dict[str, Any]:
         raise decision_refusal("decision-window-short", "final_cycles is below the bound IN_GAME "
                                "epoch plus 3.0 s of guest time")
     grid = check_leaves_table(leaves_rows, totals)
+    check_leaf_completeness(grid, totals,
+                            {row[0]: int(row[4]) for row in captures_rows})
     ordered = [{key: (per[label], totals[label]) for key, per in grid.items()}
                for label in totals]
     verdict, promoted = recompute_verdict(ordered)
@@ -1266,6 +1292,16 @@ def render_from_receipt(data: Dict[str, Any]) -> Tuple[str, str, List[str]]:
         share = sum(Fraction(counts[label].get(key, 0), totals[label]) for label in labels)
         return (-share, key[0], key[1])
 
+    unresolved = {entry["label"]: entry["unresolved_samples"] for entry in captures}
+    rest = sorted((key for label in labels for key in counts[label] if key not in union),
+                  key=mean_key)
+    listed = {label: sum(counts[label].get(key, 0) for key in union) for label in labels}
+    for key in dict.fromkeys(rest):
+        if not unlisted_reaches_bar(totals, unresolved, listed):
+            break
+        union.add(key)
+        for label in labels:
+            listed[label] += counts[label].get(key, 0)
     order = sorted(union, key=mean_key)
     leaf_rows: List[List[str]] = []
     grid: List[Dict[Tuple[str, str], Tuple[int, int]]] = [{} for _label in labels]

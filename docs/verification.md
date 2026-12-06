@@ -739,7 +739,11 @@ build directory and run matched ABBA pairs after an equal-guest-work stage.
 The tracked record is
 `.planning/workstreams/libretro-session-throughput/phases/43-in-game-profile-and-bounded-fix/43-DECISION.md`.
 A hermetic unit test recomputes it from its counts and compares this section
-with it.
+with it. The record must list enough leaves that, in at least one capture, the
+samples left unaccounted for (total minus unresolved minus listed) stay below
+the bar, so a leaf at or above the bar cannot be omitted unnoticed;
+`validate-decision` refuses the record otherwise, and `decide` lists leaves
+beyond the top eight until the rule holds.
 
 Recorded verdict: promote.
 

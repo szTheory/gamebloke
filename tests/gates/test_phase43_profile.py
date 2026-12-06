@@ -1121,7 +1121,10 @@ class Parts:
 
 
 PROMOTE_COUNTS = [{MEMMOVE: 390, BZERO: 340, OTHER: 100}, {MEMMOVE: 340, BZERO: 350, OTHER: 90}]
-NO_WIN_COUNTS = [{MEMMOVE: 390, BZERO: 150, OTHER: 100}, {MEMMOVE: 199, BZERO: 140, OTHER: 90}]
+FILLERS = [("gbl_fill%d" % n, "rkanoid_measure") for n in range(5)]
+NO_WIN_COUNTS = [
+    {MEMMOVE: 390, BZERO: 150, OTHER: 100, **{key: 70 for key in FILLERS}},
+    {MEMMOVE: 199, BZERO: 140, OTHER: 90, **{key: 100 for key in FILLERS}}]
 
 
 class DecisionCase(unittest.TestCase):
@@ -1172,6 +1175,40 @@ class ValidateDecisionTests(DecisionCase):
         self.assertEqual(caught.exception.code, "decision-verdict-mismatch")
         self.assertEqual(self.check(Parts(copy.deepcopy(NO_WIN_COUNTS), [1000, 1000]).text())[
             "verdict"], "no-cheap-win")
+
+    def test_record_omitting_a_leaf_above_the_bar_is_refused(self):
+        # A genuine promote record, then the promoted leaf's rows dropped and the verdict
+        # restated: the counts still add up per row, but the unlisted samples (and nothing else
+        # in the record) show that a 20 percent leaf could be hidden.
+        hidden = ("gbl_hidden", "rkanoid_measure")
+        counts = [{OTHER: 100, hidden: 600, **{key: 30 for key in FILLERS}},
+                  {OTHER: 100, hidden: 600, **{key: 30 for key in FILLERS}}]
+        honest = Parts(copy.deepcopy(counts), [1000, 1000])
+        honest.callers = [[profile.leaf_ref(*OTHER), "capture-01", "main", "10"]]
+        self.assertEqual(self.check(honest.text())["promoted"], [profile.leaf_ref(*hidden)])
+        forged = Parts(copy.deepcopy(counts), [1000, 1000], verdict="no-cheap-win",
+                       promoted="none", prof03="not-triggered")
+        forged.leaves = [row for row in forged.leaves if row[0] != "gbl_hidden"]
+        forged.callers = [[profile.leaf_ref(*OTHER), "capture-01", "main", "10"]]
+        self.assertNotEqual(forged.text(), honest.text())
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.check(forged.text())
+        self.assertEqual(caught.exception.code, "decision-leaves-incomplete")
+
+    def test_unlisted_tail_below_the_bar_in_one_capture_is_accepted(self):
+        counts = [{MEMMOVE: 100, **{key: 70 for key in FILLERS}},
+                  {MEMMOVE: 100, **{key: 70 for key in FILLERS}}]
+        parts = Parts(counts, [1000, 1000])
+        parts.callers = [[profile.leaf_ref(*MEMMOVE), "capture-01", "main", "10"]]  # 450 listed of 1000 in both: tail 550, reaches the bar
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.check(parts.text())
+        self.assertEqual(caught.exception.code, "decision-leaves-incomplete")
+        parts.captures[0][3] = "500"  # one capture whose tail (50) is below its bar (100)
+        for row in parts.leaves:
+            if row[2] == "capture-01":
+                row[4] = "500"
+                row[5] = "%.1f" % (int(row[3]) * 100.0 / 500)
+        self.assertEqual(self.check(parts.text())["captures"], 2)
 
     def test_no_cheap_win_claimed_with_a_leaf_over_the_bar_everywhere_is_refused(self):
         parts = Parts(copy.deepcopy(PROMOTE_COUNTS), [1000, 1000], verdict="no-cheap-win",
@@ -1331,6 +1368,38 @@ def no_win_tree() -> Tuple[Any, ...]:
                                                          *leaves)))
 
 
+class RenderCompletenessTests(unittest.TestCase):
+    """decide lists leaves beyond the top-N until the record satisfies the minimum row rule."""
+
+    def receipt(self, leaf_count: int, each: int) -> Dict[str, Any]:
+        captures = []
+        for index in (1, 2):
+            captures.append({
+                "label": "capture-%02d" % index, "sample_report_sha256": DIGEST_A,
+                "driver_record_sha256": DIGEST_B, "total_samples": 1000,
+                "unresolved_samples": 0,
+                "leaves": [{"symbol": "gbl_leaf%02d" % n, "image": "rkanoid_measure",
+                            "count": each} for n in range(leaf_count)],
+                "external_leaf_callers": []})
+        return {"captures": captures, "workload": {"last_epoch": 190, "events_sha256": DIGEST_B},
+                "driver": {"sha256": DIGEST_A, "macho_uuid": DRIVER_UUID},
+                "guest_work": {"final_cycles": NEED_CYCLES + 5, "retired_instructions": 3,
+                               "frame_sha256": DIGEST_A, "ram_sha256": DIGEST_B}}
+
+    def test_a_long_tail_is_listed_until_the_record_validates(self):
+        text, verdict, _promoted = profile.render_from_receipt(self.receipt(20, 50))
+        self.assertEqual(verdict, "no-cheap-win")
+        listed = {line.split(" | ")[0] for line in text.split("\n") if "gbl_leaf" in line
+                  and "| capture-01 |" in line}
+        self.assertGreater(len(listed), profile.TOP_RECORD_LEAVES)
+        self.assertEqual(profile.validate_decision(text, REPO)["verdict"], "no-cheap-win")
+
+    def test_a_short_receipt_lists_only_the_top_leaves(self):
+        text, _verdict, _promoted = profile.render_from_receipt(self.receipt(8, 125))
+        self.assertEqual(text.count("| capture-01 |") - 1, 8)
+        profile.validate_decision(text, REPO)
+
+
 class DecideTests(StubCase):
     def make_receipt(self, tree: Optional[Tuple[Any, ...]] = None) -> Path:
         if tree is not None:
@@ -1476,7 +1545,8 @@ class GateTests(DecisionCase):
         self.assertIn("phase43-profile: unexpected-leaves: none\n", out)
 
     def test_one_promoted_leaf_reports_the_other_as_not_promoted(self):
-        counts = [{MEMMOVE: 390, BZERO: 150, OTHER: 100}, {MEMMOVE: 340, BZERO: 140, OTHER: 90}]
+        counts = [{MEMMOVE: 390, BZERO: 150, OTHER: 100, **{key: 70 for key in FILLERS}},
+                  {MEMMOVE: 340, BZERO: 140, OTHER: 90, **{key: 80 for key in FILLERS}}]
         code, out, _err = self.gate(Parts(counts, [1000, 1000]).text(), "--leaf", "__bzero")
         self.assertEqual(code, 0)
         self.assertIn("promoted: _platform_memmove\n", out)
