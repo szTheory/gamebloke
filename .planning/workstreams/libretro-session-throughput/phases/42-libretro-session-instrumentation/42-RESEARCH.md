@@ -246,7 +246,7 @@ Validator checks for the pass run: `consumed == derived_produced - queued_end`, 
 The core emits a NULL (dupe) callback only when `gbl_retro_terminal_reported && gbl_retro_have_frame && gbl_retro_can_dupe` [VERIFIED: gamebloke_libretro.c:550-556]; the environment callback must answer `RETRO_ENVIRONMENT_GET_CAN_DUPE` true or the core never emits NULL. A clean run reports `video_null_callbacks = 0`. Frame-hash duplicates (consecutive non-NULL frames with equal pixels) are expected in MENU (static screen) and are reported separately, never gated. Count both; do not merge.
 
 ### Pitfall 7: Hygiene/signature gates and Python caching
-`python -B` for any Python (project memory: "Run python with -B so no __pycache__ fails signature.tree"); new gate invokes `${PYTHON_EXECUTABLE} -I ... rkanoid_supervise.py` like the siblings. No ROM bytes, no receipts committed (the receipt stays under `BIN/`). Signature scan rejects ROM extensions and binary files not allowlisted [VERIFIED: docs/verify.md:441 `signature`: `rom-extension`, `binary-not-allowlisted`]: do not commit any `.gba`/`.bin`/captured report with binary payloads; reports are text JSON written only to ignored build dirs. Hygiene gates scan tracked files for secrets and absolute home paths (`hygiene_case.cmake` builds offending strings from fragments): write no `/Users/...` paths in docs, fixtures or comments. Also never `export GSD_WS`.
+`python -B` for any Python (project memory: "Run python with -B so no __pycache__ fails signature.tree"); new gate invokes `${PYTHON_EXECUTABLE} -I ... rkanoid_supervise.py` like the siblings. No ROM bytes, no receipts committed (the receipt stays under `BIN/`). Signature scan rejects ROM extensions and binary files not allowlisted [VERIFIED: docs/verify.md:441 `signature`: `rom-extension`, `binary-not-allowlisted`]: do not commit any `.gba`/`.bin`/captured report with binary payloads; reports are text JSON written only to ignored build dirs. Hygiene gates scan tracked files for secrets and absolute home paths (`hygiene_case.cmake` builds offending strings from fragments): write no absolute home paths in docs, fixtures or comments. Also never `export GSD_WS`.
 
 ### Pitfall 8: DISABLED registration in non-admitted/non-Release configs
 Registered ARM-group tests that need Release-only targets are marked `DISABLED TRUE` in the else-branch [VERIFIED: tests/diagnostics.cmake:150-156]. New executable and tests must follow that exact structure, add `set_tests_properties(<new> PROPERTIES DISABLED TRUE)` in the else-branch, and the inventory file lists the names even when disabled (the three rkanoid names appear at `tests/inventory/diagnostics-arm.txt:551-554`).
@@ -367,12 +367,12 @@ Local verification commands: `cmake --build build/diagnostics-arm` then `ctest -
 ## Sources
 
 ### Primary (HIGH; read this session)
-- `/Users/jon/projects/gamebloke/adapters/libretro/gamebloke_libretro.c` (all 663 lines)
-- `/Users/jon/projects/gamebloke/tests/gates/rkanoid_witness_oracle.cmake` (all)
-- `/Users/jon/projects/gamebloke/tests/gates/rkanoid_witness.cmake` (all), `homebrew_rkanoid.cmake` (lines 290-543), `rkanoid_supervise.py` (head)
-- `/Users/jon/projects/gamebloke/tests/witness/rkanoid_witness.c`, `rkanoid-witness-facts.txt`
-- `/Users/jon/projects/gamebloke/tests/diagnostics.cmake` (all), `CMakeLists.txt` lines 160-330, 700-730
-- `/Users/jon/projects/gamebloke/tests/libretro_frontend_test.c` lines 20-160, 351-392, 720-790
+- `adapters/libretro/gamebloke_libretro.c` (all 663 lines)
+- `tests/gates/rkanoid_witness_oracle.cmake` (all)
+- `tests/gates/rkanoid_witness.cmake` (all), `homebrew_rkanoid.cmake` (lines 290-543), `rkanoid_supervise.py` (head)
+- `tests/witness/rkanoid_witness.c`, `rkanoid-witness-facts.txt`
+- `tests/diagnostics.cmake` (all), `CMakeLists.txt` lines 160-330, 700-730
+- `tests/libretro_frontend_test.c` lines 20-160, 351-392, 720-790
 - `docs/verify.md` (timeout calibration section), `docs/verification.md` (Arkanoid witness and in-game measurement sections), `tests/inventory/diagnostics-arm.txt` (rkanoid lines via grep)
 - Empirical probe (scratchpad only, not committed): in-process run of the adapter against the pinned image; local `ctest -R ^homebrew.rkanoid.witness$` = 26.8 s
 
