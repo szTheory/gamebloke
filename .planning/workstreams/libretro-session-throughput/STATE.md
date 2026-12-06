@@ -4,18 +4,18 @@ milestone: v13.0
 milestone_name: Session Measurement and In-Game Throughput
 current_phase: 42
 current_phase_name: Libretro Session Instrumentation
-current_plan: 2
+current_plan: 3
 status: Executing
-stopped_at: Completed 42-01-PLAN.md
-last_updated: "2026-12-06T00:44:22.684Z"
+stopped_at: Completed 42-02-PLAN.md
+last_updated: "2026-12-06T00:47:41.548Z"
 last_activity: 2026-12-05
 last_activity_desc: Roadmap created for v13.0 (phases 42-44)
-state_head: d875622e084dbeeff7680f1fae55b89b2663691b
+state_head: ac6c68b50a952dfa957aa5b95b57d10a48550547
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 6
-  completed_plans: 1
+  completed_plans: 2
 ---
 
 # Project State
@@ -30,12 +30,12 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 ## Current Position
 
 Phase: 42 of 44 (Libretro Session Instrumentation)
-Current Plan: 2
+Current Plan: 3
 Total Plans in Phase: 6
-Status: Executing Phase 42 (plan 42-01 complete)
-Last activity: 2026-12-05 — Completed 42-01 (adapter SYSTEM_RAM export, libretro_session consumer)
+Status: Executing Phase 42 (plans 42-01, 42-02 complete)
+Last activity: 2026-12-05 — Completed 42-02 (session validator and supervised gate)
 
-Progress: [█░░░░░░░░░] 17% (phase 42: 1 of 6 plans)
+Progress: [███░░░░░░░] 33% (phase 42: 2 of 6 plans)
 
 ## Progress
 
@@ -50,6 +50,7 @@ No plans completed yet in v13.0.
 | Plan | Duration | Tasks | Files |
 |------|----------|-------|-------|
 | Phase 42 P01 | 25min | 2 tasks | 3 files |
+| Phase 42 P02 | 20min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -59,6 +60,7 @@ No plans completed yet in v13.0.
 - [Owner 2026-12-05]: BIOS/HLE authority (G4) stays deferred until the Golden Sun trace names the first SWI or stop.
 - [Roadmap]: Three phases, 11/11 requirements mapped. Phase 43 stops with a recorded "no cheap win" if no leaf clears 20%; PROF-03 is conditional.
 - [Roadmap]: Phase 43 depends on Phase 42 (session ratio is the baseline); Phase 44 is independent and local-only.
+- [Phase 42]: [42-02] video_frame_ok maps to oracle capture_state 2/0: frame delivery, not capture completeness
 
 ### Pending Todos
 
@@ -71,8 +73,8 @@ None.
 
 ## Session Continuity
 
-**Last session:** 2026-12-06T00:44:22.662Z
-**Stopped At:** Completed 42-01-PLAN.md
+**Last session:** 2026-12-06T00:47:41.518Z
+**Stopped At:** Completed 42-02-PLAN.md
 **Resume File:** None
 
 ## Operator Next Steps
