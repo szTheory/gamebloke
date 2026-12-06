@@ -4,19 +4,18 @@ milestone: v13.0
 milestone_name: Session Measurement and In-Game Throughput
 current_phase: 43
 current_phase_name: In-Game Profile and Bounded Fix
-current_plan: 6
+current_plan: 7
 status: executing
-stopped_at: Completed 43-05-PLAN.md
-last_updated: "2026-12-06T03:12:41.386Z"
+stopped_at: Completed 43-06-PLAN.md
+last_updated: "2026-12-06T03:22:17.029Z"
 last_activity: 2026-12-05
-last_activity_desc: Completed 43-05 real captures and decision record (verdict promote)
-state_head: 942b560968a4041cd81a055d06be6199ea1b91a7
+last_activity_desc: Completed 43-06 PROF-03 gate (triggered) and compare/build-variant instruments
+state_head: c6c6e2ccc7fc9c0b27004cdfeb7d880c4250d2a5
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 15
-  completed_plans: 11
-  percent: 73
+  completed_plans: 12
 ---
 
 # Project State
@@ -31,12 +30,12 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 ## Current Position
 
 Phase: 43 of 44 (In-Game Profile and Bounded Fix)
-Current Plan: 6
+Current Plan: 7
 Total Plans in Phase: 9
 Status: Executing Phase 43
-Last activity: 2026-12-05 — Completed 43-05 real captures and decision record (verdict promote)
+Last activity: 2026-12-05 — Completed 43-06 PROF-03 gate (triggered) and compare/build-variant instruments
 
-Progress: [███████░░░] 73% (phase 43: 5 of 9 plans; phase 42: 6 of 6)
+Progress: [████████░░] 80% (phase 43: 6 of 9 plans; phase 42: 6 of 6)
 
 ## Progress
 
@@ -59,6 +58,7 @@ No plans completed yet in v13.0.
 | Phase 43 P02 | 45min | 3 tasks | 2 files |
 | Phase 43 P03 | 20min | 2 tasks | 4 files |
 | Phase 43 P04 | 40min | 2 tasks | 2 files |
+| Phase 43 P06 | 30min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -70,6 +70,7 @@ No plans completed yet in v13.0.
 - [Roadmap]: Phase 43 depends on Phase 42 (session ratio is the baseline); Phase 44 is independent and local-only.
 - [Phase 42]: [42-02] video_frame_ok maps to oracle capture_state 2/0: frame delivery, not capture completeness
 - [Phase 42]: [42-04] offered_total counts frames offered for the first time (batch length minus carried backlog) so queued_end is the real queue backlog
+- [Phase 43]: [43-06] PROF-03 triggered with only the planned leaves; compare result is a local characterization rule (median gain above baseline spread), no CI constant
 
 ### Pending Todos
 
@@ -82,8 +83,8 @@ None.
 
 ## Session Continuity
 
-**Last session:** 2026-12-06T03:12:41.346Z
-**Stopped At:** Completed 43-04-PLAN.md
+**Last session:** 2026-12-06T03:22:16.987Z
+**Stopped At:** Completed 43-06-PLAN.md
 **Resume File:** None
 
 ## Operator Next Steps
