@@ -972,6 +972,7 @@ gates.phase37.compare.unit gate,unit
 gates.phase37.fresh_clone.unit gate,unit
 gates.phase37.receipts.unit gate,unit
 gates.phase41.measure.unit gate,unit
+gates.phase43.profile.unit gate,unit
 gates.python.nc.broken_arm control,gate
 gates.python.nc.broken_compare control,gate
 gates.python.nc.broken_compare_guard control,gate

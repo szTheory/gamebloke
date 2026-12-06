@@ -185,6 +185,14 @@ if(GBL_LANE STREQUAL "ci")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase41.measure.unit PROPERTIES TIMEOUT 60)
 
+  # Phase 43 profile harness unit tests: hermetic, no private evidence, no speed check.
+  gbl_add_test(
+    NAME gates.phase43.profile.unit
+    LABELS gate unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase43_profile
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase43.profile.unit PROPERTIES TIMEOUT 60)
+
   # Deliberately-broken-gate controls: a mutated copy of the arm or compare gate must
   # fail its own unit tests for the named reason (driver never touches tracked files).
   foreach(case IN ITEMS broken_arm broken_compare broken_compare_guard broken_guard

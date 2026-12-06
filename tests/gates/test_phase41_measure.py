@@ -1468,7 +1468,7 @@ class ReceiptShapeTests(ValidateCase):
 TEST_NAME = "gates.phase41.measure.unit"
 INVENTORY_ROW = TEST_NAME + " gate,unit"
 ROW_BEFORE = "gates.phase37.receipts.unit gate,unit"
-ROW_AFTER = "gates.python.nc.broken_arm control,gate"
+ROW_AFTER = "gates.phase43.profile.unit gate,unit"
 
 
 def check_inventory(text: str) -> Optional[str]:
