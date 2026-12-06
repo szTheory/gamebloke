@@ -1046,8 +1046,9 @@ class ReceiptValidateTests(ValidateCase):
         for action in profile.build_parser()._actions:
             if isinstance(action, argparse._SubParsersAction):
                 choices = set(action.choices)
-        self.assertEqual(profile.PRIVATE_DEPENDENT_COMMANDS, frozenset({"capture"}))
-        self.assertEqual(profile.PRIVATE_FREE_COMMANDS, frozenset({"validate-receipt"}))
+        self.assertEqual(profile.PRIVATE_DEPENDENT_COMMANDS, frozenset({"capture", "decide"}))
+        self.assertEqual(profile.PRIVATE_FREE_COMMANDS,
+                         frozenset({"validate-receipt", "validate-decision"}))
         self.assertEqual(profile.PRIVATE_DEPENDENT_COMMANDS | profile.PRIVATE_FREE_COMMANDS,
                          choices)
 
@@ -1062,6 +1063,395 @@ class ReceiptValidateTests(ValidateCase):
         for text in options:
             self.assertNotRegex(text, r"threshold|verdict|speedup")
         self.assertEqual([n for n in dir(profile) if "THRESHOLD" in n.upper()], [])
+
+
+# ---- validate-decision ----------------------------------------------------------------------
+
+LIBC_IMAGE = "libsystem_platform.dylib"
+MEMMOVE = ("_platform_memmove", LIBC_IMAGE)
+BZERO = ("__bzero", LIBC_IMAGE)
+OTHER = ("gbl_other", "rkanoid_measure")
+SCHED = profile.long_schedule(REPO, 190)
+NEED_CYCLES = SCHED["bound_epoch"] * SCHED["frame_cycles"] + 3 * measure.REALTIME_CYCLES_PER_SECOND
+DIGEST_A, DIGEST_B = "a" * 64, "b" * 64
+
+
+class Parts:
+    """The formatted pieces of a record; a test edits them and renders the text again."""
+
+    def __init__(self, counts: List[Dict[Tuple[str, str], int]], totals: List[int],
+                 verdict: Optional[str] = None, promoted: Optional[str] = None,
+                 prof03: Optional[str] = None) -> None:
+        grid = [{key: (count, totals[i]) for key, count in per.items()}
+                for i, per in enumerate(counts)]
+        want, names = profile.recompute_verdict(grid)
+        self.header = [
+            ("schema", profile.DECISION_SCHEMA), ("verdict", verdict or want),
+            ("bar_percent", "20"), ("captures", str(len(counts))), ("last_epoch", "190"),
+            ("window", profile.WINDOW_TEXT), ("image_sha256", measure.FIXTURE_SHA256),
+            ("driver_sha256", DIGEST_A), ("macho_uuid", DRIVER_UUID),
+            ("events_sha256", DIGEST_B), ("final_cycles", str(NEED_CYCLES + 5)),
+            ("retired_instructions", "300001"), ("frame_sha256", DIGEST_A),
+            ("ram_sha256", DIGEST_B),
+            ("promoted_leaves", promoted or (",".join(names) if names else "none")),
+            ("prof03", prof03 or ("triggered" if names else "not-triggered")),
+            ("claim", profile.CLAIM)]
+        self.captures = [["capture-%02d" % (i + 1), DIGEST_A, DIGEST_B, str(totals[i]), "0"]
+                         for i in range(len(counts))]
+        self.leaves = []
+        keys = sorted({key for per in counts for key in per})
+        for key in keys:
+            for i, per in enumerate(counts):
+                self.leaves.append([key[0], key[1], "capture-%02d" % (i + 1), str(per[key]),
+                                    str(totals[i]), "%.1f" % (per[key] * 100.0 / totals[i])])
+        self.callers = [[profile.leaf_ref(*MEMMOVE), "capture-01", "gbl_a", "300"],
+                        [profile.leaf_ref(*MEMMOVE), "capture-01", "main", "50"]]
+        self.limitations = list(profile.LIMITATIONS)
+
+    def set_header(self, key: str, value: Optional[str]) -> None:
+        self.header = [(k, v if k != key else value) for k, v in self.header
+                       if not (k == key and value is None)]
+
+    def text(self) -> str:
+        return profile.render_record(self.header, self.captures, self.leaves, self.callers,
+                                     self.limitations)
+
+
+PROMOTE_COUNTS = [{MEMMOVE: 390, BZERO: 340, OTHER: 100}, {MEMMOVE: 340, BZERO: 350, OTHER: 90}]
+NO_WIN_COUNTS = [{MEMMOVE: 390, BZERO: 150, OTHER: 100}, {MEMMOVE: 199, BZERO: 140, OTHER: 90}]
+
+
+class DecisionCase(unittest.TestCase):
+    def valid(self) -> Parts:
+        return Parts(copy.deepcopy(PROMOTE_COUNTS), [1000, 1000])
+
+    def check(self, text: str) -> Dict[str, Any]:
+        return profile.validate_decision(text, REPO)
+
+    def refused(self, code: str, text: str, baseline: str) -> None:
+        self.assertNotEqual(text, baseline)
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.check(text)
+        self.assertEqual(caught.exception.code, code, caught.exception.detail)
+
+    def mutation(self, code: str, change: Any, counts: Any = None) -> None:
+        parts = self.valid() if counts is None else counts
+        baseline = parts.text()
+        change(parts)
+        self.refused(code, parts.text(), baseline)
+
+    def replaced(self, code: str, old: str, new: str) -> None:
+        baseline = self.valid().text()
+        self.assertIn(old, baseline)
+        self.refused(code, baseline.replace(old, new, 1), baseline)
+
+
+class ValidateDecisionTests(DecisionCase):
+    def test_promote_record_validates_and_recomputes(self):
+        result = self.check(self.valid().text())
+        self.assertEqual(result["verdict"], "promote")
+        self.assertEqual(result["promoted"], [profile.leaf_ref(*BZERO),
+                                              profile.leaf_ref(*MEMMOVE)])
+        self.assertEqual(result["captures"], 2)
+
+    def test_no_cheap_win_record_validates_only_with_matching_fields(self):
+        parts = Parts(copy.deepcopy(NO_WIN_COUNTS), [1000, 1000])
+        self.assertEqual(self.check(parts.text())["verdict"], "no-cheap-win")
+        self.assertIn(("promoted_leaves", "none"), parts.header)
+        self.assertIn(("prof03", "not-triggered"), parts.header)
+
+    def test_promote_claimed_with_a_leaf_at_19_9_percent_is_refused(self):
+        parts = Parts(copy.deepcopy(NO_WIN_COUNTS), [1000, 1000], verdict="promote",
+                      promoted=profile.leaf_ref(*MEMMOVE), prof03="triggered")
+        self.assertIn("19.9", parts.text())
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.check(parts.text())
+        self.assertEqual(caught.exception.code, "decision-verdict-mismatch")
+        self.assertEqual(self.check(Parts(copy.deepcopy(NO_WIN_COUNTS), [1000, 1000]).text())[
+            "verdict"], "no-cheap-win")
+
+    def test_no_cheap_win_claimed_with_a_leaf_over_the_bar_everywhere_is_refused(self):
+        parts = Parts(copy.deepcopy(PROMOTE_COUNTS), [1000, 1000], verdict="no-cheap-win",
+                      promoted="none", prof03="not-triggered")
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.check(parts.text())
+        self.assertEqual(caught.exception.code, "decision-verdict-mismatch")
+
+    def test_exactly_the_bar_promotes_and_one_capture_never_does(self):
+        at_bar = [{MEMMOVE: (200, 1000)}, {MEMMOVE: (400, 2000)}]
+        self.assertEqual(profile.recompute_verdict(at_bar), (
+            "promote", [profile.leaf_ref(*MEMMOVE)]))
+        below = [{MEMMOVE: (200, 1000)}, {MEMMOVE: (399, 2000)}]
+        self.assertEqual(profile.recompute_verdict(below)[0], "no-cheap-win")
+        self.assertEqual(profile.recompute_verdict([{MEMMOVE: (900, 1000)}])[0], "no-cheap-win")
+        self.assertEqual(profile.recompute_verdict([{MEMMOVE: (900, 1000)}, {}])[0],
+                         "no-cheap-win")
+
+    def test_a_single_capture_is_refused(self):
+        parts = Parts([copy.deepcopy(PROMOTE_COUNTS[0])], [1000])
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.check(parts.text())
+        self.assertEqual(caught.exception.code, "decision-captures-too-few")
+
+    def test_captures_disagreeing_with_the_table_is_refused(self):
+        self.mutation("decision-captures-too-few", lambda p: p.set_header("captures", "3"))
+        self.mutation("decision-captures-too-few", lambda p: p.captures.pop())
+
+    def test_stated_percent_differing_from_the_counts_is_refused(self):
+        def change(parts: Parts) -> None:
+            parts.leaves[0][5] = "41.0"
+        self.mutation("decision-percent-mismatch", change)
+        self.mutation("decision-percent-mismatch", lambda p: p.leaves[0].__setitem__(5, "39.1"))
+
+    def test_count_above_total_or_total_disagreeing_with_captures_is_refused(self):
+        self.mutation("decision-percent-mismatch",
+                      lambda p: p.leaves[0].__setitem__(3, "1001"))
+        self.mutation("decision-percent-mismatch",
+                      lambda p: p.leaves[0].__setitem__(4, "999"))
+
+    def test_wrong_or_non_hex_image_digest_is_refused(self):
+        self.mutation("decision-image-mismatch", lambda p: p.set_header("image_sha256", "c" * 64))
+        self.mutation("decision-image-mismatch", lambda p: p.set_header("image_sha256", "z" * 64))
+
+    def test_prof03_or_promoted_leaves_inconsistent_with_the_verdict_is_refused(self):
+        self.mutation("decision-prof03-mismatch",
+                      lambda p: p.set_header("prof03", "not-triggered"))
+        self.mutation("decision-prof03-mismatch",
+                      lambda p: p.set_header("promoted_leaves", profile.leaf_ref(*MEMMOVE)))
+        self.mutation("decision-prof03-mismatch",
+                      lambda p: p.set_header("promoted_leaves", "none"))
+
+    def test_changed_or_missing_claim_is_refused(self):
+        self.mutation("decision-claim-missing",
+                      lambda p: p.set_header("claim", profile.CLAIM + " and more"))
+        self.mutation("decision-claim-missing", lambda p: p.set_header("claim", None))
+        self.mutation("decision-claim-missing",
+                      lambda p: p.set_header("claim", profile.CLAIM.replace("one host class",
+                                                                           "any host class")))
+
+    def test_claim_words_outside_the_claim_line_are_refused(self):
+        for word in ("real-time", "frontend", "hardware", "hosted", "faster", "playable"):
+            self.mutation("decision-claim-overreach",
+                          lambda p, w=word: p.limitations.append("The core is %s." % w))
+        self.mutation("decision-claim-overreach", lambda p: p.set_header(
+            "window", profile.WINDOW_TEXT + " and a speed-up"))
+
+    def test_home_path_email_or_credential_token_is_refused(self):
+        home = "/".join(["", "Us" + "ers", "someone", "work"])
+        for extra in (home, "an" + "@" + "address.org", "AK" + "IA" + "ABCDEFGHIJKLMNOP"):
+            self.mutation("decision-hygiene",
+                          lambda p, e=extra: p.limitations.append("Note " + e + "."))
+
+    def test_extra_missing_or_reordered_header_key_is_refused(self):
+        self.mutation("decision-malformed", lambda p: p.header.insert(3, ("extra", "1")))
+        self.mutation("decision-malformed", lambda p: p.set_header("ram_sha256", None))
+        self.mutation("decision-malformed",
+                      lambda p: p.header.insert(1, p.header.pop(2)))
+
+    def test_missing_heading_or_malformed_table_is_refused(self):
+        self.replaced("decision-malformed", "## Nearest callers\n", "")
+        self.replaced("decision-malformed", "| --- | --- | --- | --- | --- |", "| nope |")
+        self.mutation("decision-malformed", lambda p: p.captures[0].pop())
+        self.mutation("decision-malformed", lambda p: p.leaves[0].__setitem__(3, "x"))
+        self.replaced("decision-malformed", "bar_percent: 20", "bar_percent: 25")
+
+    def test_altered_limitations_are_refused(self):
+        self.mutation("decision-malformed", lambda p: p.limitations.pop())
+        self.mutation("decision-malformed",
+                      lambda p: p.limitations.__setitem__(0, "The window is fine."))
+
+    def test_window_shorter_than_three_seconds_is_refused(self):
+        self.mutation("decision-window-short",
+                      lambda p: p.set_header("final_cycles", str(NEED_CYCLES - 1)))
+        parts = self.valid()
+        parts.set_header("final_cycles", str(NEED_CYCLES))
+        self.assertEqual(self.check(parts.text())["verdict"], "promote")
+
+    def test_leaf_missing_a_row_for_some_capture_is_refused(self):
+        self.mutation("decision-leaf-grid", lambda p: p.leaves.pop(1))
+        self.mutation("decision-leaf-grid",
+                      lambda p: p.leaves.append(list(p.leaves[0])))
+
+    def test_caller_count_above_the_leaf_count_is_refused(self):
+        self.mutation("decision-caller-count", lambda p: p.callers[0].__setitem__(3, "391"))
+        self.mutation("decision-caller-count", lambda p: p.callers[1].__setitem__(3, "100"))
+        self.mutation("decision-caller-count", lambda p: p.callers[0].__setitem__(1, "capture-09"))
+
+    def test_command_prints_the_recomputed_verdict_and_refuses_with_a_stable_code(self):
+        with tempfile.TemporaryDirectory() as folder:
+            good = Path(folder) / "ok.md"
+            good.write_text(self.valid().text())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = profile.main(["validate-decision", "--record", str(good)])
+            self.assertEqual(code, 0)
+            self.assertIn("phase43-profile: validate-decision ok verdict=promote promoted=",
+                          out.getvalue())
+            bad = Path(folder) / "bad.md"
+            bad.write_text(self.valid().text().replace("verdict: promote", "verdict: no-cheap-win"))
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = profile.main(["validate-decision", "--record", str(bad)])
+            self.assertEqual(code, 2)
+            self.assertIn("decision-verdict-mismatch", err.getvalue())
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = profile.main(["validate-decision", "--record",
+                                     str(Path(folder) / "absent.md")])
+            self.assertEqual(code, 2)
+            self.assertIn("decision-malformed", err.getvalue())
+
+    def test_constants_carry_no_forbidden_claim_word_outside_the_claim(self):
+        for line in profile.LIMITATIONS + (profile.WINDOW_TEXT,):
+            self.assertIsNone(profile.FORBIDDEN_CLAIM_WORDS.search(line), line)
+        self.assertIn(measure.FIXTURE_SHA256, profile.CLAIM)
+        for text in ("Darwin arm64", "Release core profile", "no real-time, frontend, audio, "
+                     "hardware or hosted-runner claim"):
+            self.assertIn(text, profile.CLAIM)
+
+    def test_percent_format_rounds_half_up_from_integers(self):
+        self.assertEqual(profile.format_percent(199, 1000), "19.9")
+        self.assertEqual(profile.format_percent(1, 3), "33.3")
+        self.assertEqual(profile.format_percent(2, 3), "66.7")
+        self.assertEqual(profile.format_percent(0, 5), "0.0")
+        self.assertEqual(profile.format_percent(5, 5), "100.0")
+
+
+# ---- decide ---------------------------------------------------------------------------------
+
+
+def no_win_tree() -> Tuple[Any, ...]:
+    """1000 samples; every leaf is below 20 percent."""
+    leaves = [node(199, "sym_%s" % name, LIBC_IMAGE) for name in "abcde"]
+    leaves.append(node(5, "gbl_c", "rkanoid_measure"))
+    return thread(1000, node(1000, "start", "dyld", node(1000, "main", "rkanoid_measure",
+                                                         *leaves)))
+
+
+class DecideTests(StubCase):
+    def make_receipt(self, tree: Optional[Tuple[Any, ...]] = None) -> Path:
+        if tree is not None:
+            self.stub.template.write_text(render_report(
+                [tree], pid="@PID@",
+                launch=launch_text(self.stub.start + datetime.timedelta(seconds=0.4))))
+        outcome = self.stub.run_main()
+        self.assertEqual(outcome.code, 0, outcome.err)
+        (self.stub.root / "decision").mkdir(exist_ok=True)
+        return outcome.receipts[0]
+
+    def decide(self, receipt: Path, out: str) -> "Outcome":
+        argv = ["decide", "--receipt", measure.rel(receipt, self.stub.root), "--out", out]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with self.stub.patched(), contextlib.redirect_stdout(stdout), \
+                contextlib.redirect_stderr(stderr):
+            code = profile.main(argv)
+        return Outcome(code, stdout.getvalue(), stderr.getvalue(), [])
+
+    def revalidate(self, text: str) -> Dict[str, Any]:
+        with self.stub.patched():
+            return profile.validate_decision(text, self.stub.root)
+
+    def test_promote_receipt_round_trips_through_validate_decision(self):
+        receipt = self.make_receipt()
+        outcome = self.decide(receipt, "decision/43-DECISION.md")
+        self.assertEqual(outcome.code, 0, outcome.err)
+        text = (self.stub.root / "decision/43-DECISION.md").read_text()
+        result = self.revalidate(text)
+        self.assertEqual(result["verdict"], "promote")
+        self.assertEqual(result["promoted"], [profile.leaf_ref("__bzero", LIBC_IMAGE),
+                                              profile.leaf_ref("_platform_memmove", LIBC_IMAGE),
+                                              profile.leaf_ref("gbl_a", "rkanoid_measure")])
+        self.assertIn("verdict=promote", outcome.out)
+        self.assertEqual(stat.S_IMODE((self.stub.root / "decision/43-DECISION.md").stat().st_mode),
+                         0o644)
+        out = io.StringIO()
+        with self.stub.patched(), contextlib.redirect_stdout(out):
+            code = profile.main(["validate-decision", "--record", "decision/43-DECISION.md"])
+        self.assertEqual(code, 0)
+        self.assertIn("| _platform_memmove | " + LIBC_IMAGE + " | capture-01 | 40 | 100 | 40.0 |",
+                      text)
+        self.assertIn("| _platform_memmove (in " + LIBC_IMAGE + ") | capture-01 | gbl_a | 40 |",
+                      text)
+
+    def test_no_cheap_win_receipt_round_trips(self):
+        receipt = self.make_receipt(no_win_tree())
+        outcome = self.decide(receipt, "decision/43-DECISION.md")
+        self.assertEqual(outcome.code, 0, outcome.err)
+        text = (self.stub.root / "decision/43-DECISION.md").read_text()
+        result = self.revalidate(text)
+        self.assertEqual(result["verdict"], "no-cheap-win")
+        self.assertEqual(result["promoted"], [])
+        self.assertIn("promoted_leaves: none\nprof03: not-triggered\n", text)
+        self.assertIn("| 199 | 1000 | 19.9 |", text)
+
+    def test_top_eight_union_with_a_row_for_every_capture(self):
+        leaves = [node(60 + i, "sym_%02d" % i, LIBC_IMAGE) for i in range(10)]
+        leaves.append(node(5, "gbl_d", "rkanoid_measure"))
+        total = sum(60 + i for i in range(10)) + 5
+        receipt = self.make_receipt(thread(total, node(total, "start", "dyld", node(
+            total, "main", "rkanoid_measure", *leaves))))
+        self.assertEqual(self.decide(receipt, "decision/43-DECISION.md").code, 0)
+        text = (self.stub.root / "decision/43-DECISION.md").read_text()
+        rows = [line for line in text.splitlines()
+                if line.startswith("| sym_") and len(line.split("|")) == 8]
+        self.assertEqual(len(rows), 16)
+        self.assertEqual({line.split("|")[3].strip() for line in rows}, {"capture-01",
+                                                                         "capture-02"})
+        self.assertNotIn("| sym_00 ", text)
+        self.assertNotIn("gbl_d", text)
+        self.assertEqual(self.revalidate(text)["verdict"], "no-cheap-win")
+
+    def test_existing_output_and_unsafe_paths_are_refused(self):
+        receipt = self.make_receipt()
+        target = self.stub.root / "decision/43-DECISION.md"
+        target.write_text("keep me\n")
+        outcome = self.decide(receipt, "decision/43-DECISION.md")
+        self.assertEqual(outcome.code, 2)
+        self.assertIn("decision-already-exists", outcome.err)
+        self.assertEqual(target.read_text(), "keep me\n")
+        elsewhere = self.stub.root / "decision/real.md"
+        elsewhere.write_text("x")
+        (self.stub.root / "decision/link.md").symlink_to(elsewhere)
+        outcome = self.decide(receipt, "decision/link.md")
+        self.assertIn("decision-path-unsafe", outcome.err)
+        self.assertEqual(elsewhere.read_text(), "x")
+        (self.stub.root / "linked").symlink_to(self.stub.root / "decision")
+        self.assertIn("decision-path-unsafe", self.decide(receipt, "linked/new.md").err)
+        with tempfile.TemporaryDirectory() as outside:
+            self.assertIn("decision-path-unsafe",
+                          self.decide(receipt, str(Path(outside) / "x.md")).err)
+        self.assertIn("decision-path-unsafe", self.decide(receipt, "../escape.md").err)
+        self.assertIn("decision-path-unsafe", self.decide(receipt, "missing/dir/x.md").err)
+
+    def test_an_absent_retained_report_refuses_and_writes_nothing(self):
+        receipt = self.make_receipt()
+        data = json.loads(receipt.read_text())
+        (self.stub.root / data["retained_reports"]["sample:capture-01"]["path"]).unlink()
+        outcome = self.decide(receipt, "decision/43-DECISION.md")
+        self.assertEqual(outcome.code, 2)
+        self.assertIn("retained-report-absent", outcome.err)
+        self.assertFalse((self.stub.root / "decision/43-DECISION.md").exists())
+
+    def test_rendered_text_carries_only_symbols_counts_digests_uuid_and_prose(self):
+        receipt = self.make_receipt()
+        self.assertEqual(self.decide(receipt, "decision/43-DECISION.md").code, 0)
+        text = (self.stub.root / "decision/43-DECISION.md").read_text()
+        self.assertIsNone(re.search(r"(^|[\s|(])/[A-Za-z]", text))
+        self.assertNotIn(HOME_LIKE, text)
+        self.assertNotIn(str(self.stub.root), text)
+        sample = (self.stub.root / json.loads(receipt.read_text())["retained_reports"][
+            "sample:capture-01"]["path"]).read_text()
+        for line in sample.splitlines():
+            if len(line.strip()) > 20:
+                self.assertNotIn(line.strip(), text)
+        for word in ("Path:", "Binary Images", "Call graph", "Launch Time"):
+            self.assertNotIn(word, text)
+        self.assertIn(DRIVER_UUID, text)
+
+    def test_classification_marks_decide_private_dependent_and_validate_decision_free(self):
+        self.assertIn("decide", profile.PRIVATE_DEPENDENT_COMMANDS)
+        self.assertIn("validate-decision", profile.PRIVATE_FREE_COMMANDS)
+        self.assertNotIn("validate-decision", profile.PRIVATE_DEPENDENT_COMMANDS)
 
 
 TEST_NAME = "gates.phase43.profile.unit"

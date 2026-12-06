@@ -24,6 +24,7 @@ import signal
 import stat
 import subprocess
 import sys
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -56,8 +57,8 @@ LAUNCH_TOLERANCE_SECONDS = 1.5
 BOUND_EPOCH_NAME = "WITNESS_BOUND_EPOCH"
 SCHEMA = "gamebloke.phase43-capture/1"
 RECEIPT_NAME = "capture.json"
-PRIVATE_DEPENDENT_COMMANDS = frozenset({"capture"})
-PRIVATE_FREE_COMMANDS = frozenset({"validate-receipt"})
+PRIVATE_DEPENDENT_COMMANDS = frozenset({"capture", "decide"})
+PRIVATE_FREE_COMMANDS = frozenset({"validate-receipt", "validate-decision"})
 PARTIAL_EXIT = measure.PARTIAL_EXIT
 RECEIPT_LIMIT = measure.RECEIPT_LIMIT
 MIN_CAPTURES = 2
@@ -872,6 +873,470 @@ def validate_command(args: argparse.Namespace) -> int:
     return PARTIAL_EXIT if absent else 0
 
 
+# ---- decision record (PROF-02) -------------------------------------------------------------
+
+DECISION_SCHEMA = "gamebloke.phase43-decision/1"
+DECISION_LIMIT = 200000
+BAR_PERCENT = 20
+TOP_RECORD_LEAVES = 8
+TOP_CALLER_LEAVES = 3
+CLAIM = ("this fixture only (patched fast-boot Arkanoid image, sha256 %s), one host class "
+         "(Darwin arm64) and the Release core profile (agb, direct-start, BIOS none, ROM only, "
+         "no save); no real-time, frontend, audio, hardware or hosted-runner claim"
+         % measure.FIXTURE_SHA256)
+LIMITATIONS = (
+    "The window runs from fresh machine state to the last epoch and includes the menu epochs "
+    "(about 3 percent of the epochs).",
+    "Names come from the symbol table with no line numbers; inlined callees are attributed to "
+    "their host function.",
+    "Leaves are exclusive (self) sample counts per symbol and image, merged across driver threads.",
+    "The figures come from one host on one day and are a dated characterization of this "
+    "workload only.",
+)
+FORBIDDEN_CLAIM_WORDS = re.compile(
+    r"real-time|playab|audible|frontend|hardware|hosted|speed-up|faster|slower", re.I)
+HEADER_KEYS = (
+    "schema", "verdict", "bar_percent", "captures", "last_epoch", "window", "image_sha256",
+    "driver_sha256", "macho_uuid", "events_sha256", "final_cycles", "retired_instructions",
+    "frame_sha256", "ram_sha256", "promoted_leaves", "prof03", "claim")
+SECTIONS = ("Captures", "Leaves", "Nearest callers", "Limitations")
+CAPTURE_COLUMNS = ("capture", "sample_report_sha256", "driver_record_sha256", "total_samples",
+                   "unresolved_samples")
+LEAF_COLUMNS = ("symbol", "image", "capture", "count", "total", "percent")
+CALLER_COLUMNS = ("leaf", "capture", "caller", "count")
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+DIGITS = re.compile(r"^[0-9]{1,18}$")
+PERCENT_TEXT = re.compile(r"^[0-9]{1,3}\.[0-9]$")
+HEADER_LINE_TEXT = re.compile(r"^([a-z0-9_]+): (\S.*)$")
+LEAF_REF = re.compile(r"^(.+) \(in ([^()]+)\)$")
+VERDICTS = ("promote", "no-cheap-win")
+PROF03_STATES = ("triggered", "not-triggered")
+# Hygiene intent of scripts/hygiene.sh; the literals are split so that this file is not a hit.
+HOME_PATTERN = re.compile(
+    "(/Us" + "ers/|/ho" + "me/)[A-Za-z0-9._-]+|[A-Za-z]:" + r"\\" + "Us" + "ers" + r"\\"
+    + "[A-Za-z0-9._-]+|-Us" + "ers-[A-Za-z0-9._]+-")
+EMAIL_PATTERN = re.compile(
+    r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z][A-Za-z]+")
+EMAIL_ALLOWED = re.compile(
+    r"@users\.noreply\.github\.com$|noreply@github\.com$|noreply@anthropic\.com$|"
+    r"@example\.(com|org|net)$|git@github\.com$")
+CREDENTIAL_PATTERN = re.compile(
+    "AK" + "IA[0-9A-Z]{16}|AS" + "IA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|"
+    "github_pat_[A-Za-z0-9_]{22,}|xox[baprs]-[A-Za-z0-9-]{10,}|AI" + "za[0-9A-Za-z_-]{35}|"
+    "sk-ant-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----")
+CREDENTIAL_ASSIGN = re.compile(
+    r"(api[_-]?key|secret|token|passw(or)?d)[A-Za-z0-9_-]*\s*[:=]\s*[\"']?[A-Za-z0-9/+_.-]{16,}",
+    re.I)
+
+
+def decision_refusal(code: str, detail: str) -> MeasureError:
+    return measure.invalid(code, detail)
+
+
+def malformed(detail: str) -> MeasureError:
+    return decision_refusal("decision-malformed", detail)
+
+
+def leaf_ref(symbol: str, image: str) -> str:
+    return "%s (in %s)" % (symbol, image)
+
+
+def split_leaf_ref(text: str) -> Tuple[str, str]:
+    found = LEAF_REF.match(text)
+    if found is None:
+        raise malformed("a leaf reference is not 'symbol (in image)'")
+    return found.group(1), found.group(2)
+
+
+def format_percent(count: int, total: int) -> str:
+    tenths = (count * 2000 + total) // (2 * total)
+    return "%d.%d" % divmod(tenths, 10)
+
+
+def recompute_verdict(captures_leaf_counts: Sequence[Dict[Tuple[str, str], Tuple[int, int]]]
+                      ) -> Tuple[str, List[str]]:
+    """The one verdict rule: a leaf is promoted when count * 100 >= bar * total in every capture
+    and there are at least two captures; the verdict is promote iff any leaf is promoted."""
+    if len(captures_leaf_counts) < MIN_CAPTURES:
+        return "no-cheap-win", []
+    keys = set(captures_leaf_counts[0])
+    promoted: List[str] = []
+    for key in sorted(keys):
+        ok = True
+        for grid in captures_leaf_counts:
+            if key not in grid or grid[key][0] * 100 < BAR_PERCENT * grid[key][1]:
+                ok = False
+                break
+        if ok:
+            promoted.append(leaf_ref(key[0], key[1]))
+    promoted.sort()
+    return ("promote" if promoted else "no-cheap-win"), promoted
+
+
+def check_hygiene(text: str) -> None:
+    bad = HOME_PATTERN.search(text) is not None or CREDENTIAL_PATTERN.search(text) is not None \
+        or CREDENTIAL_ASSIGN.search(text) is not None
+    for found in EMAIL_PATTERN.finditer(text):
+        if EMAIL_ALLOWED.search(found.group(0)) is None:
+            bad = True
+    if bad:
+        raise decision_refusal("decision-hygiene", "the record holds a home path, an email "
+                               "address or a credential-shaped token")
+
+
+def front_matter(lines: Sequence[str]) -> Tuple[List[str], List[str]]:
+    if not lines or lines[0] != "---":
+        raise malformed("the record does not open with a front-matter block")
+    for index in range(1, len(lines)):
+        if lines[index] == "---":
+            return list(lines[1:index]), list(lines[index + 1:])
+    raise malformed("the front-matter block is not closed")
+
+
+def parse_header(head: Sequence[str]) -> Dict[str, str]:
+    pairs: List[Tuple[str, str]] = []
+    for line in head:
+        found = HEADER_LINE_TEXT.match(line)
+        if found is None:
+            raise malformed("a header line is not 'key: value'")
+        pairs.append((found.group(1), found.group(2)))
+    if tuple(key for key, _v in pairs) != HEADER_KEYS:
+        raise malformed("the header keys are not the exact ordered key set")
+    return dict(pairs)
+
+
+def check_header_values(header: Dict[str, str]) -> None:
+    if header["schema"] != DECISION_SCHEMA:
+        raise malformed("schema is not %s" % DECISION_SCHEMA)
+    if header["verdict"] not in VERDICTS:
+        raise malformed("verdict is not promote or no-cheap-win")
+    if header["bar_percent"] != str(BAR_PERCENT):
+        raise malformed("bar_percent is not %d" % BAR_PERCENT)
+    if header["window"] != WINDOW_TEXT:
+        raise malformed("window text differs from the pinned window text")
+    for key in ("captures", "last_epoch", "final_cycles", "retired_instructions"):
+        if DIGITS.match(header[key]) is None:
+            raise malformed("%s is not an integer" % key)
+    for key in ("driver_sha256", "events_sha256", "frame_sha256", "ram_sha256"):
+        if HEX64.match(header[key]) is None:
+            raise malformed("%s is not 64 lower-case hex digits" % key)
+    if UUID_TEXT.match(header["macho_uuid"]) is None:
+        raise malformed("macho_uuid is not an upper-case UUID")
+    if header["prof03"] not in PROF03_STATES:
+        raise malformed("prof03 is not triggered or not-triggered")
+    if not 1 <= int(header["last_epoch"]) <= 255:
+        raise malformed("last_epoch is outside 1..255")
+
+
+def split_sections(body: Sequence[str]) -> Dict[str, List[str]]:
+    sections: Dict[str, List[str]] = {}
+    current: Optional[List[str]] = None
+    for line in body:
+        if not line.strip():
+            continue
+        if line.startswith("## "):
+            if len(sections) >= len(SECTIONS) or line[3:] != SECTIONS[len(sections)]:
+                raise malformed("section headings are not the exact ordered set")
+            current = []
+            sections[line[3:]] = current
+        elif current is None:
+            raise malformed("text before the first section heading")
+        else:
+            current.append(line)
+    if tuple(sections) != SECTIONS:
+        raise malformed("a section heading is missing")
+    return sections
+
+
+def table_cells(line: str, width: int) -> List[str]:
+    if not (line.startswith("|") and line.endswith("|")):
+        raise malformed("a table row is not delimited by pipes")
+    cells = [cell.strip() for cell in line[1:-1].split("|")]
+    if len(cells) != width or any(not cell for cell in cells):
+        raise malformed("a table row has the wrong cell count or an empty cell")
+    return cells
+
+
+def parse_table(lines: Sequence[str], columns: Sequence[str]) -> List[List[str]]:
+    if len(lines) < 2:
+        raise malformed("a table lacks its header or separator row")
+    if tuple(table_cells(lines[0], len(columns))) != tuple(columns):
+        raise malformed("table columns differ from the pinned columns")
+    for cell in table_cells(lines[1], len(columns)):
+        if re.match(r"^-+$", cell) is None:
+            raise malformed("table separator row is malformed")
+    return [table_cells(line, len(columns)) for line in lines[2:]]
+
+
+def to_int(text: str, what: str) -> int:
+    if DIGITS.match(text) is None:
+        raise malformed("%s is not an integer" % what)
+    return int(text)
+
+
+def check_captures_table(header: Dict[str, str], rows: Sequence[Sequence[str]]
+                         ) -> Dict[str, int]:
+    totals: Dict[str, int] = {}
+    for index, row in enumerate(rows, 1):
+        if row[0] != "capture-%02d" % index:
+            raise malformed("capture rows are not sequential")
+        for cell in (row[1], row[2]):
+            if HEX64.match(cell) is None:
+                raise malformed("a capture digest is not 64 lower-case hex digits")
+        total = to_int(row[3], "total_samples")
+        if total <= 0 or to_int(row[4], "unresolved_samples") > total:
+            raise malformed("a capture sample count is out of range")
+        totals[row[0]] = total
+    count = int(header["captures"])
+    if count < MIN_CAPTURES or count != len(rows):
+        raise decision_refusal("decision-captures-too-few", "%d header captures, %d rows, at "
+                               "least %d are required" % (count, len(rows), MIN_CAPTURES))
+    return totals
+
+
+def check_leaves_table(rows: Sequence[Sequence[str]], totals: Dict[str, int]
+                       ) -> Dict[Tuple[str, str], Dict[str, int]]:
+    grid: Dict[Tuple[str, str], Dict[str, int]] = {}
+    listed = {label: 0 for label in totals}
+    if not rows:
+        raise malformed("the Leaves table is empty")
+    for symbol, image, label, count_text, total_text, percent in rows:
+        count, total = to_int(count_text, "count"), to_int(total_text, "total")
+        if PERCENT_TEXT.match(percent) is None:
+            raise malformed("percent is not a one-decimal number")
+        if label not in totals:
+            raise decision_refusal("decision-leaf-grid", "a leaf row names an unknown capture")
+        if total != totals[label] or count > total:
+            raise decision_refusal("decision-percent-mismatch",
+                                   "%s %s count or total disagrees with the Captures table"
+                                   % (symbol, label))
+        whole, tenth = percent.split(".")
+        stated = Fraction(int(whole) * 10 + int(tenth), 10)
+        if abs(stated - Fraction(count * 100, total)) > Fraction(5, 100):
+            raise decision_refusal("decision-percent-mismatch",
+                                   "%s %s stated percent differs from count over total"
+                                   % (symbol, label))
+        per = grid.setdefault((symbol, image), {})
+        if label in per:
+            raise decision_refusal("decision-leaf-grid", "a leaf has two rows for one capture")
+        per[label] = count
+        listed[label] += count
+    for key, per in grid.items():
+        if set(per) != set(totals):
+            raise decision_refusal("decision-leaf-grid", "%s lacks a row for some capture"
+                                   % key[0])
+    for label, listed_total in listed.items():
+        if listed_total > totals[label]:
+            raise decision_refusal("decision-percent-mismatch",
+                                   "listed leaf counts exceed %s total" % label)
+    return grid
+
+
+def check_callers_table(rows: Sequence[Sequence[str]],
+                        grid: Dict[Tuple[str, str], Dict[str, int]]) -> None:
+    sums: Dict[Tuple[str, str, str], int] = {}
+    for leaf_text, label, _caller, count_text in rows:
+        key = split_leaf_ref(leaf_text)
+        count = to_int(count_text, "caller count")
+        if key not in grid or label not in grid[key]:
+            raise decision_refusal("decision-caller-count", "a caller row names an unlisted "
+                                   "leaf or capture")
+        sums[key + (label,)] = sums.get(key + (label,), 0) + count
+        if count > grid[key][label] or sums[key + (label,)] > grid[key][label]:
+            raise decision_refusal("decision-caller-count", "caller counts exceed the leaf "
+                                   "count of %s in %s" % (key[0], label))
+
+
+def validate_decision(text: str, root: Path) -> Dict[str, Any]:
+    """Recompute a decision record from its counts; hermetic (the record and tracked files)."""
+    check_hygiene(text)
+    lines = text.split("\n")
+    head, body = front_matter(lines)
+    claims = [line for line in head if line.startswith("claim:")]
+    if claims != ["claim: " + CLAIM]:
+        raise decision_refusal("decision-claim-missing", "the claim line is absent or altered")
+    for line in lines:
+        if line.startswith("claim: ") or line.startswith("|"):
+            continue
+        if FORBIDDEN_CLAIM_WORDS.search(line) is not None:
+            raise decision_refusal("decision-claim-overreach",
+                                   "a claim word appears outside the claim line")
+    header = parse_header(head)
+    check_header_values(header)
+    sections = split_sections(body)
+    captures_rows = parse_table(sections["Captures"], CAPTURE_COLUMNS)
+    leaves_rows = parse_table(sections["Leaves"], LEAF_COLUMNS)
+    callers_rows = parse_table(sections["Nearest callers"], CALLER_COLUMNS)
+    if sections["Limitations"] != ["- " + line for line in LIMITATIONS]:
+        raise malformed("the Limitations bullets differ from the pinned lines")
+    totals = check_captures_table(header, captures_rows)
+    if HEX64.match(header["image_sha256"]) is None or header["image_sha256"] != \
+            measure.FIXTURE_SHA256:
+        raise decision_refusal("decision-image-mismatch", "image_sha256 is not the pinned image")
+    sched = long_schedule(root, int(header["last_epoch"]))
+    if not meets_three_seconds(sched, int(header["final_cycles"])):
+        raise decision_refusal("decision-window-short", "final_cycles is below the bound IN_GAME "
+                               "epoch plus 3.0 s of guest time")
+    grid = check_leaves_table(leaves_rows, totals)
+    ordered = [{key: (per[label], totals[label]) for key, per in grid.items()}
+               for label in totals]
+    verdict, promoted = recompute_verdict(ordered)
+    if header["verdict"] != verdict:
+        raise decision_refusal("decision-verdict-mismatch", "the stated verdict is %s, the "
+                               "counts give %s" % (header["verdict"], verdict))
+    if header["promoted_leaves"] != (",".join(promoted) if promoted else "none") or \
+            header["prof03"] != ("triggered" if promoted else "not-triggered"):
+        raise decision_refusal("decision-prof03-mismatch",
+                               "promoted_leaves or prof03 differs from the recomputed verdict")
+    check_callers_table(callers_rows, grid)
+    return {"verdict": verdict, "promoted": promoted, "captures": len(totals)}
+
+
+def validate_decision_command(args: argparse.Namespace) -> int:
+    record = Path(args.record)
+    path = record if record.is_absolute() else measure.ROOT / record
+    try:
+        raw = read_regular(path, DECISION_LIMIT, "record")
+    except BenchError as exc:
+        raise decision_refusal("decision-malformed", "the record cannot be read (%s)" % exc.code)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise malformed("the record is not UTF-8 text")
+    result = validate_decision(text, measure.ROOT)
+    print("phase43-profile: validate-decision ok verdict=%s promoted=%s" % (
+        result["verdict"], ",".join(result["promoted"]) if result["promoted"] else "none"))
+    return 0
+
+
+def table_lines(columns: Sequence[str], rows: Sequence[Sequence[str]]) -> List[str]:
+    out = ["| " + " | ".join(columns) + " |", "| " + " | ".join("---" for _c in columns) + " |"]
+    out += ["| " + " | ".join(row) + " |" for row in rows]
+    return out
+
+
+def render_record(header: Sequence[Tuple[str, str]], captures: Sequence[Sequence[str]],
+                  leaves: Sequence[Sequence[str]], callers: Sequence[Sequence[str]],
+                  limitations: Sequence[str]) -> str:
+    """Pure text layout; the pinned format parsed by validate_decision."""
+    lines = ["---"] + ["%s: %s" % pair for pair in header] + ["---", ""]
+    for name, body in (("Captures", table_lines(CAPTURE_COLUMNS, captures)),
+                       ("Leaves", table_lines(LEAF_COLUMNS, leaves)),
+                       ("Nearest callers", table_lines(CALLER_COLUMNS, callers)),
+                       ("Limitations", ["- " + line for line in limitations])):
+        lines += ["## " + name, ""] + body + [""]
+    return "\n".join(lines)
+
+
+def render_from_receipt(data: Dict[str, Any]) -> Tuple[str, str, List[str]]:
+    captures = data["captures"]
+    labels = [entry["label"] for entry in captures]
+    totals = {entry["label"]: entry["total_samples"] for entry in captures}
+    counts: Dict[str, Dict[Tuple[str, str], int]] = {
+        entry["label"]: {(leaf["symbol"], leaf["image"]): leaf["count"]
+                         for leaf in entry["leaves"]} for entry in captures}
+    union = set()
+    for label in labels:
+        ranked = sorted(counts[label].items(), key=lambda item: (-item[1], item[0]))
+        union.update(key for key, _count in ranked[:TOP_RECORD_LEAVES])
+
+    def mean_key(key: Tuple[str, str]) -> Tuple[Fraction, str, str]:
+        share = sum(Fraction(counts[label].get(key, 0), totals[label]) for label in labels)
+        return (-share, key[0], key[1])
+
+    order = sorted(union, key=mean_key)
+    leaf_rows: List[List[str]] = []
+    grid: List[Dict[Tuple[str, str], Tuple[int, int]]] = [{} for _label in labels]
+    for key in order:
+        for index, label in enumerate(labels):
+            count = counts[label].get(key, 0)
+            grid[index][key] = (count, totals[label])
+            leaf_rows.append([key[0], key[1], label, str(count), str(totals[label]),
+                              format_percent(count, totals[label])])
+    verdict, promoted = recompute_verdict(grid)
+    caller_rows: List[List[str]] = []
+    for key in order[:TOP_CALLER_LEAVES]:
+        for entry in captures:
+            for external in entry["external_leaf_callers"]:
+                if (external["symbol"], external["image"]) == key:
+                    for caller in external["callers"]:
+                        caller_rows.append([leaf_ref(key[0], key[1]), entry["label"],
+                                            caller["caller"], str(caller["count"])])
+    guest, work = data["guest_work"], data["workload"]
+    header = [
+        ("schema", DECISION_SCHEMA), ("verdict", verdict), ("bar_percent", str(BAR_PERCENT)),
+        ("captures", str(len(captures))), ("last_epoch", str(work["last_epoch"])),
+        ("window", WINDOW_TEXT), ("image_sha256", measure.FIXTURE_SHA256),
+        ("driver_sha256", data["driver"]["sha256"]),
+        ("macho_uuid", data["driver"]["macho_uuid"]),
+        ("events_sha256", work["events_sha256"]), ("final_cycles", str(guest["final_cycles"])),
+        ("retired_instructions", str(guest["retired_instructions"])),
+        ("frame_sha256", guest["frame_sha256"]), ("ram_sha256", guest["ram_sha256"]),
+        ("promoted_leaves", ",".join(promoted) if promoted else "none"),
+        ("prof03", "triggered" if promoted else "not-triggered"), ("claim", CLAIM)]
+    capture_rows = [[entry["label"], entry["sample_report_sha256"], entry["driver_record_sha256"],
+                     str(entry["total_samples"]), str(entry["unresolved_samples"])]
+                    for entry in captures]
+    return render_record(header, capture_rows, leaf_rows, caller_rows, LIMITATIONS), \
+        verdict, promoted
+
+
+def safe_output(root: Path, text: str) -> Path:
+    base = Path(os.path.abspath(str(root)))
+    raw = Path(text)
+    path = Path(os.path.abspath(str(raw if raw.is_absolute() else base / raw)))
+    try:
+        parts = path.relative_to(base).parts
+    except ValueError:
+        raise decision_refusal("decision-path-unsafe", "the output is outside the repository")
+    if not parts:
+        raise decision_refusal("decision-path-unsafe", "the output is the repository root")
+    current = base
+    for part in parts[:-1]:
+        current = current / part
+        try:
+            info = current.lstat()
+        except OSError:
+            raise decision_refusal("decision-path-unsafe", "an output directory is missing")
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            raise decision_refusal("decision-path-unsafe", "an output directory is a symlink or "
+                                   "not a directory")
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return path
+    if stat.S_ISLNK(info.st_mode):
+        raise decision_refusal("decision-path-unsafe", "the output is a symlink")
+    raise decision_refusal("decision-already-exists", "the output already exists")
+
+
+def decide_command(args: argparse.Namespace) -> int:
+    root = measure.ROOT
+    receipt = Path(args.receipt)
+    path = receipt if receipt.is_absolute() else root / receipt
+    try:
+        raw = read_regular(path, RECEIPT_LIMIT, "receipt")
+    except BenchError as exc:
+        raise measure.invalid("report-malformed", "receipt %s cannot be read (%s)" % (
+            measure.safe_rel(path), exc.code))
+    target = safe_output(root, args.out)
+    validate_receipt(raw, root, True)
+    data = strict_json_bytes(raw, RECEIPT_LIMIT, "receipt")
+    text, verdict, promoted = render_from_receipt(data)
+    validate_decision(text, root)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(str(target), flags, 0o644)
+    except OSError:
+        raise decision_refusal("decision-already-exists", "the output cannot be created")
+    with os.fdopen(descriptor, "wb") as handle:
+        handle.write(text.encode("utf-8"))
+    os.chmod(str(target), 0o644)
+    print("phase43-profile: decide ok out=%s verdict=%s promoted=%s" % (
+        measure.safe_rel(target, root), verdict, ",".join(promoted) if promoted else "none"))
+    return 0
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:  # type: ignore[override]
         raise MeasureError("arguments", "arguments-invalid", message)
@@ -892,6 +1357,12 @@ def build_parser() -> argparse.ArgumentParser:
                            help="re-check a capture receipt without private evidence")
     check.add_argument("--receipt", required=True)
     check.add_argument("--require-files", action="store_true")
+    decision = sub.add_parser("validate-decision",
+                              help="recompute a decision record from its counts")
+    decision.add_argument("--record", required=True)
+    decide = sub.add_parser("decide", help="render the decision record from a capture receipt")
+    decide.add_argument("--receipt", required=True)
+    decide.add_argument("--out", required=True)
     return parser
 
 
@@ -907,6 +1378,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 captures=args.captures, last_epoch=args.last_epoch, timeout=args.timeout)
         if args.command == "validate-receipt":
             return validate_command(args)
+        if args.command == "validate-decision":
+            return validate_decision_command(args)
+        if args.command == "decide":
+            return decide_command(args)
         raise MeasureError("arguments", "arguments-invalid",
                            "subcommand not available: %s" % (args.command,))
     except MeasureError as exc:
