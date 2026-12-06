@@ -1389,6 +1389,107 @@ class ImportedSuiteTests(unittest.TestCase):
             self.assertIs(globals()[name], getattr(_container_tests, name))
 
 
+PHASE44_RECORD = "44-TRACE.md"
+
+
+def locate_tracked_record(planning: Path) -> Path:
+    """The one tracked 44-TRACE.md under .planning; zero or several matches fail loudly."""
+    found = sorted(path for path in planning.glob("**/" + PHASE44_RECORD) if path.is_file())
+    if len(found) != 1:
+        raise AssertionError("expected exactly one %s under .planning, found %d"
+                             % (PHASE44_RECORD, len(found)))
+    return found[0]
+
+
+class TrackedRecordTests(unittest.TestCase):
+    """Validates the real tracked 44-TRACE.md hermetically (no private/ and no Docker)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = locate_tracked_record(REPO / ".planning").read_text(encoding="utf-8")
+        head = cls.text.split("\n---\n")[0].split("\n")
+        cls.fields = dict(line.split(": ", 1) for line in head if ": " in line)
+
+    def refused(self, codes: Any, text: str) -> None:
+        self.assertNotEqual(text, self.text)
+        with self.assertRaises(trace.TraceError) as caught:
+            trace.validate_record(text)
+        allowed = (codes,) if isinstance(codes, str) else tuple(codes)
+        self.assertIn(caught.exception.code, allowed)
+
+    def swap(self, old: str, new: str) -> str:
+        self.assertIn(old, self.text)
+        return self.text.replace(old, new, 1)
+
+    def test_locator_refuses_zero_and_several_matches(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(AssertionError):
+                locate_tracked_record(root)
+            for name in ("a", "b"):
+                (root / name).mkdir()
+                (root / name / PHASE44_RECORD).write_text("x")
+            with self.assertRaises(AssertionError):
+                locate_tracked_record(root)
+
+    def test_tracked_record_validates_and_is_consistent(self) -> None:
+        trace.validate_record(self.text)
+        self.assertEqual(self.fields["presentation"], "not-observed")
+        observed = self.text.split("## Observations")[1].split("## Controls")[0].split("\n")
+        rows = [l for l in observed if l.startswith("| ") and not l.startswith("| ---")
+                and not l.startswith("| observation")]
+        self.assertEqual(len(rows), 6)
+        self.assertEqual(self.fields["claim"], trace.HEADER_PINNED["claim"])
+        self.assertNotIn("/" + "Users" + "/", self.text)
+        if self.fields["outcome"] == "blocked":
+            self.assertEqual(self.fields["loader_admission"], "not-run")
+            self.assertEqual(self.fields["stop_reason"], "not-run")
+        else:
+            self.assertIn(self.fields["first_stop_kind"], ("swi", "other", "none", "refused",
+                                                         "timeout"))
+            rows = [l for l in self.text.split("## Attempts")[1].split("## Limitations")[0]
+                    .split("\n") if re.match(r"^\| [123] \|", l)]
+            self.assertEqual(len(rows), int(self.fields["attempts"]))
+            self.assertTrue(all(("| " + self.fields["stop_reason"] + " |") in r for r in rows))
+
+    def test_flipped_outcome_is_refused(self) -> None:
+        other = "blocked" if self.fields["outcome"] == "executed" else "executed"
+        self.refused("record-blocked-inconsistent",
+                     self.swap("outcome: " + self.fields["outcome"], "outcome: " + other))
+
+    def test_swi_comment_and_stop_reason_are_enforced(self) -> None:
+        with self.subTest("swi_comment"):
+            if "swi_comment" not in self.fields:
+                self.skipTest("no swi_comment in this record")
+            old = "swi_comment: " + self.fields["swi_comment"]
+            self.refused(("record-swi-mismatch", "record-attempts"),
+                         self.swap(old, "swi_comment: 0x7f"))
+        with self.subTest("stop_reason"):
+            if self.fields["stop_reason"] == "not-run":
+                self.skipTest("no stop_reason in a blocked record")
+            self.refused(("record-swi-mismatch", "record-attempts", "record-header-value"),
+                         self.swap("stop_reason: " + self.fields["stop_reason"],
+                                   "stop_reason: bad-opcode"))
+
+    def test_presentation_is_pinned(self) -> None:
+        self.refused("record-header-value",
+                     self.swap("presentation: not-observed", "presentation: shown"))
+
+    def test_claim_is_pinned_and_overreach_is_refused(self) -> None:
+        # An edited claim line is no longer a pinned line, so the overreach scan may name it first.
+        self.refused(("record-claim-changed", "record-claim-overreach"),
+                     self.swap("claim: this run only", "claim: this run mostly"))
+        self.refused("record-claim-overreach",
+                     self.text + "\nThe game is playable on this core.\n")
+
+    def test_save_device_overclaim_is_refused(self) -> None:
+        self.refused("record-backup-overclaim",
+                     self.text + "\nThe cartridge has no save device.\n")
+
+    def test_home_path_is_refused(self) -> None:
+        self.refused("record-hygiene", self.text + "\n/" + "Users" + "/someone/private\n")
+
+
 class SubprocessEntryTests(unittest.TestCase):
     SCRIPT = str(Path(trace.__file__).resolve())
 
