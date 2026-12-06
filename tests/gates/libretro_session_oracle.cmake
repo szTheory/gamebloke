@@ -23,6 +23,20 @@ math(EXPR SESSION_MIN_RUNS "${SESSION_FIRST_RUN} + ${SESSION_JUDGED_RUNS} - 1")
 # failure itself (the supervisor limit and the CTest limit sit above it).
 set(SESSION_WORKER_BUDGET 150)
 
+# Duty rule: core time over wall time of the SAME report, in permille. It is
+# self-relative, so it does not depend on host speed. It detects "the consumer
+# starved the core", not "the core is too slow". ratio_ppm is deliberately not
+# read by any rule (PROF-04: the speed ratio is never thresholded).
+set(SESSION_MIN_DUTY_PERMILLE 500)
+# Audio identity: produced is recomputed from the frame count, so it does not
+# rest on any counter the consumer maintains. The tolerance covers fractional
+# frame rounding between the adapter accumulator and the closed form.
+set(SESSION_AUDIO_TOLERANCE_FRAMES 2)
+set(SESSION_FIRST_RUN_CYCLES 197120)
+set(SESSION_CYCLES_PER_FRAME 280896)
+# 16777216 guest cycles per second over 32768 audio frames per second.
+set(SESSION_AUDIO_CYCLES_PER_FRAME 512)
+
 # Check TYPE:dotted.path specs against a report. NUMBER specs must also be
 # unsigned decimal text so later math() calls cannot misread them. The out
 # variable receives PASS or "FAIL report-malformed:PATH".
@@ -145,9 +159,68 @@ function(session_evaluate_report out report_json expected_image_sha expected_blo
     return()
   endif()
 
-  # --- extension point: plan 04 inserts the duty, frame and audio rules here,
-  # --- so throttled and starved reports fail on their own reason before the
-  # --- transition stage below.
+  # --- stage 2b: duty, frames, audio ------------------------------------------
+  string(JSON duty GET "${report_json}" observation core_duty_permille)
+  if(duty GREATER 1000)
+    set(${out} "FAIL report-malformed:observation.core_duty_permille" PARENT_SCOPE)
+    return()
+  endif()
+  if(duty LESS SESSION_MIN_DUTY_PERMILLE)
+    set(${out} "FAIL core-duty-low" PARENT_SCOPE)
+    return()
+  endif()
+
+  string(JSON frames GET "${report_json}" deterministic frames_delivered)
+  string(JSON null_callbacks GET "${report_json}" deterministic video_null_callbacks)
+  if(NOT frames EQUAL runs)
+    set(${out} "FAIL frames-delivered-mismatch" PARENT_SCOPE)
+    return()
+  endif()
+  if(NOT null_callbacks EQUAL 0)
+    set(${out} "FAIL video-null-callbacks" PARENT_SCOPE)
+    return()
+  endif()
+
+  # The identity below is exact only while nothing is dropped, which is
+  # precisely the failure it exists to expose.
+  math(EXPR expected_cycles
+    "${SESSION_FIRST_RUN_CYCLES} + (${frames} - 1) * ${SESSION_CYCLES_PER_FRAME}")
+  math(EXPR expected_produced "${expected_cycles} / ${SESSION_AUDIO_CYCLES_PER_FRAME}")
+  string(JSON reported_cycles GET "${report_json}" deterministic guest_cycles_derived)
+  string(JSON produced GET "${report_json}" deterministic audio produced_derived)
+  string(JSON produced_flag GET "${report_json}" deterministic audio produced_is_derived)
+  string(JSON single_calls GET "${report_json}" deterministic audio single_sample_calls)
+  string(JSON consumed GET "${report_json}" deterministic audio consumed)
+  string(JSON offered GET "${report_json}" deterministic audio offered_total)
+  string(JSON queued GET "${report_json}" deterministic audio queued_end)
+  string(JSON overrun_runs GET "${report_json}" deterministic audio overrun_runs)
+  string(JSON underrun_runs GET "${report_json}" deterministic audio underrun_runs)
+  string(JSON overrun_seen GET "${report_json}" deterministic audio overrun_warning_seen)
+  if(NOT reported_cycles EQUAL expected_cycles OR NOT produced EQUAL expected_produced OR
+     NOT produced_flag OR NOT single_calls EQUAL 0 OR consumed GREATER offered)
+    set(${out} "FAIL audio-counters-inconsistent" PARENT_SCOPE)
+    return()
+  endif()
+  math(EXPR accounted "${consumed} + ${queued}")
+  math(EXPR delta "${expected_produced} - ${accounted}")
+  math(EXPR negative_tolerance "0 - ${SESSION_AUDIO_TOLERANCE_FRAMES}")
+  if(delta LESS negative_tolerance)
+    set(${out} "FAIL audio-counters-inconsistent" PARENT_SCOPE)
+    return()
+  endif()
+  if(delta GREATER SESSION_AUDIO_TOLERANCE_FRAMES)
+    set(${out} "FAIL audio-queue-overrun" PARENT_SCOPE)
+    return()
+  endif()
+  if(overrun_runs GREATER 0 OR overrun_seen)
+    set(${out} "FAIL audio-queue-overrun" PARENT_SCOPE)
+    return()
+  endif()
+  if(underrun_runs GREATER 0)
+    set(${out} "FAIL audio-queue-underrun" PARENT_SCOPE)
+    return()
+  endif()
+  # video_hash_duplicates is type-checked in stage 1 and never judged.
 
   # --- stage 3: transition (run-index judge) ----------------------------------
   if(runs LESS SESSION_MIN_RUNS)
