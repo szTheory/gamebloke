@@ -1,7 +1,7 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v13.0 — Session Measurement and In-Game Throughput",
+  "milestone": "v13.0 \u2014 Session Measurement and In-Game Throughput",
   "phases": [
     {
       "number": "42",
@@ -20,9 +20,9 @@
     }
   ],
   "next": {
-    "command": "/gsd-new-milestone",
-    "label": "Start a new milestone",
-    "reason": "All phases complete — start a new milestone"
+    "command": "/gsd-progress",
+    "label": "Show progress",
+    "reason": "Unsure of state \u2014 showing progress"
   },
-  "updated_at": "2026-12-06T17:50:06.586Z"
+  "updated_at": "2026-12-06T19:00:00.000Z"
 }

@@ -40,8 +40,9 @@ far off. The owner's 2026-12-05 RetroArch smoke test saw Golden Sun still black
 report, not instrumented). CI keeps characterization only, with no speed
 threshold.
 
-v12.0 Arkanoid Gameplay Witness shipped 2026-12-05 (see below). v13.0 is
-active in [`workstreams/libretro-session-throughput`](workstreams/libretro-session-throughput/ROADMAP.md).
+v12.0 Arkanoid Gameplay Witness shipped 2026-12-05 and v13.0 Session Measurement
+and In-Game Throughput shipped 2026-12-06 (see below). No milestone is active;
+the G4 BIOS/HLE choice awaits the owner.
 
 v9.0 Drill Dozer was closed/rescoped at the prelaunch boundary with
 `gaps_found`, not completed. No Drill Dozer load, guest progress or stop reason,
@@ -56,27 +57,17 @@ LibFuturo/Playstead reuse, publication, and physical qualification remain
 behind their existing evidence and owner-authority gates. No software release
 or hardware qualification is claimed.
 
-## Active Workstream: v13.0 Session Measurement and In-Game Throughput
+## Completed Milestone: v13.0 Session Measurement and In-Game Throughput
 
-**Goal:** Measure Gamebloke in a Libretro session, profile the Arkanoid
-in-game workload, and name the first stop on the Golden Sun route, so the
-throughput target and the BIOS/HLE decision rest on evidence.
-
-**Target features:**
-- Libretro session metrics on the Arkanoid fixture: real-time ratio, frames
-  delivered, audio produced against consumed, duplicate frames; a throttled run
-  must fail the checker.
-- A new in-game profile harness and one bounded fix, only for a leaf above about
-  20% of sampled time that repeats across captures; otherwise record "no cheap
-  win". Guest cycle and digest equality must hold.
-- A local, owner-authorized Golden Sun trace (BIOS-none, no saves) naming the
-  first SWI and any save-device access, reporting loader, guest stop, valid
-  frame and presentation separately.
-
-**Boundaries:** no BIOS, HLE or save code; G4 stays deferred until the trace
-(owner decision 2026-12-05). No CI speed threshold, playability or hardware
-claim. Scope rationale: [v13 scope note](research/V13.0-MILESTONE-SCOPE.md);
-workstream: [`workstreams/libretro-session-throughput`](workstreams/libretro-session-throughput/ROADMAP.md).
+Shipped 2026-12-06 (PRs #21-#24, no tag). A headless Libretro session report
+and validator for the Arkanoid fixture; an in-game profile that promoted two
+leaves and landed two bounded, guest-work-identical speedups (6 of 6 matched
+pairs each, this fixture, Darwin arm64, Release core profile); and a local
+Golden Sun trace that names the first stop (Thumb SWI 0x0b, BIOS-none) with no
+save-device access observed before it. Ceiling: no real-time, frontend, audio,
+compatibility or hardware claim; CI stays characterization-only. Open owner
+gate: G4 BIOS/HLE choice (`blocking-human`, `44-G4-OPTIONS.md`)
+([audit](workstreams/libretro-session-throughput/milestones/v13.0-MILESTONE-AUDIT.md)).
 
 ## Completed Milestone: v12.0 Arkanoid Gameplay Witness
 
@@ -445,4 +436,4 @@ gates.
 4. Update Context with current state
 
 ---
-*Last updated 2026-12-05 after starting v13.0; no software release or hardware qualification is claimed.*
+*Last updated 2026-12-06 after completing v13.0; no software release or hardware qualification is claimed.*
