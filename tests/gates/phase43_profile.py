@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import math
 import os
 import platform
@@ -30,7 +31,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import phase41_measure as measure  # noqa: E402
 from phase35_benchmark import (  # noqa: E402
-    BenchError, atomic_write_private_file, run_bounded, sha_file,
+    BenchError, atomic_write_private_file, read_regular, run_bounded, sha_file,
+    strict_json_bytes,
 )
 
 MeasureError = measure.MeasureError
@@ -54,6 +56,11 @@ LAUNCH_TOLERANCE_SECONDS = 1.5
 BOUND_EPOCH_NAME = "WITNESS_BOUND_EPOCH"
 SCHEMA = "gamebloke.phase43-capture/1"
 RECEIPT_NAME = "capture.json"
+PRIVATE_DEPENDENT_COMMANDS = frozenset({"capture"})
+PRIVATE_FREE_COMMANDS = frozenset({"validate-receipt"})
+PARTIAL_EXIT = measure.PARTIAL_EXIT
+RECEIPT_LIMIT = measure.RECEIPT_LIMIT
+MIN_CAPTURES = 2
 PS_ENV = {"LC_ALL": "C", "LANG": "C", "PATH": "/usr/bin:/bin"}
 UUID_LINE = re.compile(r"^UUID: ([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
                        r"[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}) \(arm64\)")
@@ -541,6 +548,330 @@ def run_capture(root: Path, *, evidence_root: Path, build_dir: Path,
     return 0
 
 
+RECEIPT_KEYS = frozenset((
+    "schema", "created_utc", "ceiling", "workload", "host", "driver", "guest_work",
+    "capture_count", "captures", "retained_reports"))
+WORKLOAD_KEYS = frozenset((
+    "schedule", "events_sha256", "last_epoch", "deadline_cycle", "bound_epoch", "window",
+    "meets_three_seconds", "image_sha256", "oracle_sha256", "facts_sha256"))
+HOST_KEYS = frozenset(("system", "machine", "load_average_1m", "build_type", "c_flags_release"))
+DRIVER_KEYS = frozenset(("sha256", "macho_uuid", "path", "override"))
+CAPTURE_KEYS = frozenset((
+    "label", "sample_report_sha256", "sample_report_size", "driver_record_sha256",
+    "total_samples", "unresolved_samples", "thread_count", "start_identity_checked",
+    "leaves", "external_leaf_callers"))
+LEAF_KEYS = frozenset(("symbol", "image", "count"))
+EXTERNAL_KEYS = frozenset(("symbol", "image", "callers"))
+CALLER_KEYS = frozenset(("caller", "count"))
+ROW_KEYS = frozenset(("path", "sha256", "size"))
+FIXED_ROWS = ("driver", "fixture", "oracle", "facts")
+EVIDENCE_ROOTS = ("private", "build")
+UUID_TEXT = re.compile(r"^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$")
+
+
+def exact_keys(node: Any, allowed: frozenset, where: str) -> None:
+    if not isinstance(node, dict):
+        raise measure.invalid("receipt-malformed", "%s is not an object" % (where or "receipt"))
+    for key in sorted(node):
+        if key not in allowed:
+            raise measure.invalid("receipt-malformed", "unknown key %s%s" % (where, key))
+    for key in sorted(allowed):
+        if key not in node:
+            raise measure.invalid("receipt-malformed", "missing key %s%s" % (where, key))
+
+
+def typed(parent: Dict[str, Any], key: str, kind: Any, where: str) -> Any:
+    return measure.need(parent, key, kind, where)
+
+
+def check_shape(data: Dict[str, Any]) -> None:
+    exact_keys(data, RECEIPT_KEYS, "")
+    for key, kind in (("created_utc", str), ("ceiling", dict), ("workload", dict),
+                      ("host", dict), ("driver", dict), ("guest_work", dict),
+                      ("capture_count", int), ("captures", list), ("retained_reports", dict)):
+        typed(data, key, kind, "")
+    work, host, driver, guest = (data[name] for name in ("workload", "host", "driver",
+                                                          "guest_work"))
+    exact_keys(work, WORKLOAD_KEYS, "workload.")
+    exact_keys(host, HOST_KEYS, "host.")
+    exact_keys(driver, DRIVER_KEYS, "driver.")
+    exact_keys(guest, measure.GUEST_WORK_KEYS, "guest_work.")
+    for key, kind in (("schedule", str), ("events_sha256", "hex"), ("last_epoch", int),
+                      ("deadline_cycle", int), ("bound_epoch", int), ("window", str),
+                      ("meets_three_seconds", bool), ("image_sha256", "hex"),
+                      ("oracle_sha256", "hex"), ("facts_sha256", "hex")):
+        typed(work, key, kind, "workload.")
+    for key, kind in (("system", str), ("machine", str), ("load_average_1m", "number"),
+                      ("build_type", (str, type(None))),
+                      ("c_flags_release", (str, type(None)))):
+        typed(host, key, kind, "host.")
+    for key, kind in (("sha256", "hex"), ("macho_uuid", str), ("path", str),
+                      ("override", bool)):
+        typed(driver, key, kind, "driver.")
+    if UUID_TEXT.match(driver["macho_uuid"]) is None:
+        raise measure.invalid("receipt-malformed", "driver.macho_uuid is not an upper-case UUID")
+    typed(guest, "equal", bool, "guest_work.")
+    for key, kind in (("image_sha256", "hex"), ("events_sha256", "hex"), ("epoch_reached", int),
+                      ("final_cycles", int), ("retired_instructions", int),
+                      ("frame_sha256", "hex"), ("ram_sha256", "hex")):
+        typed(guest, key, kind, "guest_work.")
+    if not 1 <= work["last_epoch"] <= 255:
+        raise measure.invalid("receipt-malformed", "workload.last_epoch is outside 1..255")
+    rows = data["retained_reports"]
+    if not rows:
+        raise measure.invalid("receipt-malformed", "retained_reports is empty")
+    for name, entry in rows.items():
+        where = "retained_reports.%s." % name
+        exact_keys(entry, ROW_KEYS, where)
+        typed(entry, "path", str, where)
+        typed(entry, "sha256", "hex", where)
+        if typed(entry, "size", int, where) < 0:
+            raise measure.invalid("receipt-malformed", "key %ssize is negative" % where)
+
+
+def check_ceiling(data: Dict[str, Any]) -> None:
+    expected = ceiling_object()
+    ceiling = data["ceiling"]
+    for key in sorted(set(expected) | set(ceiling)):
+        if key not in ceiling or key not in expected or ceiling[key] != expected[key] or \
+                type(ceiling[key]) is not type(expected[key]):
+            raise measure.invalid("receipt-ceiling-violated",
+                                  "ceiling.%s differs from the pinned ceiling" % key)
+    if data["guest_work"]["equal"] is not True:
+        raise measure.invalid("receipt-ceiling-violated", "guest_work.equal is not true")
+    if data["driver"]["override"] is False and data["host"]["build_type"] != "Release":
+        raise measure.invalid("receipt-ceiling-violated", "host.build_type is not Release")
+
+
+def check_workload(data: Dict[str, Any], sched: Dict[str, Any]) -> None:
+    work, guest = data["workload"], data["guest_work"]
+    expected: Dict[str, Any] = {
+        "schedule": sched["events"], "events_sha256": measure.events_digest(sched["events"]),
+        "last_epoch": sched["last_epoch"], "deadline_cycle": sched["deadline_cycle"],
+        "bound_epoch": sched["bound_epoch"], "window": WINDOW_TEXT,
+        "image_sha256": measure.FIXTURE_SHA256, "oracle_sha256": sched["oracle_sha256"],
+        "facts_sha256": sched["facts_sha256"]}
+    for key, value in expected.items():
+        if work[key] != value:
+            raise measure.mismatch("workload.%s" % key)
+    for key, value in (("image_sha256", measure.FIXTURE_SHA256),
+                       ("events_sha256", expected["events_sha256"]),
+                       ("epoch_reached", sched["last_epoch"])):
+        if guest[key] != value:
+            raise measure.mismatch("guest_work.%s" % key)
+    if work["meets_three_seconds"] is not True:
+        raise measure.invalid("window-too-short", "the capture window is shorter than 3.0 s of "
+                              "guest time after the bound IN_GAME epoch")
+    if not meets_three_seconds(sched, guest["final_cycles"]):
+        raise measure.mismatch("workload.meets_three_seconds",
+                               "is not backed by guest_work.final_cycles")
+
+
+def check_leaf_list(label: str, entry: Dict[str, Any]) -> None:
+    where = "captures.%s." % label
+    counts: Dict[Tuple[str, str], int] = {}
+    if not entry["leaves"]:
+        raise measure.invalid("receipt-malformed", "%sleaves is empty" % where)
+    for leaf in entry["leaves"]:
+        exact_keys(leaf, LEAF_KEYS, where + "leaves.")
+        symbol = typed(leaf, "symbol", str, where + "leaves.")
+        image = typed(leaf, "image", str, where + "leaves.")
+        count = typed(leaf, "count", int, where + "leaves.")
+        if count <= 0 or (symbol, image) in counts:
+            raise measure.invalid("receipt-malformed", "%sleaves has a bad or repeated row" % where)
+        counts[(symbol, image)] = count
+    if sum(counts.values()) != entry["total_samples"]:
+        raise measure.invalid("receipt-leaf-sum-mismatch",
+                              "%sleaf counts do not sum to total_samples" % label)
+    unresolved = sum(count for (symbol, _i), count in counts.items()
+                     if symbol in UNRESOLVED_SYMBOLS)
+    if unresolved != entry["unresolved_samples"]:
+        raise measure.invalid("receipt-leaf-sum-mismatch",
+                              "%sunresolved leaf counts differ from unresolved_samples" % label)
+    resolved = [count for (symbol, _i), count in counts.items()
+                if symbol not in UNRESOLVED_SYMBOLS]
+    if unresolved and (not resolved or unresolved >= max(resolved)):
+        raise measure.invalid("unresolved-symbols", "%sunresolved samples are at least as "
+                              "large as the leading leaf" % label)
+    for external in entry["external_leaf_callers"]:
+        exact_keys(external, EXTERNAL_KEYS, where + "external_leaf_callers.")
+        key = (typed(external, "symbol", str, where), typed(external, "image", str, where))
+        callers = typed(external, "callers", list, where)
+        total = 0
+        for caller in callers:
+            exact_keys(caller, CALLER_KEYS, where + "callers.")
+            typed(caller, "caller", str, where)
+            total += typed(caller, "count", int, where)
+        if key not in counts or key[1] == DRIVER_IMAGE or total != counts[key]:
+            raise measure.invalid("receipt-leaf-sum-mismatch",
+                                  "%sexternal leaf callers do not sum to the leaf" % label)
+
+
+def check_captures(data: Dict[str, Any]) -> List[str]:
+    captures = data["captures"]
+    if data["capture_count"] != len(captures):
+        raise measure.invalid("receipt-malformed", "capture_count differs from captures")
+    if len(captures) < MIN_CAPTURES:
+        raise measure.invalid("receipt-captures-too-few",
+                              "%d captures, at least %d are required" % (len(captures),
+                                                                         MIN_CAPTURES))
+    labels: List[str] = []
+    for index, entry in enumerate(captures, 1):
+        exact_keys(entry, CAPTURE_KEYS, "captures[%d]." % index)
+        label = typed(entry, "label", str, "captures.")
+        if label != "capture-%02d" % index:
+            raise measure.invalid("receipt-malformed", "capture labels are not sequential")
+        for key, kind in (("sample_report_sha256", "hex"), ("sample_report_size", int),
+                          ("driver_record_sha256", "hex"), ("total_samples", int),
+                          ("unresolved_samples", int), ("thread_count", int),
+                          ("start_identity_checked", bool), ("leaves", list),
+                          ("external_leaf_callers", list)):
+            typed(entry, key, kind, "captures.%s." % label)
+        if entry["start_identity_checked"] is not True or entry["total_samples"] <= 0 or \
+                entry["thread_count"] < 1 or entry["unresolved_samples"] < 0 or \
+                entry["sample_report_size"] < 0:
+            raise measure.invalid("receipt-malformed", "captures.%s has a bad count or an "
+                                  "unchecked start identity" % label)
+        check_leaf_list(label, entry)
+        labels.append(label)
+    return labels
+
+
+def evidence_path(root: Path, name: str, text: str) -> Path:
+    path = measure.contained_path(root, text, name)
+    first = text.split("/")[0]
+    if name not in ("oracle", "facts") and first not in EVIDENCE_ROOTS:
+        raise measure.invalid("receipt-path-escape", "retained_reports.%s.path is outside "
+                              "private/ and build/" % name)
+    return path
+
+
+def check_rows(data: Dict[str, Any], sched: Dict[str, Any], labels: Sequence[str],
+               root: Path) -> Dict[str, Path]:
+    rows = data["retained_reports"]
+    wanted = list(FIXED_ROWS)
+    for label in labels:
+        wanted += ["sample:" + label, "record:" + label]
+    for name in wanted:
+        if name not in rows:
+            raise measure.invalid("receipt-malformed", "retained_reports lacks %s" % name)
+    for name in sorted(rows):
+        if name not in wanted:
+            raise measure.invalid("receipt-malformed", "retained_reports has unknown row %s"
+                                  % name)
+    located = {name: evidence_path(root, name, rows[name]["path"]) for name in wanted}
+    driver = data["driver"]
+    if rows["driver"]["path"] != driver["path"] or rows["driver"]["sha256"] != driver["sha256"]:
+        raise measure.invalid("stale-driver", "retained_reports.driver differs from "
+                              "driver.path and driver.sha256")
+    for name, path, digest in (("fixture", measure.FIXTURE_RELATIVE, measure.FIXTURE_SHA256),
+                               ("oracle", measure.ORACLE_RELATIVE, sched["oracle_sha256"]),
+                               ("facts", measure.FACTS_RELATIVE, sched["facts_sha256"])):
+        if rows[name]["path"] != path:
+            raise measure.mismatch("retained_reports.%s.path" % name)
+        if rows[name]["sha256"] != digest:
+            raise measure.mismatch("retained_reports.%s.sha256" % name)
+    for entry in data["captures"]:
+        label = entry["label"]
+        sample, record = rows["sample:" + label], rows["record:" + label]
+        if sample["sha256"] != entry["sample_report_sha256"] or \
+                sample["size"] != entry["sample_report_size"] or \
+                record["sha256"] != entry["driver_record_sha256"]:
+            raise measure.invalid("receipt-record-mismatch",
+                                  "%s retained rows differ from the capture entry" % label)
+    return located
+
+
+def check_backing(data: Dict[str, Any], sched: Dict[str, Any], located: Dict[str, Path]) -> None:
+    """Every retained record and sample report that is present must back the receipt."""
+    guest = data["guest_work"]
+    for entry in data["captures"]:
+        label = entry["label"]
+        record_path, report_path = located["record:" + label], located["sample:" + label]
+        if record_path.is_file():
+            try:
+                record = measure.parse_record(record_path.read_bytes(), sched)
+            except MeasureError as exc:
+                raise measure.invalid("receipt-record-mismatch", "%s: %s" % (label, exc.detail))
+            expected = {
+                "label": label, "image_sha256": measure.FIXTURE_SHA256,
+                "events_sha256": guest["events_sha256"], "epoch_reached": guest["epoch_reached"],
+                "final_cycles": guest["final_cycles"],
+                "retired_instructions": guest["retired_instructions"],
+                "frame_sha256": guest["frame_sha256"], "ram_sha256": guest["ram_sha256"]}
+            for key, value in expected.items():
+                if record[key] != value:
+                    raise measure.invalid("receipt-record-mismatch",
+                                          "%s %s differs from guest_work" % (label, key))
+            if not measure.is_clean(record):
+                raise measure.invalid("receipt-record-mismatch",
+                                      "%s is not a clean window-complete record" % label)
+        if report_path.is_file():
+            try:
+                parsed = parse_sample_report(report_path.read_text(encoding="utf-8",
+                                                                   errors="replace"))
+            except MeasureError as exc:
+                raise measure.invalid("receipt-record-mismatch", "%s: %s" % (label, exc.code))
+            leaves = {(leaf["symbol"], leaf["image"]): leaf["count"] for leaf in entry["leaves"]}
+            if parsed["total_samples"] != entry["total_samples"] or \
+                    parsed["unresolved_samples"] != entry["unresolved_samples"] or \
+                    parsed["thread_count"] != entry["thread_count"] or \
+                    parsed["exclusive"] != leaves:
+                raise measure.invalid("receipt-record-mismatch",
+                                      "%s sample report differs from the receipt" % label)
+
+
+def validate_receipt(raw: bytes, root: Path, require_files: bool) -> Dict[str, Any]:
+    """Check a capture receipt without private evidence; return a summary or refuse."""
+    try:
+        data = strict_json_bytes(raw, RECEIPT_LIMIT, "receipt")
+    except BenchError as exc:
+        raise measure.invalid("report-malformed", "%s: %s" % (exc.code, exc.detail[-200:]))
+    if not isinstance(data, dict):
+        raise measure.invalid("receipt-malformed", "receipt is not an object")
+    if data.get("schema") != SCHEMA:
+        raise measure.invalid("receipt-wrong-schema", "schema is not %s" % SCHEMA)
+    check_shape(data)
+    check_ceiling(data)
+    sched = long_schedule(root, data["workload"]["last_epoch"])
+    check_workload(data, sched)
+    labels = check_captures(data)
+    located = check_rows(data, sched, labels, root)
+    absent: List[str] = []
+    for name, entry in data["retained_reports"].items():
+        path = located[name]
+        if path.is_symlink():
+            raise measure.invalid("receipt-path-escape", "retained report %s is a symlink" % name)
+        if not path.is_file():
+            if require_files:
+                raise measure.invalid("retained-report-absent",
+                                      "retained report %s is absent" % name)
+            absent.append(name)
+            continue
+        if sha_file(path) != entry["sha256"] or path.stat().st_size != entry["size"]:
+            raise measure.invalid("stale-digest", "retained report %s changed" % name)
+    check_backing(data, sched, located)
+    return {"sha256": hashlib.sha256(raw).hexdigest(), "absent": sorted(absent),
+            "captures": len(data["captures"])}
+
+
+def validate_command(args: argparse.Namespace) -> int:
+    receipt = Path(args.receipt)
+    path = receipt if receipt.is_absolute() else measure.ROOT / receipt
+    try:
+        raw = read_regular(path, RECEIPT_LIMIT, "receipt")
+    except BenchError as exc:
+        raise measure.invalid("report-malformed", "receipt %s cannot be read (%s)" % (
+            measure.safe_rel(path), exc.code))
+    result = validate_receipt(raw, measure.ROOT, args.require_files)
+    absent = result["absent"]
+    print("phase43-profile: validate %s path=%s sha256=%s captures=%d "
+          "retained-reports-absent=%d%s" % (
+              "partial" if absent else "ok", measure.safe_rel(path), result["sha256"],
+              result["captures"], len(absent), " absent=" + ",".join(absent) if absent else ""))
+    return PARTIAL_EXIT if absent else 0
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:  # type: ignore[override]
         raise MeasureError("arguments", "arguments-invalid", message)
@@ -557,6 +888,10 @@ def build_parser() -> argparse.ArgumentParser:
     capture.add_argument("--last-epoch", type=measure.bounded_int(1, 255),
                          default=DEFAULT_LAST_EPOCH)
     capture.add_argument("--timeout", type=measure.bounded_float(1, 600), default=DEFAULT_TIMEOUT)
+    check = sub.add_parser("validate-receipt",
+                           help="re-check a capture receipt without private evidence")
+    check.add_argument("--receipt", required=True)
+    check.add_argument("--require-files", action="store_true")
     return parser
 
 
@@ -570,6 +905,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 build_dir=Path(args.build_dir),
                 driver_override=Path(args.driver) if args.driver else None,
                 captures=args.captures, last_epoch=args.last_epoch, timeout=args.timeout)
+        if args.command == "validate-receipt":
+            return validate_command(args)
         raise MeasureError("arguments", "arguments-invalid",
                            "subcommand not available: %s" % (args.command,))
     except MeasureError as exc:

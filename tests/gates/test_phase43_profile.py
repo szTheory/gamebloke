@@ -7,7 +7,9 @@ from concatenated fragments, so this file carries no home-directory literal.
 """
 from __future__ import annotations
 
+import argparse
 import contextlib
+import copy
 import datetime
 import io
 import json
@@ -749,6 +751,316 @@ class FreshCloneTests(unittest.TestCase):
             self.assertNotIn("Traceback", done.stderr)
             self.assertFalse((root / "private").exists())
             self.assertFalse((root / "build").exists())
+
+
+# ---- validate-receipt ---------------------------------------------------------------------
+
+
+class ValidateCase(StubCase):
+    """A receipt produced by the stub capture, plus helpers that mutate and re-validate it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        outcome = self.stub.run_main()
+        self.assertEqual(outcome.code, 0, outcome.err)
+        self.receipt_path = outcome.receipts[0]
+        self.data = json.loads(self.receipt_path.read_text())
+
+    def validate(self, data: Optional[Dict[str, Any]] = None, require_files: bool = False,
+                 raw: Optional[bytes] = None) -> Dict[str, Any]:
+        if raw is None:
+            raw = json.dumps(self.data if data is None else data).encode("utf-8")
+        with self.stub.patched():
+            return profile.validate_receipt(raw, self.stub.root, require_files)
+
+    def mutated(self, change: Any) -> Dict[str, Any]:
+        data = copy.deepcopy(self.data)
+        change(data)
+        return data
+
+    def assertRejects(self, code: str, change: Any, **kwargs: Any) -> Any:
+        data = self.mutated(change)
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.validate(data, **kwargs)
+        self.assertEqual(caught.exception.code, code, caught.exception.detail)
+        return caught.exception
+
+    def retained(self, name: str) -> Path:
+        return self.stub.root / self.data["retained_reports"][name]["path"]
+
+
+class ReceiptValidateTests(ValidateCase):
+    def test_stub_capture_receipt_validates_ok(self):
+        result = self.validate()
+        self.assertEqual(result["absent"], [])
+        self.assertEqual(result["captures"], 2)
+        out = io.StringIO()
+        with self.stub.patched(), contextlib.redirect_stdout(out):
+            code = profile.main(["validate-receipt", "--receipt",
+                                 measure.rel(self.receipt_path, self.stub.root),
+                                 "--require-files"])
+        self.assertEqual(code, 0)
+        self.assertIn("phase43-profile: validate ok path=private/", out.getvalue())
+        self.assertIn("captures=2 retained-reports-absent=0", out.getvalue())
+
+    def test_absent_retained_files_report_partial_exit_5(self):
+        for name in ("sample:capture-01", "record:capture-02", "fixture", "driver"):
+            self.retained(name).unlink()
+        result = self.validate()
+        self.assertEqual(result["absent"], ["driver", "fixture", "record:capture-02",
+                                            "sample:capture-01"])
+        out = io.StringIO()
+        with self.stub.patched(), contextlib.redirect_stdout(out):
+            code = profile.main(["validate-receipt", "--receipt",
+                                 measure.rel(self.receipt_path, self.stub.root)])
+        self.assertEqual(code, profile.PARTIAL_EXIT)
+        self.assertEqual(profile.PARTIAL_EXIT, 5)
+        self.assertIn("validate partial", out.getvalue())
+        self.assertIn("absent=driver,fixture,record:capture-02,sample:capture-01", out.getvalue())
+
+    def test_require_files_refuses_an_absent_file(self):
+        self.retained("sample:capture-02").unlink()
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.validate(require_files=True)
+        self.assertEqual(caught.exception.code, "retained-report-absent")
+
+    def test_unknown_or_missing_key_at_any_level_is_refused(self):
+        self.assertRejects("receipt-malformed", lambda d: d.update({"extra": 1}))
+        self.assertRejects("receipt-malformed", lambda d: d.pop("host"))
+        self.assertRejects("receipt-malformed", lambda d: d["workload"].update({"x": 1}))
+        self.assertRejects("receipt-malformed", lambda d: d["workload"].pop("window"))
+        self.assertRejects("receipt-malformed", lambda d: d["guest_work"].update({"x": 1}))
+        self.assertRejects("receipt-malformed", lambda d: d["driver"].pop("override"))
+        self.assertRejects("receipt-malformed", lambda d: d["captures"][0].update({"x": 1}))
+        self.assertRejects("receipt-malformed", lambda d: d["captures"][1].pop("leaves"))
+        self.assertRejects("receipt-malformed",
+                           lambda d: d["captures"][0]["leaves"][0].update({"x": 1}))
+        self.assertRejects("receipt-malformed",
+                           lambda d: d["retained_reports"]["driver"].update({"x": 1}))
+
+    def test_wrong_type_is_refused(self):
+        self.assertRejects("receipt-malformed", lambda d: d.update({"capture_count": "2"}))
+        self.assertRejects("receipt-malformed",
+                           lambda d: d["captures"][0].update({"total_samples": True}))
+        self.assertRejects("receipt-malformed",
+                           lambda d: d["driver"].update({"macho_uuid": "not-a-uuid"}))
+
+    def test_wrong_schema_and_unparseable_receipt_are_refused(self):
+        self.assertRejects("receipt-wrong-schema", lambda d: d.update({"schema": "other/1"}))
+        for raw in (b"not json", b"[]", b'{"schema": "x", "schema": "y"}'):
+            with self.assertRaises(measure.MeasureError) as caught:
+                self.validate(raw=raw)
+            self.assertIn(caught.exception.code,
+                          ("report-malformed", "receipt-malformed"), raw)
+
+    def test_each_changed_ceiling_field_is_refused(self):
+        for key in ("real_time_claim", "frontend_claim", "audio_claim", "adapter_claim",
+                    "hardware_claim", "hosted_claim"):
+            self.assertRejects("receipt-ceiling-violated",
+                               lambda d, k=key: d["ceiling"].update({k: True}))
+        self.assertRejects("receipt-ceiling-violated",
+                           lambda d: d["ceiling"].update({"speed_verdict": "faster"}))
+        self.assertRejects("receipt-ceiling-violated",
+                           lambda d: d["ceiling"].update({"kind": "benchmark"}))
+        self.assertRejects("receipt-ceiling-violated", lambda d: d["ceiling"].pop("scope"))
+        self.assertRejects("receipt-ceiling-violated", lambda d: d["ceiling"].update({"x": 1}))
+        self.assertRejects("receipt-ceiling-violated",
+                           lambda d: d["guest_work"].update({"equal": False}))
+
+    def test_non_override_receipt_must_be_a_release_build(self):
+        self.assertRejects("receipt-ceiling-violated", lambda d: d["driver"].update(
+            {"override": False}))
+
+    def test_image_digest_that_differs_from_the_pin_is_refused(self):
+        self.assertRejects("receipt-workload-mismatch",
+                           lambda d: d["workload"].update({"image_sha256": "0" * 64}))
+        self.assertRejects("receipt-workload-mismatch",
+                           lambda d: d["guest_work"].update({"image_sha256": "0" * 64}))
+        self.assertRejects("receipt-workload-mismatch",
+                           lambda d: d["retained_reports"]["fixture"].update(
+                               {"sha256": "0" * 64}))
+
+    def test_schedule_digests_must_match_the_current_sources(self):
+        for key in ("oracle_sha256", "facts_sha256", "events_sha256"):
+            self.assertRejects("receipt-workload-mismatch",
+                               lambda d, k=key: d["workload"].update({k: "0" * 64}))
+        self.assertRejects("receipt-workload-mismatch",
+                           lambda d: d["workload"].update({"schedule": "0:0,1:8,2:0"}))
+        self.assertRejects("receipt-workload-mismatch",
+                           lambda d: d["workload"].update({"bound_epoch": 99}))
+        self.assertRejects("receipt-workload-mismatch",
+                           lambda d: d["guest_work"].update({"events_sha256": "0" * 64}))
+        self.assertRejects("receipt-workload-mismatch",
+                           lambda d: d["retained_reports"]["oracle"].update(
+                               {"sha256": "0" * 64}))
+        # a changed oracle file on disk is a changed schedule source
+        oracle = self.stub.root / measure.ORACLE_RELATIVE
+        oracle.write_text(oracle.read_text() + "\n# edited\n")
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.validate()
+        self.assertEqual(caught.exception.code, "receipt-workload-mismatch")
+
+    def test_fewer_than_two_captures_is_refused(self):
+        def one(d: Dict[str, Any]) -> None:
+            d["captures"] = d["captures"][:1]
+            d["capture_count"] = 1
+        self.assertRejects("receipt-captures-too-few", one)
+        self.assertRejects("receipt-malformed", lambda d: d.update({"capture_count": 3}))
+
+    def test_window_shorter_than_three_seconds_is_refused(self):
+        self.assertRejects("window-too-short",
+                           lambda d: d["workload"].update({"meets_three_seconds": False}))
+        short = self.stub.run_main(last_epoch=10)
+        self.assertEqual(short.code, 0, short.err)
+        newest = [path for path in short.receipts if path != self.receipt_path][0]
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.validate(raw=newest.read_bytes())
+        self.assertEqual(caught.exception.code, "window-too-short")
+
+    def test_claimed_window_not_backed_by_final_cycles_is_refused(self):
+        def shrink(d: Dict[str, Any]) -> None:
+            d["guest_work"]["final_cycles"] = 1000
+        self.assertRejects("receipt-workload-mismatch", shrink)
+
+    def test_guest_work_that_differs_from_a_capture_record_is_refused(self):
+        for key, value in (("frame_sha256", "e" * 64), ("ram_sha256", "e" * 64),
+                           ("retired_instructions", 1), ("final_cycles", 53567628)):
+            self.assertRejects("receipt-record-mismatch",
+                               lambda d, k=key, v=value: d["guest_work"].update({k: v}))
+
+    def test_leaf_list_that_does_not_sum_to_the_thread_total_is_refused(self):
+        self.assertRejects("receipt-leaf-sum-mismatch",
+                           lambda d: d["captures"][0]["leaves"][0].update({"count": 41}))
+        self.assertRejects("receipt-leaf-sum-mismatch",
+                           lambda d: d["captures"][1].update({"total_samples": 101}))
+        self.assertRejects("receipt-leaf-sum-mismatch",
+                           lambda d: d["captures"][0].update({"unresolved_samples": 3}))
+        self.assertRejects("receipt-leaf-sum-mismatch", lambda d: d["captures"][0][
+            "external_leaf_callers"][0]["callers"][0].update({"count": 1}))
+
+    def test_unresolved_leader_in_a_receipt_is_refused(self):
+        def swap(d: Dict[str, Any]) -> None:
+            entry = d["captures"][0]
+            entry["leaves"][0]["symbol"] = "<deduplicated_symbol>"
+            entry["unresolved_samples"] = entry["leaves"][0]["count"]
+            entry["external_leaf_callers"] = []
+        self.assertRejects("unresolved-symbols", swap)
+
+    def test_retained_path_outside_the_evidence_roots_is_refused(self):
+        for text in ("../outside/file", "private/../outside", "/abs/path", "tests/gates/x",
+                     "private//x", "~/x", "private/a\\b"):
+            self.assertRejects("receipt-path-escape", lambda d, t=text: d["retained_reports"][
+                "sample:capture-01"].update({"path": t}))
+        self.assertRejects("receipt-path-escape", lambda d: d["retained_reports"][
+            "record:capture-02"].update({"path": "tests/witness/x"}))
+
+    def test_retained_symlink_is_refused(self):
+        target = self.retained("sample:capture-01")
+        copy_path = target.with_name("real.txt")
+        target.rename(copy_path)
+        os.symlink(str(copy_path), str(target))
+        with self.assertRaises(measure.MeasureError) as caught:
+            self.validate()
+        self.assertEqual(caught.exception.code, "receipt-path-escape")
+
+    def test_driver_digest_that_differs_from_the_retained_row_is_refused(self):
+        self.assertRejects("stale-driver", lambda d: d["driver"].update({"sha256": "1" * 64}))
+        self.assertRejects("stale-driver", lambda d: d["retained_reports"]["driver"].update(
+            {"sha256": "1" * 64}))
+        self.assertRejects("stale-driver", lambda d: d["driver"].update(
+            {"path": "private/other/driver"}))
+
+    def test_changed_retained_file_is_stale(self):
+        for name in ("sample:capture-01", "record:capture-02", "driver", "fixture"):
+            self.setUp()
+            path = self.retained(name)
+            with open(str(path), "ab") as handle:
+                handle.write(b"x")
+            with self.assertRaises(measure.MeasureError) as caught:
+                self.validate()
+            self.assertEqual(caught.exception.code, "stale-digest", name)
+
+    def test_capture_rows_must_match_the_capture_entry(self):
+        self.assertRejects("receipt-record-mismatch", lambda d: d["captures"][0].update(
+            {"sample_report_sha256": "2" * 64}))
+        self.assertRejects("receipt-record-mismatch", lambda d: d["captures"][1].update(
+            {"driver_record_sha256": "2" * 64}))
+
+    def test_retained_report_that_disagrees_with_the_receipt_leaves_is_refused(self):
+        other = thread(100, node(100, "start", "dyld", node(
+            100, "main", "rkanoid_measure", node(
+                100, "gbl_other", "rkanoid_measure",
+                node(70, "_platform_memmove", "libsystem_platform.dylib")))))
+        path = self.retained("sample:capture-01")
+        text = render_report([other], pid=1,
+                             launch=launch_text(self.stub.start))
+        path.write_text(text)
+
+        def rebind(d: Dict[str, Any]) -> None:
+            digest = REAL_SHA_FILE(path)
+            size = path.stat().st_size
+            d["captures"][0].update({"sample_report_sha256": digest,
+                                     "sample_report_size": size})
+            d["retained_reports"]["sample:capture-01"].update({"sha256": digest, "size": size})
+        self.assertRejects("receipt-record-mismatch", rebind)
+
+    def test_validation_works_on_a_clone_without_private_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests/gates").mkdir(parents=True)
+            (root / "tests/witness").mkdir(parents=True)
+            (root / "build").mkdir()
+            for name in ("phase35_benchmark.py", "phase41_measure.py", "phase43_profile.py"):
+                shutil.copy2(GATES / name, root / "tests/gates" / name)
+            shutil.copy2(REPO / measure.ORACLE_RELATIVE, root / measure.ORACLE_RELATIVE)
+            shutil.copy2(REPO / measure.FACTS_RELATIVE, root / measure.FACTS_RELATIVE)
+            shutil.copy2(self.receipt_path, root / "build" / "receipt.json")
+            env = dict(os.environ)
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            done = subprocess.run(
+                [sys.executable, "-B", "tests/gates/phase43_profile.py", "validate-receipt",
+                 "--receipt", "build/receipt.json"],
+                cwd=str(root), capture_output=True, text=True, timeout=60, env=env)
+            self.assertEqual(done.returncode, profile.PARTIAL_EXIT, done.stderr)
+            self.assertIn("validate partial", done.stdout)
+            self.assertIn("absent=driver,fixture,record:capture-01", done.stdout)
+            self.assertNotIn("Traceback", done.stderr)
+            self.assertFalse((root / "private").exists())
+            strict = subprocess.run(
+                [sys.executable, "-B", "tests/gates/phase43_profile.py", "validate-receipt",
+                 "--receipt", "build/receipt.json", "--require-files"],
+                cwd=str(root), capture_output=True, text=True, timeout=60, env=env)
+            self.assertEqual(strict.returncode, 2)
+            self.assertIn("retained-report-absent", strict.stderr)
+
+    def test_missing_receipt_exits_2_without_a_traceback(self):
+        err = io.StringIO()
+        with self.stub.patched(), contextlib.redirect_stderr(err):
+            code = profile.main(["validate-receipt", "--receipt", "build/no-such-receipt.json"])
+        self.assertEqual(code, 2)
+        self.assertIn("report-malformed", err.getvalue())
+
+    def test_command_classification_matches_the_parser(self):
+        choices = set()
+        for action in profile.build_parser()._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                choices = set(action.choices)
+        self.assertEqual(profile.PRIVATE_DEPENDENT_COMMANDS, frozenset({"capture"}))
+        self.assertEqual(profile.PRIVATE_FREE_COMMANDS, frozenset({"validate-receipt"}))
+        self.assertEqual(profile.PRIVATE_DEPENDENT_COMMANDS | profile.PRIVATE_FREE_COMMANDS,
+                         choices)
+
+    def test_no_threshold_or_verdict_option_or_constant(self):
+        options: List[str] = []
+        for action in profile.build_parser()._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for sub in action.choices.values():
+                    for inner in sub._actions:
+                        options.extend(inner.option_strings)
+        self.assertTrue(options)
+        for text in options:
+            self.assertNotRegex(text, r"threshold|verdict|speedup")
+        self.assertEqual([n for n in dir(profile) if "THRESHOLD" in n.upper()], [])
 
 
 if __name__ == "__main__":
