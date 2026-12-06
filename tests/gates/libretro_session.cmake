@@ -47,7 +47,7 @@ string(CONCAT recipe
   "save=${profile_save}; peripherals=${profile_peripherals}")
 
 set(stage admission)
-set(checks_remaining admission toolchain source patch build derive session replay receipt)
+set(checks_remaining admission toolchain source patch build derive session replay negatives receipt)
 function(session_fail reason)
   # The check that failed was attempted. Only later checks were not run.
   list(REMOVE_ITEM checks_remaining "${stage}")
@@ -541,6 +541,96 @@ endif()
 string(SHA256 deterministic_sha "${first_deterministic}")
 message(STATUS "libretro-session: replay=identical deterministic_sha256=${deterministic_sha} first_in_game_run=${replay_verdict_FIRST_RUN}")
 list(REMOVE_ITEM checks_remaining replay)
+set(stage negatives)
+
+# --- negative controls ---------------------------------------------------
+# Each variant is a fresh consumer process on the same rebuilt image and facts
+# binding. A PASS verdict or a different reason fails the gate; the expectation
+# is never edited to match an observation.
+function(session_negative name verdict reason_regex)
+  if(verdict STREQUAL "PASS")
+    session_fail("negative-control-unexpectedly-passed: ${name}")
+  endif()
+  if(NOT verdict MATCHES "^FAIL (${reason_regex})$")
+    session_fail("negative-control-wrong-reason: ${name} got '${verdict}'")
+  endif()
+  string(REGEX REPLACE "^FAIL " "" reason "${verdict}")
+  message(STATUS "libretro-session: negative_control=${name} failed-as-expected=${reason}")
+  set(session_negative_lines "${session_negative_lines}negative_control_${name}=${reason}\n" PARENT_SCOPE)
+endfunction()
+
+set(session_negative_lines "")
+
+# Stalled: START is never pressed, so the guest stays in MENU.
+session_run(stalled_report stalled 11 --press-run 0)
+session_evaluate_report(stalled_verdict "${stalled_report}" "${expected_rom_sha}" "${blocks_total_expected}")
+session_negative(stalled "${stalled_verdict}" "no-transition-observed")
+
+# Early press: START at run 4 (held runs 4 to 6) lands before the menu loop
+# polls START as a fresh edge, so the guest stays in MENU. Recorded probe: no
+# IN_GAME run through run 11. If the observation differs, the gate fails with
+# the observed reason; the expectation is not edited.
+session_run(early_report early-press 11 --press-run 4)
+session_evaluate_report(early_verdict "${early_report}" "${expected_rom_sha}" "${blocks_total_expected}")
+session_negative(early-press "${early_verdict}" "no-transition-observed")
+
+# Throttled: a proportional sleep after every run (K = 3) cuts the core duty to
+# about 250 permille; the duty rule fails below 500. Self-relative, not an
+# absolute speed.
+session_run(throttled_report throttled 6 --throttle-k 3)
+session_evaluate_report(throttled_verdict "${throttled_report}" "${expected_rom_sha}" "${blocks_total_expected}")
+session_read(throttled_duty "${throttled_report}" observation core_duty_permille)
+message(STATUS "libretro-session: throttled core_duty_permille=${throttled_duty}")
+session_negative(throttled "${throttled_verdict}" "core-duty-low")
+
+# Sink-starved: the sink never consumes, so the adapter queue saturates at 8192
+# frames and drops the oldest. The cycle-anchored identity exposes it.
+session_run(starved_report sink-starved 18 --sink-accept none)
+session_evaluate_report(starved_verdict "${starved_report}" "${expected_rom_sha}" "${blocks_total_expected}")
+foreach(audio_field IN ITEMS overrun_runs consumed queued_end produced_derived)
+  session_read(starved_${audio_field} "${starved_report}" deterministic audio ${audio_field})
+endforeach()
+session_read(starved_warning "${starved_report}" deterministic audio overrun_warning_seen)
+math(EXPR starved_delta "${starved_produced_derived} - (${starved_consumed} + ${starved_queued_end})")
+set(first_saturated_run none)
+string(JSON starved_sample_count LENGTH "${starved_report}" deterministic samples)
+math(EXPR starved_last "${starved_sample_count} - 1")
+foreach(starved_index RANGE ${starved_last})
+  string(JSON starved_offered GET "${starved_report}" deterministic samples ${starved_index} audio_offered)
+  if(first_saturated_run STREQUAL none AND starved_offered EQUAL 8192)
+    math(EXPR first_saturated_run "${starved_index} + 1")
+  endif()
+endforeach()
+message(STATUS "libretro-session: sink-starved overrun_runs=${starved_overrun_runs} overrun_warning_seen=${starved_warning} consumed=${starved_consumed} queued_end=${starved_queued_end} identity_delta=${starved_delta} first_saturated_run=${first_saturated_run}")
+session_negative(sink-starved "${starved_verdict}" "audio-queue-overrun")
+
+# Corrupted image: one flipped byte must be refused before any machine work.
+set(bad_rom "${scratch}/corrupted-image.bin")
+execute_process(
+  COMMAND "${PYTHON_EXECUTABLE}" -B -I -c
+    "import sys; d = bytearray(open(sys.argv[1], 'rb').read()); d[256] ^= 1; open(sys.argv[2], 'wb').write(d)"
+    "${rom}" "${bad_rom}"
+  RESULT_VARIABLE bad_result ERROR_VARIABLE bad_scratch_error)
+if(NOT "${bad_result}" STREQUAL "0" OR NOT EXISTS "${bad_rom}")
+  session_fail("corrupted-image-scratch-failed: ${bad_scratch_error}")
+endif()
+session_timeout(session_t30_bad 30)
+execute_process(
+  COMMAND "${consumer}" --module "${MODULE}" --rom "${bad_rom}" --facts "${facts_file}"
+    --runs 11 --label corrupted-image
+  RESULT_VARIABLE bad_result OUTPUT_VARIABLE bad_output ERROR_VARIABLE bad_error
+  TIMEOUT ${session_t30_bad})
+file(REMOVE "${bad_rom}")
+if("${bad_result}" STREQUAL "0")
+  session_fail("negative-control-unexpectedly-passed: corrupted-image")
+endif()
+if(NOT "${bad_result}" STREQUAL "1" OR NOT bad_error MATCHES "image-sha-mismatch" OR
+   NOT "${bad_output}" STREQUAL "")
+  session_fail("negative-control-wrong-reason: corrupted-image exit=${bad_result} '${bad_error}'")
+endif()
+message(STATUS "libretro-session: negative_control=corrupted-image failed-as-expected=image-sha-mismatch")
+string(APPEND session_negative_lines "negative_control_corrupted-image=image-sha-mismatch\n")
+list(REMOVE_ITEM checks_remaining negatives)
 set(stage receipt)
 
 # --- local receipt: plain text key=value under the ignored build directory ---
@@ -556,6 +646,7 @@ string(APPEND receipt "host=${CMAKE_HOST_SYSTEM_NAME}/${host_platform}\n")
 string(APPEND receipt "module=${module_name}\n")
 string(APPEND receipt "first_in_game_run=${first_in_game_run}\nstable=${stable_runs}\n")
 string(APPEND receipt "deterministic_sha256=${deterministic_sha}\n")
+string(APPEND receipt "${session_negative_lines}")
 string(APPEND receipt "observation_ratio_ppm=${ratio_ppm}\nobservation_core_duty_permille=${core_duty_permille}\n")
 file(WRITE "${receipt_file}" "${receipt}")
 message(STATUS "libretro-session: receipt=written path=session/libretro-session-receipt.txt")

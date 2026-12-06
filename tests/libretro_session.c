@@ -101,6 +101,8 @@ typedef struct session_args {
     unsigned press_run;
     unsigned hold_runs;
     bool probe;
+    bool sink_none;      /* control: the sink never consumes audio */
+    unsigned throttle_k; /* control: sleep K x the measured retro_run time */
 } session_args;
 
 typedef struct session_facts {
@@ -147,6 +149,8 @@ typedef struct session_state {
     uint64_t run_offered;
     uint64_t run_accepted;
     uint64_t offered_total;
+    uint64_t backlog;
+    bool sink_none;
     uint64_t consumed;
     uint64_t single_sample_calls;
     bool overrun_warning_seen;
@@ -231,11 +235,11 @@ static bool session_label_valid(const char *text)
 /* Returns NULL when valid, otherwise the offending argument name. */
 static const char *session_parse(int argc, char **argv, session_args *args)
 {
-    static const char *const names[8] = {
+    static const char *const names[10] = {
         "--module", "--rom", "--facts", "--label", "--runs", "--press-run",
-        "--hold-runs", "--probe"
+        "--hold-runs", "--probe", "--sink-accept", "--throttle-k"
     };
-    bool seen[8] = { false };
+    bool seen[10] = { false };
     int index = 1;
     unsigned n;
     uint64_t number = 0u;
@@ -243,12 +247,12 @@ static const char *session_parse(int argc, char **argv, session_args *args)
     args->press_run = 5u;
     args->hold_runs = 3u;
     while (index < argc) {
-        unsigned which = 8u;
+        unsigned which = 10u;
         const char *value;
-        for (n = 0u; n < 8u; ++n) {
+        for (n = 0u; n < 10u; ++n) {
             if (strcmp(argv[index], names[n]) == 0) which = n;
         }
-        if (which == 8u) return "unknown";
+        if (which == 10u) return "unknown";
         if (seen[which]) return names[which];
         seen[which] = true;
         if (which == 7u) {
@@ -277,9 +281,22 @@ static const char *session_parse(int argc, char **argv, session_args *args)
             if (!session_decimal(value, SESSION_RUNS_MAX, &number)) return names[which];
             args->press_run = (unsigned)number;
             break;
-        default:
+        case 6:
             if (!session_decimal(value, 8u, &number) || number < 1u) return names[which];
             args->hold_runs = (unsigned)number;
+            break;
+        case 8:
+            if (strcmp(value, "all") == 0) {
+                args->sink_none = false;
+            } else if (strcmp(value, "none") == 0) {
+                args->sink_none = true;
+            } else {
+                return names[which];
+            }
+            break;
+        default:
+            if (!session_decimal(value, 16u, &number)) return names[which];
+            args->throttle_k = (unsigned)number;
             break;
         }
     }
@@ -534,16 +551,27 @@ static void RETRO_CALLCONV session_audio_sample(int16_t left, int16_t right)
     g_state.single_sample_calls += 1u;
 }
 
-/* The sink accepts every offered frame in this schedule (sink_accept "all"). */
+/*
+ * The adapter offers its whole queue on every batch call, so a frame that was
+ * not accepted is offered again next time. offered_total counts frames offered
+ * for the first time (batch length minus the backlog carried from the previous
+ * call), so queued_end = offered_total - consumed is the real queue backlog.
+ * sink_accept "all" accepts everything (backlog stays 0); "none" is the
+ * starved-sink control and accepts nothing.
+ */
 static size_t RETRO_CALLCONV session_audio_batch(const int16_t *data,
                                                  size_t frames)
 {
+    const uint64_t offered = (uint64_t)frames;
+    const uint64_t fresh = offered > g_state.backlog ? offered - g_state.backlog : 0u;
+    const uint64_t accepted = g_state.sink_none ? 0u : offered;
     (void)data;
-    g_state.run_offered += (uint64_t)frames;
-    g_state.run_accepted += (uint64_t)frames;
-    g_state.offered_total += (uint64_t)frames;
-    g_state.consumed += (uint64_t)frames;
-    return frames;
+    g_state.run_offered += offered;
+    g_state.run_accepted += accepted;
+    g_state.offered_total += fresh;
+    g_state.consumed += accepted;
+    g_state.backlog = offered - accepted;
+    return (size_t)accepted;
 }
 
 static void RETRO_CALLCONV session_input_poll(void) {}
@@ -733,6 +761,18 @@ static const char *session_run_schedule(const core_api *api,
         after = session_now_ns();
         report->core_run_ns += after - before;
         wall_end = after;
+        if (args->throttle_k != 0u) {
+            /* Control only: proportional sleep, counted in wall time and never
+             * in core_run_ns. The passing run (K = 0) never sleeps. */
+            uint64_t pause = (after - before) * (uint64_t)args->throttle_k;
+            struct timespec request;
+            if (pause > UINT64_C(10000000000)) pause = UINT64_C(10000000000);
+            request.tv_sec = (time_t)(pause / UINT64_C(1000000000));
+            request.tv_nsec = (long)(pause % UINT64_C(1000000000));
+            while (nanosleep(&request, &request) != 0 && errno == EINTR) {
+            }
+            wall_end = session_now_ns();
+        }
         if (!session_sample_iwram(api, facts, sample)) return "run-failed";
         /*
          * Delivery of a frame, not capture completeness: the adapter delivers
@@ -809,8 +849,9 @@ static void session_print_report(const session_args *args,
     printf(",\"profile\":{\"machine\":\"agb\",\"boot\":\"direct-start\","
            "\"bios\":\"none\"}");
     printf(",\"schedule\":{\"runs\":%u,\"press_run\":%u,\"hold_runs\":%u,"
-           "\"mask\":%u,\"sink_accept\":\"all\",\"throttle_k\":0}",
-           args->runs, args->press_run, args->hold_runs, SESSION_START_MASK);
+           "\"mask\":%u,\"sink_accept\":\"%s\",\"throttle_k\":%u}",
+           args->runs, args->press_run, args->hold_runs, SESSION_START_MASK,
+           args->sink_none ? "none" : "all", args->throttle_k);
     printf(",\"deterministic\":{\"frames_delivered\":%" PRIu64
            ",\"video_null_callbacks\":%" PRIu64
            ",\"video_hash_duplicates\":%" PRIu64
@@ -873,6 +914,7 @@ int main(int argc, char **argv)
     if (argc < 2) return session_usage("usage");
     bad = session_parse(argc, argv, &args);
     if (bad != NULL) return session_usage(bad);
+    g_state.sink_none = args.sink_none;
     if (!session_facts_load(args.facts, &facts)) return session_refuse("facts-invalid");
     if (!session_read_rom(args.rom, &rom, &rom_length, &refusal)) {
         return session_refuse(refusal == 1 ? "rom-open-refused" : "rom-shape-refused");
