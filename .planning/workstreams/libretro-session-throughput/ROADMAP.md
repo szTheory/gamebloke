@@ -9,7 +9,7 @@
 
 - [x] **Phase 42: Libretro Session Instrumentation** — headless Libretro consumer reports real-time ratio, frames, duplicates and audio queue counters; validator has a failing control (completed 2026-12-05)
 - [x] **Phase 43: In-Game Profile and Bounded Fix** — new in-game profile harness, promote-or-stop decision at the 20% leaf bar, at most one bounded change per promoted leaf (completed 2026-12-06)
-- [ ] **Phase 44: Golden Sun Stop Attribution** — local, owner-authorized trace names the first stop and records the options it opens for G4
+- [x] **Phase 44: Golden Sun Stop Attribution** — local, owner-authorized trace names the first stop and records the options it opens for G4 (completed 2026-12-06)
 
 ## Phase Details
 
@@ -68,7 +68,7 @@
 **Boundaries**: Local-only, existing owner authorization only; regular `.gba` files directly in `private/owner-roms/gameplay-test/`; no BIOS or save files; G4 stays deferred until the owner reads the decision note.
 **Human gate** (`blocking-human`): The G4 BIOS/HLE choice is owner authority over authored BIOS-stub code; this phase prepares the options and does not decide.
 **Verification direction**: Automated local run and record validation; the only human step is the owner's G4 decision after the milestone.
-**Plans**: 13/13 plans executed
+**Plans**: 13/13 plans complete
 
 Plans:
 - [x] 44-01-PLAN.md — tracer: parse one real runner result into a separated observation; decode, backup scan, needs-driver rule, tests
@@ -91,7 +91,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 42. Libretro Session Instrumentation | 6/6 | Complete    | 2026-12-05 |
 | 43. In-Game Profile and Bounded Fix | 9/9 | Complete    | 2026-12-06 |
-| 44. Golden Sun Stop Attribution | 13/13 | In Progress | - |
+| 44. Golden Sun Stop Attribution | 13/13 | Complete    | 2026-12-06 |
 
 ## Rolling Horizon
 
