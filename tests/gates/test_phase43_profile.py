@@ -2458,16 +2458,95 @@ class CompatTests(unittest.TestCase):
         self.assertIsNotNone(self.pattern().search("v: li" + "st[int] = []"))
 
 
+PHASE43_DIR = "phases/43-in-game-profile-and-bounded-fix"
+PHASE43_DECISION = ("workstreams/libretro-session-throughput/" + PHASE43_DIR + "/43-DECISION.md")
+
+
+def locate_tracked_decision(planning: Path) -> Path:
+    """The one tracked 43-DECISION.md, found deterministically.
+
+    The phase directory path is the answer while the phase is active. After a milestone archive
+    moves it, the record is the single distinct file at <anything>/phases/<phase dir>/ under
+    the planning root; identical archived copies are tolerated, different ones are an error."""
+    primary = planning / PHASE43_DECISION
+    if primary.is_file():
+        return primary
+    found = sorted(path for path in planning.glob("**/" + PHASE43_DIR + "/43-DECISION.md")
+                   if path.is_file())
+    if not found:
+        raise AssertionError("no 43-DECISION.md at %s or in a phase archive" % PHASE43_DECISION)
+    if len({path.read_bytes() for path in found}) != 1:
+        raise AssertionError("archived 43-DECISION.md copies differ: %s" % ", ".join(
+            str(path.relative_to(planning)) for path in found))
+    return found[0]
+
+
+class PreviewLayoutPinTests(unittest.TestCase):
+    """reset/assign split the preview at fixed fields; the build must pin that order (WR-02), and
+    the public header must state the unspecified row-capture tail (WR-01)."""
+
+    def test_machine_source_pins_the_field_order_and_header_documents_the_tail(self):
+        source = (REPO / "src/machine.c").read_text()
+        head = source[:source.index("void gbl_machine_time_preview_reset(")]
+        asserts = re.findall(r"_Static_assert\(.*?\);", head[head.rindex("reset and assign split"):],
+                             re.S)
+        self.assertEqual(len(asserts), 3)
+        joined = " ".join(asserts)
+        for field in ("ppu_row_capture_count", "ppu_row_captures", "ppu_memory_write_count"):
+            self.assertIn("offsetof(gbl_machine_time_preview, %s)" % field, joined)
+        header = " ".join((REPO / "include/gamebloke/gamebloke.h").read_text().split())
+        self.assertGreaterEqual(header.count("are unspecified"), 2)
+        self.assertIn("count-bounded", header)
+
+
+class LocateDecisionTests(unittest.TestCase):
+    def make(self, *relatives: str, texts: Optional[List[str]] = None) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        planning = Path(tmp.name)
+        for index, relative in enumerate(relatives):
+            path = planning / relative
+            path.parent.mkdir(parents=True)
+            path.write_text(texts[index] if texts else "record")
+        return planning
+
+    def test_the_phase_directory_path_wins_over_archived_copies(self):
+        archive = "milestones/v1/" + PHASE43_DIR + "/43-DECISION.md"
+        planning = self.make(PHASE43_DECISION, archive, texts=["live", "old"])
+        self.assertEqual(locate_tracked_decision(planning), planning / PHASE43_DECISION)
+
+    def test_an_unrelated_43_decision_elsewhere_is_ignored(self):
+        planning = self.make(PHASE43_DECISION, "notes/43-DECISION.md", "other/43-DECISION.md")
+        self.assertEqual(locate_tracked_decision(planning), planning / PHASE43_DECISION)
+
+    def test_archive_fallback_picks_the_single_or_identical_files(self):
+        one = self.make("milestones/v1/" + PHASE43_DIR + "/43-DECISION.md")
+        self.assertTrue(locate_tracked_decision(one).is_file())
+        twins = self.make("milestones/v1/" + PHASE43_DIR + "/43-DECISION.md",
+                          "milestones/v2/" + PHASE43_DIR + "/43-DECISION.md")
+        self.assertTrue(locate_tracked_decision(twins).is_file())
+
+    def test_missing_or_conflicting_archives_are_refused(self):
+        empty = self.make()
+        with self.assertRaises(AssertionError):
+            locate_tracked_decision(empty)
+        differing = self.make("milestones/v1/" + PHASE43_DIR + "/43-DECISION.md",
+                              "milestones/v2/" + PHASE43_DIR + "/43-DECISION.md",
+                              texts=["a", "b"])
+        with self.assertRaises(AssertionError):
+            locate_tracked_decision(differing)
+
+    def test_the_real_tree_resolves_to_the_phase_directory(self):
+        self.assertEqual(locate_tracked_decision(REPO / ".planning"),
+                         REPO / ".planning" / PHASE43_DECISION)
+
+
 class TrackedDecisionTests(unittest.TestCase):
     """Validates the real tracked 43-DECISION.md hermetically (no private/ and no host tool)."""
 
     @classmethod
     def setUpClass(cls) -> None:
-        found = sorted((REPO / ".planning").rglob("43-DECISION.md"))
-        if len(found) != 1:
-            raise AssertionError("expected exactly one 43-DECISION.md under .planning, found %d"
-                                 % len(found))
-        cls.text = found[0].read_text()
+        cls.text = locate_tracked_decision(REPO / ".planning").read_text()
 
     def refused(self, code: str, text: str) -> None:
         self.assertNotEqual(text, self.text)
@@ -2531,17 +2610,14 @@ class DocsTests(unittest.TestCase):
     NEGATION = re.compile(r"\b(no|not|never|without|nothing|neither)\b", re.I)
     ALWAYS = ("capture", "validate-receipt", "decide", "validate-decision", "prof03-gate")
     NOT_TRIGGERED = ("PROF-03 was not triggered: no leaf cleared 20 percent of sampled time in "
-                     "every capture, and no code change was made.")
+                     "every capture.")
+    NO_CHANGE = "no code change was made"
 
     @classmethod
     def setUpClass(cls) -> None:
         text = (REPO / "docs/verification.md").read_text()
         cls.section = cls.extract(text)
-        found = sorted((REPO / ".planning").rglob("43-DECISION.md"))
-        if len(found) != 1:
-            raise AssertionError("expected exactly one 43-DECISION.md under .planning, found %d"
-                                 % len(found))
-        record = found[0].read_text()
+        record = locate_tracked_decision(REPO / ".planning").read_text()
         cls.verdict = re.search(r"^verdict: (promote|no-cheap-win)$", record, re.M).group(1)
         promoted = re.search(r"^promoted_leaves: (.*)$", record, re.M).group(1)
         cls.leaves = [] if promoted == "none" else [
@@ -2626,8 +2702,11 @@ class DocsTests(unittest.TestCase):
         if verdict == "no-cheap-win":
             if cls.NOT_TRIGGERED not in flat:
                 return "docs-prof03"
-        elif "PROF-03 was triggered" not in flat or not all(leaf in section for leaf in leaves):
-            return "docs-prof03"
+        else:
+            if "PROF-03 was triggered" not in flat or not all(leaf in section for leaf in leaves):
+                return "docs-prof03"
+            if cls.NO_CHANGE in flat.lower() or "PROF-03 was not triggered" in flat:
+                return "docs-prof03"  # a promote outcome cannot claim no change or no trigger
         return ""
 
     def test_real_section_passes(self):
@@ -2702,6 +2781,16 @@ class DocsTests(unittest.TestCase):
 
     def test_home_path_is_refused(self):
         self.refused("docs-private-text", self.section + "\nSample at " + HOME_LIKE + ".\n")
+
+    def test_promote_outcome_cannot_claim_no_code_change_or_no_trigger(self):
+        self.assertEqual(self.check(self.section, "promote", self.leaves), "")
+        for sentence in ("PROF-03 was not triggered: no code change was made.",
+                         "No code change was made."):
+            self.refused("docs-prof03", self.section + "\n" + sentence + "\n",
+                         verdict="promote")
+
+    def test_no_cheap_win_prose_makes_no_claim_about_code_changes(self):
+        self.assertNotIn(self.NO_CHANGE, self.NOT_TRIGGERED.lower())
 
     def test_removed_prof03_sentence_is_refused(self):
         self.refused("docs-prof03", self.mutated("PROF-03 was triggered", "PROF-03 ran"))
