@@ -400,14 +400,14 @@ out, err = child.communicate(timeout=30)   # driver already exited when sample r
 | A5 | The probe percentages (39.3/34.3 and 42.0/32.2) will repeat in the harness-produced captures | Summary | If a leaf falls under 20% in one capture, the verdict is no-cheap-win; the validator recomputes it either way |
 | A6 | `sample` behavior (report written when the target exits) holds on other macOS versions | Pattern 3 | Local-only harness on this host; refuse with a stable code if the report is absent |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **What exactly is "the receipt" PROF-01 binds to?**
+1. **What exactly is "the receipt" PROF-01 binds to?** (RESOLVED: a new Phase 43 capture receipt binding driver digest, image digest, schedule digests and guest-work fields; see CONTEXT research amendment and plan 43-01)
    - Known: the Phase 41 `measurement.json` binds the pre-edit driver; rebuilding makes it stale.
    - Unclear: whether the owner expects binding to that Phase 41 file.
    - Recommendation: bind to a new Phase 43 capture receipt that records fixture digest, schedule-source digests (oracle and facts, as Phase 41) and driver digest; mention the Phase 41 receipt only by file name and its recorded schedule digests. Flag in the plan as a CONTEXT interpretation.
-2. **Should one change address both leaves?** CONTEXT says one bounded change per promoted leaf in its own commit. memmove and bzero originate in the same struct handling, so two commits touching adjacent code is fine, but each needs its own A/B series (12 more runs, about 7-9 min each).
-3. **Menu inclusion in the profile window.** Accepted as about 3% of the samples (Pitfall 6); revisit only if a leaf sits near 20%.
+2. **Should one change address both leaves?** (RESOLVED: no; one commit and one matched A/B series per promoted leaf, the second leaf only after the first is measured; see CONTEXT amendment and plans 43-07 and 43-08) CONTEXT says one bounded change per promoted leaf in its own commit. memmove and bzero originate in the same struct handling, so two commits touching adjacent code is fine, but each needs its own A/B series (12 more runs, about 7-9 min each).
+3. **Menu inclusion in the profile window.** (RESOLVED: accepted and stated in the record as a labelled limitation; see CONTEXT amendment and plan 43-04) Accepted as about 3% of the samples (Pitfall 6); revisit only if a leaf sits near 20%.
 
 ## Environment Availability
 
