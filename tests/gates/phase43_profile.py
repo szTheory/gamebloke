@@ -13,10 +13,14 @@ lives in the ignored private/ tree. Phase 41 helpers are imported, never copied.
 from __future__ import annotations
 
 import argparse
+import datetime
 import math
 import os
+import platform
 import re
+import shutil
 import signal
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -48,6 +52,14 @@ TOP_LEAVES_PRINTED = 10
 CALL_GRAPH_COLUMN = 4
 LAUNCH_TOLERANCE_SECONDS = 1.5
 BOUND_EPOCH_NAME = "WITNESS_BOUND_EPOCH"
+SCHEMA = "gamebloke.phase43-capture/1"
+RECEIPT_NAME = "capture.json"
+PS_ENV = {"LC_ALL": "C", "LANG": "C", "PATH": "/usr/bin:/bin"}
+UUID_LINE = re.compile(r"^UUID: ([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
+                       r"[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}) \(arm64\)")
+WINDOW_TEXT = ("fresh machine state to the last epoch deadline; the sampled window includes "
+               "the menu epochs before the in-game state (about 3 percent of the epochs) and "
+               "the first tens of milliseconds of launch")
 
 ROW = re.compile(r"^([ +!:|]*)([0-9]+) +(\S.*)$")
 IMAGE_PART = re.compile(r"^(.*?)  \(in ([^)]*)\)")
@@ -224,6 +236,39 @@ def run_sampler(argv: Sequence[str], timeout: float) -> int:
     return code
 
 
+def tool_text(argv: Sequence[str], code: str) -> str:
+    try:
+        status, out, _err, _elapsed = run_bounded(list(argv), timeout=20.0, check=False,
+                                                  env=dict(PS_ENV))
+    except BenchError as exc:
+        raise refuse(code, exc.code)
+    if status != 0:
+        raise refuse(code, "%s exit %d" % (os.path.basename(argv[0]), status))
+    return out.decode("utf-8", "replace").strip()
+
+
+def process_identity(pid: int) -> Tuple[str, str]:
+    """Command text and start time text of a pid (the seam for the process table)."""
+    command = tool_text([PS_TOOL, "-ww", "-o", "command=", "-p", str(pid)],
+                        "pid-identity-mismatch")
+    started = tool_text([PS_TOOL, "-o", "lstart=", "-p", str(pid)], "pid-identity-mismatch")
+    return command, started
+
+
+def mach_uuid(path: Path) -> str:
+    """Upper-case Mach-O UUID of a binary (the seam for dwarfdump)."""
+    try:
+        status, out, _err, _elapsed = run_bounded([DWARFDUMP_TOOL, "--uuid", str(path)],
+                                                  timeout=30.0, check=False)
+    except BenchError as exc:
+        raise refuse("uuid-mismatch", exc.code)
+    first = out.decode("utf-8", "replace").splitlines()[:1]
+    found = UUID_LINE.match(first[0]) if first else None
+    if status != 0 or found is None:
+        raise refuse("uuid-mismatch", "no Mach-O UUID for the driver")
+    return found.group(1).upper()
+
+
 def kill_group(child: "subprocess.Popen[bytes]") -> None:
     try:
         os.killpg(child.pid, signal.SIGKILL)
@@ -244,13 +289,51 @@ def spawn_driver(argv: Sequence[str], root: Path) -> "subprocess.Popen[bytes]":
         raise MeasureError("launch", "driver-missing", exc.__class__.__name__)
 
 
+def bind_capture(sched: Dict[str, Any], capture: Dict[str, Any], identity: Tuple[str, str],
+                 driver_uuid: str) -> None:
+    """Bind one capture to what was launched; each mismatch has its own stable code."""
+    parsed, record = capture["parsed"], capture["record"]
+    argv = capture["argv"]
+    command, started = identity
+    if command != " ".join(argv):
+        raise refuse("pid-identity-mismatch", "the pid command text differs from the argv",
+                     "bind")
+    header = parsed["header"]
+    expected = {"Process": "%s [%d]" % (DRIVER_IMAGE, capture["pid"]),
+                "Identifier": DRIVER_IMAGE, "Code Type": "ARM64", "Platform": "macOS"}
+    for key, value in expected.items():
+        if header.get(key) != value:
+            raise refuse("sample-identity-mismatch", "report %s differs" % key, "bind")
+    try:
+        launched = datetime.datetime.strptime(header.get("Launch Time", ""),
+                                              "%Y-%m-%d %H:%M:%S.%f %z")
+        local = launched.astimezone().replace(tzinfo=None)
+        process_start = datetime.datetime.strptime(started, "%a %b %d %H:%M:%S %Y")
+    except ValueError:
+        raise refuse("sample-identity-mismatch", "launch time is not readable", "bind")
+    if abs((local - process_start).total_seconds()) > LAUNCH_TOLERANCE_SECONDS:
+        raise refuse("sample-identity-mismatch", "report launch time differs from the process "
+                     "start", "bind")
+    main = parsed["main_image"]
+    if main is None or main[0] != DRIVER_IMAGE or main[1] != driver_uuid:
+        raise refuse("uuid-mismatch", "the report main image UUID differs from the driver",
+                     "bind")
+    if record["image_sha256"] != measure.FIXTURE_SHA256 or \
+            record["events_sha256"] != measure.events_digest(sched["events"]):
+        raise refuse("guest-output-mismatch", "driver record identity differs from the pinned "
+                     "image or events", "bind")
+    capture["start_identity"] = started
+
+
 def capture_one(root: Path, *, driver: Path, fixture: Path, sched: Dict[str, Any],
-                run_dir: Path, index: int, timeout: float) -> Dict[str, Any]:
+                run_dir: Path, index: int, timeout: float,
+                driver_uuid: Optional[str] = None) -> Dict[str, Any]:
     label = "capture-%02d" % index
     argv = measure.driver_argv(driver, sched, fixture, measure.FIXTURE_SHA256, "core", label)
     report_path = run_dir / "records" / (label + ".sample.txt")
     child = spawn_driver(argv, root)
     try:
+        identity = process_identity(child.pid)
         sampler = [SAMPLE_TOOL, str(child.pid), str(int(math.ceil(timeout))),
                    str(SAMPLE_INTERVAL_MS), "-fullPaths", "-file", str(report_path)]
         sampler_code = run_sampler(sampler, timeout + SAMPLER_SLACK_SECONDS)
@@ -285,8 +368,12 @@ def capture_one(root: Path, *, driver: Path, fixture: Path, sched: Dict[str, Any
     raw_report = report_path.read_bytes()
     parsed = parse_sample_report(raw_report.decode("utf-8", "replace"))
     record["sample_id"] = label
-    return {"label": label, "record": record, "parsed": parsed, "report_path": report_path,
-            "pid": child.pid, "argv": argv}
+    capture = {"label": label, "record": record, "parsed": parsed, "report_path": report_path,
+               "record_path": run_dir / "records" / (label + ".json"),
+               "pid": child.pid, "argv": argv, "raw_report_sha256": None}
+    if driver_uuid is not None:
+        bind_capture(sched, capture, identity, driver_uuid)
+    return capture
 
 
 def print_capture(index: int, sched: Dict[str, Any], capture: Dict[str, Any]) -> None:
@@ -319,31 +406,135 @@ def build_release_driver(build_dir: Path) -> Dict[str, str]:
     return cache
 
 
+def ceiling_object() -> Dict[str, Any]:
+    return {
+        "scope": ("patched fast-boot image (sha256 %s), one host, headless, BIOS-none, "
+                  "ROM-only, this sampled in-game workload on this host and nothing more"
+                  % measure.FIXTURE_SHA256),
+        "kind": "characterization-profile",
+        "real_time_claim": False, "frontend_claim": False, "audio_claim": False,
+        "adapter_claim": False, "hardware_claim": False, "hosted_claim": False,
+        "speed_verdict": None,
+    }
+
+
+def retain_driver(run_dir: Path, built: Path) -> Path:
+    """Copy the driver into the run directory; the copy is the binary that is profiled."""
+    folder = run_dir / "driver"
+    measure.mkdir_private(folder)
+    copy = folder / measure.DRIVER_TARGET
+    if copy.exists() or copy.is_symlink():
+        raise refuse("receipt-already-exists", "retained driver already exists")
+    shutil.copyfile(str(built), str(copy))
+    os.chmod(str(copy), 0o700)
+    info = copy.lstat()
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise refuse("evidence-root-unsafe", "retained driver is not a regular file")
+    return copy
+
+
+def capture_entry(capture: Dict[str, Any]) -> Dict[str, Any]:
+    parsed = capture["parsed"]
+    external = []
+    for (symbol, image), callers in sorted(parsed["callers"].items()):
+        external.append({
+            "symbol": symbol, "image": image,
+            "callers": [{"caller": name, "count": count} for name, count in
+                        sorted(callers.items(), key=lambda item: (-item[1], item[0]))]})
+    return {
+        "label": capture["label"],
+        "sample_report_sha256": sha_file(capture["report_path"]),
+        "sample_report_size": capture["report_path"].stat().st_size,
+        "driver_record_sha256": sha_file(capture["record_path"]),
+        "total_samples": parsed["total_samples"],
+        "unresolved_samples": parsed["unresolved_samples"],
+        "thread_count": parsed["thread_count"],
+        "start_identity_checked": True,
+        "leaves": [{"symbol": symbol, "image": image, "count": count}
+                   for symbol, image, count in leaf_table(parsed)],
+        "external_leaf_callers": external,
+    }
+
+
+def build_receipt(root: Path, sched: Dict[str, Any], guest: Dict[str, Any], driver: Path,
+                  built: Path, fixture: Path, run_dir: Path, driver_sha: str, driver_uuid: str,
+                  captures: Sequence[Dict[str, Any]], driver_override: bool,
+                  cache: Dict[str, str], load_average: float) -> Dict[str, Any]:
+    retained: Dict[str, Any] = {
+        "driver": measure.file_row(driver, root), "fixture": measure.file_row(fixture, root),
+        "oracle": measure.file_row(root / measure.ORACLE_RELATIVE, root),
+        "facts": measure.file_row(root / measure.FACTS_RELATIVE, root),
+    }
+    for capture in captures:
+        retained["sample:" + capture["label"]] = measure.file_row(capture["report_path"], root)
+        retained["record:" + capture["label"]] = measure.file_row(capture["record_path"], root)
+    return {
+        "schema": SCHEMA,
+        "created_utc": datetime.datetime.now(datetime.timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"),
+        "ceiling": ceiling_object(),
+        "workload": {
+            "schedule": sched["events"], "events_sha256": measure.events_digest(sched["events"]),
+            "last_epoch": sched["last_epoch"], "deadline_cycle": sched["deadline_cycle"],
+            "bound_epoch": sched["bound_epoch"], "window": WINDOW_TEXT,
+            "meets_three_seconds": meets_three_seconds(sched, guest["final_cycles"]),
+            "image_sha256": measure.FIXTURE_SHA256,
+            "oracle_sha256": sched["oracle_sha256"], "facts_sha256": sched["facts_sha256"],
+        },
+        "host": {"system": platform.system(), "machine": platform.machine(),
+                 "load_average_1m": round(load_average, 2),
+                 "build_type": cache.get("CMAKE_BUILD_TYPE"),
+                 "c_flags_release": cache.get("CMAKE_C_FLAGS_RELEASE")},
+        "driver": {"sha256": driver_sha, "macho_uuid": driver_uuid,
+                   "path": measure.rel(driver, root), "override": driver_override},
+        "guest_work": guest,
+        "capture_count": len(captures),
+        "captures": [capture_entry(capture) for capture in captures],
+        "retained_reports": retained,
+    }
+
+
 def run_capture(root: Path, *, evidence_root: Path, build_dir: Path,
                 driver_override: Optional[Path], captures: int, last_epoch: int,
                 timeout: float) -> int:
     measure.require_private_evidence(root)
     if driver_override is not None:
-        driver = driver_override if driver_override.is_absolute() else root / driver_override
+        built = driver_override if driver_override.is_absolute() else root / driver_override
         cache: Dict[str, str] = {}
     else:
         build_dir = build_dir if build_dir.is_absolute() else root / build_dir
         cache = build_release_driver(build_dir)
-        driver = build_dir / measure.DRIVER_TARGET
-    if not driver.is_file():
+        built = build_dir / measure.DRIVER_TARGET
+    if not built.is_file():
         raise MeasureError("build", "driver-missing", "driver binary is missing")
     fixture = root / measure.FIXTURE_RELATIVE
     if sha_file(fixture) != measure.FIXTURE_SHA256:
         raise MeasureError("fixture", "image-sha-mismatch", measure.rel(fixture, root))
     sched = long_schedule(root, last_epoch)
+    measure.preflight_paths(root, built, fixture, None)
+    load_average = os.getloadavg()[0]
     run_dir = measure.make_run_dir(evidence_root)
-    results = []
+    driver = retain_driver(run_dir, built)
+    driver_sha = sha_file(driver)
+    driver_uuid = mach_uuid(driver)
+    results: List[Dict[str, Any]] = []
     for index in range(1, captures + 1):
         capture = capture_one(root, driver=driver, fixture=fixture, sched=sched,
-                              run_dir=run_dir, index=index, timeout=timeout)
+                              run_dir=run_dir, index=index, timeout=timeout,
+                              driver_uuid=driver_uuid)
         print_capture(index, sched, capture)
         results.append(capture)
-    print("phase43-profile: capture ok captures=%d" % len(results))
+    if sha_file(driver) != driver_sha:
+        raise refuse("profile-binary-changed", "the retained driver digest changed during the run")
+    guest = measure.check_guest_work_equal(
+        [capture["record"] for capture in results], measure.FIXTURE_SHA256,
+        measure.events_digest(sched["events"]))
+    receipt_path = run_dir / RECEIPT_NAME
+    measure.write_receipt(receipt_path, build_receipt(
+        root, sched, guest, driver, built, fixture, run_dir, driver_sha, driver_uuid, results,
+        driver_override is not None, cache, load_average))
+    print("phase43-profile: capture ok receipt=%s captures=%d" % (
+        measure.rel(receipt_path, root), len(results)))
     return 0
 
 
