@@ -28,7 +28,7 @@ SCENARIOS = (
     "net-bridge", "mount-write-ok", "network-open", "unreadable", "shm-present",
     "sensitivity-vacuous", "rom-touch")
 VALUE_OPTIONS = ("--name", "--label", "--network", "--ipc", "--cap-drop", "--cap-add",
-                 "--security-opt", "--pids-limit", "--cpus", "--memory", "--log-driver",
+                 "--pull", "--security-opt", "--pids-limit", "--cpus", "--memory", "--log-driver",
                  "--user", "--tmpfs", "--mount", "--pid")
 FLAG_OPTIONS = ("--read-only", "--privileged")
 KNOWN = ("version", "image", "pull", "build", "create", "inspect", "start", "rm", "rmi", "ps",

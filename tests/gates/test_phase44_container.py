@@ -83,6 +83,7 @@ class ContainerArgvTests(Workspace):
         pairs = [("--label", container.PROJECT_LABEL), ("--label", container.TASK_LABEL),
                  ("--network", "none"), ("--ipc", "none"), ("--cap-drop", "ALL"),
                  ("--security-opt", "no-new-privileges"), ("--pids-limit", "64"),
+                 ("--pull", "never"),
                  ("--cpus", "2"), ("--memory", "1g"), ("--log-driver", "none"),
                  ("--user", "65534:65534"),
                  ("--tmpfs", "/scratch:rw,noexec,nosuid,nodev,size=64m,mode=1777")]
@@ -291,6 +292,10 @@ class InspectTests(Workspace):
             ("inspect-caps", lambda d: host(d).update(CapAdd=["NET_ADMIN"])),
             ("inspect-secopt", lambda d: host(d).update(SecurityOpt=None)),
             ("inspect-secopt", lambda d: host(d).update(SecurityOpt=["seccomp=unconfined"])),
+            ("inspect-secopt", lambda d: host(d).update(
+                SecurityOpt=["no-new-privileges", "seccomp=unconfined"])),
+            ("inspect-secopt", lambda d: host(d).update(
+                SecurityOpt=["no-new-privileges:true", "apparmor=unconfined"])),
             ("inspect-limits", lambda d: host(d).update(PidsLimit=65)),
             ("inspect-limits", lambda d: host(d).update(Memory=1)),
             ("inspect-limits", lambda d: host(d).update(NanoCpus=1)),
@@ -701,6 +706,17 @@ class CleanupTests(Workspace):
         state = json.loads((transport.state_dir / "state.json").read_text())
         self.assertEqual(len(state["foreign"]), 2)
         self.assertEqual(len(state["containers"]), 1)
+        self.assertFalse(any(e["args"][0] == "rm" for e in stub.read_log(transport.state_dir)))
+
+    def test_a_prefixed_container_without_the_task_label_or_shape_is_refused(self) -> None:
+        shaped = "gamebloke-golden-sun-controls-1-2"
+        unshaped = container.NAME_PREFIX + "bad"
+        transport = self.transport(foreign=shaped + "," + unshaped)
+        client = container.DockerClient(transport=transport)
+        for foreign in (shaped, unshaped):
+            with self.assertRaises(trace.TraceError) as caught:
+                container.cleanup_resources(client, [foreign], None)
+            self.assertEqual(caught.exception.code, "cleanup-foreign-name", foreign)
         self.assertFalse(any(e["args"][0] == "rm" for e in stub.read_log(transport.state_dir)))
 
     def test_foreign_image_refused(self) -> None:
@@ -2535,6 +2551,46 @@ class RunAttemptsTests(RunBase):
         for text in (self.stdout, self.stderr):
             self.assertNotIn(self.rom_path, text)
 
+    def test_a_rom_swapped_before_a_create_is_refused_before_any_mount(self) -> None:
+        client = self.prepare("arm")
+        real = container.run_attempts
+        swapped = self.tmp / "swapped.gba"
+        swapped.write_bytes(b"x")
+
+        def swap_then_run(*a: Any, **k: Any) -> Any:
+            os.unlink(str(self.rom))
+            os.symlink(str(swapped), str(self.rom))
+            return real(*a, **k)
+
+        with unittest.mock.patch.object(container, "run_attempts", swap_then_run):
+            code = self.run_args(client)
+        self.assertEqual((code.code, code.exit_code), ("rom-not-authorized", 2))
+        self.assertEqual(self.attempt_creates(), [])
+        self.assertFalse((self.root / "observation.json").exists())
+
+    def test_a_rom_touched_before_a_create_is_rom_modified_without_a_create(self) -> None:
+        client = self.prepare("arm")
+        real = container.run_attempts
+
+        def touch_then_run(*a: Any, **k: Any) -> Any:
+            os.utime(str(self.rom), (1, 1))
+            return real(*a, **k)
+
+        with unittest.mock.patch.object(container, "run_attempts", touch_then_run):
+            code = self.run_args(client)
+        self.assertEqual((code.code, code.exit_code), ("rom-modified", 3))
+        self.assertEqual(self.attempt_creates(), [])
+
+    def test_rom_identity_includes_device_inode_and_mode(self) -> None:
+        before = container.stat_rom(self.rom_path)
+        self.assertIn("ino", before)
+        for key, value in (("ino", before["ino"] + 1), ("dev", before["dev"] + 1),
+                           ("mode", before["mode"] ^ 0o1)):
+            after = dict(before)
+            after[key] = value
+            self.assertTrue(container._rom_changed(before, after), key)
+        self.assertFalse(container._rom_changed(before, dict(before)))
+
     def test_a_deleted_rom_after_the_run_counts_as_modified(self) -> None:
         client = self.prepare("arm")
         real = container.run_attempts
@@ -2605,7 +2661,8 @@ class RunAttemptsTests(RunBase):
         evidence.mkdir()
         (evidence / "attempt-1.json").write_text("x")
         ready = {"image_ref": self.ref, "image_id": self.receipt["task_image_id"],
-                 "user": "65534:65534", "rom_path": self.rom_path}
+                 "user": "65534:65534", "rom_path": self.rom_path,
+                 "rom_stat": container.stat_rom(self.rom_path)}
         with self.assertRaises(trace.TraceError) as caught:
             container.run_attempts(client, ready, evidence)
         self.assertEqual(caught.exception.code, "evidence-exists")

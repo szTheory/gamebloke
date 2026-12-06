@@ -101,7 +101,7 @@ def create_argv(name: str, image_ref: str, src: str, user: str,
             any(not isinstance(part, str) for part in command):
         raise refuse("command-invalid", "the command must be a non-empty string list")
     return [
-        "docker", "create", "--name", name,
+        "docker", "create", "--name", name, "--pull", "never",
         "--label", PROJECT_LABEL, "--label", TASK_LABEL,
         "--read-only", "--network", "none", "--ipc", "none", "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges", "--pids-limit", "64", "--cpus", "2",
@@ -238,7 +238,9 @@ def check_inspect(inspect_bytes: bytes, expected_name: str, expected_image_id: s
         return "inspect-caps"
     secopt = host.get("SecurityOpt")
     if not _is_list(secopt) or not any(
-            item in ("no-new-privileges", "no-new-privileges:true") for item in secopt):
+            item in ("no-new-privileges", "no-new-privileges:true") for item in secopt) or \
+            any(item not in ("no-new-privileges", "no-new-privileges:true")
+                for item in secopt):
         return "inspect-secopt"
     if host.get("PidsLimit") != 64 or host.get("Memory") != MEMORY_BYTES or \
             host.get("NanoCpus") != NANO_CPUS:
@@ -434,6 +436,19 @@ def _image_guard(client: DockerClient, ref: str) -> bool:
     return ref in tags and labels.get(key) == value
 
 
+def _task_label_guard(client: DockerClient, ref: str) -> bool:
+    """True only when the container inspect document carries the task label."""
+    status, out = client.run(["inspect", ref], 60.0)
+    if status != 0:
+        return False
+    try:
+        labels = (json.loads(out.decode("utf-8"))[0].get("Config") or {}).get("Labels") or {}
+    except (ValueError, IndexError, TypeError, AttributeError, UnicodeDecodeError):
+        return False
+    key, _sep, value = TASK_LABEL.partition("=")
+    return isinstance(labels, dict) and labels.get(key) == value
+
+
 def cleanup_resources(client: DockerClient, container_names: Sequence[str],
                       image_ref: Any) -> Dict[str, Any]:
     """Remove only task-named containers and the task image; never prune; report leftovers."""
@@ -453,7 +468,8 @@ def cleanup_resources(client: DockerClient, container_names: Sequence[str],
         name = _inspect_name(client, ref)
         if name is None:
             continue
-        if not name.startswith("/" + NAME_PREFIX):
+        if not name.startswith("/" + NAME_PREFIX) or NAME_RE.match(name[1:]) is None \
+                or not _task_label_guard(client, ref):
             raise refuse("cleanup-foreign-name", "a container does not carry the task prefix")
         present.append(name[1:])
     for ref in refs:
@@ -1163,6 +1179,7 @@ def stat_rom(path: str) -> Optional[Dict[str, Any]]:
         raise refuse("rom-stat-failed", "the ROM could not be checked")
     size = info.st_size
     return {"size": size, "mode": stat.S_IMODE(info.st_mode), "mtime_ns": info.st_mtime_ns,
+            "dev": info.st_dev, "ino": info.st_ino,
             "size_plausible": ROM_MIN_SIZE <= size <= ROM_MAX_SIZE and size % 2 == 0}
 
 
@@ -1420,6 +1437,7 @@ def run_attempts(client: DockerClient, ready: Dict[str, Any], evidence: Path) ->
         for number, (role, mask, capacity) in enumerate(ATTEMPT_SPECS, 1):
             name = session.name(role)
             command = attempt_wrapper(mask, capacity, ATTEMPT_FRAMES, ROM_DST)
+            _recheck_rom(ready)
             session.create(create_argv(name, ready["image_ref"], rom_path, user, command))
             try:
                 if session.inspect_code(name, user, rom_path) is not None:
@@ -1477,7 +1495,18 @@ def assemble_observation(ready: Dict[str, Any], attempts: List[Dict[str, Any]],
 
 def _rom_changed(before: Dict[str, Any], after: Optional[Dict[str, Any]]) -> bool:
     return after is None or after["size"] != before["size"] or \
-        after["mtime_ns"] != before["mtime_ns"]
+        after["mtime_ns"] != before["mtime_ns"] or after["mode"] != before["mode"] or \
+        any(key in before and before[key] != after.get(key) for key in ("dev", "ino"))
+
+
+def _recheck_rom(ready: Dict[str, Any]) -> None:
+    """Re-lstat the validated path immediately before a container could mount it."""
+    rom_path = ready["rom_path"]
+    suffix = "/" + ROM_REL
+    if rom_path.endswith(suffix):
+        validate_rom_path(rom_path[:-len(suffix)], ROM_REL)
+    if _rom_changed(ready["rom_stat"], stat_rom(rom_path)):
+        raise RomModifiedError("rom-modified", "the authorized file changed during the run")
 
 
 def _write_observation(path: Path, observation: Dict[str, Any]) -> None:
