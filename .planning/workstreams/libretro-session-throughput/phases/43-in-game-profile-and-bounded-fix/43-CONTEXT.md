@@ -22,6 +22,12 @@ A new, non-owner-pinned local harness samples the patched Arkanoid in-game windo
 - [Decision] Q: "Where is the decision record?" -> Selected: "43-DECISION.md in the phase dir with a machine-checkable header (verdict: promote|no-cheap-win, leaves table, capture digests) validated by a hermetic unit test in CI; raw captures stay private" - tracked record has no host paths or game bytes
 - [Fix] Q: "Bounded fix rules if promoted?" -> Selected: "One change per promoted leaf in its own commit; guest cycles, retired instructions, frame digest and RAM digest must be identical before and after; at least 6 matched ABBA Release pairs reporting median and spread; claim names fixture, host, profile only" - from PROF-03
 - [CI] Q: "CI additions?" -> Selected: "Only hermetic unit tests of the harness and decision-record validator (no private evidence, no speed threshold)" - PROF-04
+- [Research amendment 2026-12-05] Q: "Which receipt does PROF-01 bind to?" -> Selected: "A new Phase 43 receipt binding the rebuilt driver digest, image digest, schedule and guest-work fields; the Phase 41 measurement.json binds the old driver" - local-only receipt
+- [Research amendment] Q: "Driver epoch cap?" -> Selected: "Additive raise of MEASURE_EPOCH_MAX (e.g. 255) and --last-epoch 190 (about 3.19 s guest time); Phase 41 default window unchanged" - one-line additive change
+- [Research amendment] Q: "Menu epochs in the sampled window?" -> Selected: "Accepted (about 3 percent) and stated in the record" - labelled limitation
+- [Research amendment] Q: "Two leaves, how many changes?" -> Selected: "One commit and one matched A/B series per promoted leaf; the second leaf only after the first is measured and merged-in locally" - bounded per PROF-03
+- [Research amendment] Q: "Is digest equality enough to accept a fix?" -> Selected: "No: also require identical cycles and retired instructions, the core-pcm digest on the long window, the Phase 41 window and witness cross-check, and the full CTest suites" - research found the guest idles on a static screen
+- [Research amendment] Q: "CI registration coupling?" -> Selected: "Update ROW_AFTER in test_phase41_measure.py with the new inventory row in the same commit and avoid the literal phase41 token in new cmake" - existing test constraints
 
 ### Claude's Discretion
 Names of files, JSON field names and test names follow the Phase 41 measure script conventions.
