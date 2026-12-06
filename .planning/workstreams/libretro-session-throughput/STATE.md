@@ -2,20 +2,21 @@
 gsd_state_version: "1.0"
 milestone: v13.0
 milestone_name: Session Measurement and In-Game Throughput
-current_phase: 42
-current_phase_name: Libretro Session Instrumentation
+current_phase: 43
+current_phase_name: In-Game Profile and Bounded Fix
 current_plan: 6
-status: Executing
-stopped_at: Completed 42-06-PLAN.md
-last_updated: "2026-12-06T01:08:43.382Z"
+status: planning
+stopped_at: Phase 42 complete, ready to plan Phase 43
+last_updated: "2026-12-06T01:51:22.519Z"
 last_activity: 2026-12-05
-last_activity_desc: Roadmap created for v13.0 (phases 42-44)
-state_head: dd37958360faa70262920f7fb232f05adc11e687
+last_activity_desc: Phase 42 complete, transitioned to Phase 43
+state_head: 07c28fd46ca606c536b722a38f2e3083c9f1ce3f
 progress:
   total_phases: 3
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 6
   completed_plans: 6
+  percent: 33
 ---
 
 # Project State
@@ -29,13 +30,13 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 
 ## Current Position
 
-Phase: 42 of 44 (Libretro Session Instrumentation)
-Current Plan: 6
+Phase: 43 of 44 (In-Game Profile and Bounded Fix)
+Current Plan: Not started
 Total Plans in Phase: 6
-Status: Phase 42 plans complete (42-01 through 42-06); awaiting verification
-Last activity: 2026-12-05 — Completed 42-06 (session docs and docs claim check)
+Status: Ready to plan
+Last activity: 2026-12-05 — Phase 42 complete, transitioned to Phase 43
 
-Progress: [██████████] 100% (phase 42: 6 of 6 plans)
+Progress: [███░░░░░░░] 33% (phase 42: 6 of 6 plans)
 
 ## Progress
 
@@ -78,7 +79,7 @@ None.
 ## Session Continuity
 
 **Last session:** 2026-12-06T01:08:43.358Z
-**Stopped At:** Completed 42-05-PLAN.md
+**Stopped At:** Phase 42 complete, ready to plan Phase 43
 **Resume File:** None
 
 ## Operator Next Steps

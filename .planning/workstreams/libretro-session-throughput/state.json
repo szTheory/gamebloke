@@ -1,12 +1,28 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": null,
-  "phases": [],
+  "milestone": "v13.0 — Session Measurement and In-Game Throughput",
+  "phases": [
+    {
+      "number": "42",
+      "name": "Libretro Session Instrumentation",
+      "status": "complete"
+    },
+    {
+      "number": "43",
+      "name": "In-Game Profile and Bounded Fix",
+      "status": "pending"
+    },
+    {
+      "number": "44",
+      "name": "Golden Sun Stop Attribution",
+      "status": "pending"
+    }
+  ],
   "next": {
-    "command": "/gsd-discuss-phase",
-    "label": "Discuss the first phase",
-    "reason": "Project initialized — plan your first phase"
+    "command": "/gsd-progress --next",
+    "label": "Advance to the next step (plan phase 43)",
+    "reason": "Phase 2 of 3 — needs a plan"
   },
-  "updated_at": "2026-12-05T22:58:12.764Z"
+  "updated_at": "2026-12-06T01:51:22.529Z"
 }
