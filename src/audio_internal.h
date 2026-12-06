@@ -75,6 +75,7 @@ gbl_time_status gbl_machine_prepare_operations_audio_with_provider(
     gbl_audio_sample_provider provider, void *provider_context);
 bool gbl_machine_commit_time_checked(
     gbl_machine *machine, const gbl_machine_time_preview *preview);
+void gbl_machine_time_preview_reset(gbl_machine_time_preview *preview);
 void gbl_machine_time_preview_assign(
     gbl_machine_time_preview *destination,
     const gbl_machine_time_preview *source);

@@ -3025,12 +3025,31 @@ static bool gbl_dma_sound_binding_valid(
     return true;
 }
 
-static void gbl_machine_time_copy_preview(
+/* Zero every byte of a time preview except the ppu_row_captures array (the
+ * dominant 28 KB of the struct). The head (through ppu_row_capture_count) and
+ * the trailing memory-write fields end up exactly as a whole-struct zero would
+ * leave them, including the events and input_events tails that the commit path
+ * copies back in full. Entries of ppu_row_captures at or beyond
+ * ppu_row_capture_count keep their prior bytes: every reader bounds the array
+ * by the count and the writer zeroes an entry before filling it. Use only
+ * where the preview is published through gbl_machine_time_preview_assign,
+ * which copies just the live prefix of that array. */
+void gbl_machine_time_preview_reset(gbl_machine_time_preview *preview)
+{
+    gbl_machine_clear_bytes(preview, offsetof(gbl_machine_time_preview,
+                                              ppu_row_captures));
+    gbl_machine_clear_bytes(
+        (uint8_t *)preview +
+            offsetof(gbl_machine_time_preview, ppu_memory_write_count),
+        sizeof(*preview) -
+            offsetof(gbl_machine_time_preview, ppu_memory_write_count));
+}
+
+static void gbl_machine_time_load_preview(
     const gbl_machine *machine, gbl_machine_time_preview *preview)
 {
     size_t index;
 
-    *preview = (gbl_machine_time_preview){ 0 };
     preview->master_cycles = machine->master_cycles;
     preview->next_event_sequence = machine->next_event_sequence;
     preview->interrupt_flags = machine->interrupt_flags;
@@ -3079,6 +3098,23 @@ static void gbl_machine_time_copy_preview(
         preview->input_events[index] = machine->input_events[index];
     }
     gbl_dma_bind_sound_channels(preview);
+}
+
+static void gbl_machine_time_copy_preview(
+    const gbl_machine *machine, gbl_machine_time_preview *preview)
+{
+    *preview = (gbl_machine_time_preview){ 0 };
+    gbl_machine_time_load_preview(machine, preview);
+}
+
+/* Same candidate as gbl_machine_time_copy_preview, except the ignored tail of
+ * ppu_row_captures is not zeroed. For candidates that leave only through
+ * gbl_machine_time_preview_assign. */
+static void gbl_machine_time_copy_preview_for_assign(
+    const gbl_machine *machine, gbl_machine_time_preview *preview)
+{
+    gbl_machine_time_preview_reset(preview);
+    gbl_machine_time_load_preview(machine, preview);
 }
 
 static uint32_t gbl_dma_source_mask(uint8_t channel)
@@ -3781,7 +3817,7 @@ static gbl_time_status gbl_machine_prepare_operations_audio_internal(
         (staging == NULL && staging_capacity != 0u)) {
         return GBL_TIME_STATUS_INVALID_ARGUMENT;
     }
-    gbl_machine_time_copy_preview(machine, &candidate);
+    gbl_machine_time_copy_preview_for_assign(machine, &candidate);
     for (index = 0u; index < operation_count; ++index) {
         const gbl_time_operation *operation = &operations[index];
         uint64_t target;
