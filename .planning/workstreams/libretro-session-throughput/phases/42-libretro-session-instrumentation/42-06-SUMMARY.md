@@ -50,7 +50,7 @@ Documented the session report, its gates and the core's behavior when slower tha
 
 **1. [Rule 3 - Blocking] Absolute home paths in 42-RESEARCH.md failed hygiene.tree**
 - **Found during:** hygiene workflow
-- **Issue:** `.planning/.../42-RESEARCH.md` (tracked, from the planning commit) held `/Users/...` paths on lines 249 and 370-375, failing `hygiene.tree`.
+- **Issue:** `.planning/.../42-RESEARCH.md` (tracked, from the planning commit) held absolute home-directory paths on lines 249 and 370-375, failing `hygiene.tree`.
 - **Fix:** made them repo-relative / generic text. **Commit:** 79ebd79
 
 Also: verify.md labels sentence corrected to the real labels before commit.
