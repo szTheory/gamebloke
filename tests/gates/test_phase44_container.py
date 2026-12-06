@@ -1079,6 +1079,8 @@ class ControlsScriptTests(unittest.TestCase):
     def test_network_denied_needs_connect_failure_and_loopback_only(self) -> None:
         self.assertIn("/sys/class/net/*", self.TEXT)
         self.assertIn('!= lo ]', self.TEXT)
+        self.assertIn('"$entry/operstate"', self.TEXT)
+        self.assertIn('"$state" != down ]', self.TEXT)
         block = self.TEXT.split("network-denied")[0].split("Denied only when the connect")[1]
         self.assertIn("v=denied", block)
         self.assertIn("then v=ok", block)
