@@ -7,7 +7,16 @@ from concatenated fragments, so this file carries no home-directory literal.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
+import io
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -368,6 +377,378 @@ class BindingTests(unittest.TestCase):
             record={"image_sha256": "0" * 64, "events_sha256": events}))
         refuses(self, "guest-output-mismatch", lambda: self.bind(
             record={"image_sha256": measure.FIXTURE_SHA256, "events_sha256": "1" * 64}))
+
+
+
+# ---- capture orchestration with a stub driver and a stub sampler ----------------------------
+
+FIXTURE_BYTES = b"synthetic stub fixture"
+MUTATE_ENV = "PHASE43_STUB_MUTATION"
+REPORT_ENV = "PHASE43_STUB_REPORT"
+SAMPLER_MODE_ENV = "PHASE43_STUB_SAMPLER"
+STUB_DRIVER_RELATIVE = "build/stub/rkanoid_measure"
+STUB_SAMPLER_RELATIVE = "build/stub/sample"
+REAL_SHA_FILE = profile.sha_file
+
+DRIVER_STUB = r"""
+import hashlib, json, os, sys, time
+
+
+def events_digest(events):
+    text = "".join(" ".join(item.split(":")) + "\n" for item in events.split(","))
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+def option(argv, name):
+    return argv[argv.index(name) + 1]
+
+
+table = {}
+path = os.environ.get("%(env)s")
+if path:
+    with open(path) as handle:
+        table = json.load(handle)
+argv = sys.argv
+label = option(argv, "--label")
+change = table.get(label, {})
+if "__sleep" in change:
+    time.sleep(change["__sleep"])
+if "__exit" in change:
+    sys.stderr.write("rkanoid-measure: run-failed\n")
+    sys.exit(change["__exit"])
+if "__garbage" in change:
+    sys.stdout.write("not json\n")
+    sys.exit(0)
+variant = option(argv, "--variant")
+last_epoch = int(option(argv, "--last-epoch"))
+deadline = last_epoch * 280896 + 197384
+record = {
+    "schema": "gamebloke.rkanoid-measure-run/1", "label": label, "variant": variant,
+    "image_sha256": option(argv, "--image-sha256"),
+    "events_sha256": events_digest(option(argv, "--events")),
+    "last_epoch": last_epoch, "epoch_reached": last_epoch, "deadline_cycle": deadline,
+    "stop": "window-complete", "final_cycles": deadline + 3, "retired_instructions": 300001,
+    "frame_sha256": "f" * 64, "ram_sha256": "a" * 64,
+    "cpu_stopped": 0, "cpu_stop_reason": 0, "last_termination": 1, "last_reason": 2,
+    "run_status": 0, "capture_status": 0,
+    "clock": "CLOCK_MONOTONIC", "start_ns": 5000, "end_ns": 7000, "elapsed_ns": 2000,
+    "pcm_bytes": 0, "pcm_sha256": None, "video_hashes": 0,
+}
+record.update({k: v for k, v in change.items() if not k.startswith("__")})
+sys.stdout.write(json.dumps(record) + "\n")
+""" % {"env": MUTATE_ENV}
+
+SAMPLER_STUB = r"""
+import os, sys
+
+argv = sys.argv
+if os.environ.get("%(mode)s") == "fail":
+    sys.exit(7)
+report = argv[argv.index("-file") + 1]
+with open(os.environ["%(report)s"]) as handle:
+    template = handle.read()
+with open(report, "w") as handle:
+    handle.write(template.replace("@PID@", argv[1]))
+""" % {"mode": SAMPLER_MODE_ENV, "report": REPORT_ENV}
+
+
+class StubRoot:
+    """A temp repository root with copied schedule sources, a stub driver and a stub sampler.
+
+    Every host tool is replaced: ps and dwarfdump by in-process fakes, the sampler by a fake
+    run_sampler (or, once, by the stub sampler script through run_bounded), and the pinned
+    fixture digest by a wrapper that maps the stub fixture bytes to the pin."""
+
+    def __init__(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+        (self.root / "tests/gates").mkdir(parents=True)
+        (self.root / "tests/witness").mkdir(parents=True)
+        shutil.copy2(REPO / measure.ORACLE_RELATIVE, self.root / measure.ORACLE_RELATIVE)
+        shutil.copy2(REPO / measure.FACTS_RELATIVE, self.root / measure.FACTS_RELATIVE)
+        self.fixture = self.root / measure.FIXTURE_RELATIVE
+        self.fixture.parent.mkdir(parents=True)
+        self.fixture.write_bytes(FIXTURE_BYTES)
+        stub_dir = self.root / "build" / "stub"
+        stub_dir.mkdir(parents=True)
+        self.driver = self.root / STUB_DRIVER_RELATIVE
+        self.driver.write_text("#!%s\n%s" % (sys.executable, DRIVER_STUB))
+        self.driver.chmod(0o755)
+        self.sampler = self.root / STUB_SAMPLER_RELATIVE
+        self.sampler.write_text("#!%s\n%s" % (sys.executable, SAMPLER_STUB))
+        self.sampler.chmod(0o755)
+        self.table = self.root / "mutation.json"
+        self.template = self.root / "report-template.txt"
+        self.start = local_start()
+        self.ps_text = self.start.strftime(PS_FORMAT)
+        self.template.write_text(render_report(
+            [standard_tree()], pid="@PID@",
+            launch=launch_text(self.start + datetime.timedelta(seconds=0.4))))
+        self.mutation: Dict[str, Any] = {}
+        self.last_argv: List[str] = []
+        self.children: List[Any] = []
+        self.sampler_calls = 0
+        self.driver_uuid = DRIVER_UUID
+
+    def close(self) -> None:
+        self.tmp.cleanup()
+
+    # fakes -------------------------------------------------------------------------------
+
+    def wrapped_sha(self, path: Any) -> str:
+        target = Path(path)
+        if target.resolve() == self.fixture.resolve() and \
+                target.read_bytes() == FIXTURE_BYTES:
+            return measure.FIXTURE_SHA256
+        return REAL_SHA_FILE(path)
+
+    def fake_identity(self, pid: int) -> Tuple[str, str]:
+        return " ".join(self.last_argv), self.ps_text
+
+    def fake_uuid(self, path: Path) -> str:
+        return self.driver_uuid
+
+    def fake_sampler(self, argv: Any, timeout: float) -> int:
+        self.sampler_calls += 1
+        argv = list(argv)
+        report = Path(argv[argv.index("-file") + 1])
+        change = self.mutation.get(report.name.split(".")[0], {})
+        if "__sampler_rc" in change:
+            return int(change["__sampler_rc"])
+        if "__append_driver" in change:
+            with open(self.last_argv[0], "a") as handle:
+                handle.write("\n# changed during the run\n")
+        if "__no_report" in change:
+            return 0
+        if "__empty_report" in change:
+            report.write_text("")
+            return 0
+        report.write_text(self.template.read_text().replace("@PID@", argv[1]))
+        return 0
+
+    @contextlib.contextmanager
+    def patched(self, mutation: Optional[Dict[str, Any]] = None, real_sampler: bool = False,
+                sampler_fails: bool = False) -> Any:
+        self.mutation = mutation if mutation is not None else {}
+        self.table.write_text(json.dumps(self.mutation))
+        real_spawn = profile.spawn_driver
+
+        def spawn(argv: Any, root: Path) -> Any:
+            self.last_argv = list(argv)
+            child = real_spawn(argv, root)
+            self.children.append(child)
+            return child
+
+        env = {MUTATE_ENV: str(self.table), REPORT_ENV: str(self.template)}
+        if sampler_fails:
+            env[SAMPLER_MODE_ENV] = "fail"
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(measure, "ROOT", self.root))
+            stack.enter_context(mock.patch.object(profile, "sha_file", self.wrapped_sha))
+            stack.enter_context(mock.patch.object(measure, "sha_file", self.wrapped_sha))
+            stack.enter_context(mock.patch.object(profile, "process_identity",
+                                                  self.fake_identity))
+            stack.enter_context(mock.patch.object(profile, "mach_uuid", self.fake_uuid))
+            stack.enter_context(mock.patch.object(profile, "spawn_driver", spawn))
+            stack.enter_context(mock.patch.object(profile, "SAMPLER_SLACK_SECONDS", 5.0))
+            stack.enter_context(mock.patch.dict(os.environ, env))
+            if real_sampler:
+                stack.enter_context(mock.patch.object(profile, "SAMPLE_TOOL",
+                                                      str(self.sampler)))
+            else:
+                stack.enter_context(mock.patch.object(profile, "run_sampler",
+                                                      self.fake_sampler))
+            yield
+
+    def run_main(self, mutation: Optional[Dict[str, Any]] = None, *, captures: int = 2,
+                 last_epoch: int = 190, timeout: float = 60.0, driver: Optional[str] = None,
+                 real_sampler: bool = False, sampler_fails: bool = False,
+                 extra_patches: Optional[List[Any]] = None) -> "Outcome":
+        argv = ["capture", "--driver", driver or STUB_DRIVER_RELATIVE,
+                "--captures", str(captures), "--last-epoch", str(last_epoch),
+                "--timeout", str(timeout)]
+        out, err = io.StringIO(), io.StringIO()
+        with self.patched(mutation, real_sampler, sampler_fails), \
+                contextlib.ExitStack() as stack, \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            for patch in extra_patches or []:
+                stack.enter_context(patch)
+            code = profile.main(argv)
+        return Outcome(code, out.getvalue(), err.getvalue(), self.receipts())
+
+    def run_dirs(self) -> List[Path]:
+        base = self.root / profile.DEFAULT_EVIDENCE_ROOT
+        return sorted(base.glob("run-*")) if base.is_dir() else []
+
+    def receipts(self) -> List[Path]:
+        return [run / profile.RECEIPT_NAME for run in self.run_dirs()
+                if (run / profile.RECEIPT_NAME).exists()]
+
+
+class Outcome:
+    def __init__(self, code: int, out: str, err: str, receipts: List[Path]):
+        self.code, self.out, self.err, self.receipts = code, out, err, receipts
+
+
+class StubCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.stub = StubRoot()
+        self.addCleanup(self.stub.close)
+
+    def assertRefused(self, outcome: "Outcome", code: str) -> None:
+        self.assertEqual(outcome.code, 2, outcome.err)
+        self.assertIn(code, outcome.err)
+        self.assertNotIn("Traceback", outcome.err)
+        self.assertEqual(outcome.receipts, [], "a refused capture must not leave a receipt")
+
+
+class CaptureControlTests(StubCase):
+    def test_clean_two_capture_run_writes_a_private_repository_relative_receipt(self):
+        outcome = self.stub.run_main()
+        self.assertEqual(outcome.code, 0, outcome.err)
+        self.assertEqual(len(outcome.receipts), 1)
+        receipt_path = outcome.receipts[0]
+        self.assertEqual(stat.S_IMODE(receipt_path.stat().st_mode), 0o600)
+        self.assertIn("phase43-profile: capture 1 label=capture-01", outcome.out)
+        self.assertIn("phase43-profile: capture 2 label=capture-02", outcome.out)
+        self.assertIn("phase43-profile: leaf 1 count=40 total=100 symbol=_platform_memmove",
+                      outcome.out)
+        self.assertIn("phase43-profile: capture ok receipt=private/", outcome.out)
+        text = receipt_path.read_text()
+        self.assertNotIn(str(self.stub.root), text)
+        self.assertNotIn(str(self.stub.root), outcome.out)
+        receipt = json.loads(text)
+        self.assertEqual(receipt["schema"], profile.SCHEMA)
+        self.assertEqual(receipt["capture_count"], 2)
+        self.assertEqual([c["label"] for c in receipt["captures"]],
+                         ["capture-01", "capture-02"])
+        self.assertTrue(receipt["workload"]["meets_three_seconds"])
+        self.assertIsNone(receipt["ceiling"]["speed_verdict"])
+        for name, row in receipt["retained_reports"].items():
+            self.assertFalse(row["path"].startswith("/"), name)
+            self.assertNotIn("..", row["path"].split("/"), name)
+        self.assertTrue(receipt["driver"]["override"])
+        self.assertEqual(self.stub.sampler_calls, 2)
+
+    def test_short_window_is_recorded_without_the_three_second_claim(self):
+        short = self.stub.run_main(last_epoch=10)
+        self.assertEqual(short.code, 0, short.err)
+        self.assertFalse(json.loads(short.receipts[0].read_text())
+                         ["workload"]["meets_three_seconds"])
+        self.assertIn("meets_three_seconds=0", short.out)
+        long = self.stub.run_main(last_epoch=190)
+        self.assertEqual(long.code, 0, long.err)
+        fresh = [path for path in long.receipts if path not in short.receipts]
+        self.assertEqual(len(fresh), 1)
+        self.assertTrue(json.loads(fresh[0].read_text())["workload"]["meets_three_seconds"])
+        self.assertIn("meets_three_seconds=1", long.out)
+
+    def test_driver_exit_nonzero_is_refused(self):
+        outcome = self.stub.run_main({"capture-01": {"__exit": 3}})
+        self.assertRefused(outcome, "capture-not-clean")
+        self.assertIn("driver exit 3", outcome.err)
+
+    def test_malformed_driver_json_is_refused(self):
+        outcome = self.stub.run_main({"capture-01": {"__garbage": 1}})
+        self.assertRefused(outcome, "capture-not-clean")
+        self.assertIn("malformed", outcome.err)
+
+    def test_driver_timeout_is_refused_and_the_child_is_killed(self):
+        # patched() sets the slack, so the short bound is applied through extra_patches
+        outcome = self.stub.run_main(
+            {"capture-01": {"__sleep": 60}},
+            extra_patches=[mock.patch.object(profile, "SAMPLER_SLACK_SECONDS", 1.0)])
+        self.assertRefused(outcome, "capture-timeout")
+        self.assertTrue(self.stub.children)
+        for child in self.stub.children:
+            self.assertIsNotNone(child.poll(), "the child process must be reaped")
+
+    def test_sampler_failure_is_refused(self):
+        outcome = self.stub.run_main({"capture-01": {"__sampler_rc": 9}})
+        self.assertRefused(outcome, "sampler-failed")
+
+    def test_absent_and_empty_sample_report_are_refused(self):
+        self.assertRefused(self.stub.run_main({"capture-01": {"__no_report": 1}}),
+                           "sample-report-absent")
+        self.assertRefused(self.stub.run_main({"capture-01": {"__empty_report": 1}}),
+                           "sample-report-absent")
+
+    def test_oversized_sample_report_is_refused(self):
+        outcome = self.stub.run_main(
+            extra_patches=[mock.patch.object(profile, "MAX_SAMPLE_BYTES", 100)])
+        self.assertRefused(outcome, "sample-report-too-large")
+
+    def test_differing_guest_work_across_captures_is_refused(self):
+        self.assertRefused(self.stub.run_main({"capture-02": {"frame_sha256": "e" * 64}}),
+                           "guest-output-mismatch")
+        self.assertRefused(self.stub.run_main({"capture-02": {"retired_instructions": 300002}}),
+                           "guest-output-mismatch")
+        self.assertRefused(self.stub.run_main({"capture-02": {"final_cycles": 53567628}}),
+                           "guest-output-mismatch")
+
+    def test_driver_json_naming_a_different_image_digest_is_refused(self):
+        outcome = self.stub.run_main({"capture-01": {"image_sha256": "d" * 64}})
+        self.assertRefused(outcome, "guest-output-mismatch")
+
+    def test_driver_that_changes_during_the_run_is_refused(self):
+        outcome = self.stub.run_main({"capture-02": {"__append_driver": 1}})
+        self.assertRefused(outcome, "profile-binary-changed")
+
+    def test_driver_uuid_that_differs_from_the_report_is_refused(self):
+        self.stub.driver_uuid = "00000000-0000-0000-0000-000000000000"
+        self.assertRefused(self.stub.run_main(), "uuid-mismatch")
+
+    def test_fixture_that_is_not_the_pinned_image_is_refused(self):
+        self.stub.fixture.write_bytes(b"a different image")
+        self.assertRefused(self.stub.run_main(), "image-sha-mismatch")
+        self.assertEqual(self.stub.sampler_calls, 0)
+
+    def test_missing_driver_is_refused_before_any_launch(self):
+        outcome = self.stub.run_main(driver="build/stub/absent")
+        self.assertRefused(outcome, "driver-missing")
+        self.assertEqual(self.stub.run_dirs(), [])
+
+    def test_refused_run_keeps_raw_evidence_but_never_a_receipt(self):
+        outcome = self.stub.run_main({"capture-02": {"frame_sha256": "e" * 64}})
+        self.assertRefused(outcome, "guest-output-mismatch")
+        dirs = self.stub.run_dirs()
+        self.assertEqual(len(dirs), 1)
+        records = sorted(path.name for path in (dirs[0] / "records").iterdir())
+        self.assertIn("capture-01.sample.txt", records)
+        self.assertFalse((dirs[0] / profile.RECEIPT_NAME).exists())
+
+    def test_real_subprocess_path_runs_the_stub_sampler_through_run_bounded(self):
+        clean = self.stub.run_main(real_sampler=True)
+        self.assertEqual(clean.code, 0, clean.err)
+        self.assertEqual(self.stub.sampler_calls, 0, "the fake sampler must not have run")
+        receipt = json.loads(clean.receipts[0].read_text())
+        self.assertEqual(receipt["capture_count"], 2)
+        failed = self.stub.run_main(real_sampler=True, sampler_fails=True)
+        self.assertEqual(failed.code, 2, failed.err)
+        self.assertIn("sampler-failed", failed.err)
+        self.assertEqual(len(failed.receipts), 1, "only the clean run left a receipt")
+
+
+class FreshCloneTests(unittest.TestCase):
+    def test_capture_refuses_first_and_creates_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests/gates").mkdir(parents=True)
+            for name in ("phase35_benchmark.py", "phase41_measure.py", "phase43_profile.py"):
+                shutil.copy2(GATES / name, root / "tests/gates" / name)
+            env = dict(os.environ)
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            done = subprocess.run(
+                [sys.executable, "-B", "tests/gates/phase43_profile.py", "capture"],
+                cwd=str(root), capture_output=True, text=True, timeout=60, env=env)
+            self.assertEqual(done.returncode, 2, done.stderr)
+            self.assertIn("private-evidence-missing", done.stderr)
+            self.assertIn("local-only", done.stderr)
+            self.assertIn(measure.FIXTURE_RELATIVE, done.stderr)
+            self.assertEqual(done.stdout, "")
+            self.assertNotIn("Traceback", done.stderr)
+            self.assertFalse((root / "private").exists())
+            self.assertFalse((root / "build").exists())
 
 
 if __name__ == "__main__":

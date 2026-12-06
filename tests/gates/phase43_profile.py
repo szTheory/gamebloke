@@ -278,6 +278,9 @@ def kill_group(child: "subprocess.Popen[bytes]") -> None:
         child.wait(timeout=10)
     except subprocess.TimeoutExpired:
         pass
+    for pipe in (child.stdout, child.stderr):
+        if pipe is not None:
+            pipe.close()
 
 
 def spawn_driver(argv: Sequence[str], root: Path) -> "subprocess.Popen[bytes]":
