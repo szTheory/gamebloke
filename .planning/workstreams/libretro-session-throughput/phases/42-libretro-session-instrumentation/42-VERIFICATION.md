@@ -1,6 +1,6 @@
 ---
 phase: 42-libretro-session-instrumentation
-verified: 2026-12-05T00:00:00Z
+verified: 2026-12-05T12:00:00Z
 status: passed
 score: 4/4 must-haves verified
 covered_files:
@@ -23,8 +23,9 @@ covered_files:
   - "tests/gates/libretro_session.cmake"
   - "tests/gates/libretro_session_controls.cmake"
   - "tests/gates/libretro_session_oracle.cmake"
+  - "tests/gates/libretro_session_validate.cmake"
   - "tests/libretro_session.c"
-covered_digest: "v4:sha256:ebd8dceac2c7dccdf568606be7968d7c3911bd123d85e66b9da538dca3322043"
+covered_digest: "v4:sha256:c515f64f5f05bbea616d8e80e99fd75edd14a2142fd01935477b885b7dbea067"
 behavior_unverified: 0
 overrides_applied: 0
 ---
@@ -33,7 +34,7 @@ overrides_applied: 0
 
 **Phase Goal:** A machine-checkable Libretro session report says how fast the built core runs the Arkanoid fixture against real time, and what it does when it cannot keep up, without claiming playability or audible output.
 **Status:** passed
-**Re-verification:** No
+**Re-verification:** Yes - after code-review fixes 307e3c0 (memory-id probe in tests/libretro_session.c) and d235da8 (doc-claim scoping in the controls twin); no gaps previously. Rebuilt (no work to do), #557 and #558 re-run and passed on the current tree.
 
 ## Observable Truths
 
