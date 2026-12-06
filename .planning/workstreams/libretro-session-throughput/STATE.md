@@ -4,18 +4,18 @@ milestone: v13.0
 milestone_name: Session Measurement and In-Game Throughput
 current_phase: 44
 current_phase_name: Golden Sun Stop Attribution
-current_plan: 4
+current_plan: 5
 status: executing
-stopped_at: Completed 44-03-PLAN.md
-last_updated: "2026-12-06T16:37:33.153Z"
+stopped_at: Completed 44-04-PLAN.md
+last_updated: "2026-12-06T16:41:24.271Z"
 last_activity: 2026-12-06
-last_activity_desc: Completed 44-03 CI registration
-state_head: 073f27c69653f3fa05bb77746f9dbcbf5cbb9e70
+last_activity_desc: Completed 44-04 G4 options note mechanism
+state_head: dc65671e9dac187fcac26361f54bf5e6ef7e0dbd
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 28
-  completed_plans: 18
+  completed_plans: 19
 ---
 
 # Project State
@@ -30,12 +30,12 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 ## Current Position
 
 Phase: 44 of 44 (Golden Sun Stop Attribution)
-Current Plan: 4
+Current Plan: 5
 Total Plans in Phase: 13
 Status: Executing
-Last activity: 2026-12-06 — Completed 44-03 CI registration
+Last activity: 2026-12-06 — Completed 44-04 G4 options note mechanism
 
-Progress: [██████░░░░] 64% (phase 44: 3 of 13 plans; phase 43: 9 of 9; phase 42: 6 of 6)
+Progress: [███████░░░] 68% (phase 44: 4 of 13 plans; phase 43: 9 of 9; phase 42: 6 of 6)
 
 ## Progress
 
@@ -65,6 +65,7 @@ No plans completed yet in v13.0.
 | Phase 44 P01 | 25min | 2 tasks | 2 files |
 | Phase 44 P02 | 40min | 3 tasks | 2 files |
 | Phase 44 P03 | 15min | 2 tasks | 4 files |
+| Phase 44 P04 | 35min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -82,6 +83,7 @@ No plans completed yet in v13.0.
 
 - [Phase 43-09]: In-game profile documented in docs/verification.md from the tracked record (verdict promote, both leaves kept); hermetic DocsTests tie the section to 43-DECISION.md; phase gate green on a clean tree (diagnostics-arm, fast script, ci, hygiene; asan via the 43-08 container pass). Local-network flakiness in the pinned-source fetch caused transient witness failures, not a code issue.
 - [Phase 44]: 44-02: render-record validates its own output before writing; Observations table is a pure function of the header
+- [Phase 44]: 44-04: blocked record with rom_sha256 not-run renders the digest as omitted; header missing decision/status/gate refused as options-status
 
 ### Pending Todos
 
@@ -94,8 +96,8 @@ None.
 
 ## Session Continuity
 
-**Last session:** 2026-12-06T16:37:33.089Z
-**Stopped At:** Completed 44-03-PLAN.md
+**Last session:** 2026-12-06T16:41:24.209Z
+**Stopped At:** Completed 44-04-PLAN.md
 **Resume File:** None
 
 ## Operator Next Steps
