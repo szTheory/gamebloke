@@ -367,11 +367,43 @@
 ### Cost Observations
 - Model mix and session count were not recorded.
 
+## Milestone: v13.0 — Session Measurement and In-Game Throughput
+
+**Shipped:** 2026-12-06
+**Phases:** 3 | **Plans:** 28
+
+### What Was Built
+- A headless Libretro session consumer, JSON report and oracle-backed validator with stalled, throttled, sink-starved and corrupted-image controls, and docs that state the slower-than-real-time behavior without a playability or audio claim.
+- An in-game profile harness (three bound captures), a decision record that promoted two leaves above the 20 percent bar, and two bounded fixes with identical guest work (6 of 6 matched pairs each, medians 33.07 and 52.16 percent, scoped to this fixture and host class).
+- A local owner-authorized Golden Sun trace under host-enforced save denial that names the first stop (Thumb SWI 0x0b), and an owner-pending G4 options note with no BIOS or HLE code.
+
+### What Worked
+- Profiling the real workload first showed copy and zero work, not emulation logic, was the cost; promote-or-stop against a fixed bar kept the fixes bounded.
+- Recording the first stop as separate observations (loader, stop, frame, presentation) turned an owner-reported black screen into a decision input.
+- Review rounds with paired mutation controls caught real defects in every phase before merge.
+
+### What Was Inefficient
+- Fixture fetches from a single host time out intermittently and produced transient red runs.
+- STATE.md body drifted (stale progress and next steps) because `state advance-plan` reported `plan_position_unreadable`; it was hand-fixed at close.
+- Phase 42 VALIDATION.md was never reconciled by validate-phase.
+
+### Patterns Established
+- Local-only evidence, validator and hermetic unit test in CI; owner-pending decision notes marked `blocking-human`.
+- One bounded change per promoted leaf, kept only on equal guest work and a verified matched-pair gain.
+
+### Key Lessons
+1. Profile the actual in-game workload before optimizing; the largest leaves were allocator-level copies, not guest logic.
+2. A black screen is an observation; name the first stop before choosing BIOS, HLE or hardware work.
+3. Hand-reconcile STATE.md when a state verb fails, and run validate-phase before the audit.
+
+### Cost Observations
+- Model mix and session count were not recorded.
+
 ---
 
 ## Cross-Milestone Trends
 
-Nine milestone entries are recorded in this retrospective. Each established that evidence must be bound to the exact claim and that missing observations stay open instead of being inferred from adjacent results.
+Ten milestone entries are recorded in this retrospective. Each established that evidence must be bound to the exact claim and that missing observations stay open instead of being inferred from adjacent results.
 
 ### Process Evolution
 
@@ -387,6 +419,7 @@ Nine milestone entries are recorded in this retrospective. Each established that
 | v10.0 | Not recorded | 4 complete | Candidate promotion now requires distinct evidence, admission, and measured recurring cost; no new fixture was justified. |
 | v11.0 | Not recorded | 4 complete | Verified fixture-specific speedup landed; audit-driven gap closure decoupled the canonical route from unrelated owner edits. |
 | v12.0 | Not recorded | 3 complete | A semantic in-game witness and its matched-pair measurement landed with a fresh-clone-safe gate contract; no BIOS-none stop was met. |
+| v13.0 | Not recorded | 3 complete | A Libretro session report, two verified bounded speedups on one fixture, and a named first Golden Sun stop (SWI) with the G4 decision left to the owner. |
 
 ### Cumulative Quality
 

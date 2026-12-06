@@ -5,11 +5,11 @@ milestone_name: Session Measurement and In-Game Throughput
 current_phase: 44
 current_phase_name: Golden Sun Stop Attribution
 current_plan: 13
-status: completed
-stopped_at: Phase 44 complete — all phases complete
-last_updated: "2026-12-06T17:50:06.576Z"
+status: Awaiting next milestone
+stopped_at: Milestone v13.0 completed and archived
+last_updated: "2026-12-06T19:00:00.000Z"
 last_activity: 2026-12-06
-last_activity_desc: Phase 44 complete
+last_activity_desc: Milestone v13.0 completed and archived
 state_head: a4ace7df019915b3bf7c113b5c8cc617b77bd473
 progress:
   total_phases: 3
@@ -26,26 +26,24 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-05)
 
 **Core value:** Deterministic, observable, evidence-backed machine behavior where every result says exactly what it proves and what it does not.
-**Current focus:** Phase 42, Libretro Session Instrumentation
+**Current focus:** Awaiting next milestone (v13.0 shipped 2026-12-06)
 
 ## Current Position
 
-Phase: 44 of 44 (Golden Sun Stop Attribution)
-Current Plan: Not started
-Total Plans in Phase: 13
-Status: All phases complete
-Last activity: 2026-12-06 — Phase 44 complete
+Phase: Milestone v13.0 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-12-06 — Milestone v13.0 completed and archived
 
 Progress: [██████████] 100% (phase 44: 13 of 13 plans; phase 43: 9 of 9; phase 42: 6 of 6)
 
 ## Progress
 
-**Phases Complete:** 0 of 3
+**Phases Complete:** 3 of 3
 **Current Plan:** N/A
 
 ## Performance Metrics
 
-No plans completed yet in v13.0.
 **Per-Plan Metrics:**
 
 | Plan | Duration | Tasks | Files |
@@ -98,15 +96,18 @@ None.
 
 ### Blockers/Concerns
 
-- Phase 44 needs host-enforced save denial established before launch; `sandbox-exec` was refused in v9. If it cannot be established, TRACE-01 is recorded as blocked.
-- Real-time target is unstated by the owner; the 20% bar and the "no cheap win" stop rule bound the throughput work.
+- G4 BIOS/HLE choice is a `blocking-human` owner gate (44-G4-OPTIONS.md, owner-pending); no BIOS or HLE code exists.
+- Real-time target is unstated by the owner.
+- Non-blocking v13.0 tech debt is listed in ROADMAP.md ("Open items carried from v13.0").
 
 ## Session Continuity
 
 **Last session:** 2026-12-06T17:24:43.283Z
-**Stopped At:** Phase 44 complete — all phases complete
+**Stopped At:** Milestone v13.0 completed and archived
 **Resume File:** None
 
 ## Operator Next Steps
 
-- Discuss phase 42 with /gsd-discuss-phase 42, then /gsd-plan-phase 42
+- Owner: read `phases/44-golden-sun-stop-attribution/44-G4-OPTIONS.md` and make the G4 BIOS/HLE decision (`blocking-human`).
+- Start the next milestone with /gsd-new-milestone (refresh the rolling roadmap first).
+- Optional housekeeping: /gsd-cleanup to archive phase directories 42-44.
