@@ -4288,7 +4288,7 @@ static bool gbl_cpu_build_time_operations(
         unit->timing_prepared = false;
         return false;
     }
-    *prepared_time = candidate;
+    gbl_machine_time_preview_assign(prepared_time, &candidate);
     *time_status = GBL_TIME_STATUS_OK;
     return true;
 }
@@ -4833,7 +4833,7 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             { 0 }
         };
         gbl_time_operation time_operations[GBL_TIME_OPERATION_MAX] = { { 0 } };
-        gbl_machine_time_preview prepared_time = { 0 };
+        gbl_machine_time_preview prepared_time;
         size_t time_operation_count = 0u;
         size_t trace_record_count = 0u;
         size_t staged_audio_bytes = 0u;
@@ -5131,6 +5131,9 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             run_result.reason = gbl_cpu_stop_result(machine->cpu.stop_reason);
             break;
         }
+        /* Everything but the ignored row-capture tail is defined before the
+         * builder publishes into it (see gbl_machine_time_preview_reset). */
+        gbl_machine_time_preview_reset(&prepared_time);
         if (!gbl_cpu_build_time_operations(
                 machine, &unit, time_operations, &time_operation_count,
                 &prepared_time, &time_status)) {

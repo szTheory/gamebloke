@@ -2,21 +2,21 @@
 gsd_state_version: "1.0"
 milestone: v13.0
 milestone_name: Session Measurement and In-Game Throughput
-current_phase: 43
-current_phase_name: In-Game Profile and Bounded Fix
-current_plan: 6
+current_phase: 44
+current_phase_name: Golden Sun Stop Attribution
+current_plan: 9
 status: planning
-stopped_at: Phase 42 complete, ready to plan Phase 43
-last_updated: "2026-12-06T01:51:22.519Z"
-last_activity: 2026-12-05
-last_activity_desc: Phase 42 complete, transitioned to Phase 43
-state_head: 07c28fd46ca606c536b722a38f2e3083c9f1ce3f
+stopped_at: Phase 43 complete, ready to plan Phase 44
+last_updated: "2026-12-06T05:31:54.290Z"
+last_activity: 2026-12-06
+last_activity_desc: Phase 43 complete, transitioned to Phase 44
+state_head: 019e172b3573d5a71b0b24edcdc7c244ab4c40ce
 progress:
   total_phases: 3
-  completed_phases: 1
-  total_plans: 6
-  completed_plans: 6
-  percent: 33
+  completed_phases: 2
+  total_plans: 15
+  completed_plans: 15
+  percent: 67
 ---
 
 # Project State
@@ -30,13 +30,13 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 
 ## Current Position
 
-Phase: 43 of 44 (In-Game Profile and Bounded Fix)
+Phase: 44 of 44 (Golden Sun Stop Attribution)
 Current Plan: Not started
-Total Plans in Phase: 6
+Total Plans in Phase: 9
 Status: Ready to plan
-Last activity: 2026-12-05 — Phase 42 complete, transitioned to Phase 43
+Last activity: 2026-12-06 — Phase 43 complete, transitioned to Phase 44
 
-Progress: [███░░░░░░░] 33% (phase 42: 6 of 6 plans)
+Progress: [███████░░░] 67% (phase 43: 9 of 9 plans; phase 42: 6 of 6)
 
 ## Progress
 
@@ -55,6 +55,14 @@ No plans completed yet in v13.0.
 | Phase 42 P04 | 30min | 2 tasks | 4 files |
 | Phase 42 P05 | 25min | 1 tasks | 2 files |
 | Phase 42 P06 | 20min | 2 tasks | 4 files |
+| Phase 43 P01 | 40min | 2 tasks | 2 files |
+| Phase 43 P02 | 45min | 3 tasks | 2 files |
+| Phase 43 P03 | 20min | 2 tasks | 4 files |
+| Phase 43 P04 | 40min | 2 tasks | 2 files |
+| Phase 43 P06 | 30min | 3 tasks | 2 files |
+| Phase 43 P07 | 90min | 3 tasks | 3 files |
+| Phase 43 P08 | 60min | 3 tasks | 3 files |
+| Phase 43 P09 | 45min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -64,8 +72,13 @@ No plans completed yet in v13.0.
 - [Owner 2026-12-05]: BIOS/HLE authority (G4) stays deferred until the Golden Sun trace names the first SWI or stop.
 - [Roadmap]: Three phases, 11/11 requirements mapped. Phase 43 stops with a recorded "no cheap win" if no leaf clears 20%; PROF-03 is conditional.
 - [Roadmap]: Phase 43 depends on Phase 42 (session ratio is the baseline); Phase 44 is independent and local-only.
+- [Phase 43-07]: memmove leaf fixed by copying only the live ppu_row_captures prefix when publishing a prepared time preview; kept on a verified gain (6 of 6 pairs, median 33.07 percent, this fixture, Darwin arm64 host class, Release core profile only).
+- [Phase 43-08]: bzero leaf fixed by no longer zeroing the ignored ppu_row_captures tail of the time-preview candidate where it leaves through the assign helper (events and input_events tails stay zeroed); kept on a verified gain (6 of 6 pairs, median 52.16 percent, this fixture, Darwin arm64 host class, Release core profile only).
 - [Phase 42]: [42-02] video_frame_ok maps to oracle capture_state 2/0: frame delivery, not capture completeness
 - [Phase 42]: [42-04] offered_total counts frames offered for the first time (batch length minus carried backlog) so queued_end is the real queue backlog
+- [Phase 43]: [43-06] PROF-03 triggered with only the planned leaves; compare result is a local characterization rule (median gain above baseline spread), no CI constant
+
+- [Phase 43-09]: In-game profile documented in docs/verification.md from the tracked record (verdict promote, both leaves kept); hermetic DocsTests tie the section to 43-DECISION.md; phase gate green on a clean tree (diagnostics-arm, fast script, ci, hygiene; asan via the 43-08 container pass). Local-network flakiness in the pinned-source fetch caused transient witness failures, not a code issue.
 
 ### Pending Todos
 
@@ -78,8 +91,8 @@ None.
 
 ## Session Continuity
 
-**Last session:** 2026-12-06T01:08:43.358Z
-**Stopped At:** Phase 42 complete, ready to plan Phase 43
+**Last session:** 2026-12-06T03:22:16.987Z
+**Stopped At:** Phase 43 complete, ready to plan Phase 44
 **Resume File:** None
 
 ## Operator Next Steps

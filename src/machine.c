@@ -3025,12 +3025,52 @@ static bool gbl_dma_sound_binding_valid(
     return true;
 }
 
-static void gbl_machine_time_copy_preview(
+/* reset and assign split the preview at ppu_row_captures: a head copy/zero
+ * over [0, ppu_row_captures) and a tail over [ppu_memory_write_count, end).
+ * Pin the field order they assume so a field inserted between the array and
+ * ppu_memory_write_count (or a moved array) fails the build instead of being
+ * silently skipped. */
+_Static_assert(offsetof(gbl_machine_time_preview, ppu_row_capture_count) <
+                   offsetof(gbl_machine_time_preview, ppu_row_captures),
+               "ppu_row_capture_count must precede ppu_row_captures");
+_Static_assert(offsetof(gbl_machine_time_preview, ppu_memory_write_count) >=
+                   offsetof(gbl_machine_time_preview, ppu_row_captures) +
+                       sizeof(((gbl_machine_time_preview *)0)
+                                  ->ppu_row_captures),
+               "ppu_memory_write_count must follow the ppu_row_captures array");
+_Static_assert(offsetof(gbl_machine_time_preview, ppu_memory_write_count) -
+                       (offsetof(gbl_machine_time_preview, ppu_row_captures) +
+                        sizeof(((gbl_machine_time_preview *)0)
+                                   ->ppu_row_captures)) <
+                   _Alignof(size_t),
+               "no field may sit between ppu_row_captures and "
+               "ppu_memory_write_count");
+
+/* Zero every byte of a time preview except the ppu_row_captures array (the
+ * dominant 28 KB of the struct). The head (through ppu_row_capture_count) and
+ * the trailing memory-write fields end up exactly as a whole-struct zero would
+ * leave them, including the events and input_events tails that the commit path
+ * copies back in full. Entries of ppu_row_captures at or beyond
+ * ppu_row_capture_count keep their prior bytes: every reader bounds the array
+ * by the count and the writer zeroes an entry before filling it. Use only
+ * where the preview is published through gbl_machine_time_preview_assign,
+ * which copies just the live prefix of that array. */
+void gbl_machine_time_preview_reset(gbl_machine_time_preview *preview)
+{
+    gbl_machine_clear_bytes(preview, offsetof(gbl_machine_time_preview,
+                                              ppu_row_captures));
+    gbl_machine_clear_bytes(
+        (uint8_t *)preview +
+            offsetof(gbl_machine_time_preview, ppu_memory_write_count),
+        sizeof(*preview) -
+            offsetof(gbl_machine_time_preview, ppu_memory_write_count));
+}
+
+static void gbl_machine_time_load_preview(
     const gbl_machine *machine, gbl_machine_time_preview *preview)
 {
     size_t index;
 
-    *preview = (gbl_machine_time_preview){ 0 };
     preview->master_cycles = machine->master_cycles;
     preview->next_event_sequence = machine->next_event_sequence;
     preview->interrupt_flags = machine->interrupt_flags;
@@ -3079,6 +3119,23 @@ static void gbl_machine_time_copy_preview(
         preview->input_events[index] = machine->input_events[index];
     }
     gbl_dma_bind_sound_channels(preview);
+}
+
+static void gbl_machine_time_copy_preview(
+    const gbl_machine *machine, gbl_machine_time_preview *preview)
+{
+    *preview = (gbl_machine_time_preview){ 0 };
+    gbl_machine_time_load_preview(machine, preview);
+}
+
+/* Same candidate as gbl_machine_time_copy_preview, except the ignored tail of
+ * ppu_row_captures is not zeroed. For candidates that leave only through
+ * gbl_machine_time_preview_assign. */
+static void gbl_machine_time_copy_preview_for_assign(
+    const gbl_machine *machine, gbl_machine_time_preview *preview)
+{
+    gbl_machine_time_preview_reset(preview);
+    gbl_machine_time_load_preview(machine, preview);
 }
 
 static uint32_t gbl_dma_source_mask(uint8_t channel)
@@ -3724,6 +3781,39 @@ static gbl_time_status gbl_preview_bus_write(
     return GBL_TIME_STATUS_OK;
 }
 
+/* Publish a successfully prepared candidate into a caller-owned preview.
+ * Only the live prefix of ppu_row_captures (the dominant array) is copied;
+ * entries at or beyond ppu_row_capture_count keep the caller's prior bytes.
+ * Every reader bounds the array by the count and the writer zeroes an entry
+ * before filling it, so those bytes are never observed. Called only on the
+ * success path: a refused prepare leaves the destination untouched. */
+void gbl_machine_time_preview_assign(
+    gbl_machine_time_preview *destination,
+    const gbl_machine_time_preview *source)
+{
+    const size_t live = source->ppu_row_capture_count;
+    size_t index;
+
+    if (live > GBL_PPU_ROW_CAPTURE_MAX) {
+        *destination = *source;
+        return;
+    }
+    gbl_machine_copy_bytes(destination, source,
+                           offsetof(gbl_machine_time_preview,
+                                    ppu_row_captures));
+    for (index = 0u; index < live; ++index) {
+        destination->ppu_row_captures[index] =
+            source->ppu_row_captures[index];
+    }
+    gbl_machine_copy_bytes(
+        (uint8_t *)destination +
+            offsetof(gbl_machine_time_preview, ppu_memory_write_count),
+        (const uint8_t *)source +
+            offsetof(gbl_machine_time_preview, ppu_memory_write_count),
+        sizeof(*source) -
+            offsetof(gbl_machine_time_preview, ppu_memory_write_count));
+}
+
 static gbl_time_status gbl_machine_prepare_operations_audio_internal(
     const gbl_machine *machine,
     const gbl_time_operation *operations,
@@ -3748,7 +3838,7 @@ static gbl_time_status gbl_machine_prepare_operations_audio_internal(
         (staging == NULL && staging_capacity != 0u)) {
         return GBL_TIME_STATUS_INVALID_ARGUMENT;
     }
-    gbl_machine_time_copy_preview(machine, &candidate);
+    gbl_machine_time_copy_preview_for_assign(machine, &candidate);
     for (index = 0u; index < operation_count; ++index) {
         const gbl_time_operation *operation = &operations[index];
         uint64_t target;
@@ -3820,7 +3910,7 @@ static gbl_time_status gbl_machine_prepare_operations_audio_internal(
     candidate.audio_fifo_reset_mask_prepared =
         candidate.audio_fifo_reset_mask;
     gbl_dma_bind_sound_channels(&candidate);
-    *preview = candidate;
+    gbl_machine_time_preview_assign(preview, &candidate);
     if (staged_bytes_out != NULL) {
         *staged_bytes_out = staged_bytes;
     }
