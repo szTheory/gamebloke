@@ -21,8 +21,8 @@
 
 ### Golden Sun stop attribution
 
-- [ ] **TRACE-01**: A local run of the owner's Golden Sun file under the existing authorization (BIOS-none, no saves, host-prevented save access) reports loader admission, guest stop reason, valid-frame status and presentation separately.
-- [ ] **TRACE-02**: The record names the first SWI number (or other stop) and any save-device access, with the exact build and profile.
+- [x] **TRACE-01**: A local run of the owner's Golden Sun file under the existing authorization (BIOS-none, no saves, host-prevented save access) reports loader admission, guest stop reason, valid-frame status and presentation separately.
+- [x] **TRACE-02**: The record names the first SWI number (or other stop) and any save-device access, with the exact build and profile.
 - [ ] **TRACE-03**: A decision note lists the options the evidence opens for the owner's G4 decision and adds no BIOS or HLE code.
 
 ## v2 Requirements
@@ -51,8 +51,8 @@ Deferred, not in the current roadmap: BIOS-less SWI/HLE, backup media, test-ROM 
 | PROF-02 | Phase 43 | Complete |
 | PROF-03 | Phase 43 | Complete (both promoted leaves fixed and measured: 43-07, 43-08) |
 | PROF-04 | Phase 43 | Complete |
-| TRACE-01 | Phase 44 | Pending |
-| TRACE-02 | Phase 44 | Pending |
+| TRACE-01 | Phase 44 | Complete |
+| TRACE-02 | Phase 44 | Complete |
 | TRACE-03 | Phase 44 | Pending |
 
 **Coverage:**
