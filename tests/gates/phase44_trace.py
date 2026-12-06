@@ -17,6 +17,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -49,7 +50,9 @@ CONTROL_KINDS = ("arm-swi", "thumb-swi")
 CONTROL_ROM_SIZE = 512
 PRIVATE_DEPENDENT_COMMANDS = frozenset()
 PRIVATE_FREE_COMMANDS = frozenset({"observe", "write-control-roms", "render-record",
-                                   "synthetic-observation", "validate-record"})
+                                   "synthetic-observation", "validate-record",
+                                   "render-options", "validate-options",
+                                   "check-no-code-change"})
 
 OBSERVATION_SCHEMA = "gamebloke.phase44-observation/1"
 CONTROL_IDS = (
@@ -1249,6 +1252,346 @@ def validate_record(text: str) -> str:
         + header["loader_admission"]
 
 
+# ---------------------------------------------------------------------------------------
+# G4 options note (hermetic: derived from one validated record; decides nothing)
+# ---------------------------------------------------------------------------------------
+
+OUTCOME_CLASSES = ("swi-stop", "swi-stop-after-backup", "bios-exception-stop", "core-stop",
+                   "no-stop-within-budget", "loader-refusal", "blocked")
+G4 = "G4 owner decision"
+G4_RIGHTS = "G4 owner decision plus rights"
+OWNER = "owner decision"
+NO_GATE = "none"
+OPTION_COLUMNS = ("option", "text", "needs", "does_not_establish", "gate")
+OTHER_COLUMNS = ("class", "option ids")
+OPTIONS_SECTIONS = ("Evidence", "Options for this outcome", "Other outcome classes",
+                    "Boundaries")
+OPTIONS_HEADER_KEYS = ("schema", "outcome_class", "trace_outcome", "trace_stop", "decision",
+                       "status", "gate")
+NO_SERVICE_LIMIT = "no service identity, compatibility, accuracy or playability claim"
+OPTION_TAXONOMY = {
+    "swi-stop": (
+        ("S1", "Author a BIOS-less SWI or HLE path for the named service subset, replay the "
+               "same route and advance to the next first stop.",
+         "A G4 owner decision on authored BIOS-stub code, a profile change and a new gated "
+         "plan.",
+         "Not that the named subset is the one service the game needs, and " + NO_SERVICE_LIMIT
+         + ".", G4),
+        ("S2", "Take an owner-supplied BIOS file as a runtime input through a BIOS-support "
+               "profile.",
+         "A G4 owner decision, a rights confirmation beyond the 2026-11-30 file permission and "
+         "a new profile.",
+         "Not rights beyond file identity and local use, and " + NO_SERVICE_LIMIT + ".",
+         G4_RIGHTS),
+        ("S3", "Defer BIOS work and take the BIOS-free hardware floor of timer, DMA and IRQ "
+               "test-ROM suites.",
+         "A rights review for each suite and an owner choice of suites.",
+         "Not that the game runs, and nothing about this game's first stop.", OWNER),
+        ("S4", "Stop with the evidence recorded.", "Nothing further.",
+         "Not any next step; the first stop stays unattributed beyond the recorded location.",
+         NO_GATE)),
+    "swi-stop-after-backup": (
+        ("B1", "Model backup media first, with a persistence policy kept outside the "
+               "deterministic core, then replay.",
+         "An owner decision on the save-file stance and a new plan.",
+         "Not that the game has or lacks a save device, and not that the SWI stop is resolved.",
+         OWNER),
+        ("B2", "Address the SWI stop first and revisit backup after.",
+         "A G4 owner decision on authored BIOS-stub code.",
+         "Not that backup access is harmless, and " + NO_SERVICE_LIMIT + ".", G4),
+        ("B3", "Stop with the evidence recorded.", "Nothing further.",
+         "Not any next step; backup-region access stays an unresolved observation.", NO_GATE)),
+    "bios-exception-stop": (
+        ("E1", "Author the BIOS exception entry and dispatch surface for the named exception, "
+               "a different surface from a SWI service.",
+         "A G4 owner decision on authored BIOS-stub code and a new gated plan.",
+         "Not that the named exception is the only one the game raises, and "
+         + NO_SERVICE_LIMIT + ".", G4),
+        ("E2", "Take an owner-supplied BIOS file as a runtime input through a BIOS-support "
+               "profile.",
+         "A G4 owner decision, a rights confirmation beyond the 2026-11-30 file permission and "
+         "a new profile.",
+         "Not rights beyond file identity and local use, and " + NO_SERVICE_LIMIT + ".",
+         G4_RIGHTS),
+        ("E3", "Defer BIOS work and take the BIOS-free hardware floor of timer, DMA and IRQ "
+               "test-ROM suites.",
+         "A rights review for each suite and an owner choice of suites.",
+         "Not that the game runs, and nothing about this game's first stop.", OWNER),
+        ("E4", "Stop with the evidence recorded.", "Nothing further.",
+         "Not any next step; the exception stays unattributed beyond the recorded location.",
+         NO_GATE)),
+    "core-stop": (
+        ("C1", "Investigate the named instruction or bus stop as CPU or bus core work, which "
+               "does not open G4.",
+         "An owner decision on scope and a new plan.",
+         "Not that the stop is a core defect rather than a guest need, and " + NO_SERVICE_LIMIT
+         + ".", OWNER),
+        ("C2", "Stop with the evidence recorded.", "Nothing further.",
+         "Not any next step; the stop stays unattributed beyond the recorded reason.",
+         NO_GATE)),
+    "no-stop-within-budget": (
+        ("R1", "Extend the cycle bound under the retail-triage useful-continuing-progress rule "
+               "and replay with the same save-denial controls.",
+         "An owner decision on the larger bound and a replay under the same authorization.",
+         "Not that the guest makes progress or ever stops, and no frame, timing or "
+         "compatibility claim.", OWNER),
+        ("R2", "Investigate the valid-frame reason named by the capture contract.",
+         "An owner decision on scope and a new plan.",
+         "Not what a frontend would show and not that the valid-frame reason is a defect.",
+         OWNER),
+        ("R3", "Stop with the evidence recorded.", "Nothing further.",
+         "Not any next step; the budget outcome stays the only observation.", NO_GATE)),
+    "loader-refusal": (
+        ("L1", "Not a guest finding: fix the input or harness and replay under the same "
+               "authorization.",
+         "A readable, admitted input and an unchanged authorization.",
+         "Not any guest behavior; the guest did not run.", NO_GATE),
+        ("L2", "Stop with the evidence recorded.", "Nothing further.",
+         "Not any guest finding; the loader refusal is the only observation.", NO_GATE)),
+    "blocked": (
+        ("K1", "Restore the missing precondition (start Docker, make the pinned base image "
+               "available, make the file readable) and replay unchanged.",
+         "The named precondition restored and an unchanged replay.",
+         "Not any guest behavior; no guest was observed.", NO_GATE),
+        ("K2", "Owner approves an alternative host-enforced save-denial mechanism.",
+         "An owner decision and a new control proof.",
+         "Not that the alternative mechanism denies saves until its controls pass.", OWNER),
+        ("K3", "Keep the trace blocked.", "Nothing further.",
+         "Not any guest finding; the blocked reason is the only observation.", NO_GATE)),
+}
+BOUNDARY_BULLETS = (
+    "No BIOS, HLE or save code was added by this phase.",
+    "The 2026-11-30 permission for the local BIOS file covers file identity and local runtime "
+    "input only; it does not authorize BIOS support, a profile change, or clearing G4.",
+    "G4 remains an owner-gated decision on authored BIOS-stub code; this note lists options "
+    "and decides nothing.",
+    "A SWI comment field names where the Gamebloke core stopped without a BIOS; it does not "
+    "name the service and establishes no compatibility, accuracy or playability.",
+    "Presentation, including the owner's black screen, was not observed by this phase.")
+DIGEST_OMITTED = ("The ROM digest is omitted from the tracked record and kept only in private "
+                  "evidence; recording it is an owner-visible choice.")
+DIGEST_RECORDED = ("The ROM digest in the trace record identifies the file and proves "
+                   "identity, not rights; recording it was an owner-visible choice.")
+PENDING_BULLET = ("Pending, blocking-human: the owner chooses among the options above after "
+                  "reading this note.")
+NO_CODE_SENTENCE = "No BIOS, HLE or save code was added by this phase."
+DECISION_PHRASES = ("we will", "we recommend", "i recommend", "recommended",
+                    "recommend adopting", "should adopt", "should implement",
+                    "should choose", "should build", "decided", "selected option",
+                    "preferred option", "best option")
+CLAIM_VERBS = r"(?:implemented|added|wrote|written|shipped|included)"
+CLAIM_SUBJECT = r"(?:BIOS|HLE|stub)"
+BIOS_CLAIM = re.compile(r"\b%s\b.{0,60}\b%s\b|\b%s\b.{0,60}\b%s\b"
+                        % (CLAIM_VERBS, CLAIM_SUBJECT, CLAIM_SUBJECT, CLAIM_VERBS),
+                        re.IGNORECASE)
+BASE_REV = re.compile(r"^[0-9a-f]{7,40}$")
+CODE_PATHS = ("src", "include", "runner", "adapters")
+
+
+def options_refusal(code: str, detail: str) -> TraceError:
+    return refuse(code, detail)
+
+
+def _digest_bullet(header: Dict[str, str]) -> str:
+    return DIGEST_RECORDED if HASH_RE.match(header["rom_sha256"]) else DIGEST_OMITTED
+
+
+def boundary_bullets(header: Dict[str, str]) -> List[str]:
+    return list(BOUNDARY_BULLETS) + [_digest_bullet(header), PENDING_BULLET]
+
+
+def outcome_class(header: Dict[str, str]) -> str:
+    """Recompute the G4 outcome class from a parsed record header."""
+    if header["outcome"] == "blocked":
+        return "blocked"
+    if header["loader_admission"].startswith("refused"):
+        return "loader-refusal"
+    kind = header["first_stop_kind"]
+    if kind == "none":
+        return "no-stop-within-budget"
+    if kind == "other":
+        return "bios-exception-stop" if header["stop_reason"].startswith("no-bios-") \
+            else "core-stop"
+    if header["backup_region_access"] == "observed":
+        return "swi-stop-after-backup"
+    return "swi-stop"
+
+
+def _option_ids(klass: str) -> List[str]:
+    return [item[0] for item in OPTION_TAXONOMY[klass]]
+
+
+def _evidence_bullets(header: Dict[str, str]) -> List[str]:
+    keys = ["first_stop_kind"]
+    for key in ("swi_isa", "swi_comment", "stop_pc"):
+        if header[key] not in (NA, NR):
+            keys.append(key)
+    out = ["- %s: %s" % (key, header[key]) for key in keys]
+    out.append("- backup_region_access: %s (%s)" % (header["backup_region_access"],
+                                                    header["backup_scope"]))
+    out.append("- loader_admission: " + header["loader_admission"])
+    out.append("- build_commit: " + header["build_commit"])
+    out.append("- profile: " + header["profile"])
+    out.append("- rom_sha256: " + (header["rom_sha256"] if HASH_RE.match(header["rom_sha256"])
+                                   else "omitted"))
+    return out
+
+
+def render_options_from_header(header: Dict[str, str]) -> str:
+    klass = outcome_class(header)
+    blocked = header["outcome"] == "blocked"
+    lines = ["---", "schema: " + OPTIONS_SCHEMA, "outcome_class: " + klass,
+             "trace_outcome: " + header["outcome"],
+             "trace_stop: " + (header["blocked_reason"] if blocked else header["stop_reason"]),
+             "decision: owner-pending", "status: blocking-human", "gate: G4", "---", "",
+             "## Evidence", ""]
+    lines += _evidence_bullets(header)
+    lines += ["", "## Options for this outcome", ""]
+    lines += _table(OPTION_COLUMNS, [list(item) for item in OPTION_TAXONOMY[klass]])
+    lines += ["", "## Other outcome classes", ""]
+    lines += _table(OTHER_COLUMNS, [[name, " ".join(_option_ids(name))]
+                                    for name in OUTCOME_CLASSES if name != klass])
+    lines += ["", "## Boundaries", ""]
+    lines += ["- " + bullet for bullet in boundary_bullets(header)]
+    return "\n".join(lines) + "\n"
+
+
+def render_options(record_text: str) -> str:
+    """Render the options note from a record that first passes validate_record."""
+    validate_record(record_text)
+    header = parse_record(record_text)[0]
+    return render_options_from_header(header)
+
+
+def _parse_options(text: str) -> Any:
+    def bad(detail: str) -> TraceError:
+        return options_refusal("options-malformed", detail)
+
+    if not text.endswith("\n"):
+        raise bad("the note does not end in a newline")
+    lines = text[:-1].split("\n")
+    if not lines or lines[0] != "---" or "---" not in lines[1:]:
+        raise bad("front matter is missing or unclosed")
+    close = lines.index("---", 1)
+    header: Dict[str, str] = {}
+    order: List[str] = []
+    for line in lines[1:close]:
+        found = HEADER_RE.match(line)
+        if found is None:
+            raise bad("a header line is not 'key: value'")
+        order.append(found.group(1))
+        header[found.group(1)] = found.group(2)
+    if order != list(OPTIONS_HEADER_KEYS):
+        raise bad("header keys differ from the fixed ordered set")
+    sections: Dict[str, List[str]] = {}
+    names: List[str] = []
+    current: Optional[str] = None
+    for line in lines[close + 1:]:
+        if line.startswith("## "):
+            current = line[3:]
+            names.append(current)
+            sections[current] = []
+        elif line == "":
+            continue
+        elif current is None:
+            raise bad("text before the first section")
+        else:
+            sections[current].append(line)
+    if names != list(OPTIONS_SECTIONS):
+        raise bad("sections differ from the fixed ordered set")
+    tables: Dict[str, List[List[str]]] = {}
+    for name, columns in (("Options for this outcome", OPTION_COLUMNS),
+                          ("Other outcome classes", OTHER_COLUMNS)):
+        rows = sections[name]
+        try:
+            head = [_split_row(rows[0]), _split_row(rows[1])] if len(rows) >= 2 else None
+            parsed = [_split_row(row) for row in rows[2:]]
+        except TraceError:
+            raise bad(name + " table is not pipe delimited")
+        if head is None or head[0] != list(columns) or head[1] != ["---"] * len(columns):
+            raise bad(name + " table columns are wrong")
+        if any(len(row) != len(columns) for row in parsed):
+            raise bad(name + " table row width is wrong")
+        tables[name] = parsed
+    for name in ("Evidence", "Boundaries"):
+        if any(not line.startswith("- ") for line in sections[name]):
+            raise bad(name + " holds a non-bullet line")
+    return header, sections, tables
+
+
+def validate_options(record_text: str, options_text: str) -> str:
+    """Recompute the whole note from the record; refuse any difference with a stable code."""
+    validate_record(record_text)
+    record_header = parse_record(record_text)[0]
+    klass = outcome_class(record_header)
+    expected = render_options_from_header(record_header)
+    # options-hygiene
+    bad = HOME_PATTERN.search(options_text) is not None \
+        or CREDENTIAL_PATTERN.search(options_text) is not None \
+        or CREDENTIAL_ASSIGN.search(options_text) is not None
+    for found in EMAIL_PATTERN.finditer(options_text):
+        if EMAIL_ALLOWED.search(found.group(0)) is None:
+            bad = True
+    if bad:
+        raise options_refusal("options-hygiene", "the note holds a home path, an email "
+                              "address or a credential-shaped token")
+    pinned = {"- " + bullet for bullet in boundary_bullets(record_header)}
+    for line in options_text.split("\n"):
+        if line in pinned:
+            continue
+        lowered = line.lower()
+        if any(phrase in lowered for phrase in DECISION_PHRASES):
+            raise options_refusal("options-decision-language",
+                                  "a line settles or recommends a choice for the owner")
+        if BIOS_CLAIM.search(line) is not None:
+            raise options_refusal("options-bios-claim", "a line claims BIOS, HLE or stub code "
+                                  "was implemented, added or shipped")
+    header, sections, tables = _parse_options(options_text)
+    if header["decision"] != "owner-pending" or header["status"] != "blocking-human" \
+            or header["gate"] != "G4":
+        raise options_refusal("options-status", "decision, status or gate differs from "
+                              "owner-pending, blocking-human, G4")
+    others = [row[0] for row in tables["Other outcome classes"]]
+    if header["outcome_class"] != klass \
+            or others != [name for name in OUTCOME_CLASSES if name != klass]:
+        raise options_refusal("options-class-mismatch", "the outcome class or the other-class "
+                              "table differs from the class recomputed from the record")
+    rows = tables["Options for this outcome"]
+    if any(not row[3].strip() for row in rows) or [row[0] for row in rows] != _option_ids(klass):
+        raise options_refusal("options-does-not-establish", "an option row lacks a "
+                              "does_not_establish cell or the option ids differ from the "
+                              "taxonomy")
+    if sections["Boundaries"] != sorted_pinned(boundary_bullets(record_header)):
+        raise options_refusal("options-boundaries", "a pinned Boundaries bullet is missing, "
+                              "changed or duplicated")
+    if options_text != expected:
+        raise options_refusal("options-differs", "the note differs from the note rendered "
+                              "from the record")
+    return klass
+
+
+def sorted_pinned(bullets: Sequence[str]) -> List[str]:
+    return ["- " + bullet for bullet in bullets]
+
+
+def check_no_code_change(base: str, repo: Optional[Path] = None) -> List[str]:
+    """Paths under src, include, runner and adapters changed between base and HEAD."""
+    if BASE_REV.match(base) is None:
+        raise options_refusal("options-base-invalid", "the base revision is not 7 to 40 "
+                              "lowercase hex characters")
+    root = repo if repo is not None else Path(__file__).resolve().parents[2]
+    try:
+        done = subprocess.run(
+            ["git", "diff", "--name-only", base, "HEAD", "--"] + list(CODE_PATHS),
+            cwd=str(root), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
+            check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise options_refusal("options-git-failed", "git could not run: %s" % type(exc).__name__)
+    if done.returncode != 0:
+        raise options_refusal("options-git-failed", "git diff failed for the base revision")
+    return [line for line in done.stdout.decode("utf-8", "replace").split("\n") if line]
+
+
 def canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, indent=2, ensure_ascii=True, allow_nan=False)
 
@@ -1306,6 +1649,42 @@ def command_validate_record(args: argparse.Namespace) -> int:
     return 0
 
 
+def _read_text(path: str, label: str, code: str) -> str:
+    raw = read_regular(Path(path), STDOUT_LIMIT, label)
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise refuse(code, "the %s is not UTF-8" % label)
+
+
+def command_render_options(args: argparse.Namespace) -> int:
+    text = render_options(_read_text(args.record, "record file", "record-malformed"))
+    try:
+        fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except OSError as exc:
+        raise refuse("options-write-failed", "output: %s" % exc.strerror)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+        stream.write(text)
+    os.chmod(args.out, 0o644)
+    return 0
+
+
+def command_validate_options(args: argparse.Namespace) -> int:
+    klass = validate_options(_read_text(args.record, "record file", "record-malformed"),
+                             _read_text(args.options, "options file", "options-malformed"))
+    print("validate-options ok")
+    print("outcome_class=" + klass)
+    return 0
+
+
+def command_check_no_code_change(args: argparse.Namespace) -> int:
+    changed = check_no_code_change(args.base)
+    if changed:
+        raise refuse("options-code-changed", "changed paths: " + " ".join(changed))
+    print("no-code-change ok")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1328,6 +1707,18 @@ def build_parser() -> argparse.ArgumentParser:
     render.add_argument("--observation", required=True)
     render.add_argument("--out", required=True)
     render.set_defaults(handler=command_render_record)
+    render_opt = sub.add_parser("render-options", help="render the G4 options note")
+    render_opt.add_argument("--record", required=True)
+    render_opt.add_argument("--out", required=True)
+    render_opt.set_defaults(handler=command_render_options)
+    check_opt = sub.add_parser("validate-options", help="recompute and validate the note")
+    check_opt.add_argument("--record", required=True)
+    check_opt.add_argument("--options", required=True)
+    check_opt.set_defaults(handler=command_validate_options)
+    nocode = sub.add_parser("check-no-code-change",
+                            help="list changed code paths between a base revision and HEAD")
+    nocode.add_argument("--base", required=True)
+    nocode.set_defaults(handler=command_check_no_code_change)
     return parser
 
 
