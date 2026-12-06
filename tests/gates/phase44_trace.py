@@ -1482,6 +1482,9 @@ def _parse_options(text: str) -> Any:
         order.append(found.group(1))
         header[found.group(1)] = found.group(2)
     if order != list(OPTIONS_HEADER_KEYS):
+        if any(order == [k for k in OPTIONS_HEADER_KEYS if k != gone]
+               for gone in ("decision", "status", "gate")):
+            raise options_refusal("options-status", "a decision, status or gate line is missing")
         raise bad("header keys differ from the fixed ordered set")
     sections: Dict[str, List[str]] = {}
     names: List[str] = []

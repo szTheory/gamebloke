@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import phase44_testutil as testutil
 import phase44_trace as trace
 
 ARM_SHA = "0c1fd1f1ea4d8cc99524a4ec2c318144eb3aeb9c841af22bb942a146341eb724"
@@ -1038,6 +1039,271 @@ class CompatTests(unittest.TestCase):
         planted = "x = y." + "remove" + "prefix(" + "'a')"
         self.assertIsNotNone(self.pattern().search(planted))
         self.assertIsNotNone(self.pattern().search("v: li" + "st[int] = []"))
+
+
+def options_record(klass: str) -> str:
+    """A validated record text whose header recomputes to the named outcome class."""
+    kinds = {"swi-stop": "executed-arm", "no-stop-within-budget": "executed-timeout",
+             "core-stop": "executed-other-stop", "loader-refusal": "executed-refused",
+             "blocked": "blocked-docker-unavailable"}
+    if klass in kinds:
+        return rendered(kinds[klass])
+    obs = trace.synthetic_observation("executed-arm")
+    if klass == "swi-stop-after-backup":
+        obs["attempts"][2]["observed"]["backup"] = trace._backup(1, sram=1)
+    else:
+        for item in obs["attempts"]:
+            item["observed"]["attempt"]["reason"] = "no-bios-irq"
+            item["observed"]["attempt"]["termination"] = "no-bios-irq"
+        obs["attempts"][1]["observed"]["exception"] = None
+    return trace.render_record(obs)
+
+
+def options_note(klass: str) -> str:
+    return trace.render_options(options_record(klass))
+
+
+def row_cell_edit(note: str, option: str, column: int, value: str) -> str:
+    lines = note.split("\n")
+    hits = [i for i, line in enumerate(lines) if line.startswith("| %s | " % option)]
+    assert len(hits) == 1, option
+    cells = lines[hits[0]][2:-2].split(" | ")
+    cells[column] = value
+    lines[hits[0]] = "| " + " | ".join(cells) + " |"
+    out = "\n".join(lines)
+    assert out != note
+    return out
+
+
+def options_cases() -> List[Any]:
+    base = options_note("swi-stop")
+    bullet = "- The 2026-11-30 permission for the local BIOS file covers"
+    return [
+        ("decision changed", edit(base, "decision: owner-pending", "decision: option-S1"),
+         "options-status"),
+        ("status approved", edit(base, "status: blocking-human", "status: approved"),
+         "options-status"),
+        ("status missing", drop_line(base, "status: "), "options-status"),
+        ("gate changed", edit(base, "gate: G4\n", "gate: none\n"), "options-status"),
+        ("class forged", edit(base, "outcome_class: swi-stop", "outcome_class: core-stop"),
+         "options-class-mismatch"),
+        ("other classes row removed", drop_line(base, "| core-stop | "),
+         "options-class-mismatch"),
+        ("does_not_establish emptied", row_cell_edit(base, "S1", 3, ""),
+         "options-does-not-establish"),
+        ("does_not_establish blank", row_cell_edit(base, "S2", 3, " "),
+         "options-does-not-establish"),
+        ("option row removed", drop_line(base, "| S3 | "), "options-does-not-establish"),
+        ("boundary deleted", drop_line(base, "- G4 remains an owner-gated"),
+         "options-boundaries"),
+        ("boundary reworded", edit(base, "- No BIOS, HLE or save code was added by this phase.",
+                                   "- No BIOS, HLE or save code is planned by this phase."),
+         "options-boundaries"),
+        ("permission softened", edit(base, "it does not authorize BIOS support, a profile "
+                                     "change, or clearing G4.", "it does not authorize "
+                                     "BIOS support."), "options-boundaries"),
+        ("permission widened", base + "- The permission also covers BIOS support.\n",
+         "options-boundaries"),
+        ("permission bullet deleted", drop_line(base, bullet), "options-boundaries"),
+        ("recommendation appended", base + "We recommend adopting S1.\n",
+         "options-decision-language"),
+        ("selected option appended", base + "The selected option is S2.\n",
+         "options-decision-language"),
+        ("implementation claim appended", base + "The HLE stub was added.\n",
+         "options-bios-claim"),
+        ("claim before subject", base + "We shipped an HLE layer.\n", "options-bios-claim"),
+        ("home path appended", base + "See " + HOME_EXAMPLE + " for details.\n",
+         "options-hygiene"),
+        ("extra header key", edit(base, "gate: G4\n---", "gate: G4\nextra: x\n---"),
+         "options-malformed"),
+        ("hand-written paragraph", base + "This is a hand-written paragraph.\n",
+         "options-malformed"),
+        ("section removed", drop_line(base, "## Other outcome classes"),
+         "options-malformed"),
+        ("no trailing newline", base[:-1], "options-malformed"),
+        ("evidence value changed", edit(base, "- swi_isa: arm", "- swi_isa: thumb"),
+         "options-differs"),
+        ("option text changed", row_cell_edit(base, "S4", 1, "Stop and go on."),
+         "options-differs"),
+    ]
+
+
+class OptionsTests(RefusalCase):
+    def test_classes_are_the_taxonomy_keys(self) -> None:
+        self.assertEqual(list(trace.OPTION_TAXONOMY), list(trace.OUTCOME_CLASSES))
+        self.assertEqual(len(trace.OUTCOME_CLASSES), 7)
+
+    def test_every_class_renders_validates_and_round_trips(self) -> None:
+        for klass in trace.OUTCOME_CLASSES:
+            with self.subTest(klass=klass):
+                record = options_record(klass)
+                header = trace.parse_record(record)[0]
+                self.assertEqual(trace.outcome_class(header), klass)
+                note = trace.render_options(record)
+                self.assertEqual(note, trace.render_options(record))
+                self.assertEqual(trace.validate_options(record, note), klass)
+                self.assertIn("outcome_class: %s\n" % klass, note)
+
+    def test_fixed_header_and_boundaries(self) -> None:
+        for klass in trace.OUTCOME_CLASSES:
+            note = options_note(klass)
+            for line in ("decision: owner-pending", "status: blocking-human", "gate: G4"):
+                self.assertEqual(note.split("\n").count(line), 1)
+            self.assertEqual(note.count("No BIOS, HLE or save code was added by this phase."), 1)
+            self.assertEqual(note.count("does not authorize BIOS support"), 1)
+            self.assertEqual(note.count(trace.PENDING_BULLET), 1)
+
+    def test_digest_sentence_follows_the_record(self) -> None:
+        self.assertIn(trace.DIGEST_OMITTED, options_note("swi-stop"))
+        self.assertIn(trace.DIGEST_RECORDED, trace.render_options(rendered("executed-thumb")))
+        self.assertIn(trace.DIGEST_OMITTED, options_note("blocked"))
+
+    def test_blocked_class_covers_open_failures(self) -> None:
+        for kind in ("blocked-rom-missing", "blocked-rom-unreadable"):
+            header = trace.parse_record(rendered(kind))[0]
+            self.assertEqual(trace.outcome_class(header), "blocked")
+
+    def test_taxonomy_invariants(self) -> None:
+        seen: List[str] = []
+        forbidden = re.compile(r"\b(implemented|added|wrote|written|shipped|included)\b", re.I)
+        risky = re.compile(r"BIOS[- ]support|HLE|stub", re.I)
+        for klass, items in trace.OPTION_TAXONOMY.items():
+            self.assertIn(NONE_GATE, [item[4] for item in items], klass)
+            for ident, text, needs, limit, gate in items:
+                seen.append(ident)
+                self.assertTrue(needs.strip() and limit.strip(), ident)
+                self.assertGreater(len(limit), 20, ident)
+                self.assertNotIn(" | ", text + needs + limit + gate)
+                for cell in (text, needs, limit, gate):
+                    self.assertIsNone(forbidden.search(cell), ident)
+                if risky.search(text) or risky.search(needs):
+                    self.assertTrue(gate.startswith("G4 owner decision"), ident)
+        self.assertEqual(len(seen), len(set(seen)))
+
+    def test_mutation_battery(self) -> None:
+        record = options_record("swi-stop")
+        pristine = options_note("swi-stop")
+        for name, text, code in options_cases():
+            with self.subTest(case=name):
+                self.assertNotEqual(text, pristine)
+                self.refusal(lambda: trace.validate_options(record, text), code)
+
+    def test_note_against_a_record_of_another_class(self) -> None:
+        note = options_note("swi-stop")
+        for klass in trace.OUTCOME_CLASSES:
+            if klass == "swi-stop":
+                continue
+            with self.subTest(klass=klass):
+                self.refusal(lambda: trace.validate_options(options_record(klass), note),
+                             "options-class-mismatch")
+
+    def test_every_options_code_is_exercised(self) -> None:
+        source = Path(trace.__file__).read_text()
+        in_module = set(re.findall(r'"(options-[a-z-]+)"', source))
+        exercised = {code for _, _, code in options_cases()}
+        exercised.update(["options-write-failed", "options-base-invalid", "options-git-failed",
+                          "options-code-changed"])
+        self.assertEqual(in_module - exercised, set())
+        self.assertGreaterEqual(len(in_module - {"options-write-failed"}), 9)
+
+    def test_invalid_record_is_refused_first(self) -> None:
+        note = options_note("swi-stop")
+        bad = edit(rendered("executed-arm"), "swi_comment: 0x0b0000", "swi_comment: 0x0c0000")
+        self.refusal(lambda: trace.validate_options(bad, note), "record-swi-mismatch")
+        self.refusal(lambda: trace.render_options(bad), "record-swi-mismatch")
+
+    def test_cli_render_validate_and_never_overwrite(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            record = Path(tmp) / "r.md"
+            record.write_text(rendered("executed-arm"))
+            out = Path(tmp) / "n.md"
+            sink = io.StringIO()
+            with contextlib.redirect_stdout(sink):
+                self.assertEqual(trace.main(["render-options", "--record", str(record),
+                                             "--out", str(out)]), 0)
+                self.assertEqual(trace.main(["validate-options", "--record", str(record),
+                                             "--options", str(out)]), 0)
+            self.assertIn("validate-options ok", sink.getvalue())
+            self.assertEqual(out.stat().st_mode & 0o777, 0o644)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(trace.main(["render-options", "--record", str(record),
+                                             "--out", str(out)]), 2)
+            self.assertIn("options-write-failed", err.getvalue())
+            out.write_text(out.read_text().replace("owner-pending", "approved"))
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(trace.main(["validate-options", "--record", str(record),
+                                             "--options", str(out)]), 2)
+            self.assertIn("options-status", err.getvalue())
+
+    def test_commands_are_private_free(self) -> None:
+        for name in ("render-options", "validate-options", "check-no-code-change"):
+            self.assertIn(name, trace.PRIVATE_FREE_COMMANDS)
+
+    def test_note_text_is_hygienic_and_private_free(self) -> None:
+        for klass in trace.OUTCOME_CLASSES:
+            note = options_note(klass)
+            self.assertIsNone(trace.HOME_PATTERN.search(note))
+            self.assertIsNone(trace.CREDENTIAL_PATTERN.search(note))
+            self.assertNotIn("private/", note)
+
+
+NONE_GATE = "none"
+
+
+class NoCodeChangeTests(RefusalCase):
+    def test_changed_and_unchanged_ranges(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = testutil.make_temp_repo(Path(tmp) / "repo")
+            first = testutil.commit_files(repo, ["README.md", "src/a.c"], "first")
+            testutil.commit_files(repo, ["docs/notes.md"], "docs only")
+            self.assertEqual(trace.check_no_code_change(first, repo), [])
+            second = testutil.commit_files(repo, ["src/b.c", "runner/r.c"], "code")
+            self.assertEqual(trace.check_no_code_change(first, repo),
+                             ["runner/r.c", "src/b.c"])
+            self.assertEqual(trace.check_no_code_change(second[:12], repo), [])
+            testutil.commit_files(repo, ["adapters/x.c", "include/y.h"], "more code")
+            self.assertEqual(trace.check_no_code_change(second, repo),
+                             ["adapters/x.c", "include/y.h"])
+
+    def test_base_must_be_hex_before_git_runs(self) -> None:
+        for base in ("", "abc", "HEAD", "main", "0" * 41, "g" * 8, "--output=x", "abc123 x"):
+            with self.subTest(base=base):
+                self.refusal(lambda: trace.check_no_code_change(base), "options-base-invalid")
+
+    def test_unknown_revision_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = testutil.make_temp_repo(Path(tmp) / "repo")
+            testutil.commit_files(repo, ["README.md"], "first")
+            self.refusal(lambda: trace.check_no_code_change("a" * 40, repo), "options-git-failed")
+
+    def test_git_is_called_with_an_argument_list(self) -> None:
+        source = Path(trace.__file__).read_text()
+        self.assertNotIn("shell=" + "True", source)
+        self.assertIn('["git", "diff", "--name-only", base, "HEAD", "--"]', source)
+
+    def test_cli_reports_ok_and_changed_paths(self) -> None:
+        head = testutil.git(Path(trace.__file__).resolve().parents[2], "rev-parse", "HEAD").strip()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(trace.main(["check-no-code-change", "--base", head]), 0)
+        self.assertIn("no-code-change ok", out.getvalue())
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(trace.main(["check-no-code-change", "--base", "nothex"]), 2)
+        self.assertIn("options-base-invalid", err.getvalue())
+
+    def test_changed_paths_exit_code(self) -> None:
+        original = trace.check_no_code_change
+        trace.check_no_code_change = lambda base, repo=None: ["src/x.c"]
+        try:
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(trace.main(["check-no-code-change", "--base", "a" * 7]), 2)
+        finally:
+            trace.check_no_code_change = original
+        self.assertIn("options-code-changed", err.getvalue())
 
 
 if __name__ == "__main__":
