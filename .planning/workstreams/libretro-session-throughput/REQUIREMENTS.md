@@ -14,7 +14,7 @@
 
 ### In-game profile
 
-- [ ] **PROF-01**: A new, non-owner-pinned harness samples the in-game window (at least 3 s of guest time), with two or more captures bound to the receipt and driver digest.
+- [x] **PROF-01**: A new, non-owner-pinned harness samples the in-game window (at least 3 s of guest time), with two or more captures bound to the receipt and driver digest.
 - [ ] **PROF-02**: A decision record promotes or stops against the 20% leaf bar.
 - [ ] **PROF-03**: If promoted, one bounded change per leaf keeps guest cycles and digests identical; at least 6 matched Release pairs report the spread; the claim is scoped to this fixture, host and profile.
 - [ ] **PROF-04**: CI stays characterization-only, with no speed threshold.
@@ -47,7 +47,7 @@ Deferred, not in the current roadmap: BIOS-less SWI/HLE, backup media, test-ROM 
 | SESS-02 | Phase 42 | Complete |
 | SESS-03 | Phase 42 | Complete |
 | SESS-04 | Phase 42 | Complete |
-| PROF-01 | Phase 43 | Pending |
+| PROF-01 | Phase 43 | Complete |
 | PROF-02 | Phase 43 | Pending |
 | PROF-03 | Phase 43 | Pending (conditional on PROF-02 promote) |
 | PROF-04 | Phase 43 | Pending |
