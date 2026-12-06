@@ -4,18 +4,18 @@ milestone: v13.0
 milestone_name: Session Measurement and In-Game Throughput
 current_phase: 43
 current_phase_name: In-Game Profile and Bounded Fix
-current_plan: 7
+current_plan: 9
 status: executing
-stopped_at: Completed 43-06-PLAN.md
+stopped_at: Completed 43-08-PLAN.md
 last_updated: "2026-12-06T03:22:17.029Z"
 last_activity: 2026-12-05
-last_activity_desc: Completed 43-06 PROF-03 gate (triggered) and compare/build-variant instruments
+last_activity_desc: Completed 43-08 bzero leaf fix (improvement-verified, kept)
 state_head: c6c6e2ccc7fc9c0b27004cdfeb7d880c4250d2a5
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 15
-  completed_plans: 12
+  completed_plans: 14
 ---
 
 # Project State
@@ -30,12 +30,12 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 ## Current Position
 
 Phase: 43 of 44 (In-Game Profile and Bounded Fix)
-Current Plan: 8
+Current Plan: 9
 Total Plans in Phase: 9
 Status: Executing Phase 43
-Last activity: 2026-12-05 — Completed 43-07 memmove leaf fix (improvement-verified, kept; median gain 33.07 percent over 6 ABBA pairs, this fixture/host/profile only)
+Last activity: 2026-12-05 — Completed 43-08 bzero leaf fix (improvement-verified, kept; median gain 52.16 percent over 6 ABBA pairs, this fixture/host/profile only)
 
-Progress: [█████████░] 87% (phase 43: 7 of 9 plans; phase 42: 6 of 6)
+Progress: [█████████▓] 93% (phase 43: 8 of 9 plans; phase 42: 6 of 6)
 
 ## Progress
 
@@ -60,6 +60,7 @@ No plans completed yet in v13.0.
 | Phase 43 P04 | 40min | 2 tasks | 2 files |
 | Phase 43 P06 | 30min | 3 tasks | 2 files |
 | Phase 43 P07 | 90min | 3 tasks | 3 files |
+| Phase 43 P08 | 60min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -70,6 +71,7 @@ No plans completed yet in v13.0.
 - [Roadmap]: Three phases, 11/11 requirements mapped. Phase 43 stops with a recorded "no cheap win" if no leaf clears 20%; PROF-03 is conditional.
 - [Roadmap]: Phase 43 depends on Phase 42 (session ratio is the baseline); Phase 44 is independent and local-only.
 - [Phase 43-07]: memmove leaf fixed by copying only the live ppu_row_captures prefix when publishing a prepared time preview; kept on a verified gain (6 of 6 pairs, median 33.07 percent, this fixture, Darwin arm64 host class, Release core profile only).
+- [Phase 43-08]: bzero leaf fixed by no longer zeroing the ignored ppu_row_captures tail of the time-preview candidate where it leaves through the assign helper (events and input_events tails stay zeroed); kept on a verified gain (6 of 6 pairs, median 52.16 percent, this fixture, Darwin arm64 host class, Release core profile only).
 - [Phase 42]: [42-02] video_frame_ok maps to oracle capture_state 2/0: frame delivery, not capture completeness
 - [Phase 42]: [42-04] offered_total counts frames offered for the first time (batch length minus carried backlog) so queued_end is the real queue backlog
 - [Phase 43]: [43-06] PROF-03 triggered with only the planned leaves; compare result is a local characterization rule (median gain above baseline spread), no CI constant
@@ -86,7 +88,7 @@ None.
 ## Session Continuity
 
 **Last session:** 2026-12-06T03:22:16.987Z
-**Stopped At:** Completed 43-06-PLAN.md
+**Stopped At:** Completed 43-08-PLAN.md
 **Resume File:** None
 
 ## Operator Next Steps

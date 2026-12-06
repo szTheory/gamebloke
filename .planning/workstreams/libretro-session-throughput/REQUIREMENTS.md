@@ -16,7 +16,7 @@
 
 - [x] **PROF-01**: A new, non-owner-pinned harness samples the in-game window (at least 3 s of guest time), with two or more captures bound to the receipt and driver digest.
 - [x] **PROF-02**: A decision record promotes or stops against the 20% leaf bar.
-- [ ] **PROF-03**: If promoted, one bounded change per leaf keeps guest cycles and digests identical; at least 6 matched Release pairs report the spread; the claim is scoped to this fixture, host and profile.
+- [x] **PROF-03**: If promoted, one bounded change per leaf keeps guest cycles and digests identical; at least 6 matched Release pairs report the spread; the claim is scoped to this fixture, host and profile.
 - [x] **PROF-04**: CI stays characterization-only, with no speed threshold.
 
 ### Golden Sun stop attribution
@@ -49,7 +49,7 @@ Deferred, not in the current roadmap: BIOS-less SWI/HLE, backup media, test-ROM 
 | SESS-04 | Phase 42 | Complete |
 | PROF-01 | Phase 43 | Complete |
 | PROF-02 | Phase 43 | Complete |
-| PROF-03 | Phase 43 | Pending (conditional on PROF-02 promote) |
+| PROF-03 | Phase 43 | Complete (both promoted leaves fixed and measured: 43-07, 43-08) |
 | PROF-04 | Phase 43 | Complete |
 | TRACE-01 | Phase 44 | Pending |
 | TRACE-02 | Phase 44 | Pending |
