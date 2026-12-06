@@ -4,19 +4,19 @@ milestone: v13.0
 milestone_name: Session Measurement and In-Game Throughput
 current_phase: 43
 current_phase_name: In-Game Profile and Bounded Fix
-current_plan: 5
+current_plan: 6
 status: executing
-stopped_at: Completed 43-04-PLAN.md
+stopped_at: Completed 43-05-PLAN.md
 last_updated: "2026-12-06T03:12:41.386Z"
 last_activity: 2026-12-05
-last_activity_desc: Completed 43-04 decision record validator and generator
+last_activity_desc: Completed 43-05 real captures and decision record (verdict promote)
 state_head: 942b560968a4041cd81a055d06be6199ea1b91a7
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 15
-  completed_plans: 10
-  percent: 67
+  completed_plans: 11
+  percent: 73
 ---
 
 # Project State
@@ -31,12 +31,12 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 ## Current Position
 
 Phase: 43 of 44 (In-Game Profile and Bounded Fix)
-Current Plan: 5
+Current Plan: 6
 Total Plans in Phase: 9
 Status: Executing Phase 43
-Last activity: 2026-12-05 — Completed 43-04 decision record validator and generator
+Last activity: 2026-12-05 — Completed 43-05 real captures and decision record (verdict promote)
 
-Progress: [███████░░░] 67% (phase 43: 4 of 9 plans; phase 42: 6 of 6)
+Progress: [███████░░░] 73% (phase 43: 5 of 9 plans; phase 42: 6 of 6)
 
 ## Progress
 
