@@ -53,6 +53,14 @@ if(CASE STREQUAL "copy")
   gbl_expect_pass(
     COMMAND "${CMAKE_COMMAND}" "-DSERVICES=${f}" -P "${CHECK}"
     REGEX "hle: ok \\(1 entries\\)")
+  # A negation that attaches to the primary-source phrase is not a claim.
+  services_copy(f safe_ceiling)
+  gbl_json_mutate_set("${f}"
+    "\"secondary-source-qualified identity; no primary-source claim\""
+    services 0 evidence_ceiling)
+  gbl_expect_pass(
+    COMMAND "${CMAKE_COMMAND}" "-DSERVICES=${f}" -P "${CHECK}"
+    REGEX "hle: ok \\(1 entries\\)")
 
 elseif(CASE STREQUAL "bad_schema")
   services_copy(f schema)
@@ -117,6 +125,13 @@ elseif(CASE STREQUAL "bad_evidence_ceiling")
   services_copy(f equivalence)
   gbl_json_mutate_set("${f}"
     "\"secondary-source-qualified identity; equivalent to the Nintendo BIOS\""
+    services 0 evidence_ceiling)
+  expect_code(bad-evidence-ceiling "${f}")
+  # An unrelated negation in a later clause must not launder an unnegated
+  # equivalence claim.
+  services_copy(f crafted_equivalence)
+  gbl_json_mutate_set("${f}"
+    "\"Nintendo BIOS equivalence; not equivalent to a project stub\""
     services 0 evidence_ceiling)
   expect_code(bad-evidence-ceiling "${f}")
 

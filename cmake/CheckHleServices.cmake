@@ -79,30 +79,47 @@ function(gbl__hle_identity_sources doc idx)
 endfunction()
 
 # gbl__hle_evidence_ceiling(<doc> <index>): one service's evidence ceiling.
-# Reject a primary-source claim and a claimed Nintendo BIOS equivalence, but let
-# the negation phrase "no Nintendo BIOS equivalence" pass: match claim polarity,
-# not the bare word "Nintendo".
+# Reject a primary-source claim and a claimed Nintendo BIOS equivalence, but
+# accept a negation that attaches to the claim itself ("no primary-source
+# claim", "no Nintendo BIOS equivalence", "not equivalent to the Nintendo
+# BIOS"). An unrelated negation elsewhere must not launder an unnegated claim.
 function(gbl__hle_evidence_ceiling doc idx)
   gbl_json_string(ceiling "${doc}" services ${idx} evidence_ceiling)
   if("${ceiling}" STREQUAL "<missing>")
     gbl_finding(hle bad-evidence-ceiling "services[${idx}].evidence_ceiling")
     return()
   endif()
-  if("${ceiling}" MATCHES "primary[- ]source")
+
+  # Count every primary-source occurrence against the negated ones. A phrase
+  # that is not directly negated stays a claim even when another clause in the
+  # same string carries a negation.
+  string(REGEX MATCHALL "primary[- ]source" primary_all "${ceiling}")
+  string(REGEX MATCHALL
+    "(^|[^A-Za-z])(no|not|never|without)([- ]+[A-Za-z][A-Za-z-]*)*[- ]+primary[- ]source"
+    primary_negated "${ceiling}")
+  list(LENGTH primary_all primary_all_count)
+  list(LENGTH primary_negated primary_negated_count)
+  if(primary_all_count GREATER primary_negated_count)
     gbl_finding(hle bad-evidence-ceiling
       "services[${idx}].evidence_ceiling: primary-source claim")
     return()
   endif()
-  if("${ceiling}" MATCHES "[Nn]intendo" AND "${ceiling}" MATCHES "[Ee]quivalen")
-    # Accept a negated claim in either word order ("no Nintendo BIOS equivalence",
-    # "not equivalent to the Nintendo BIOS"); reject an unnegated one.
-    if(NOT "${ceiling}" MATCHES "(no|not|never|without)[- ]+[Nn]intendo"
-        AND NOT "${ceiling}" MATCHES
-          "(no|not|never|without)[- ]+[^;.]*[Ee]quivalen")
-      gbl_finding(hle bad-evidence-ceiling
-        "services[${idx}].evidence_ceiling: Nintendo BIOS equivalence")
+
+  # The equivalence negation must attach to the equivalence phrase in the same
+  # clause. A crafted "Nintendo BIOS equivalence; not equivalent to a stub"
+  # therefore stays a claim.
+  string(REGEX MATCHALL "[^;.]+" clauses "${ceiling}")
+  foreach(clause IN LISTS clauses)
+    if(clause MATCHES "[Nn]intendo" AND clause MATCHES "[Ee]quivalen")
+      if(NOT clause MATCHES
+            "(^|[^A-Za-z])(no|not|never|without)([- ]+[A-Za-z][A-Za-z-]*)*[- ]+[Nn]intendo"
+          AND NOT clause MATCHES
+            "(^|[^A-Za-z])(no|not|never|without)([- ]+[A-Za-z][A-Za-z-]*)*[- ]+[Ee]quivalen")
+        gbl_finding(hle bad-evidence-ceiling
+          "services[${idx}].evidence_ceiling: Nintendo BIOS equivalence")
+      endif()
     endif()
-  endif()
+  endforeach()
 endfunction()
 
 function(gbl_hle_services_read prefix file)
