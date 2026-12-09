@@ -38,13 +38,16 @@ created: "2026-12-09"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 46-01-01 | 01 | 1 | HLE-04 | — | Mask seam validates bits; mask 0 preserves the no-BIOS path | unit | `ctest --test-dir build/ci -R '^cpu\.hle$'` | ❌ W0 | ⬜ pending |
-| 46-02-01 | 02 | 2 | HLE-04 | — | ARM bits 23:16 and Thumb imm8 dispatch; condition-false no-op; correct return PC/ISA; unsupported named stop | unit | `ctest --test-dir build/ci -R '^cpu\.hle$'` | ❌ W0 | ⬜ pending |
-| 46-03-01 | 03 | 3 | HLE-05 | — | CpuSet copy/fill 16/32-bit, count 0, guard, unaligned, ignored bits, overlap; register/mode effects | unit | `ctest --test-dir build/ci -R '^cpu\.hle$'` | ❌ W0 | ⬜ pending |
-| 46-03-02 | 03 | 3 | HLE-06 | — | No vector fetch, no SVC/SPSR/bank change; documented cycle policy; no-BIOS control unchanged | unit | `ctest --test-dir build/ci -R '^cpu\.hle$'` | ❌ W0 | ⬜ pending |
-| 46-04-01 | 04 | 4 | HLE-07 | Tampering | Negative controls: HLE off, unknown SWI, guard writes nothing | unit/integration | `ctest --test-dir build/ci -R '^(cpu\.hle|runner\.unit)$'` | ❌ W0 | ⬜ pending |
-| 46-04-02 | 04 | 4 | HLE-07 | — | Two fresh processes produce identical trace/cycles/mailbox | integration | `ctest --test-dir build/ci -R '^hle\.determinism$'` | ❌ W0 | ⬜ pending |
-| 46-04-03 | 04 | 4 | HLE-07 | Tampering | C table ↔ `contracts/hle-services.json` parity | gate | `ctest --test-dir build/ci -R '^hle\.parity'` | ❌ W0 | ⬜ pending |
+| 46-01-01 | 01 | 1 | HLE-04 | Tampering | HLE seam validates the mask (unknown bits refused); Thumb `DF0B` count-1 16-bit copy through a non-timing write projector; mask 0 keeps the no-BIOS path | unit | `ctest --test-dir build/ci -R '^cpu\.hle$'` | ❌ W0 | ⬜ pending |
+| 46-01-02 | 01 | 1 | HLE-04 | Tampering | ARM bits 23:16 dispatch; condition-false no-op; unsupported-SWI stop; ARM return PC/ISA (T bit unchanged) | unit | `ctest --test-dir build/ci -R '^cpu\.hle$'` | ❌ W0 | ⬜ pending |
+| 46-02-01 | 02 | 2 | HLE-05 | Tampering | copy/fill 16/32-bit, control word, odd/ignored/unaligned/overlap; fill reads one fixed source unit at r0 | unit | `ctest --test-dir build/ci -R '^cpu\.hle$'` | ❌ W0 | ⬜ pending |
+| 46-02-02 | 02 | 2 | HLE-05, HLE-06 | Tampering | count-0 Z no-op; source guard terminal stop with Z before effects; r3=0x170, r0/r1 rule, r2/flags preserved; no SVC | unit | `ctest --test-dir build/ci -R '^cpu\.hle$'` | ❌ W0 | ⬜ pending |
+| 46-02-03 | 02 | 2 | HLE-06, HLE-07 | — | fixed cycle policy charged once via the time authority; no-BIOS control unchanged; trace/cycles/mailbox digest selector | unit | `ctest --test-dir build/ci -R '^(cpu\.hle|cpu\.hle\.determinism)$'` | ❌ W0 | ⬜ pending |
+| 46-03-01 | 03 | 3 | HLE-04, HLE-07 | Tampering | runner maps the exact `hle:cpuset` token only; setter failure is a harness failure; stop classification | unit/integration | `ctest --test-dir build/ci -R '^runner\.(unit|profile)$'` | ❌ W0 | ⬜ pending |
+| 46-03-02 | 03 | 3 | HLE-04, HLE-07 | — | runner stop rows (`unsupported-hle-swi`, `hle-cpuset-guard`); `hle:unknown` leaves HLE off | unit/integration | `ctest --test-dir build/ci -R '^runner\.(unit|profile)$'` | ❌ W0 | ⬜ pending |
+| 46-04-01 | 04 | 4 | HLE-07 | Tampering | C table ↔ `contracts/hle-services.json` parity (positive + five negatives) | gate | `ctest --test-dir build/ci -R '^gates\.hle\.parity'` | ❌ W0 | ⬜ pending |
+| 46-04-02 | 04 | 4 | HLE-07 | Tampering | two fresh processes: identical trace/cycles/mailbox; mutation control goes red | integration | `ctest --test-dir build/ci -R '^hle\.determinism$'` | ❌ W0 | ⬜ pending |
+| 46-04-03 | 04 | 4 | HLE-07 | — | lane inventories correct (ci/asan/hygiene); stale doc claims corrected | gate | `cmake --workflow --preset ci` + hygiene | ❌ W0 | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 

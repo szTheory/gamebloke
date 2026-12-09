@@ -640,47 +640,55 @@ Add the two HLE cases here and in `gbl_cpu_stop_result` (`src/cpu.c:4053-4082`).
 | A9 | The service identity and semantics are `secondary-source-qualified` (GBATEK + GBA BIOS Reference hardware audit), not primary-source-confirmed and not hardware-qualified. | Summary / State of the Art | Overstating the evidence would violate the project's evidence rules and the milestone ceiling. |
 | A10 | The runner's `--profile` reader remains grammar-only; unknown `hle:` names leave HLE off rather than causing a runner refusal. | Pitfall 12 | A runner refusal would add a new result vocabulary; the safe mapping keeps the existing result shape. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Guard/count-0 PC, cycle, and Z semantics**
    - What we know: the GBA BIOS Reference says count 0 returns with Z set and nothing transferred; the guard aborts with Z set; the project contract says "aborted transfer sets Z"; CONTEXT says count 0 is a no-op and adds a terminal `HLE_CPUSET_GUARD` stop.
    - What's unclear: whether the guard terminal stop should retire the SWI (PC = next instruction, dispatch cycles) or stop before execution (PC = SWI, 0 cycles/instructions); whether r3 is set on the abort paths.
    - Recommendation: count 0 continues with Z set and dispatch cycles; guard stops before execution at the SWI PC with 0 cycles/instructions and Z set; r3 = 0x170 only on successful transfers. Pin all three in the matrix. If the planner prefers retire-and-stop, document it and adjust the assertions.
+   - **Resolved (D-04 / A3):** count 0 continues with Z set and dispatch cycles; the guard stops terminally at the SWI PC with 0 cycles/instructions, Z set, and no writes; r3 = 0x170 only on successful transfers.
 
 2. **Register effects for the unmeasured combinations**
    - What we know: 16-bit copy leaves r0/r1/r2 unchanged; 32-bit fill advances r0 by 4 and r1 past the region; r3 = 0x170; r2/CPSR preserved on tested paths.
    - What's unclear: 16-bit fill and 32-bit copy were not individually measured; the page's "both" refers to the two named paths.
    - Recommendation: implement the addressing-mode rule in A1 and label the unmeasured combinations project-selected/secondary-source-qualified; add a comment citing the audit's open questions.
+   - **Resolved (A1):** addressing-mode rule adopted; 16-bit fill and 32-bit copy are labelled project-selected/secondary-source-qualified.
 
 3. **Unaligned policy**
    - What we know: the reference says 16-bit needs halfword alignment and 32-bit needs word alignment, with no explicit check; the ARM7TDMI forces alignment and misaligned use yields rotated/wrong data.
    - What's unclear: whether the HLE should align down, rotate, or byte-copy.
    - Recommendation: align down to the unit width, matching the CPU's existing ARM7 word/halfword policy (`src/cpu.c:1168-1183`); document it and pin the unaligned matrix.
+   - **Resolved (A2):** align each access down to the unit width.
 
 4. **Destination region scope**
    - What we know: the guard only checks the source; the Golden Sun route's destination is IWRAM; the test matrix can use EWRAM/IWRAM/ROM.
    - What's unclear: whether IO/VRAM/PRAM/OAM destinations need hardware side effects.
    - Recommendation: implement memory-region writes (EWRAM/IWRAM/ROM/PRAM/VRAM/OAM) and document IO/unmapped destinations as a project-selected no-op; keep the evidence ceiling explicit.
+   - **Resolved (A4):** memory-region writes through a public non-timing region-write projector (EWRAM/IWRAM direct; PRAM/VRAM/OAM lane-projected); IO/unmapped destinations a project-selected no-op.
 
 5. **Cycle constants**
    - What we know: the policy is fixed dispatch + per-unit; exact values are discretion.
    - What's unclear: the exact table.
    - Recommendation: start with 4 dispatch + 1/unit (16-bit) + 2/unit (32-bit); document the table near the seam and pin it in tests. The constants are cheap to retune later.
+   - **Resolved (D-05 / A5):** 4 dispatch + 1 per 16-bit unit + 2 per 32-bit unit, project-selected.
 
 6. **C table and parity-gate shape**
    - What we know: the locked decision is a hand-maintained C table plus a CMake parity gate.
    - What's unclear: the exact file/format and whether the gate is CMake or Python.
    - Recommendation: `src/hle_services.h` macro list + a Python unittest (`tests/gates/test_hle_parity.py`) registered in `ci_gates.cmake` for ci+hygiene; mutate copies for negative controls.
+   - **Resolved (D-06 / A8):** `src/hle_services.h` X-macro list + `tests/gates/test_hle_parity.py` (`gates.hle.parity.unit`) registered in ci+hygiene.
 
 7. **Determinism gate shape**
    - What we know: the existing `determinism.repeat.process` runs the runner twice and compares JSON/trace; it requires a fixture and positive cycles/instructions.
    - What's unclear: whether Phase 46 should add a tracked HLE-SWI fixture (Phase 47 scope) or use a core test binary.
    - Recommendation: add a `cpu_test hle.determinism` selector that builds the CpuSet image in memory and prints a deterministic digest; a small CMake gate runs the binary twice and compares. Phase 47 can add the runner-level owned-ROM twin.
+   - **Resolved:** `cpu_test hle.determinism` selector prints a trace/cycles/mailbox digest, with a `hle.determinism.mutated` one-source-byte-flipped twin; a ci/asan CMake gate compares two fresh processes and asserts the mutation goes red.
 
 8. **Documentation timing**
    - What we know: `docs/profile-agb-hle.md:44-47` and `docs/evidence-contract.md:484` become false after this phase.
    - What's unclear: whether Phase 46 or Phase 49 owns the edit.
    - Recommendation: include a small doc fix in Phase 46 so the checked-in narrative matches the shipped behavior; Phase 49 owns the final evidence-ceiling prose.
+   - **Resolved:** Phase 46 edits the two stale doc sentences (`docs/profile-agb-hle.md`, `docs/evidence-contract.md`); Phase 49 owns the final evidence-ceiling prose.
 
 ## Environment Availability
 
