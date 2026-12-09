@@ -64,6 +64,13 @@ if(NOT timer0_control_pass_supplied STREQUAL
   message(FATAL_ERROR
     "fixture-index: timer0-image-pair-required")
 endif()
+set(hle_cpuset_control_supplied FALSE)
+if(DEFINED GBL_CONTROL_HLE_CPUSET_IMAGE AND
+    NOT "${GBL_CONTROL_HLE_CPUSET_IMAGE}" STREQUAL "")
+  set(hle_cpuset_control_supplied TRUE)
+  get_filename_component(GBL_CONTROL_HLE_CPUSET_IMAGE
+    "${GBL_CONTROL_HLE_CPUSET_IMAGE}" ABSOLUTE)
+endif()
 if(timer0_control_pass_supplied)
   if(NOT DEFINED GBL_CONTROL_TIMER0_GENERATOR_COMPILER OR
       "${GBL_CONTROL_TIMER0_GENERATOR_COMPILER}" STREQUAL "")
@@ -206,6 +213,9 @@ if(NOT DEFINED GBL_CONTROL_MANIFEST OR "${GBL_CONTROL_MANIFEST}" STREQUAL "")
     list(APPEND control_ids
       synthetic-control-timer0-pass synthetic-control-timer0-disabled)
   endif()
+  if(hle_cpuset_control_supplied)
+    list(APPEND control_ids synthetic-control-hle-cpuset)
+  endif()
   foreach(control_id IN LISTS control_ids)
     set(control_channel_member "")
     set(control_license
@@ -289,6 +299,10 @@ if(NOT DEFINED GBL_CONTROL_MANIFEST OR "${GBL_CONTROL_MANIFEST}" STREQUAL "")
         "{\"spdx\": \"LicenseRef-Gamebloke-Synthetic-Control\", \"notices\": [\"tests/fixtures/timer0-NOTICE.md\"], \"redistributable\": \"unknown\"}")
       set(control_expected
         "{\"provenance_class\":\"project-authored\",\"dispute\":null}")
+    elseif(control_id STREQUAL "synthetic-control-hle-cpuset")
+      set(control_image "${GBL_CONTROL_HLE_CPUSET_IMAGE}")
+      set(control_source_path "generated/fixtures/owned-hle-cpuset.gba")
+      set(control_bios "none")
     else()
       set(control_image "${GBL_CONTROL_ZERO_CASE_IMAGE}")
       set(control_source_path "generated/fixtures/owned-arm-pass-zero-case.gba")
@@ -466,6 +480,10 @@ if(timer0_control_pass_supplied)
   list(APPEND control_checks
     "synthetic-control-timer0-pass|${GBL_CONTROL_TIMER0_IMAGE}"
     "synthetic-control-timer0-disabled|${GBL_CONTROL_TIMER0_DISABLED_IMAGE}")
+endif()
+if(hle_cpuset_control_supplied)
+  list(APPEND control_checks
+    "synthetic-control-hle-cpuset|${GBL_CONTROL_HLE_CPUSET_IMAGE}")
 endif()
 if(DEFINED GBL_CONTROL_REGISTER_ARM_ZERO_IMAGE AND
     NOT "${GBL_CONTROL_REGISTER_ARM_ZERO_IMAGE}" STREQUAL "")

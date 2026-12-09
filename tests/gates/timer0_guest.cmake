@@ -205,6 +205,7 @@ function(run_fixture_index root output_result output_stdout output_stderr pair_m
     "-DGBL_OUTPUT_ROOT=${root}"
     "-DGBL_ARTIFACT_ROOT=${BIN}"
     "-DGBL_CONTROL_IMAGE=${fixtures}/owned-arm-pass.gba"
+    "-DGBL_CONTROL_HLE_CPUSET_IMAGE=${fixtures}/owned-hle-cpuset.gba"
     "-DGBL_CONTROL_FAIL_IMAGE=${fixtures}/owned-arm-fail.gba"
     "-DGBL_CONTROL_SKIP_IMAGE=${fixtures}/owned-arm-pass.gba"
     "-DGBL_CONTROL_ZERO_CASE_IMAGE=${fixtures}/owned-arm-pass-zero-case.gba"

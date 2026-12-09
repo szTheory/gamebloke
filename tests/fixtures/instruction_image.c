@@ -564,6 +564,94 @@ static void make_exception_image(uint8_t image[IMAGE_SIZE], uint32_t opcode)
     put_u32(image, ARM_CODE_OFFSET, opcode);
 }
 
+enum {
+    HLE_CPUSET_MAILBOX_OFFSET = 0xC0u,
+    HLE_CPUSET_CODE_OFFSET = 0x138u,
+    HLE_CPUSET_DATA_OFFSET = 0x1B8u
+};
+
+static void arm_emit_unconditional_branch_to(arm_image_builder *builder,
+                                             size_t target)
+{
+    const int64_t delta =
+        (int64_t)target - (int64_t)(builder->cursor + 8u);
+    const int64_t word_offset = delta / 4;
+
+    arm_emit(builder, UINT32_C(0xEA000000) |
+                          ((uint32_t)word_offset & UINT32_C(0x00FFFFFF)));
+}
+
+/* ARM-only owned fixture: one 32-bit CpuSet copy and one 32-bit CpuSet fill
+ * through SWI 0x0B, verified in-guest before the five-word PASS mailbox.
+ * The mailbox lives first (reachable only by the success branch) and the
+ * instruction block starts after it, keeping the literal pool forward of the
+ * code and clear of the fixed source/fill data at HLE_CPUSET_DATA_OFFSET. */
+static bool make_hle_cpuset_image(uint8_t image[IMAGE_SIZE])
+{
+    arm_image_builder builder = { 0 };
+    const uint32_t copy_value = UINT32_C(0x55667788);
+    const uint32_t fill_value = UINT32_C(0x11223344);
+    const uint32_t copy_source =
+        UINT32_C(0x08000000) + HLE_CPUSET_DATA_OFFSET;
+    const uint32_t fill_source = copy_source + 4u;
+    const uint32_t copy_destination = UINT32_C(0x03001000);
+    const uint32_t fill_destination = UINT32_C(0x03001010);
+    const uint32_t copy_control = UINT32_C(0x04000001); /* 32-bit, 1 unit */
+    const uint32_t fill_control = UINT32_C(0x05000001); /* fill|32-bit, 1 */
+    const size_t fail_label = 0u;
+
+    memset(image, 0, IMAGE_SIZE);
+    put_direct_start_branch(image);
+    /* Redirect the entry branch to the CpuSet block after the mailbox. */
+    put_u32(image, ARM_ENTRY_OFFSET,
+            UINT32_C(0xEA000000) |
+                ((uint32_t)((HLE_CPUSET_CODE_OFFSET - 8u) / 4u)));
+    put_u32(image, HLE_CPUSET_DATA_OFFSET, copy_value);
+    put_u32(image, HLE_CPUSET_DATA_OFFSET + 4u, fill_value);
+
+    builder.image = image;
+    builder.cursor = HLE_CPUSET_CODE_OFFSET;
+    builder.okay = true;
+
+    /* CpuSet copy: r0 = ROM source, r1 = IWRAM destination, r2 = control. */
+    arm_load_literal(&builder, 0u, copy_source, ARM_CONDITION_AL);
+    arm_load_literal(&builder, 1u, copy_destination, ARM_CONDITION_AL);
+    arm_load_literal(&builder, 2u, copy_control, ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xEF0B0000)); /* SWI 0x0B CpuSet */
+
+    /* CpuSet fill: r0 addresses the fixed fill word, not the value itself. */
+    arm_load_literal(&builder, 0u, fill_source, ARM_CONDITION_AL);
+    arm_load_literal(&builder, 1u, fill_destination, ARM_CONDITION_AL);
+    arm_load_literal(&builder, 2u, fill_control, ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xEF0B0000));
+
+    /* In-guest verification of the copied and filled destination words. */
+    arm_load_literal(&builder, 3u, copy_destination, ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xE5934000)); /* LDR r4, [r3] */
+    arm_load_literal(&builder, 5u, copy_value, ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xE1540005)); /* CMP r4, r5 */
+    arm_branch(&builder, ARM_CONDITION_NE, fail_label, false);
+
+    arm_load_literal(&builder, 3u, fill_destination, ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xE5934000));
+    arm_load_literal(&builder, 5u, fill_value, ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xE1540005));
+    arm_branch(&builder, ARM_CONDITION_NE, fail_label, false);
+
+    arm_emit_unconditional_branch_to(&builder, HLE_CPUSET_MAILBOX_OFFSET);
+
+    /* A mismatch never writes PASS; it holds a bounded loop for the runner. */
+    arm_set_label(&builder, fail_label);
+    arm_emit(&builder, UINT32_C(0xEAFFFFFE));
+
+    if (!arm_finish(&builder)) {
+        return false;
+    }
+    put_arm_mailbox(image, HLE_CPUSET_MAILBOX_OFFSET, UINT32_C(2),
+                    UINT32_C(4801), true);
+    return true;
+}
+
 static void make_register_arm_image(uint8_t image[IMAGE_SIZE], uint32_t value)
 {
     memset(image, 0, IMAGE_SIZE);
@@ -639,6 +727,13 @@ static bool generate_all(const char *directory, bool include_local_timer0,
 
     make_exception_image(image, UINT32_C(0xEF000042)); /* SWI #0x42 */
     okay = write_image(directory, "owned-arm-swi.gba", image) && okay;
+
+    if (!make_hle_cpuset_image(image)) {
+        fputs("instruction-image: could not assemble HLE CpuSet guest\n",
+              stderr);
+        return false;
+    }
+    okay = write_image(directory, "owned-hle-cpuset.gba", image) && okay;
 
     make_exception_image(image, UINT32_C(0xE7F000F0));
     /* ARM ARM DDI0100I A3.16.5: architecturally undefined encoding. */
