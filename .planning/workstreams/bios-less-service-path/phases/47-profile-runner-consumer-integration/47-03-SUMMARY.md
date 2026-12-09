@@ -34,9 +34,10 @@ key-decisions:
 
 Added `contracts/hle-evidence.json` (schema `gamebloke.hle-evidence/1`) as the
 public HLE evidence bookkeeping authority. It lists the eight HLE check ids CI
-must run (`hle.lint`, `hle.parity`, `cpu.hle`, `cpu.hle.determinism`,
-`hle.determinism`, `hle.runner.cpuset`, `runner.unit`, `runner.relocation`) and
-pins the live `profiles/agb.json` at version 16 with SHA-256
+must run (`cpu.hle`, `cpu.hle.determinism`, `gates.hle.parity.unit`,
+`hle.determinism`, `hle.lint`, `hle.runner.cpuset`, `profile.lint.agb-hle`,
+`runner.relocation`) and pins the live `profiles/agb.json` at version 16 with
+SHA-256
 `13173b1bd1df6daae9a21d1f6eda122f3214547ccd47eb04b6afe0fd500fd12d`, and
 `profiles/agb-hle.json` at profile_version 1 / contract_version 16 /
 `bios_provider: hle:cpuset`.
