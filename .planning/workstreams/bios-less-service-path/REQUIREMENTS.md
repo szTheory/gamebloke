@@ -12,7 +12,7 @@ where every result says exactly what it proves and what it does not.
   authorize authored HLE for the named `cpuset` subset and the `agb-hle`
   profile, with no Nintendo BIOS bytes, no BIOS file, and no public-CI use of
   private content.
-- [ ] **HLE-02**: A new opt-in `agb-hle` profile declares the HLE provider and a
+- [x] **HLE-02**: A new opt-in `agb-hle` profile declares the HLE provider and a
   closed service registry; the existing `agb` v16 profile, its pins, and its
   no-BIOS evidence remain unchanged.
 - [ ] **HLE-03**: The runner and result contract report `bios_provider` from the
@@ -80,7 +80,7 @@ Deferred; not in the current roadmap.
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | HLE-01 | Phase 45 | Complete |
-| HLE-02 | Phase 45 | Pending |
+| HLE-02 | Phase 45 | Complete |
 | HLE-03 | Phase 45 | Pending |
 | HLE-04 | Phase 46 | Pending |
 | HLE-05 | Phase 46 | Pending |

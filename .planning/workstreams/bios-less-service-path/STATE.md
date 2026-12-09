@@ -5,16 +5,16 @@ milestone_name: BIOS-Less Service Path
 current_phase: 45
 current_phase_name: Authority, Service Identity, and Profile Contract
 status: executing
-stopped_at: Completed 45-01-PLAN.md
-last_updated: "2026-12-09T04:31:57.992Z"
+stopped_at: Completed 45-02-PLAN.md
+last_updated: "2026-12-09T04:38:30.045Z"
 last_activity: 2026-12-08
 last_activity_desc: Phase 45 execution started
-state_head: c6cdf48e8e5ce3e29b40eba72229066467432dd8
+state_head: 8261bb749cf5ce8caf694022ea19a1db0a18a650
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 4
-  completed_plans: 1
+  completed_plans: 2
   percent: 0
 ---
 
@@ -32,7 +32,7 @@ behavior — and every result says exactly what it proves and what it does not.
 ## Current Position
 
 Phase: 45 (Authority, Service Identity, and Profile Contract) — EXECUTING
-Plan: 2 of 4
+Plan: 3 of 4
 Status: Ready to execute
 Last activity: 2026-12-08 — Phase 45 execution started
 
@@ -46,6 +46,7 @@ Progress: [░░░░░░░░░░] 0%
 | Plan | Duration | Tasks | Files |
 |------|----------|-------|-------|
 | Phase 45 P01 | 2min | 3 tasks | 6 files |
+| Phase 45 P02 | 3min | 2 tasks | 7 files |
 
 ## Blockers/Concerns
 
@@ -67,6 +68,8 @@ Progress: [░░░░░░░░░░] 0%
   local Golden Sun replay advancing past SWI 0x0B. See
   `.planning/research/V14.0-MILESTONE-SCOPE.md`.
 - [Phase 45]: Phase 45 records use phase-specific schemas and an ordered-key hermetic gate (gates.phase45.records.unit); the G4 record is committed before the identity record and the gate.
+- [Phase 45]: Version minimums read contract_version with a profile_version fallback through one helper, so agb v16 behavior and its negative controls stay unchanged
+- [Phase 45]: profile.lint.agb-hle is registered in the ci and hygiene lanes only; asan.txt is intentionally unchanged
 
 ### Pending Todos
 
@@ -74,6 +77,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-09T04:31:57.977Z
-Stopped at: Completed 45-01-PLAN.md
+Last session: 2026-12-09T04:38:30.028Z
+Stopped at: Completed 45-02-PLAN.md
 Resume file: None
