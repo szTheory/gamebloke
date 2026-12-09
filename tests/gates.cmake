@@ -286,10 +286,11 @@ gbl_add_test(
     "-DDOC=${CMAKE_SOURCE_DIR}/docs/profile-agb-hle.md"
     "-DREGISTRY=${CMAKE_SOURCE_DIR}/registry/disputes.json"
     "-DVOCAB=${CMAKE_SOURCE_DIR}/contracts/evidence.json"
+    "-DHLE=${CMAKE_SOURCE_DIR}/contracts/hle-services.json"
     -P "${CMAKE_SOURCE_DIR}/cmake/CheckProfile.cmake")
 
 foreach(case IN ITEMS
-    audio_mix audio_policy bad_bios_provider bad_boot bad_cart bad_machine bad_schema bad_source_label bad_version
+    audio_mix audio_policy bad_bios_provider bad_boot bad_cart bad_hle_service bad_machine bad_schema bad_source_label bad_version
     bus_policy_doc bus_policy_missing bus_policy_source bus_policy_value
     cpu_policy_doc cpu_policy_value
     dispute_unknown dma_sound_trigger doc_extra_id doc_missing_id doc_no_section doc_version_mismatch
@@ -301,7 +302,7 @@ foreach(case IN ITEMS
     COMMAND ${GBL_EVID_DRIVER} "-DCASE=${case}" -P "${GBL_PROFILE_CASE}")
 endforeach()
 
-foreach(case IN ITEMS bus_policy_copy coordinated_change copy)
+foreach(case IN ITEMS agb_hle bus_policy_copy coordinated_change copy)
   gbl_add_test(
     NAME profile.pos.${case}
     LABELS positive profile

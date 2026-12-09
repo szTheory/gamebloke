@@ -83,6 +83,20 @@ function(doc_copy out variant)
   set(${out} "${path}" PARENT_SCOPE)
 endfunction()
 
+# profile_copy_hle/doc_copy_hle: fresh sandbox copies of the agb-hle authority and
+# its narrative, used by the closure positive control.
+function(profile_copy_hle out variant)
+  set(path "${dir}/profile_${variant}.json")
+  file(COPY_FILE "${SRC}/profiles/agb-hle.json" "${path}")
+  set(${out} "${path}" PARENT_SCOPE)
+endfunction()
+
+function(doc_copy_hle out variant)
+  set(path "${dir}/doc_${variant}.md")
+  file(COPY_FILE "${SRC}/docs/profile-agb-hle.md" "${path}")
+  set(${out} "${path}" PARENT_SCOPE)
+endfunction()
+
 # doc_drop_row(<file> <id>): delete the table row whose first backticked token is
 # <id>; a stale anchor fails with `mutate: no-match`.
 function(doc_drop_row file id)
@@ -98,7 +112,8 @@ endfunction()
 function(check_command out profile doc)
   set(${out}
     "${CMAKE_COMMAND}" "-DPROFILE=${profile}" "-DDOC=${doc}"
-    "-DREGISTRY=${REGISTRY_COPY}" "-DVOCAB=${VOCAB_COPY}" -P "${CHECK}"
+    "-DREGISTRY=${REGISTRY_COPY}" "-DVOCAB=${VOCAB_COPY}"
+    "-DHLE=${SRC}/contracts/hle-services.json" -P "${CHECK}"
     PARENT_SCOPE)
 endfunction()
 
@@ -107,6 +122,7 @@ function(check_required_fields_command out profile)
     "${CMAKE_COMMAND}" "-DPROFILE=${profile}"
     "-DDOC=${SRC}/docs/profile-agb.md"
     "-DREGISTRY=${REGISTRY_COPY}" "-DVOCAB=${VOCAB_COPY}"
+    "-DHLE=${SRC}/contracts/hle-services.json"
     -DGBL_PROFILE_REQUIRED_FIELDS_ONLY=ON -P "${CHECK}"
     PARENT_SCOPE)
 endfunction()
@@ -2244,6 +2260,42 @@ elseif(CASE STREQUAL "irq_policy")
   expect_detail(irq-policy-value
     "irq_input_power_policy.sample_boundary: expected completed-instruction-effects-and-events-before-next-instruction"
     "${p}" "${d}")
+
+elseif(CASE STREQUAL "agb_hle")
+  # The opt-in profile plus its narrative, with the registry closure running.
+  profile_copy_hle(p agb_hle)
+  doc_copy_hle(d agb_hle)
+  check_command(cmd "${p}" "${d}")
+  gbl_expect_pass(COMMAND ${cmd} REGEX "profile: ok \\(agb v1,")
+
+elseif(CASE STREQUAL "bad_hle_service")
+  # One mutation per boundary; the required-fields-only path runs the closure
+  # without repeating the document synchronization.
+  profile_copy_hle(p mismatch)
+  gbl_json_mutate_set("${p}" "\"hle:cpuset,other\"" bios_provider)
+  expect_required_code(bad-hle-service "${p}")
+
+  profile_copy_hle(p duplicate)
+  file(READ "${p}" before_duplicate)
+  string(JSON first_service GET "${before_duplicate}" hle services 0)
+  gbl_json_mutate_set("${p}" "\"${first_service}\"" hle services 1)
+  expect_required_code(bad-hle-service "${p}")
+
+  profile_copy_hle(p empty)
+  gbl_json_mutate_set("${p}" "\"\"" hle services 0)
+  expect_required_code(bad-hle-service "${p}")
+
+  profile_copy_hle(p unknown)
+  gbl_json_mutate_set("${p}" "\"cpusett\"" hle services 0)
+  expect_required_code(bad-hle-service "${p}")
+
+  profile_copy_hle(p removed)
+  gbl_json_mutate_remove("${p}" hle services)
+  expect_required_code(bad-hle-service "${p}")
+
+  profile_copy_hle(p no_provider)
+  gbl_json_mutate_set("${p}" "\"none\"" bios_provider)
+  expect_required_code(bad-hle-service "${p}")
 
 else()
   message(FATAL_ERROR "profile-case: unknown case: ${CASE}")

@@ -1170,6 +1170,7 @@ profile.nc.audio_policy control,profile
 profile.nc.bad_bios_provider control,profile
 profile.nc.bad_boot control,profile
 profile.nc.bad_cart control,profile
+profile.nc.bad_hle_service control,profile
 profile.nc.bad_machine control,profile
 profile.nc.bad_schema control,profile
 profile.nc.bad_source_label control,profile
@@ -1196,6 +1197,7 @@ profile.nc.timing_arithmetic control,profile
 profile.nc.unmodeled_bad_entry control,profile
 profile.nc.unmodeled_missing control,profile
 profile.nc.usage control,profile
+profile.pos.agb_hle positive,profile
 profile.pos.bus_policy_copy positive,profile
 profile.pos.coordinated_change positive,profile
 profile.pos.copy positive,profile

@@ -2,7 +2,11 @@
 #
 # Script mode:   cmake -DPROFILE=<profiles/agb.json> -DDOC=<docs/profile-agb.md> \
 #                      -DREGISTRY=<registry/disputes.json> -DVOCAB=<contracts/evidence.json> \
+#                      [-DHLE=<contracts/hle-services.json>] \
 #                      -P cmake/CheckProfile.cmake
+#
+# -DHLE= is optional: when it names the closed HLE registry, a grammar-valid
+# `hle:` provider is closed against it with the `bad-hle-service` finding.
 #
 # profiles/agb.json is the authority for the machine profile; docs/profile-agb.md
 # is the narrative. This check reads the vocabulary and the dispute registry
@@ -20,6 +24,10 @@
 #   bad-boot               boot is not `direct-start`
 #   bad-bios-provider      bios_provider fails gbl_bios_provider_valid (cmake/CheckContract.cmake)
 #   bad-cart               cart is not an object or its kind is not `rom-only`
+#   bad-hle-service        hle.services is missing, not an array, empty, duplicate, or
+#                          unknown to contracts/hle-services.json, or does not exactly
+#                          match the hle: names in a grammar-valid bios_provider;
+#                          grammar failures stay bad-bios-provider
 #   missing-source         a timing entry without `source`, or a non-UNK entry without a
 #                          non-empty `cite`
 #   bad-source-label       a source outside the vocabulary labels, or a null value under a
@@ -3338,6 +3346,84 @@ function(gbl__profile_doc_sync docfile profile json_ids version)
   gbl__profile_doc_unmodeled_sync("${normalized_text}" "${json_ids}")
 endfunction()
 
+# gbl__profile_hle_same_set(<out-ok> <expected-list> <actual-list>): case-sensitive
+# set equality, insensitive to order and duplicates.
+function(gbl__profile_hle_same_set out expected actual)
+  set(e "${expected}")
+  set(a "${actual}")
+  list(REMOVE_DUPLICATES e)
+  list(REMOVE_DUPLICATES a)
+  list(SORT e)
+  list(SORT a)
+  if("${e}" STREQUAL "${a}")
+    set(${out} TRUE PARENT_SCOPE)
+  else()
+    set(${out} FALSE PARENT_SCOPE)
+  endif()
+endfunction()
+
+# gbl__profile_hle_closure(<doc> <bios-provider> <registry-names>): the
+# bad-hle-service closure. It runs only for a grammar-valid provider, so grammar
+# failures stay bad-bios-provider and the two boundaries stay distinct.
+function(gbl__profile_hle_closure doc bios registry_names)
+  set(provider_names "")
+  if("${bios}" MATCHES "^hle:(.*)$")
+    set(provider_names "${CMAKE_MATCH_1}")
+    string(REPLACE "," ";" provider_names "${provider_names}")
+  endif()
+
+  set(services "")
+  set(services_ty MISSING)
+  gbl_json_type(services_ty "${doc}" hle services)
+  if("${services_ty}" STREQUAL "ARRAY")
+    gbl_json_length(slen "${doc}" hle services)
+    if(slen GREATER 0)
+      math(EXPR slast "${slen}-1")
+      foreach(i RANGE ${slast})
+        gbl_json_type(sty "${doc}" hle services ${i})
+        if(NOT "${sty}" STREQUAL "STRING")
+          gbl_finding(profile bad-hle-service "hle.services[${i}]: empty")
+          continue()
+        endif()
+        string(JSON sname GET "${doc}" hle services ${i})
+        if("${sname}" STREQUAL "")
+          gbl_finding(profile bad-hle-service "hle.services[${i}]: empty")
+          continue()
+        endif()
+        if("${sname}" IN_LIST services)
+          gbl_finding(profile bad-hle-service
+            "hle.services[${i}]: duplicate \"${sname}\"")
+        endif()
+        if(NOT "${sname}" IN_LIST registry_names)
+          gbl_finding(profile bad-hle-service
+            "hle.services[${i}]: unknown \"${sname}\"")
+        endif()
+        list(APPEND services "${sname}")
+      endforeach()
+    endif()
+  endif()
+
+  if(NOT "${bios}" MATCHES "^hle:")
+    if(NOT "${services}" STREQUAL "")
+      gbl_finding(profile bad-hle-service "services declared without an hle provider")
+    endif()
+    return()
+  endif()
+
+  if(NOT "${services_ty}" STREQUAL "ARRAY")
+    gbl_finding(profile bad-hle-service "hle.services: missing or not an array")
+    return()
+  endif()
+
+  gbl__profile_hle_same_set(same "${provider_names}" "${services}")
+  if(NOT same)
+    string(REPLACE ";" ", " provider_display "${provider_names}")
+    string(REPLACE ";" ", " services_display "${services}")
+    gbl_finding(profile bad-hle-service
+      "bios_provider names [${provider_display}] do not match services [${services_display}]")
+  endif()
+endfunction()
+
 function(gbl__profile_required_fields out_version doc)
   # Top-level values stay in one owner function so focused negative controls
   # can exercise the exact production checks without rerunning every policy.
@@ -3386,6 +3472,8 @@ function(gbl__profile_required_fields out_version doc)
     gbl_bios_provider_valid(bios_ok "${bios}")
     if(NOT bios_ok)
       gbl_finding(profile bad-bios-provider "bios_provider")
+    elseif(DEFINED GBL_HLE_REGISTRY_PROVIDED AND GBL_HLE_REGISTRY_PROVIDED)
+      gbl__profile_hle_closure("${doc}" "${bios}" "${GBL_HLE_NAMES}")
     endif()
   endif()
 
@@ -3438,6 +3526,20 @@ if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
   endforeach()
 
   gbl_json_load(doc "${PROFILE}")
+
+  # -DHLE= is optional. When it names the closed registry, resolve its names once
+  # and let gbl__profile_required_fields close a grammar-valid hle: provider
+  # against them. Without it the closure is skipped, so the older 4-arg
+  # selection tests still pass.
+  if(DEFINED HLE AND NOT "${HLE}" STREQUAL "")
+    include("${CMAKE_CURRENT_LIST_DIR}/CheckHleServices.cmake")
+    gbl_hle_services_read(H "${HLE}")
+    set(GBL_HLE_NAMES "${H_NAMES}")
+    set(GBL_HLE_REGISTRY_PROVIDED TRUE)
+  else()
+    set(GBL_HLE_NAMES "")
+    set(GBL_HLE_REGISTRY_PROVIDED FALSE)
+  endif()
 
   # These focused mutation gates still enter through the production checker
   # script, but validate only the owning policy. A clean full-profile control
