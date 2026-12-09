@@ -63,6 +63,8 @@
 #   doc-missing-id         a JSON unmodeled id is absent from the document table
 #   doc-extra-id           a document table id is absent from the JSON
 #   doc-version-mismatch   no `profile_version: N` line in the document, or N differs
+#   doc-hle-mismatch       the narrative does not name the profile's hle.services
+#                          set in its pinned `hle.services` list sentence
 #   bus-policy-missing     bus_policy is absent or null
 #   bus-policy-value       bus policy structure, request costs, width/class enums, or unit is wrong
 #   bus-policy-source      bus policy is not project-authored with its explicit citation
@@ -3138,12 +3140,13 @@ function(gbl__profile_doc_cpu_sync normalized_text)
 
 endfunction()
 
-function(gbl__profile_doc_version_sync normalized_text version)
-  # Count complete standalone lines instead of matching one substring; a
-  # second contradictory visible version must not be silently ignored.
+# gbl__profile_doc_version_lines(<out-count> <out-value> <normalized-text> <key>):
+# count complete standalone `<key>: N` lines and keep the last N. A second
+# contradictory visible value must not be silently ignored.
+function(gbl__profile_doc_version_lines out_count out_value normalized_text key)
   set(remaining "${normalized_text}")
-  set(version_count 0)
-  set(document_version "")
+  set(line_count 0)
+  set(document_value "")
   while(TRUE)
     string(FIND "${remaining}" "\n" line_end)
     if(line_end EQUAL -1)
@@ -3156,15 +3159,21 @@ function(gbl__profile_doc_version_sync normalized_text version)
       string(SUBSTRING "${remaining}" ${next_line} -1 remaining)
       set(last_line FALSE)
     endif()
-    if("${line}" MATCHES "^profile_version: ([0-9]+)$")
-      math(EXPR version_count "${version_count}+1")
-      set(document_version "${CMAKE_MATCH_1}")
+    if("${line}" MATCHES "^${key}: ([0-9]+)$")
+      math(EXPR line_count "${line_count}+1")
+      set(document_value "${CMAKE_MATCH_1}")
     endif()
     if(last_line)
       break()
     endif()
   endwhile()
+  set(${out_count} ${line_count} PARENT_SCOPE)
+  set(${out_value} "${document_value}" PARENT_SCOPE)
+endfunction()
 
+function(gbl__profile_doc_version_sync normalized_text version)
+  gbl__profile_doc_version_lines(version_count document_version
+    "${normalized_text}" "profile_version")
   if(version_count EQUAL 0)
     gbl_finding(profile doc-version-mismatch "no profile_version line")
   elseif(version_count GREATER 1)
@@ -3176,6 +3185,63 @@ function(gbl__profile_doc_version_sync normalized_text version)
     endif()
   endif()
 
+endfunction()
+
+# gbl__profile_doc_contract_version_sync(<normalized-text> <profile-json>): when
+# the profile names a contract_version, the narrative must carry exactly that
+# value on one standalone line, so the authority and its prose cannot drift on
+# the field the agb-hle lineage added.
+function(gbl__profile_doc_contract_version_sync normalized_text profile)
+  gbl_json_type(cv_ty "${profile}" contract_version)
+  if(NOT "${cv_ty}" STREQUAL "NUMBER")
+    return()
+  endif()
+  string(JSON cv_text GET "${profile}" contract_version)
+  if(NOT "${cv_text}" MATCHES "^[1-9][0-9]*$")
+    return()
+  endif()
+  gbl__profile_doc_version_lines(cv_count document_cv
+    "${normalized_text}" "contract_version")
+  if(cv_count EQUAL 0)
+    gbl_finding(profile doc-version-mismatch "no contract_version line")
+  elseif(cv_count GREATER 1)
+    gbl_finding(profile doc-version-mismatch
+      "expected exactly one contract_version line, found ${cv_count}")
+  elseif(NOT "${document_cv}" STREQUAL "${cv_text}")
+    gbl_finding(profile doc-version-mismatch
+      "document contract_version ${document_cv}, profile ${cv_text}")
+  endif()
+endfunction()
+
+# gbl__profile_doc_hle_sync(<normalized-text> <profile-json>): when the profile
+# declares hle.services, the narrative must name exactly that set in its pinned
+# sentence, so adding or renaming a service is a two-file change.
+function(gbl__profile_doc_hle_sync normalized_text profile)
+  gbl_json_type(services_ty "${profile}" hle services)
+  if(NOT "${services_ty}" STREQUAL "ARRAY")
+    return()
+  endif()
+  gbl_json_length(slen "${profile}" hle services)
+  if(slen LESS 1)
+    return()
+  endif()
+  set(names "")
+  math(EXPR slast "${slen}-1")
+  foreach(i RANGE ${slast})
+    gbl_json_string(name "${profile}" hle services ${i})
+    if(NOT "${name}" STREQUAL "<missing>")
+      list(APPEND names "${name}")
+    endif()
+  endforeach()
+  string(REPLACE ";" "`, `" display "${names}")
+  # The pinned sentence wraps across source lines; collapse whitespace runs so
+  # the check matches the prose, not its line breaks.
+  string(REGEX REPLACE "[ \t\n]+" " " flat "${normalized_text}")
+  string(FIND "${flat}" "`hle.services` list names `${display}`" at)
+  if(at EQUAL -1)
+    gbl_finding(profile doc-hle-mismatch
+      "hle.services list names `${display}`")
+  endif()
 endfunction()
 
 # gbl__profile_doc_sync(<doc-file> <profile-json> <json-ids> <version-text>): the canonical
@@ -3259,6 +3325,8 @@ function(gbl__profile_doc_sync docfile profile json_ids version)
   endif()
 
   gbl__profile_doc_version_sync("${normalized_text}" "${version}")
+  gbl__profile_doc_contract_version_sync("${normalized_text}" "${profile}")
+  gbl__profile_doc_hle_sync("${normalized_text}" "${profile}")
 
   foreach(heading IN ITEMS "## Bus policy" "## Initialization policy" "## Read policy")
     string(FIND "${normalized_text}" "${heading}" heading_at)

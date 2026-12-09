@@ -16,9 +16,10 @@ headers and separators, and a blank line or heading after the table (or end of
 document). Every Unmodeled ID must occur exactly once.
 
 profile_version: 1
+contract_version: 16
 
 `profile_version` is the `agb-hle` lineage's own revision, starting at 1;
-`contract_version: 16` names the shared capability-policy contract its cloned
+`contract_version` names the shared capability-policy contract its cloned
 v16 sections implement. Both are independent of the software package version.
 
 Every timing constant carries exactly one source label: REF (a reference

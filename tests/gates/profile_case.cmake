@@ -2198,6 +2198,18 @@ elseif(CASE STREQUAL "doc_version_mismatch")
   expect_doc_version_detail(doc-version-mismatch
     "expected exactly one profile_version line, found 2" "${p}" "${d}")
 
+  # The agb-hle lineage also carries contract_version; its narrative must match
+  # the authority on that field too (WR-05).
+  file(READ "${SRC}/profiles/agb-hle.json" hle_profile_text)
+  string(JSON HLE_CONTRACT_VERSION GET "${hle_profile_text}" contract_version)
+  math(EXPR NEXT_HLE_CONTRACT_VERSION "${HLE_CONTRACT_VERSION}+1")
+  profile_copy_hle(p contract_bumped)
+  doc_copy_hle(d contract_bumped)
+  gbl_text_mutate("${d}" "\ncontract_version: ${HLE_CONTRACT_VERSION}\n"
+    "\ncontract_version: ${NEXT_HLE_CONTRACT_VERSION}\n")
+  check_command(contract_cmd "${p}" "${d}")
+  gbl_expect_fail(COMMAND ${contract_cmd} REGEX "profile: doc-version-mismatch")
+
 elseif(CASE STREQUAL "doc_no_section")
   # A renamed heading, then the right heading with every table row removed: an
   # empty parse is a failure, not a pass.
@@ -2324,6 +2336,13 @@ elseif(CASE STREQUAL "bad_hle_service")
   gbl_json_mutate_set("${p}" "\"none\"" bios_provider)
   gbl_json_mutate_remove("${p}" hle services 0)
   expect_required_code(bad-hle-service "${p}")
+
+  # The narrative must name the same service set as the authority (WR-05).
+  profile_copy_hle(p hle_names)
+  doc_copy_hle(d hle_names)
+  gbl_text_mutate("${d}" "list names `cpuset`" "list names `other`")
+  check_command(hle_names_cmd "${p}" "${d}")
+  gbl_expect_fail(COMMAND ${hle_names_cmd} REGEX "profile: doc-hle-mismatch")
 
 else()
   message(FATAL_ERROR "profile-case: unknown case: ${CASE}")
