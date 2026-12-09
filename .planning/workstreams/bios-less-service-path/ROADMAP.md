@@ -23,6 +23,7 @@
 ### Phase 45: Authority, Service Identity, and Profile Contract
 **Goal**: The owner's G4 authorization is recorded as a blocking-human decision record; SWI 0x0B identity is confirmed to its secondary-source basis; and a new opt-in `agb-hle` profile declares a closed, specification-based HLE provider registry while the existing `agb` v16 profile and its evidence remain unchanged, with `bios_provider` driven by the active profile.
 **Depends on**: Nothing
+**Gate**: G4 owner decision — `blocking-human`; no implementation starts before it is recorded.
 **Requirements**: HLE-01, HLE-02, HLE-03
 **Success Criteria** (what must be TRUE):
   1. The owner's G4 choice is captured in a tracked decision record naming the `cpuset` subset and the `agb-hle` profile, marked `blocking-human`, and no implementation has started before the decision is recorded.
@@ -97,6 +98,7 @@ Refreshed 2026-12-08 at the v13.0 close boundary. Items are recommendations unti
 | Near term | BIOS-free hardware floor (S3) [R: fallback/complement] | Promote if G4 is declined, or after CpuSet as an independent conformance track. jsmolka + nba hw-test cases; local-only because of logo bytes; mGBA suite cannot run BIOS-free as shipped. |
 | Near term | Post-fix performance re-profile [R] | Small parallel PR: re-profile the in-game workload after the two v13 fixes and refresh the stale 0.10–0.13x numbers; no threshold. Promote to a milestone only if the owner states a real-time target. |
 | Near term | CI/validation housekeeping [R] | Separate PRs: lower `gates.phase44.trace.unit` to ~45 s; `/gsd-validate-phase 42`; review info items; docs ordering. Do not mix with HLE behavior. |
+| Near term | Frontend attribution small PR [R] | Fix the stale audio note and add one machine-readable stop/presentation-attribution log line with a hermetic gate; no presentation claim. Promote when a frontend report needs attribution. |
 | Mid term | RetroArch presentation qualification [R] | After guest progress and a real-time target. Machine-checkable headless boundary in a pinned Linux container; owner `blocking-human` session for visible/audible/playability. |
 | Mid term | License/release readiness [O] | Owner gate. The repo has no root LICENSE; publication and redistribution remain separate. |
 | Long term | Bounded retail route (Golden Sun / Drill Dozer) [U] | Owner-approved host-enforced save denial and a G4 decision. |
