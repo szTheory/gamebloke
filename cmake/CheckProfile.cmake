@@ -1096,8 +1096,27 @@ function(gbl__profile_read_policy doc)
   endif()
 endfunction()
 
+# gbl__profile_policy_version(<out> <doc>): the policy-contract version used by
+# the CPU/IRQ/PPU/audio minimum checks. A profile may name a separate
+# contract_version (the shared policy contract its cloned sections implement)
+# while profile_version stays the lineage's own revision; fall back to
+# profile_version when contract_version is absent or not a positive integer.
+function(gbl__profile_policy_version out doc)
+  foreach(key IN ITEMS contract_version profile_version)
+    gbl_json_type(version_type "${doc}" ${key})
+    if("${version_type}" STREQUAL "NUMBER")
+      string(JSON version_text GET "${doc}" ${key})
+      if("${version_text}" MATCHES "^[1-9][0-9]*$")
+        set(${out} "${version_text}" PARENT_SCOPE)
+        return()
+      endif()
+    endif()
+  endforeach()
+  set(${out} "" PARENT_SCOPE)
+endfunction()
+
 function(gbl__profile_cpu_policy doc)
-  string(JSON cpu_version ERROR_VARIABLE version_error GET "${doc}" profile_version)
+  gbl__profile_policy_version(cpu_version "${doc}")
   if(NOT "${cpu_version}" MATCHES "^[1-9][0-9]*$" OR cpu_version LESS 5)
     gbl_finding(profile cpu-policy-value "profile_version: expected 5 or later for this CPU contract")
   endif()
@@ -1192,8 +1211,7 @@ function(gbl__profile_cpu_policy doc)
 endfunction()
 
 function(gbl__profile_irq_input_power_policy doc)
-  string(JSON policy_version ERROR_VARIABLE version_error GET
-    "${doc}" profile_version)
+  gbl__profile_policy_version(policy_version "${doc}")
   if(NOT "${policy_version}" MATCHES "^[1-9][0-9]*$" OR
       policy_version LESS 7)
     gbl_finding(profile irq-policy-value
@@ -1476,8 +1494,7 @@ function(gbl__profile_timing doc)
 endfunction()
 
 function(gbl__profile_ppu_policy_scalars doc)
-  string(JSON policy_version ERROR_VARIABLE version_error GET
-    "${doc}" profile_version)
+  gbl__profile_policy_version(policy_version "${doc}")
   if(NOT "${policy_version}" MATCHES "^[1-9][0-9]*$" OR
       policy_version LESS 15)
     gbl_finding(profile ppu-policy-value
@@ -1559,17 +1576,11 @@ function(gbl__profile_audio_policy profile)
     return()
   endif()
 
-  gbl_json_type(version_type "${profile}" profile_version)
-  if(NOT "${version_type}" STREQUAL "NUMBER")
+  gbl__profile_policy_version(policy_version "${profile}")
+  if(NOT "${policy_version}" MATCHES "^[1-9][0-9]*$" OR
+      policy_version LESS 16)
     gbl_finding(profile audio-policy-value
       "profile_version: expected 16 or later for audio policy")
-  else()
-    string(JSON profile_version GET "${profile}" profile_version)
-    if(NOT profile_version MATCHES "^[1-9][0-9]*$" OR
-        profile_version LESS 16)
-      gbl_finding(profile audio-policy-value
-        "profile_version: expected 16 or later for audio policy")
-    endif()
   endif()
 
   list(LENGTH GBL_PROFILE_AUDIO_POLICY_ROWS scalar_count)
