@@ -266,6 +266,12 @@ void gbl_runner_classify_guest_stop(gbl_runner_result *result,
                                     const gbl_machine *machine,
                                     gbl_run_reason reason);
 
+/* Internal host-test seam for the profile-to-HLE-mask mapping. Returns the
+ * service mask for an exact `hle:cpuset` provider token and zero for every
+ * other provider (none, project-stub, empty, or any other hle: name). This is
+ * not a stable embedding ABI. */
+uint32_t gbl_runner_hle_mask_from_provider(const char *provider);
+
 /* Writes one gamebloke.result/1 JSON object followed by one newline. */
 bool gbl_runner_write_json(FILE *output, const gbl_runner_result *result);
 

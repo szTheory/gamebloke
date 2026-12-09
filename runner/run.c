@@ -470,6 +470,20 @@ static bool gbl_runner_bios_provider_valid(const char *value)
     return false;
 }
 
+/* Maps the profile provider token to the HLE service mask applied to the
+ * canonical machine. Only an exact `hle:cpuset` token enables a service; the
+ * tokens `none`, `project-stub`, the empty string, and every other `hle:` name
+ * (including `hle:unknown`) leave HLE off. The comparison is byte-wise exact,
+ * never a substring or prefix match: a hostile profile cannot enable an
+ * unintended service through a crafted provider spelling. */
+uint32_t gbl_runner_hle_mask_from_provider(const char *provider)
+{
+    if (provider != NULL && strcmp(provider, "hle:cpuset") == 0) {
+        return GBL_HLE_SERVICE_CPUSET;
+    }
+    return 0u;
+}
+
 static bool gbl_runner_profile_utf8_valid(const unsigned char *bytes,
                                           size_t length)
 {
@@ -2310,6 +2324,25 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
         gbl_runner_set_termination(result, "not-started");
         gbl_runner_phase9_observe(result, machine);
         (void)gbl_runner_phase10_capture_video(options, result, machine);
+        gbl_machine_dispose(machine);
+        result->allocator.release(result->allocator.context, machine,
+                                  sizeof *machine);
+        result->allocator.release(result->allocator.context, rom_bytes,
+                                  GBL_RUNNER_MAX_ROM_BYTES +
+                                      (size_t)GBL_RUNNER_ROM_SENTINEL_BYTES);
+        return result->status;
+    }
+
+    /* Apply the profile-derived HLE mask after the machine and copied ROM are
+     * established and verified, before the run loop. A zero mask (no profile,
+     * none, project-stub, or any non-cpuset provider) restores the exact
+     * no-BIOS path; a setter refusal is a harness failure, never a guest run. */
+    if (gbl_machine_set_hle_services(
+            machine, gbl_runner_hle_mask_from_provider(
+                         result->bios_provider)) != GBL_TIME_STATUS_OK) {
+        result->status = GBL_RUNNER_HARNESS_FAIL;
+        gbl_runner_set_reason(result, "hle-service-mask-refused");
+        gbl_runner_set_termination(result, "not-started");
         gbl_machine_dispose(machine);
         result->allocator.release(result->allocator.context, machine,
                                   sizeof *machine);
