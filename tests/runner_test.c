@@ -5511,6 +5511,16 @@ static bool gbl_test_write_profile_inputs(const char *directory)
         return false;
     }
     return
+        gbl_test_write_profile_text(
+            directory, "valid-hle-escaped.json",
+            "{\"bios_provider\":\"hle:\\u0063puset\"}") &&
+        gbl_test_write_profile_text(
+            directory, "valid-nested-provider.json",
+            "{\"bios_provider\":\"none\","
+            "\"nested\":{\"bios_provider\":\"hle:cpuset\"}}") &&
+        gbl_test_write_profile_text(
+            directory, "valid-escaped-key.json",
+            "{\"bios_provid\\u0065r\":\"none\"}") &&
         gbl_test_write_profile_text(directory, "invalid-hle-empty.json",
                                     "{\"bios_provider\":\"hle:\"}") &&
         gbl_test_write_profile_text(directory,
@@ -5533,6 +5543,9 @@ static bool gbl_test_write_profile_inputs(const char *directory)
         gbl_test_write_profile_text(
             directory, "escaped.json",
             "{\"bios_provider\":\"hle:cpuset\\\"x\"}") &&
+        gbl_test_write_profile_text(
+            directory, "invalid-escape.json",
+            "{\"bios_provider\":\"hle:\\u00G1\"}") &&
         gbl_test_write_profile_text(
             directory, "trailing.json",
             "{\"bios_provider\":\"hle:cpuset\"}x") &&
@@ -5599,6 +5612,9 @@ static bool gbl_test_runner_profile(const char *fixture_directory,
         { "valid-none.json", "none" },
         { "valid-project-stub.json", "project-stub" },
         { "valid-hle.json", "hle:cpuset" },
+        { "valid-hle-escaped.json", "hle:cpuset" },
+        { "valid-nested-provider.json", "none" },
+        { "valid-escaped-key.json", "none" },
         { "valid-replacement.json",
           "replacement:x@0123456789abcdef0123456789abcdef01234567" },
         { "valid-user-official.json",
@@ -5609,7 +5625,8 @@ static bool gbl_test_runner_profile(const char *fixture_directory,
         "invalid-hle-empty.json", "invalid-hle-empty-member.json",
         "invalid-hle-trailing-comma.json", "invalid-m0.json",
         "invalid-uppercase.json", "duplicate.json", "nested.json",
-        "escaped.json", "nul.json", "nonutf8.json", "trailing.json"
+        "escaped.json", "invalid-escape.json", "nul.json", "nonutf8.json",
+        "trailing.json"
     };
     char directory[GBL_RUNNER_TEST_PATH_CAPACITY];
     char rom_path[GBL_RUNNER_TEST_PATH_CAPACITY];

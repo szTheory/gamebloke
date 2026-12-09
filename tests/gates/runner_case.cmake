@@ -582,6 +582,9 @@ if(DEFINED CASE AND CASE STREQUAL "profile")
       "none;valid-none.json"
       "project-stub;valid-project-stub.json"
       "hle:cpuset;valid-hle.json"
+      "hle:cpuset;valid-hle-escaped.json"
+      "none;valid-nested-provider.json"
+      "none;valid-escaped-key.json"
       "replacement:x@0123456789abcdef0123456789abcdef01234567;valid-replacement.json"
       "user-official@0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef;valid-user-official.json"
       "${boundary_provider};valid-hle-boundary.json")
@@ -656,7 +659,7 @@ if(DEFINED CASE AND CASE STREQUAL "profile_refusal")
   foreach(profile_file IN ITEMS invalid-hle-empty.json
       invalid-hle-empty-member.json invalid-hle-trailing-comma.json
       invalid-m0.json invalid-uppercase.json duplicate.json nested.json
-      escaped.json nul.json nonutf8.json trailing.json)
+      escaped.json invalid-escape.json nul.json nonutf8.json trailing.json)
     run_json(profile_bad_json "profile-${profile_file}" "${profile_runner}"
       1 REFUSED bad-bios-provider ${profile_args}
       --profile "${profile_dir}/${profile_file}")

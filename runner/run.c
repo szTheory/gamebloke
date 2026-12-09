@@ -274,10 +274,124 @@ static bool gbl_runner_lower_hex_char(unsigned char character)
             character <= (unsigned char)'f');
 }
 
+/* A hex digit's value, or -1 when the character is not one. */
+static int gbl_runner_hex_value(unsigned char character)
+{
+    if (character >= (unsigned char)'0' && character <= (unsigned char)'9') {
+        return (int)(character - (unsigned char)'0');
+    }
+    if (character >= (unsigned char)'a' && character <= (unsigned char)'f') {
+        return (int)(character - (unsigned char)'a') + 10;
+    }
+    if (character >= (unsigned char)'A' && character <= (unsigned char)'F') {
+        return (int)(character - (unsigned char)'A') + 10;
+    }
+    return -1;
+}
+
+static bool gbl_runner_profile_read_hex4(const gbl_runner_profile_scan *scan,
+                                         size_t offset,
+                                         unsigned int *value_out)
+{
+    unsigned int value = 0u;
+    size_t index;
+
+    for (index = 0u; index < 4u; index++) {
+        int digit;
+
+        if (offset + index >= scan->length) {
+            return false;
+        }
+        digit = gbl_runner_hex_value(scan->bytes[offset + index]);
+        if (digit < 0) {
+            return false;
+        }
+        value = (value << 4) | (unsigned int)digit;
+    }
+    *value_out = value;
+    return true;
+}
+
+/* Encodes one Unicode code point as UTF-8. Surrogates and out-of-range values
+ * are rejected; the caller decides whether the encoded bytes are acceptable. */
+static bool gbl_runner_profile_codepoint_bytes(unsigned int codepoint,
+                                               char *bytes,
+                                               size_t *count_out)
+{
+    if (codepoint < 0x80u) {
+        bytes[0] = (char)codepoint;
+        *count_out = 1u;
+    } else if (codepoint < 0x800u) {
+        bytes[0] = (char)(0xC0u | (codepoint >> 6));
+        bytes[1] = (char)(0x80u | (codepoint & 0x3Fu));
+        *count_out = 2u;
+    } else if (codepoint < 0x10000u) {
+        if (codepoint >= 0xD800u && codepoint <= 0xDFFFu) {
+            return false;
+        }
+        bytes[0] = (char)(0xE0u | (codepoint >> 12));
+        bytes[1] = (char)(0x80u | ((codepoint >> 6) & 0x3Fu));
+        bytes[2] = (char)(0x80u | (codepoint & 0x3Fu));
+        *count_out = 3u;
+    } else if (codepoint < 0x110000u) {
+        bytes[0] = (char)(0xF0u | (codepoint >> 18));
+        bytes[1] = (char)(0x80u | ((codepoint >> 12) & 0x3Fu));
+        bytes[2] = (char)(0x80u | ((codepoint >> 6) & 0x3Fu));
+        bytes[3] = (char)(0x80u | (codepoint & 0x3Fu));
+        *count_out = 4u;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+/* Decodes the \uXXXX escape whose four hex digits start at scan->offset, plus a
+ * following low surrogate when present, into UTF-8 bytes. Advances scan->offset
+ * past every consumed byte. */
+static bool gbl_runner_profile_decode_unicode_escape(
+    gbl_runner_profile_scan *scan, char *bytes, size_t *count_out)
+{
+    unsigned int codepoint;
+
+    if (!gbl_runner_profile_read_hex4(scan, scan->offset, &codepoint)) {
+        return false;
+    }
+    scan->offset += 4u;
+    if (codepoint >= 0xD800u && codepoint <= 0xDBFFu) {
+        unsigned int low;
+
+        if (scan->offset + 2u > scan->length ||
+            scan->bytes[scan->offset] != (unsigned char)'\\' ||
+            scan->bytes[scan->offset + 1u] != (unsigned char)'u' ||
+            !gbl_runner_profile_read_hex4(scan, scan->offset + 2u, &low) ||
+            low < 0xDC00u || low > 0xDFFFu) {
+            return false;
+        }
+        scan->offset += 6u;
+        codepoint = 0x10000u + ((codepoint - 0xD800u) << 10) +
+                    (low - 0xDC00u);
+    } else if (codepoint >= 0xDC00u && codepoint <= 0xDFFFu) {
+        return false;
+    }
+    return gbl_runner_profile_codepoint_bytes(codepoint, bytes, count_out);
+}
+
+static bool gbl_runner_profile_emit_char(char value, char *output,
+                                         size_t capacity, size_t *length)
+{
+    if (*length + 1u >= capacity) {
+        return false;
+    }
+    output[*length] = value;
+    (*length)++;
+    return true;
+}
+
 /* Mirrors cmake/CheckContract.cmake's gbl_bios_provider_valid exactly, including
  * the 255-byte stored-provider bound (GBL_RUNNER_BIOS_PROVIDER_CAPACITY is 256,
  * so 255 bytes plus the NUL). The grammar stays registry-unaware; profile-time
- * closure lives in CMake. */
+ * closure lives in CMake. The reader decodes JSON string escapes before calling
+ * this, so an escaped spelling reaches the same grammar as its literal form. */
 static bool gbl_runner_bios_provider_valid(const char *value)
 {
     const char *cursor;
@@ -433,10 +547,80 @@ static bool gbl_runner_profile_parse_string(gbl_runner_profile_scan *scan,
             return true;
         }
         if (character == (unsigned char)'\\') {
+            char bytes[4];
+            size_t count = 0u;
+            size_t index;
+
             if (!allow_escapes || scan->offset + 1u >= scan->length) {
                 return false;
             }
-            scan->offset += 2u;
+            if (output == NULL) {
+                /* Structural skip: escape validity is not interpreted here. */
+                scan->offset += 2u;
+                continue;
+            }
+            switch (scan->bytes[scan->offset + 1u]) {
+            case '"':
+                bytes[0] = '"';
+                count = 1u;
+                scan->offset += 2u;
+                break;
+            case '\\':
+                bytes[0] = '\\';
+                count = 1u;
+                scan->offset += 2u;
+                break;
+            case '/':
+                bytes[0] = '/';
+                count = 1u;
+                scan->offset += 2u;
+                break;
+            case 'b':
+                bytes[0] = '\b';
+                count = 1u;
+                scan->offset += 2u;
+                break;
+            case 'f':
+                bytes[0] = '\f';
+                count = 1u;
+                scan->offset += 2u;
+                break;
+            case 'n':
+                bytes[0] = '\n';
+                count = 1u;
+                scan->offset += 2u;
+                break;
+            case 'r':
+                bytes[0] = '\r';
+                count = 1u;
+                scan->offset += 2u;
+                break;
+            case 't':
+                bytes[0] = '\t';
+                count = 1u;
+                scan->offset += 2u;
+                break;
+            case 'u':
+                scan->offset += 2u;
+                if (!gbl_runner_profile_decode_unicode_escape(scan, bytes,
+                                                              &count)) {
+                    return false;
+                }
+                /* A decoded control byte cannot be part of a provider; reject
+                 * it before it can hide a NUL or truncate the value. */
+                if (count == 1u && (unsigned char)bytes[0] < 0x20u) {
+                    return false;
+                }
+                break;
+            default:
+                return false;
+            }
+            for (index = 0u; index < count; index++) {
+                if (!gbl_runner_profile_emit_char(bytes[index], output,
+                                                  capacity, &length)) {
+                    return false;
+                }
+            }
             continue;
         }
         if (character < 0x20u) {
@@ -480,7 +664,78 @@ static bool gbl_runner_profile_parse_key(gbl_runner_profile_scan *scan,
             }
             return true;
         }
-        if (character == (unsigned char)'\\' || character < 0x20u) {
+        if (character == (unsigned char)'\\') {
+            char bytes[4];
+            size_t count = 0u;
+            size_t index;
+
+            if (scan->offset + 1u >= scan->length) {
+                return false;
+            }
+            switch (scan->bytes[scan->offset + 1u]) {
+            case '"':
+                bytes[0] = '"';
+                count = 1u;
+                scan->offset += 2u;
+                break;
+            case '\\':
+                bytes[0] = '\\';
+                count = 1u;
+                scan->offset += 2u;
+                break;
+            case '/':
+                bytes[0] = '/';
+                count = 1u;
+                scan->offset += 2u;
+                break;
+            case 'b':
+                bytes[0] = '\b';
+                count = 1u;
+                scan->offset += 2u;
+                break;
+            case 'f':
+                bytes[0] = '\f';
+                count = 1u;
+                scan->offset += 2u;
+                break;
+            case 'n':
+                bytes[0] = '\n';
+                count = 1u;
+                scan->offset += 2u;
+                break;
+            case 'r':
+                bytes[0] = '\r';
+                count = 1u;
+                scan->offset += 2u;
+                break;
+            case 't':
+                bytes[0] = '\t';
+                count = 1u;
+                scan->offset += 2u;
+                break;
+            case 'u':
+                scan->offset += 2u;
+                if (!gbl_runner_profile_decode_unicode_escape(scan, bytes,
+                                                              &count)) {
+                    return false;
+                }
+                break;
+            default:
+                return false;
+            }
+            for (index = 0u; index < count; index++) {
+                if (!too_long) {
+                    if (length + 1u >= capacity) {
+                        too_long = true;
+                    } else {
+                        key[length] = bytes[index];
+                    }
+                }
+                length++;
+            }
+            continue;
+        }
+        if (character < 0x20u) {
             return false;
         }
         if (!too_long) {
@@ -609,15 +864,18 @@ static bool gbl_runner_profile_parse_object(gbl_runner_profile_scan *scan,
         }
         scan->offset++;
         if (!key_too_long && key_length == sizeof("bios_provider") - 1u &&
-            memcmp(key, "bios_provider", sizeof("bios_provider") - 1u) ==
-                0) {
+            memcmp(key, "bios_provider", sizeof("bios_provider") - 1u) == 0 &&
+            depth == 1u) {
             size_t value_length = 0u;
 
-            if (depth != 1u || *provider_found) {
+            /* A nested bios_provider belongs to some other object; the strict
+             * loader reads only the top-level member, so skip it like any
+             * other value instead of refusing the document. */
+            if (*provider_found) {
                 return false;
             }
             gbl_runner_profile_skip_ws(scan);
-            if (!gbl_runner_profile_parse_string(scan, false, provider_out,
+            if (!gbl_runner_profile_parse_string(scan, true, provider_out,
                                                  provider_capacity,
                                                  &value_length)) {
                 return false;
@@ -732,7 +990,10 @@ static bool gbl_runner_profile_parse_value(gbl_runner_profile_scan *scan,
 
 /* Reads only the top-level `bios_provider` string from a bounded profile
  * document. This is a structural scanner, not a general JSON parser: every
- * other value is skipped without interpretation. */
+ * other value is skipped without interpretation. JSON string escapes in the
+ * top-level key and provider value are decoded, so an escaped spelling reaches
+ * the same grammar the CMake loader validates; a nested `bios_provider` is
+ * skipped like any other nested member. */
 static gbl_runner_profile_status gbl_runner_read_profile(
     const char *path, char *provider_out, size_t provider_capacity)
 {
