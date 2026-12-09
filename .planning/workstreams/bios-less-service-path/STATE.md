@@ -5,16 +5,16 @@ milestone_name: BIOS-Less Service Path
 current_phase: 45
 current_phase_name: Authority, Service Identity, and Profile Contract
 status: executing
-stopped_at: Completed 45-02-PLAN.md
-last_updated: "2026-12-09T04:38:30.045Z"
+stopped_at: Completed 45-03-PLAN.md
+last_updated: "2026-12-09T04:55:00.019Z"
 last_activity: 2026-12-08
 last_activity_desc: Phase 45 execution started
-state_head: 8261bb749cf5ce8caf694022ea19a1db0a18a650
+state_head: 176ab477667f72fbd4d3b16a2627076618688876
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 4
-  completed_plans: 2
+  completed_plans: 3
   percent: 0
 ---
 
@@ -32,7 +32,7 @@ behavior — and every result says exactly what it proves and what it does not.
 ## Current Position
 
 Phase: 45 (Authority, Service Identity, and Profile Contract) — EXECUTING
-Plan: 3 of 4
+Plan: 4 of 4
 Status: Ready to execute
 Last activity: 2026-12-08 — Phase 45 execution started
 
@@ -47,6 +47,7 @@ Progress: [░░░░░░░░░░] 0%
 |------|----------|-------|-------|
 | Phase 45 P01 | 2min | 3 tasks | 6 files |
 | Phase 45 P02 | 3min | 2 tasks | 7 files |
+| Phase 45 P03 | 10min | 3 tasks | 11 files |
 
 ## Blockers/Concerns
 
@@ -70,6 +71,10 @@ Progress: [░░░░░░░░░░] 0%
 - [Phase 45]: Phase 45 records use phase-specific schemas and an ordered-key hermetic gate (gates.phase45.records.unit); the G4 record is committed before the identity record and the gate.
 - [Phase 45]: Version minimums read contract_version with a profile_version fallback through one helper, so agb v16 behavior and its negative controls stay unchanged
 - [Phase 45]: profile.lint.agb-hle is registered in the ci and hygiene lanes only; asan.txt is intentionally unchanged
+- [Phase 45]: Resolve the HLE registry once at script entry and pass its names to gbl__profile_required_fields via GBL_HLE_NAMES, so the closure helper does no file I/O
+- [Phase 45]: Compare provider names and hle.services as case-sensitive sets (dedupe and sort) so order and provider duplicates do not affect equality
+- [Phase 45]: Accept a negated Nintendo-equivalence claim in either word order while rejecting an unnegated one, matching claim polarity rather than the bare word
+- [Phase 45]: Keep -DHLE= optional so the older 4-arg profile selection tests and the default agb profile are unaffected
 
 ### Pending Todos
 
@@ -77,6 +82,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-09T04:38:30.028Z
-Stopped at: Completed 45-02-PLAN.md
+Last session: 2026-12-09T04:54:59.983Z
+Stopped at: Completed 45-03-PLAN.md
 Resume file: None
