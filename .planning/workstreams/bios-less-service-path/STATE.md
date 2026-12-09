@@ -4,17 +4,17 @@ milestone: v14.0
 milestone_name: BIOS-Less Service Path
 current_phase: 45
 current_phase_name: Authority, Service Identity, and Profile Contract
-status: executing
-stopped_at: Completed 45-03-PLAN.md
-last_updated: "2026-12-09T04:55:00.019Z"
+status: verifying
+stopped_at: Completed 45-04-PLAN.md
+last_updated: "2026-12-09T05:22:32.293Z"
 last_activity: 2026-12-08
 last_activity_desc: Phase 45 execution started
-state_head: 176ab477667f72fbd4d3b16a2627076618688876
+state_head: 7a1808ab8350f649afb4be637bd7a8a3ca91bc54
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 4
-  completed_plans: 3
+  completed_plans: 4
   percent: 0
 ---
 
@@ -33,7 +33,7 @@ behavior — and every result says exactly what it proves and what it does not.
 
 Phase: 45 (Authority, Service Identity, and Profile Contract) — EXECUTING
 Plan: 4 of 4
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-08 — Phase 45 execution started
 
 Progress: [░░░░░░░░░░] 0%
@@ -48,6 +48,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 45 P01 | 2min | 3 tasks | 6 files |
 | Phase 45 P02 | 3min | 2 tasks | 7 files |
 | Phase 45 P03 | 10min | 3 tasks | 11 files |
+| Phase 45 P04 | 22min | 3 tasks | 9 files |
 
 ## Blockers/Concerns
 
@@ -75,6 +76,9 @@ Progress: [░░░░░░░░░░] 0%
 - [Phase 45]: Compare provider names and hle.services as case-sensitive sets (dedupe and sort) so order and provider duplicates do not affect equality
 - [Phase 45]: Accept a negated Nintendo-equivalence claim in either word order while rejecting an unnegated one, matching claim polarity rather than the bare word
 - [Phase 45]: Keep -DHLE= optional so the older 4-arg profile selection tests and the default agb profile are unaffected
+- [Phase 45]: Treat the --profile file as hostile: one bounded read, depth-aware key scan, and refusal of duplicate/nested keys, escapes, NUL, non-UTF-8, and trailing garbage
+- [Phase 45]: Map profile read failures to distinct refusal codes: profile-missing, profile-unreadable, bad-bios-provider, all REFUSED + guest-not-executed
+- [Phase 45]: Keep claim.machine/boot/cart and the nested audio/phase10 observations fixed; only claim.bios_provider is profile-driven
 
 ### Pending Todos
 
@@ -82,6 +86,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-09T04:54:59.983Z
-Stopped at: Completed 45-03-PLAN.md
+Last session: 2026-12-09T05:22:32.276Z
+Stopped at: Completed 45-04-PLAN.md
 Resume file: None

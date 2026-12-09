@@ -15,7 +15,7 @@ where every result says exactly what it proves and what it does not.
 - [x] **HLE-02**: A new opt-in `agb-hle` profile declares the HLE provider and a
   closed service registry; the existing `agb` v16 profile, its pins, and its
   no-BIOS evidence remain unchanged.
-- [ ] **HLE-03**: The runner and result contract report `bios_provider` from the
+- [x] **HLE-03**: The runner and result contract report `bios_provider` from the
   active profile instead of a hardcoded `none`; unknown or malformed providers
   are refused with a stable result.
 
@@ -81,7 +81,7 @@ Deferred; not in the current roadmap.
 |-------------|-------|--------|
 | HLE-01 | Phase 45 | Complete |
 | HLE-02 | Phase 45 | Complete |
-| HLE-03 | Phase 45 | Pending |
+| HLE-03 | Phase 45 | Complete |
 | HLE-04 | Phase 46 | Pending |
 | HLE-05 | Phase 46 | Pending |
 | HLE-06 | Phase 46 | Pending |

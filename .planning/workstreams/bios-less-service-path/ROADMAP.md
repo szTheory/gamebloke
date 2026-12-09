@@ -31,7 +31,7 @@
   3. A new `profiles/agb-hle.json` declares the HLE provider and a closed service registry, and the existing `agb` v16 profile, its pins, and its no-BIOS evidence remain unchanged.
   4. A profile that names a service outside the closed registry (unknown, misspelled, duplicate, or empty) is refused at the profile/contract check instead of silently accepted.
   5. The runner and result contract report `bios_provider` from the active profile, and an unknown or malformed provider produces a stable refusal result.
-**Plans**: 3/4 plans executed
+**Plans**: 4/4 plans executed
 
 Plans:
 **Wave 1**
@@ -44,7 +44,7 @@ Plans:
 - [x] 45-03-PLAN.md — Registry validator + `bad-hle-service` closure + docs prose (HLE-02)
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 45-04-PLAN.md — `--profile` runner, profile-driven claim, and refusal matrix (HLE-03)
+- [x] 45-04-PLAN.md — `--profile` runner, profile-driven claim, and refusal matrix (HLE-03)
 
 ### Phase 46: HLE Dispatch and CpuSet
 **Goal**: The CPU dispatches ARM and Thumb SWI instructions to HLE services by service number with the correct return PC/ISA, and `hle:cpuset` performs specification-based copy/fill with the guard and register/mode behavior — deterministically, without fetching a BIOS vector — while the no-BIOS control still stops at the same PC and cycle.
@@ -94,7 +94,7 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 45. Authority, Service Identity, and Profile Contract | 3/4 | In Progress | - |
+| 45. Authority, Service Identity, and Profile Contract | 4/4 | In Progress | - |
 | 46. HLE Dispatch and CpuSet | 0/TBD | Not started | - |
 | 47. Profile/Runner/Consumer Integration | 0/TBD | Not started | - |
 | 48. Golden Sun Route Replay (local/private) | 0/TBD | Not started | - |
