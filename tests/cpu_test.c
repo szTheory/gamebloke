@@ -18331,6 +18331,36 @@ static void test_hle_cpuset_overlap(void)
     gbl_machine_dispose(&machine);
 }
 
+static void test_hle_cpuset_cycle_budget(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        UINT32_C(2), TEST_CPSR_SYSTEM);
+    test_case(prepared, "cycle-budget CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.ewram[0x10u] = 0x11u;
+    machine.ewram[0x11u] = 0x22u;
+    machine.ewram[0x12u] = 0x33u;
+    machine.ewram[0x13u] = 0x44u;
+    machine.iwram[0x20u] = 0xA5u;
+    /* The fixed 4 + 2 x 1 internal cycles alone exceed this budget. */
+    test_case(run_units(&machine, UINT64_C(5), 1u, &result) &&
+                  result.termination == GBL_RUN_TIMEOUT &&
+                  result.reason == GBL_RUN_REASON_CYCLE_BUDGET &&
+                  result.cycles == 0u && result.instructions == 0u,
+              "a too-small budget refuses the CpuSet before any work");
+    test_case(machine.iwram[0x20u] == 0xA5u && !machine.cpu.stopped,
+              "the refused CpuSet leaves the destination unchanged");
+    gbl_machine_dispose(&machine);
+}
+
 static void test_hle_cpuset_count_zero(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
@@ -18518,6 +18548,7 @@ static uint64_t hle_determinism_digest(bool mutate)
     gbl_trace_buffer trace = { records, 16u, 0u, 0u };
     gbl_mailbox_result mailbox = { GBL_MAILBOX_ABSENT, 0u };
     uint64_t digest = UINT64_C(14695981039346656037);
+    uint64_t trace_digest = UINT64_C(14695981039346656037);
     bool prepared;
     bool ran = false;
     size_t index;
@@ -18540,25 +18571,32 @@ static uint64_t hle_determinism_digest(bool mutate)
     for (index = 0u; index < trace.count; ++index) {
         const gbl_trace_record *record = &records[index];
 
-        digest = gbl_test_digest_u64(digest, (uint64_t)record->category);
-        digest = gbl_test_digest_u64(digest, record->guest_cycle);
-        digest = gbl_test_digest_u64(digest, record->instruction_address);
-        digest = gbl_test_digest_u64(digest, record->opcode);
-        digest = gbl_test_digest_u64(digest, record->address);
-        digest = gbl_test_digest_u64(digest, record->value);
-        digest = gbl_test_digest_u64(digest, (uint64_t)record->width);
-        digest = gbl_test_digest_u64(digest, (uint64_t)record->access_class);
-        digest = gbl_test_digest_u64(digest, (uint64_t)record->bus_outcome);
+        trace_digest =
+            gbl_test_digest_u64(trace_digest, (uint64_t)record->category);
+        trace_digest = gbl_test_digest_u64(trace_digest, record->guest_cycle);
+        trace_digest =
+            gbl_test_digest_u64(trace_digest, record->instruction_address);
+        trace_digest = gbl_test_digest_u64(trace_digest, record->opcode);
+        trace_digest = gbl_test_digest_u64(trace_digest, record->address);
+        trace_digest = gbl_test_digest_u64(trace_digest, record->value);
+        trace_digest = gbl_test_digest_u64(trace_digest, (uint64_t)record->width);
+        trace_digest = gbl_test_digest_u64(
+            trace_digest, (uint64_t)record->access_class);
+        trace_digest = gbl_test_digest_u64(
+            trace_digest, (uint64_t)record->bus_outcome);
     }
+    digest = gbl_test_digest_u64(digest, trace_digest);
     digest = gbl_test_digest_u64(digest, result.cycles);
     digest = gbl_test_digest_u64(digest, result.instructions);
     digest = gbl_test_digest_u64(digest, (uint64_t)mailbox.status);
     digest = gbl_test_digest_u64(digest, mailbox.case_id);
     digest = gbl_test_digest_bytes(digest, &machine.iwram[0x20], 8u);
-    printf("{\"type\":\"hle-determinism\",\"digest\":%llu,\"trace_records\":%llu,"
+    printf("{\"type\":\"hle-determinism\",\"digest\":%llu,"
+           "\"trace_digest\":%llu,\"trace_records\":%llu,"
            "\"cycles\":%llu,\"instructions\":%llu,\"mailbox_status\":%u,"
            "\"mailbox_case_id\":%u}\n",
-           (unsigned long long)digest, (unsigned long long)trace.count,
+           (unsigned long long)digest, (unsigned long long)trace_digest,
+           (unsigned long long)trace.count,
            (unsigned long long)result.cycles,
            (unsigned long long)result.instructions,
            (unsigned int)mailbox.status, mailbox.case_id);
@@ -18960,6 +18998,7 @@ static const cpu_test_function hle_functions[] = {
     test_hle_cpuset_ignored_bits,
     test_hle_cpuset_unaligned,
     test_hle_cpuset_overlap,
+    test_hle_cpuset_cycle_budget,
     test_hle_cpuset_count_zero,
     test_hle_cpuset_guard_start,
     test_hle_cpuset_guard_end,
@@ -19032,7 +19071,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("irq.boundary", 4u, irq_boundary_functions),
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
-    CPU_TEST_GROUP("hle", 72u, hle_functions),
+    CPU_TEST_GROUP("hle", 75u, hle_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
                    hle_determinism_mutated_functions)
