@@ -238,6 +238,32 @@ gbl_add_test(
   LABELS contract positive
   COMMAND ${GBL_EVID_DRIVER} -DCASE=copy -P "${GBL_CONTRACT_CASE}")
 
+# ---- HLE service registry (Phase 45) ----------------------------------------
+# The closed registry authority is checked by its own validator; a control per
+# reason code mutates a copy of the real registry, and `copy` proves the clean
+# file is accepted.
+set(GBL_HLE_CASE "${CMAKE_SOURCE_DIR}/tests/gates/hle_case.cmake")
+
+gbl_add_test(
+  NAME hle.lint
+  LABELS gate hle
+  COMMAND "${CMAKE_COMMAND}" "-DSERVICES=${CMAKE_SOURCE_DIR}/contracts/hle-services.json"
+    -P "${CMAKE_SOURCE_DIR}/cmake/CheckHleServices.cmake")
+
+foreach(case IN ITEMS
+    bad_schema missing_services empty_name duplicate_name unknown_name bad_swi
+    bad_encoding bad_identity_basis bad_identity_sources bad_evidence_ceiling usage)
+  gbl_add_test(
+    NAME hle.nc.${case}
+    LABELS control hle
+    COMMAND ${GBL_EVID_DRIVER} "-DCASE=${case}" -P "${GBL_HLE_CASE}")
+endforeach()
+
+gbl_add_test(
+  NAME hle.pos.copy
+  LABELS hle positive
+  COMMAND ${GBL_EVID_DRIVER} -DCASE=copy -P "${GBL_HLE_CASE}")
+
 # ---- agb profile (Phase 2) --------------------------------------------------
 # The real profile is checked against the real document, dispute registry, and
 # vocabulary; a control per reason code mutates a copy of the real profile or
