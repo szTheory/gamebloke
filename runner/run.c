@@ -229,6 +229,574 @@ static void gbl_runner_set_refusal(gbl_runner_result *result,
     }
 }
 
+typedef enum gbl_runner_profile_status {
+    GBL_RUNNER_PROFILE_OK = 0,
+    GBL_RUNNER_PROFILE_MISSING,
+    GBL_RUNNER_PROFILE_UNREADABLE,
+    GBL_RUNNER_PROFILE_INVALID
+} gbl_runner_profile_status;
+
+enum { GBL_RUNNER_PROFILE_MAX_DEPTH = 64 };
+
+typedef struct gbl_runner_profile_scan {
+    const unsigned char *bytes;
+    size_t length;
+    size_t offset;
+} gbl_runner_profile_scan;
+
+static bool gbl_runner_provider_name_char(unsigned char character)
+{
+    return (character >= (unsigned char)'A' &&
+            character <= (unsigned char)'Z') ||
+           (character >= (unsigned char)'a' &&
+            character <= (unsigned char)'z') ||
+           (character >= (unsigned char)'0' &&
+            character <= (unsigned char)'9') ||
+           character == (unsigned char)'_';
+}
+
+static bool gbl_runner_replacement_name_char(unsigned char character)
+{
+    return (character >= (unsigned char)'a' &&
+            character <= (unsigned char)'z') ||
+           (character >= (unsigned char)'0' &&
+            character <= (unsigned char)'9') ||
+           character == (unsigned char)'.' ||
+           character == (unsigned char)'_' ||
+           character == (unsigned char)'-';
+}
+
+static bool gbl_runner_lower_hex_char(unsigned char character)
+{
+    return (character >= (unsigned char)'0' &&
+            character <= (unsigned char)'9') ||
+           (character >= (unsigned char)'a' &&
+            character <= (unsigned char)'f');
+}
+
+/* Mirrors cmake/CheckContract.cmake's gbl_bios_provider_valid exactly. The
+ * grammar stays registry-unaware; profile-time closure lives in CMake. */
+static bool gbl_runner_bios_provider_valid(const char *value)
+{
+    const char *cursor;
+    size_t length;
+
+    if (value == NULL) {
+        return false;
+    }
+    if (strcmp(value, "none") == 0 || strcmp(value, "project-stub") == 0) {
+        return true;
+    }
+    if (strncmp(value, "hle:", 4u) == 0) {
+        cursor = value + 4;
+        for (;;) {
+            const char *name_start = cursor;
+
+            while (*cursor != '\0' &&
+                   gbl_runner_provider_name_char((unsigned char)*cursor)) {
+                cursor++;
+            }
+            if (cursor == name_start) {
+                return false;
+            }
+            if (*cursor == '\0') {
+                return true;
+            }
+            if (*cursor != ',') {
+                return false;
+            }
+            cursor++;
+            if (*cursor == '\0') {
+                return false;
+            }
+        }
+    }
+    if (strncmp(value, "replacement:", 12u) == 0) {
+        cursor = value + 12;
+        if (!((*cursor >= 'a' && *cursor <= 'z') ||
+              (*cursor >= '0' && *cursor <= '9'))) {
+            return false;
+        }
+        while (*cursor != '\0' &&
+               gbl_runner_replacement_name_char((unsigned char)*cursor)) {
+            cursor++;
+        }
+        if (*cursor != '@') {
+            return false;
+        }
+        cursor++;
+        length = strlen(cursor);
+        if (length != 40u) {
+            return false;
+        }
+        while (*cursor != '\0') {
+            if (!gbl_runner_lower_hex_char((unsigned char)*cursor)) {
+                return false;
+            }
+            cursor++;
+        }
+        return true;
+    }
+    if (strncmp(value, "user-official@", 14u) == 0) {
+        cursor = value + 14;
+        length = strlen(cursor);
+        if (length != 64u) {
+            return false;
+        }
+        while (*cursor != '\0') {
+            if (!gbl_runner_lower_hex_char((unsigned char)*cursor)) {
+                return false;
+            }
+            cursor++;
+        }
+        return true;
+    }
+    return false;
+}
+
+static bool gbl_runner_profile_utf8_valid(const unsigned char *bytes,
+                                          size_t length)
+{
+    size_t index = 0u;
+
+    while (index < length) {
+        const unsigned char lead = bytes[index];
+
+        if (lead < 0x80u) {
+            index++;
+        } else if (lead >= 0xC2u && lead <= 0xDFu) {
+            if (index + 1u >= length ||
+                (bytes[index + 1u] & 0xC0u) != 0x80u) {
+                return false;
+            }
+            index += 2u;
+        } else if (lead >= 0xE0u && lead <= 0xEFu) {
+            if (index + 2u >= length ||
+                (bytes[index + 1u] & 0xC0u) != 0x80u ||
+                (bytes[index + 2u] & 0xC0u) != 0x80u) {
+                return false;
+            }
+            index += 3u;
+        } else if (lead >= 0xF0u && lead <= 0xF4u) {
+            if (index + 3u >= length ||
+                (bytes[index + 1u] & 0xC0u) != 0x80u ||
+                (bytes[index + 2u] & 0xC0u) != 0x80u ||
+                (bytes[index + 3u] & 0xC0u) != 0x80u) {
+                return false;
+            }
+            index += 4u;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void gbl_runner_profile_skip_ws(gbl_runner_profile_scan *scan)
+{
+    while (scan->offset < scan->length) {
+        const unsigned char character = scan->bytes[scan->offset];
+
+        if (character == (unsigned char)' ' ||
+            character == (unsigned char)'\t' ||
+            character == (unsigned char)'\n' ||
+            character == (unsigned char)'\r') {
+            scan->offset++;
+        } else {
+            break;
+        }
+    }
+}
+
+static bool gbl_runner_profile_parse_string(gbl_runner_profile_scan *scan,
+                                            bool allow_escapes, char *output,
+                                            size_t capacity,
+                                            size_t *length_out)
+{
+    size_t length = 0u;
+
+    if (scan->offset >= scan->length ||
+        scan->bytes[scan->offset] != (unsigned char)'"') {
+        return false;
+    }
+    scan->offset++;
+    while (scan->offset < scan->length) {
+        const unsigned char character = scan->bytes[scan->offset];
+
+        if (character == (unsigned char)'"') {
+            scan->offset++;
+            if (length_out != NULL) {
+                *length_out = length;
+            }
+            return true;
+        }
+        if (character == (unsigned char)'\\') {
+            if (!allow_escapes || scan->offset + 1u >= scan->length) {
+                return false;
+            }
+            scan->offset += 2u;
+            continue;
+        }
+        if (character < 0x20u) {
+            return false;
+        }
+        if (output != NULL) {
+            if (length + 1u >= capacity) {
+                return false;
+            }
+            output[length] = (char)character;
+        }
+        length++;
+        scan->offset++;
+    }
+    return false;
+}
+
+static bool gbl_runner_profile_parse_key(gbl_runner_profile_scan *scan,
+                                         char *key, size_t capacity,
+                                         size_t *length_out,
+                                         bool *too_long_out)
+{
+    size_t length = 0u;
+    bool too_long = false;
+
+    if (scan->offset >= scan->length ||
+        scan->bytes[scan->offset] != (unsigned char)'"') {
+        return false;
+    }
+    scan->offset++;
+    while (scan->offset < scan->length) {
+        const unsigned char character = scan->bytes[scan->offset];
+
+        if (character == (unsigned char)'"') {
+            scan->offset++;
+            if (length_out != NULL) {
+                *length_out = length;
+            }
+            if (too_long_out != NULL) {
+                *too_long_out = too_long;
+            }
+            return true;
+        }
+        if (character == (unsigned char)'\\' || character < 0x20u) {
+            return false;
+        }
+        if (!too_long) {
+            if (length + 1u >= capacity) {
+                too_long = true;
+            } else {
+                key[length] = (char)character;
+            }
+        }
+        length++;
+        scan->offset++;
+    }
+    return false;
+}
+
+static bool gbl_runner_profile_match_literal(gbl_runner_profile_scan *scan,
+                                             const char *literal)
+{
+    size_t index = 0u;
+
+    while (literal[index] != '\0') {
+        if (scan->offset + index >= scan->length ||
+            scan->bytes[scan->offset + index] !=
+                (unsigned char)literal[index]) {
+            return false;
+        }
+        index++;
+    }
+    scan->offset += index;
+    return true;
+}
+
+static bool gbl_runner_profile_skip_number(gbl_runner_profile_scan *scan)
+{
+    const size_t start = scan->offset;
+
+    if (scan->offset < scan->length &&
+        scan->bytes[scan->offset] == (unsigned char)'-') {
+        scan->offset++;
+    }
+    if (scan->offset >= scan->length) {
+        return false;
+    }
+    if (scan->bytes[scan->offset] == (unsigned char)'0') {
+        scan->offset++;
+    } else if (scan->bytes[scan->offset] >= (unsigned char)'1' &&
+               scan->bytes[scan->offset] <= (unsigned char)'9') {
+        while (scan->offset < scan->length &&
+               scan->bytes[scan->offset] >= (unsigned char)'0' &&
+               scan->bytes[scan->offset] <= (unsigned char)'9') {
+            scan->offset++;
+        }
+    } else {
+        return false;
+    }
+    if (scan->offset < scan->length &&
+        scan->bytes[scan->offset] == (unsigned char)'.') {
+        scan->offset++;
+        if (scan->offset >= scan->length ||
+            scan->bytes[scan->offset] < (unsigned char)'0' ||
+            scan->bytes[scan->offset] > (unsigned char)'9') {
+            return false;
+        }
+        while (scan->offset < scan->length &&
+               scan->bytes[scan->offset] >= (unsigned char)'0' &&
+               scan->bytes[scan->offset] <= (unsigned char)'9') {
+            scan->offset++;
+        }
+    }
+    if (scan->offset < scan->length &&
+        (scan->bytes[scan->offset] == (unsigned char)'e' ||
+         scan->bytes[scan->offset] == (unsigned char)'E')) {
+        scan->offset++;
+        if (scan->offset < scan->length &&
+            (scan->bytes[scan->offset] == (unsigned char)'+' ||
+             scan->bytes[scan->offset] == (unsigned char)'-')) {
+            scan->offset++;
+        }
+        if (scan->offset >= scan->length ||
+            scan->bytes[scan->offset] < (unsigned char)'0' ||
+            scan->bytes[scan->offset] > (unsigned char)'9') {
+            return false;
+        }
+        while (scan->offset < scan->length &&
+               scan->bytes[scan->offset] >= (unsigned char)'0' &&
+               scan->bytes[scan->offset] <= (unsigned char)'9') {
+            scan->offset++;
+        }
+    }
+    return scan->offset > start;
+}
+
+static bool gbl_runner_profile_parse_value(gbl_runner_profile_scan *scan,
+                                           unsigned int depth,
+                                           bool *provider_found,
+                                           char *provider_out,
+                                           size_t provider_capacity);
+
+static bool gbl_runner_profile_parse_object(gbl_runner_profile_scan *scan,
+                                            unsigned int depth,
+                                            bool *provider_found,
+                                            char *provider_out,
+                                            size_t provider_capacity)
+{
+    char key[32];
+    size_t key_length = 0u;
+    bool key_too_long = false;
+
+    scan->offset++;
+    gbl_runner_profile_skip_ws(scan);
+    if (scan->offset < scan->length &&
+        scan->bytes[scan->offset] == (unsigned char)'}') {
+        scan->offset++;
+        return true;
+    }
+    for (;;) {
+        gbl_runner_profile_skip_ws(scan);
+        if (!gbl_runner_profile_parse_key(scan, key, sizeof key, &key_length,
+                                          &key_too_long)) {
+            return false;
+        }
+        gbl_runner_profile_skip_ws(scan);
+        if (scan->offset >= scan->length ||
+            scan->bytes[scan->offset] != (unsigned char)':') {
+            return false;
+        }
+        scan->offset++;
+        if (!key_too_long && key_length == sizeof("bios_provider") - 1u &&
+            memcmp(key, "bios_provider", sizeof("bios_provider") - 1u) ==
+                0) {
+            size_t value_length = 0u;
+
+            if (depth != 1u || *provider_found) {
+                return false;
+            }
+            gbl_runner_profile_skip_ws(scan);
+            if (!gbl_runner_profile_parse_string(scan, false, provider_out,
+                                                 provider_capacity,
+                                                 &value_length)) {
+                return false;
+            }
+            if (!gbl_runner_profile_utf8_valid(
+                    (const unsigned char *)provider_out, value_length)) {
+                return false;
+            }
+            provider_out[value_length] = '\0';
+            *provider_found = true;
+        } else if (!gbl_runner_profile_parse_value(
+                       scan, depth + 1u, provider_found, provider_out,
+                       provider_capacity)) {
+            return false;
+        }
+        gbl_runner_profile_skip_ws(scan);
+        if (scan->offset >= scan->length) {
+            return false;
+        }
+        if (scan->bytes[scan->offset] == (unsigned char)',') {
+            scan->offset++;
+            continue;
+        }
+        if (scan->bytes[scan->offset] == (unsigned char)'}') {
+            scan->offset++;
+            return true;
+        }
+        return false;
+    }
+}
+
+static bool gbl_runner_profile_parse_array(gbl_runner_profile_scan *scan,
+                                           unsigned int depth,
+                                           bool *provider_found,
+                                           char *provider_out,
+                                           size_t provider_capacity)
+{
+    scan->offset++;
+    gbl_runner_profile_skip_ws(scan);
+    if (scan->offset < scan->length &&
+        scan->bytes[scan->offset] == (unsigned char)']') {
+        scan->offset++;
+        return true;
+    }
+    for (;;) {
+        if (!gbl_runner_profile_parse_value(scan, depth + 1u, provider_found,
+                                            provider_out,
+                                            provider_capacity)) {
+            return false;
+        }
+        gbl_runner_profile_skip_ws(scan);
+        if (scan->offset >= scan->length) {
+            return false;
+        }
+        if (scan->bytes[scan->offset] == (unsigned char)',') {
+            scan->offset++;
+            continue;
+        }
+        if (scan->bytes[scan->offset] == (unsigned char)']') {
+            scan->offset++;
+            return true;
+        }
+        return false;
+    }
+}
+
+static bool gbl_runner_profile_parse_value(gbl_runner_profile_scan *scan,
+                                           unsigned int depth,
+                                           bool *provider_found,
+                                           char *provider_out,
+                                           size_t provider_capacity)
+{
+    unsigned char character;
+
+    if (depth > (unsigned int)GBL_RUNNER_PROFILE_MAX_DEPTH) {
+        return false;
+    }
+    gbl_runner_profile_skip_ws(scan);
+    if (scan->offset >= scan->length) {
+        return false;
+    }
+    character = scan->bytes[scan->offset];
+    if (character == (unsigned char)'{') {
+        return gbl_runner_profile_parse_object(scan, depth, provider_found,
+                                               provider_out,
+                                               provider_capacity);
+    }
+    if (character == (unsigned char)'[') {
+        return gbl_runner_profile_parse_array(scan, depth, provider_found,
+                                              provider_out,
+                                              provider_capacity);
+    }
+    if (character == (unsigned char)'"') {
+        return gbl_runner_profile_parse_string(scan, true, NULL, 0u, NULL);
+    }
+    if (character == (unsigned char)'t') {
+        return gbl_runner_profile_match_literal(scan, "true");
+    }
+    if (character == (unsigned char)'f') {
+        return gbl_runner_profile_match_literal(scan, "false");
+    }
+    if (character == (unsigned char)'n') {
+        return gbl_runner_profile_match_literal(scan, "null");
+    }
+    if (character == (unsigned char)'-' ||
+        (character >= (unsigned char)'0' &&
+         character <= (unsigned char)'9')) {
+        return gbl_runner_profile_skip_number(scan);
+    }
+    return false;
+}
+
+/* Reads only the top-level `bios_provider` string from a bounded profile
+ * document. This is a structural scanner, not a general JSON parser: every
+ * other value is skipped without interpretation. */
+static gbl_runner_profile_status gbl_runner_read_profile(
+    const char *path, char *provider_out, size_t provider_capacity)
+{
+    unsigned char *bytes;
+    FILE *input;
+    size_t length;
+    bool read_failed;
+    bool provider_found = false;
+    int saved_errno;
+    gbl_runner_profile_scan scan;
+
+    if (path == NULL || path[0] == '\0' || provider_out == NULL ||
+        provider_capacity == 0u) {
+        return GBL_RUNNER_PROFILE_INVALID;
+    }
+    provider_out[0] = '\0';
+    input = fopen(path, "rb");
+    if (input == NULL) {
+        saved_errno = errno;
+        if (saved_errno == ENOENT || saved_errno == ENOTDIR) {
+            return GBL_RUNNER_PROFILE_MISSING;
+        }
+        return GBL_RUNNER_PROFILE_UNREADABLE;
+    }
+    bytes = malloc(GBL_RUNNER_MAX_PROFILE_BYTES + 1u);
+    if (bytes == NULL) {
+        (void)fclose(input);
+        return GBL_RUNNER_PROFILE_UNREADABLE;
+    }
+    length = fread(bytes, 1u, GBL_RUNNER_MAX_PROFILE_BYTES + 1u, input);
+    read_failed = ferror(input) != 0;
+    saved_errno = errno;
+    if (length > GBL_RUNNER_MAX_PROFILE_BYTES) {
+        (void)fclose(input);
+        free(bytes);
+        return GBL_RUNNER_PROFILE_UNREADABLE;
+    }
+    if (read_failed) {
+        (void)fclose(input);
+        errno = saved_errno;
+        free(bytes);
+        return GBL_RUNNER_PROFILE_UNREADABLE;
+    }
+    if (fclose(input) != 0) {
+        free(bytes);
+        return GBL_RUNNER_PROFILE_UNREADABLE;
+    }
+    scan.bytes = bytes;
+    scan.length = length;
+    scan.offset = 0u;
+    if (!gbl_runner_profile_parse_value(&scan, 1u, &provider_found,
+                                        provider_out, provider_capacity)) {
+        free(bytes);
+        return GBL_RUNNER_PROFILE_INVALID;
+    }
+    gbl_runner_profile_skip_ws(&scan);
+    if (scan.offset != scan.length || !provider_found ||
+        !gbl_runner_bios_provider_valid(provider_out)) {
+        free(bytes);
+        return GBL_RUNNER_PROFILE_INVALID;
+    }
+    free(bytes);
+    return GBL_RUNNER_PROFILE_OK;
+}
+
+
 static bool gbl_runner_audio_options_valid(
     const gbl_runner_options *options, gbl_runner_result *result,
     uint64_t *end_cycle_out)
@@ -1184,6 +1752,28 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
                                "guest-not-executed");
         gbl_runner_set_termination(result, "refused-before-run");
         return result->status;
+    }
+    if (options->profile_path != NULL) {
+        char provider[GBL_RUNNER_BIOS_PROVIDER_CAPACITY];
+        const gbl_runner_profile_status profile_status =
+            gbl_runner_read_profile(options->profile_path, provider,
+                                    sizeof provider);
+
+        if (profile_status != GBL_RUNNER_PROFILE_OK) {
+            const char *code =
+                profile_status == GBL_RUNNER_PROFILE_MISSING
+                    ? "profile-missing"
+                    : (profile_status == GBL_RUNNER_PROFILE_UNREADABLE
+                           ? "profile-unreadable"
+                           : "bad-bios-provider");
+
+            result->status = GBL_RUNNER_REFUSED;
+            gbl_runner_set_reason(result, code);
+            gbl_runner_set_refusal(result, code, "guest-not-executed");
+            gbl_runner_set_termination(result, "refused-before-run");
+            return result->status;
+        }
+        memcpy(result->bios_provider, provider, strlen(provider) + 1u);
     }
     if (options->input_timeline_present) {
         if (!gbl_runner_input_timeline_digest(
