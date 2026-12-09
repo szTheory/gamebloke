@@ -11,6 +11,8 @@
 #include "sha256.h"
 
 #define GBL_RUNNER_MAX_ROM_BYTES ((size_t)UINT32_C(0x02000000))
+#define GBL_RUNNER_MAX_PROFILE_BYTES ((size_t)(1024u * 1024u))
+#define GBL_RUNNER_BIOS_PROVIDER_CAPACITY 256u
 #define GBL_RUNNER_MAX_TRACE_RECORDS ((size_t)65536u)
 #define GBL_RUNNER_FIXTURE_ID_CAPACITY 128u
 #define GBL_RUNNER_SOURCE_COMMIT_CAPACITY 41u
@@ -36,6 +38,9 @@ typedef struct gbl_runner_allocator {
 typedef struct gbl_runner_options {
     const char *rom_path;
     const char *fixture_id;
+    /* A non-NULL path reads only `bios_provider` from a bounded profile JSON
+     * document. NULL selects the unchanged `none` claim. */
+    const char *profile_path;
     uint64_t cycle_budget;
     uint32_t trace_mask;
     size_t trace_capacity;
@@ -197,6 +202,9 @@ typedef struct gbl_runner_result {
     bool has_refusal;
     char refusal_code[64];
     char refusal_postcondition[96];
+    /* The validated profile provider, or an empty string when no profile was
+     * read (the claim writer then emits `none`). */
+    char bios_provider[GBL_RUNNER_BIOS_PROVIDER_CAPACITY];
 
     bool has_fixture_id;
     char fixture_id[GBL_RUNNER_FIXTURE_ID_CAPACITY];

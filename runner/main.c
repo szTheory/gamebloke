@@ -125,7 +125,8 @@ static bool nonempty_string_fits(const char *text, size_t capacity)
 static void print_usage(FILE *out)
 {
     fputs("usage: gamebloke-run --rom PATH (--cycles DECIMAL | --frames DECIMAL) "
-          "[--fixture ID] [--input-script PATH] [--trace-mask INTEGER] "
+          "[--fixture ID] [--profile PATH] [--input-script PATH] "
+          "[--trace-mask INTEGER] "
           "[--trace-capacity INTEGER] [--trace-output PATH] "
           "[--capture-swi-context] [--video-output PATH] "
           "[--audio-output PATH [--audio-cycles N]]\n",
@@ -651,6 +652,7 @@ static bool parse_options(int argc, char **argv, gbl_runner_options *options,
 {
     bool seen_rom = false;
     bool seen_fixture = false;
+    bool seen_profile = false;
     bool seen_cycles = false;
     bool seen_frames = false;
     bool seen_trace_mask = false;
@@ -688,6 +690,12 @@ static bool parse_options(int argc, char **argv, gbl_runner_options *options,
             }
             options->fixture_id = value;
             seen_fixture = true;
+        } else if (strcmp(flag, "--profile") == 0) {
+            if (seen_profile || index + 1 >= argc) return false;
+            value = argv[++index];
+            if (value[0] == '\0') return false;
+            options->profile_path = value;
+            seen_profile = true;
         } else if (strcmp(flag, "--cycles") == 0) {
             if (seen_cycles || seen_frames || index + 1 >= argc ||
                 !parse_decimal_u64(argv[++index], &bound)) {
@@ -812,6 +820,7 @@ int main(int argc, char **argv)
               "  --cycles DECIMAL       run within a master-cycle budget\n"
               "  --frames DECIMAL       run within a profile frame budget\n"
               "  --fixture ID           select validated build-time fixture metadata\n"
+              "  --profile PATH         read bios_provider from a profile JSON\n"
               "  --input-script PATH    read at most 16 KiB of cycle-based key events\n"
               "  --trace-mask INTEGER   select instruction, bus, or exception trace\n"
               "  --trace-capacity N     bound selected trace records (maximum 65536)\n"
