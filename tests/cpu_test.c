@@ -17901,6 +17901,161 @@ static void test_hle_thumb_cpuset_copy(void)
     gbl_machine_dispose(&machine);
 }
 
+static void test_hle_arm_dispatch(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    uint32_t svc_lr_before;
+    uint32_t spsr_before;
+    bool loaded;
+
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xE1A00000));
+    write_word(image, 0x04u, UINT32_C(0xEF0B0000));
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "ARM HLE image loads through the canonical ROM bus");
+    if (!loaded) {
+        return;
+    }
+    prepare_arm_instruction(&machine, UINT32_C(0xE1A00000),
+                            TEST_CPSR_SYSTEM);
+    machine.cpu.pipeline[1] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x08000004), UINT32_C(0xEF0B0000), 4u, true
+    };
+    machine.ewram[0x10u] = 0x78u;
+    machine.ewram[0x11u] = 0x56u;
+    machine.cpu.r0_7[0] = UINT32_C(0x02000010);
+    machine.cpu.r0_7[1] = UINT32_C(0x03000020);
+    svc_lr_before = machine.cpu.svc_r13_14[1];
+    spsr_before = machine.cpu.spsr[2];
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_CPUSET) ==
+                  GBL_TIME_STATUS_OK,
+              "HLE mask enables cpuset before the ARM SWI");
+    test_case(run_units(&machine, UINT64_C(64), 2u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(2) &&
+                  !machine.cpu.stopped &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_NONE &&
+                  machine.cpu.execution_address == UINT32_C(0x08000008),
+              "ARM EF0B0000 dispatches to cpuset and returns to SWI PC plus four");
+    test_case(machine.iwram[0x20u] == 0x78u &&
+                  machine.iwram[0x21u] == 0x56u,
+              "ARM CpuSet copies the 16-bit source unit");
+    test_case((machine.cpu.cpsr & TEST_CPSR_T) == 0u &&
+                  (machine.cpu.cpsr & TEST_CPSR_MODE_MASK) ==
+                      TEST_CPSR_SYSTEM &&
+                  machine.cpu.svc_r13_14[1] == svc_lr_before &&
+                  machine.cpu.spsr[2] == spsr_before,
+              "ARM HLE SWI keeps the ARM ISA and leaves the SVC bank and SPSR");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_arm_unsupported_stop(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool loaded;
+
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xEF00000B));
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "ARM unsupported-SWI image loads");
+    if (!loaded) {
+        return;
+    }
+    prepare_arm_instruction(&machine, UINT32_C(0xEF00000B),
+                            TEST_CPSR_SYSTEM);
+    machine.iwram[0x20u] = 0xA5u;
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_CPUSET) ==
+                  GBL_TIME_STATUS_OK,
+              "HLE mask enables cpuset before the unregistered ARM SWI");
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 0u && result.instructions == 0u &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason ==
+                      GBL_CPU_STOP_UNSUPPORTED_HLE_SWI &&
+                  machine.cpu.execution_address == UINT32_C(0x08000000),
+              "ARM EF00000B stops unsupported-hle-swi at the SWI PC with zero cycles");
+    test_case(machine.iwram[0x20u] == 0xA5u,
+              "unsupported ARM SWI writes no memory");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_arm_condition_false_noop(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool loaded;
+
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0x0F0B0000));
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "condition-false ARM SWI image loads");
+    if (!loaded) {
+        return;
+    }
+    prepare_arm_instruction(&machine, UINT32_C(0x0F0B0000),
+                            TEST_CPSR_SYSTEM);
+    machine.iwram[0x20u] = 0xA5u;
+    machine.cpu.r0_7[0] = UINT32_C(0x02000010);
+    machine.cpu.r0_7[1] = UINT32_C(0x03000020);
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_CPUSET) ==
+                  GBL_TIME_STATUS_OK,
+              "HLE mask enables cpuset before the condition-false ARM SWI");
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  !machine.cpu.stopped &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_NONE &&
+                  machine.cpu.execution_address == UINT32_C(0x08000004),
+              "condition-false ARM SWI retires as a sequential no-op");
+    test_case(machine.iwram[0x20u] == 0xA5u,
+              "condition-false ARM SWI performs no CpuSet memory effect");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_mask_zero_no_bios_control(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool loaded;
+
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xEF0B0000));
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "mask-zero HLE control image loads");
+    if (!loaded) {
+        return;
+    }
+    prepare_arm_instruction(&machine, UINT32_C(0xEF0B0000),
+                            TEST_CPSR_SYSTEM);
+    test_case(machine.hle_service_mask == 0u,
+              "mask-zero control leaves HLE disabled");
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 1u && result.instructions == 1u &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_SWI_NO_BIOS &&
+                  machine.cpu.execution_address == UINT32_C(0x00000008) &&
+                  machine.cpu.last_exception.kind == GBL_EXCEPTION_SWI,
+              "mask-zero EF0B0000 keeps the no-BIOS SWI stop at vector 8");
+    gbl_machine_dispose(&machine);
+}
+
 typedef void (*cpu_test_function)(void);
 
 typedef struct cpu_test_group {
@@ -18272,7 +18427,11 @@ static const cpu_test_function power_boundary_functions[] = {
 };
 static const cpu_test_function hle_functions[] = {
     test_hle_setter_refusal,
-    test_hle_thumb_cpuset_copy
+    test_hle_thumb_cpuset_copy,
+    test_hle_arm_dispatch,
+    test_hle_arm_unsupported_stop,
+    test_hle_arm_condition_false_noop,
+    test_hle_mask_zero_no_bios_control
 };
 
 static const cpu_test_group cpu_test_groups[] = {
@@ -18334,7 +18493,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("irq.boundary", 4u, irq_boundary_functions),
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
-    CPU_TEST_GROUP("hle", 12u, hle_functions)
+    CPU_TEST_GROUP("hle", 28u, hle_functions)
 };
 
 #undef CPU_TEST_GROUP
