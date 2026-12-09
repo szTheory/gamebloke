@@ -61,6 +61,14 @@ if(CASE STREQUAL "copy")
   gbl_expect_pass(
     COMMAND "${CMAKE_COMMAND}" "-DSERVICES=${f}" -P "${CHECK}"
     REGEX "hle: ok \\(1 entries\\)")
+  # Every coordinated clause may carry its own negation.
+  services_copy(f safe_coordinated_ceiling)
+  gbl_json_mutate_set("${f}"
+    "\"no Nintendo BIOS equivalence, and not equivalent to the Nintendo BIOS\""
+    services 0 evidence_ceiling)
+  gbl_expect_pass(
+    COMMAND "${CMAKE_COMMAND}" "-DSERVICES=${f}" -P "${CHECK}"
+    REGEX "hle: ok \\(1 entries\\)")
 
 elseif(CASE STREQUAL "bad_schema")
   services_copy(f schema)
@@ -132,6 +140,18 @@ elseif(CASE STREQUAL "bad_evidence_ceiling")
   services_copy(f crafted_equivalence)
   gbl_json_mutate_set("${f}"
     "\"Nintendo BIOS equivalence; not equivalent to a project stub\""
+    services 0 evidence_ceiling)
+  expect_code(bad-evidence-ceiling "${f}")
+  # A negation in a comma-coordinated neighbor must not launder the claim.
+  services_copy(f coordinated_comma)
+  gbl_json_mutate_set("${f}"
+    "\"secondary-source-qualified identity; not Nintendo BIOS equivalence, and Nintendo BIOS equivalence\""
+    services 0 evidence_ceiling)
+  expect_code(bad-evidence-ceiling "${f}")
+  # An unnegated equivalence clause in the same sentence stays a claim.
+  services_copy(f coordinated_claim)
+  gbl_json_mutate_set("${f}"
+    "\"no Nintendo BIOS equivalence, equivalent to the Nintendo BIOS\""
     services 0 evidence_ceiling)
   expect_code(bad-evidence-ceiling "${f}")
 

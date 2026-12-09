@@ -82,7 +82,8 @@ endfunction()
 # Reject a primary-source claim and a claimed Nintendo BIOS equivalence, but
 # accept a negation that attaches to the claim itself ("no primary-source
 # claim", "no Nintendo BIOS equivalence", "not equivalent to the Nintendo
-# BIOS"). An unrelated negation elsewhere must not launder an unnegated claim.
+# BIOS"). An unrelated negation elsewhere, including one in another
+# comma- or "and"-coordinated clause, must not launder an unnegated claim.
 function(gbl__hle_evidence_ceiling doc idx)
   gbl_json_string(ceiling "${doc}" services ${idx} evidence_ceiling)
   if("${ceiling}" STREQUAL "<missing>")
@@ -106,9 +107,13 @@ function(gbl__hle_evidence_ceiling doc idx)
   endif()
 
   # The equivalence negation must attach to the equivalence phrase in the same
-  # clause. A crafted "Nintendo BIOS equivalence; not equivalent to a stub"
-  # therefore stays a claim.
-  string(REGEX MATCHALL "[^;.]+" clauses "${ceiling}")
+  # coordinated clause. Split on clause punctuation and the coordinating "and",
+  # so a negation in one clause cannot launder an unnegated claim in a
+  # comma- or "and"-coordinated neighbor ("not Nintendo BIOS equivalence, and
+  # Nintendo BIOS equivalence"). A crafted "Nintendo BIOS equivalence; not
+  # equivalent to a stub" therefore stays a claim.
+  string(REGEX REPLACE " +[Aa]nd +" ";" coordinated "${ceiling}")
+  string(REGEX MATCHALL "[^;.,]+" clauses "${coordinated}")
   foreach(clause IN LISTS clauses)
     if(clause MATCHES "[Nn]intendo" AND clause MATCHES "[Ee]quivalen")
       if(NOT clause MATCHES
