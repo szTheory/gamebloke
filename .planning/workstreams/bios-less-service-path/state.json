@@ -30,9 +30,9 @@
     }
   ],
   "next": {
-    "command": "/gsd-discuss-phase 45 --ws bios-less-service-path",
-    "label": "Discuss Phase 45",
-    "reason": "Phase 45 of 49 · 0% · pending G4 gate"
+    "command": "/gsd-progress",
+    "label": "Show progress",
+    "reason": "Unsure of state — showing progress"
   },
-  "updated_at": "2026-12-09T00:35:00.000Z"
+  "updated_at": "2026-12-09T04:24:22.949Z"
 }

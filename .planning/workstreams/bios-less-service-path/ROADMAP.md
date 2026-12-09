@@ -34,9 +34,16 @@
 **Plans**: 4 plans
 
 Plans:
+**Wave 1**
 - [ ] 45-01-PLAN.md — Record the G4 S1 authorization and the SWI 0x0B identity, with a hermetic text gate (HLE-01)
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 45-02-PLAN.md — Closed HLE registry + `agb-hle` profile + `contract_version` fallback (tracer; HLE-02)
+
+**Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 45-03-PLAN.md — Registry validator + `bad-hle-service` closure + docs prose (HLE-02)
+
+**Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 45-04-PLAN.md — `--profile` runner, profile-driven claim, and refusal matrix (HLE-03)
 
 ### Phase 46: HLE Dispatch and CpuSet

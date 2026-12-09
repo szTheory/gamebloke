@@ -4,15 +4,16 @@ milestone: v14.0
 milestone_name: BIOS-Less Service Path
 current_phase: 45
 current_phase_name: Authority, Service Identity, and Profile Contract
-status: "Ready to plan (gate: G4 owner decision, blocking-human)"
-stopped_at: Roadmap created; awaiting the G4 owner decision to gate Phase 45.
-last_updated: "2026-12-09T00:30:25.157Z"
+status: "Ready to execute (G4 authorized S1 by owner 2026-12-08)"
+stopped_at: Phase 45 planned; ready to execute 4 plans.
+last_updated: "2026-12-09T04:24:22.935Z"
 last_activity: 2026-12-08
-state_head: 46136dbeaf11e46b7fcdc8639dfabda0aa99eb1b
+last_activity_desc: Phase 45 planning complete
+state_head: e667187d59c008b40e08ef6b32edcfb8cbe116e5
 progress:
   total_phases: 5
   completed_phases: 0
-  total_plans: 0
+  total_plans: 4
   completed_plans: 0
   percent: 0
 ---
@@ -31,10 +32,10 @@ Identity, and Profile Contract)
 
 ## Current Position
 
-Phase: 45 (1 of 5) — Authority, Service Identity, and Profile Contract
-Plan: —
-Status: Ready to plan (gate: G4 owner decision, blocking-human)
-Last activity: 2026-12-08
+Phase: 45 (Authority, Service Identity, and Profile Contract) — READY TO EXECUTE
+Plan: 4 plans across 4 waves
+Status: Ready to execute (G4 authorized S1 by owner 2026-12-08)
+Last activity: 2026-12-08 — Phase 45 planning complete
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -44,9 +45,9 @@ Progress: [░░░░░░░░░░] 0%
 
 ## Blockers/Concerns
 
-- **G4 owner gate (Phase 45, `blocking-human`):** authorize authored `hle:cpuset`
-  HLE and the `agb-hle` profile. No implementation may start before the decision
-  is recorded.
+- **G4 owner gate — RESOLVED 2026-12-08:** the owner authorized S1 (original,
+  specification-based HLE for `cpuset` and the `agb-hle` profile). The gate was
+  `blocking-human`; the decision record is committed before implementation.
 - **SWI 0x0B identity** is secondary-source-qualified (GBATEK + GBA BIOS
   Reference); the primary AGB System Call Reference remains unlocated. Label the
   identity as such, not primary-source-confirmed.
@@ -69,5 +70,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-12-08
-Stopped at: Roadmap created; awaiting the G4 owner decision to gate Phase 45.
+Stopped at: Phase 45 planned; ready to execute 4 plans.
 Resume file: None
