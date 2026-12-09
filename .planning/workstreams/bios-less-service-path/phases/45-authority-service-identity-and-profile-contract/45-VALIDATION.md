@@ -19,7 +19,7 @@ created: "2026-12-08"
 |----------|-------|
 | **Framework** | CTest + CMake script validators + C unit harness (`tests/runner_test.c`) + Python gate unit tests |
 | **Config file** | `CMakePresets.json`; registration in `tests/core.cmake`, `tests/gates.cmake`, `tests/ci_gates.cmake` |
-| **Quick run command** | `cmake --preset ci && cmake --build --preset ci && ctest --test-dir build/ci -R '^(profile\|hle\|contract\|result\|runner)\.' --output-on-failure` |
+| **Quick run command** | `cmake --preset ci && cmake --build --preset ci && ctest --test-dir build/ci -R '^(profile|hle|contract|result|runner)\.' --output-on-failure` |
 | **Full suite command** | `ctest --test-dir build/ci --output-on-failure` |
 | **Estimated runtime** | ~120 seconds for the quick selector; full suite is the existing CI suite |
 

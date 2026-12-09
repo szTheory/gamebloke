@@ -745,10 +745,10 @@ All six questions are resolved by the locked decisions in `45-CONTEXT.md` (`## I
 ### Phase Requirements → Test Map
 | Req ID | Behavior | Test Type | Automated Command | File Exists? |
 |--------|----------|-----------|-------------------|-------------|
-| HLE-01 | G4 record has the required frontmatter/phrases; identity record has the required encodings/basis | unit (text gate) | `ctest --test-dir build/ci -R '^gates\.phase45\.(decision|identity)\.unit$'` | ❌ Wave 0 |
+| HLE-01 | G4 record has the required frontmatter/phrases; identity record has the required encodings/basis | unit (text gate) | `ctest --test-dir build/ci -R '^gates\.phase45\.records\.unit$'` | ❌ Wave 0 |
 | HLE-02 | `agb` v16 lint unchanged; `agb-hle` lint passes; `bad-hle-service` refuses unknown/duplicate/empty/mismatch | contract/gate | `ctest --test-dir build/ci -R '^(profile\.(lint|nc\.bad_hle_service|pos\.)|hle\.|contract\.lint)'` | ❌ Wave 0 for `hle.*` and `agb-hle`; ✅ existing `profile.lint` |
 | HLE-02 | `agb-hle` narrative syncs with the profile | contract/gate | `ctest --test-dir build/ci -R '^profile\.lint\.agb-hle$'` | ❌ Wave 0 |
-| HLE-03 | `--profile` valid forms pass verbatim; invalid forms refuse with `bad-bios-provider`; no flag stays `none` | unit/integration | `ctest --test-dir build/ci -R '^runner\.(unit|profile|profile\.cli|result_contract)$'` | ❌ Wave 0 for `runner.profile*`; ✅ `runner.unit`/`runner.result_contract` |
+| HLE-03 | `--profile` valid forms pass verbatim; invalid forms refuse with `bad-bios-provider`; no flag stays `none` | unit/integration | `ctest --test-dir build/ci -R '^runner\.(unit|profile|profile\.refusal|result_contract)$'` | ❌ Wave 0 for `runner.profile*`; ✅ `runner.unit`/`runner.result_contract` |
 | HLE-03 | Result claim grammar accepts `hle:cpuset` and refuses malformed providers | contract/gate | `ctest --test-dir build/ci -R '^result\.(pos\.bios_provider_forms|nc\.bad_bios_provider)$'` | ✅ existing |
 | HLE-03 | `agb` v16 pins/results remain unchanged | integration | `ctest --test-dir build/ci -R '^(runner\.result_contract|runner\.relocation|profile\.lint)$'` | ✅ existing |
 
