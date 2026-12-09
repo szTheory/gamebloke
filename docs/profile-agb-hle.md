@@ -42,9 +42,12 @@ running. No result may claim boot-ROM behavior.
 ## BIOS provider
 
 This profile declares `hle:cpuset` as its BIOS provider, so the claim names the
-authored HLE service instead of a BIOS. HLE dispatch and `cpuset` execution are
-not implemented until Phase 46; until then the profile declares the provider
-only. The accepted provider forms are:
+authored HLE service instead of a BIOS. ARM and Thumb SWI dispatch and
+`hle:cpuset` copy/fill are implemented under the opt-in `agb-hle` profile: the
+core dispatches only the registered `cpuset` service and stops on an unsupported
+service or the source guard, without fetching a BIOS vector or entering SVC mode.
+The service identity is `secondary-source-qualified` and the cycle policy is
+project-selected, not hardware timing. The accepted provider forms are:
 
 - `none`
 - `project-stub`

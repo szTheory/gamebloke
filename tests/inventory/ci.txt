@@ -969,6 +969,7 @@ fetch.nc.usage control,fetch
 fetch.pos.fetch_ok fetch,positive
 fetch.pos.idempotent fetch,positive
 fetch.untracked fetch,gate
+gates.hle.parity.unit gate,parity,records
 gates.phase37.arm.unit gate,unit
 gates.phase37.compare.unit gate,unit
 gates.phase37.fresh_clone.unit gate,unit
@@ -985,6 +986,7 @@ gates.python.nc.broken_guard control,gate
 gates.python.nc.broken_validate_schema control,gate
 gates.python.nc.broken_validate_stale control,gate
 gates.python.pos.clean_copy gate,positive
+hle.determinism determinism,gate,integration
 hle.lint gate,hle
 hle.nc.bad_encoding control,hle
 hle.nc.bad_evidence_ceiling control,hle

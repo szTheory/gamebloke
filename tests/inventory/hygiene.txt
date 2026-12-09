@@ -41,6 +41,7 @@ fetch.nc.usage control,fetch
 fetch.pos.fetch_ok fetch,positive
 fetch.pos.idempotent fetch,positive
 fetch.untracked fetch,gate
+gates.hle.parity.unit gate,parity,records
 gates.phase45.records.routing gate,hygiene
 gates.phase45.records.unit gate,records,unit
 hle.lint gate,hle

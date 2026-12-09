@@ -481,8 +481,12 @@ and the current Phase 5 final-check record for their exact status. Unpredictable
 stops, recognized later extensions, reserved UND and absent-coprocessor UND have
 separate causes. Explicit executing project policies and static target refusals
 are listed in the profile. Public unsupported values remain compatible without
-inventing a legal unimplemented instruction. There is no BIOS execution/HLE,
-physical-controller discovery or host presentation. Audio has a fixed-grid software PCM
+inventing a legal unimplemented instruction. Authored, specification-based HLE
+dispatch and `cpuset` copy/fill run deterministically without fetching a BIOS
+vector; no Nintendo BIOS bytes are executed, and the service identity and the
+unmeasured register, unaligned, overlap and cycle behaviors are
+secondary-source-qualified or project-selected, not hardware-qualified.
+Physical-controller discovery and host presentation remain unsupported. Audio has a fixed-grid software PCM
 model for four PSG channels and two Direct Sound latches, with source routing and gains
 recorded in the profile. PWM carrier behavior, SOUNDBIAS quantization, analog output, host
 resampling, and playback are unsupported. PCM modeling and independent semantic tests do not

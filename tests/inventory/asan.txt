@@ -892,6 +892,7 @@ dma.registers core,dma,unit
 dma.sound_arbitration core,dma,unit
 dma.sound_refill core,dma,unit
 dma.sound_refusal core,dma,unit
+hle.determinism determinism,gate,integration
 inventory.junit post
 keypad.condition core,time,timer,unit
 keypad.refusal core,time,timer,unit
