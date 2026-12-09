@@ -38,14 +38,14 @@ created: "2026-12-08"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 45-01-01 | 01 | 1 | HLE-01 | — | G4 record has required frontmatter and authorization phrases; no implementation commit precedes it | text gate | `ctest --test-dir build/ci -R '^gates\.phase45\.decision\.unit$'` | ❌ W0 | ⬜ pending |
-| 45-01-02 | 01 | 1 | HLE-01 | — | Identity record names Thumb `DF0B`, ARM `SWI #0x0B0000`, `CpuSet`, and `secondary-source-qualified` | text gate | `ctest --test-dir build/ci -R '^gates\.phase45\.identity\.unit$'` | ❌ W0 | ⬜ pending |
+| 45-01-01 | 01 | 1 | HLE-01 | — | G4 record has required frontmatter and authorization phrases; no implementation commit precedes it | text gate | `ctest --test-dir build/ci -R '^gates\.phase45\.records\.unit$'` | ❌ W0 | ⬜ pending |
+| 45-01-02 | 01 | 1 | HLE-01 | — | Identity record names Thumb `DF0B`, ARM `SWI #0x0B0000`, `CpuSet`, and `secondary-source-qualified` | text gate | `ctest --test-dir build/ci -R '^gates\.phase45\.records\.unit$'` | ❌ W0 | ⬜ pending |
 | 45-02-01 | 02 | 2 | HLE-02 | — | `contracts/hle-services.json` schema/entry valid; `cpuset` is the only service | contract gate | `ctest --test-dir build/ci -R '^hle\.lint$'` | ❌ W0 | ⬜ pending |
 | 45-02-02 | 02 | 2 | HLE-02 | Tampering | Unknown/misspelled/duplicate/empty/mismatch service names refused with `bad-hle-service` | profile gate | `ctest --test-dir build/ci -R '^profile\.nc\.bad_hle_service'` | ❌ W0 | ⬜ pending |
 | 45-02-03 | 02 | 2 | HLE-02 | — | `agb-hle` profile and narrative lint pass; `agb` v16 lint unchanged | profile gate | `ctest --test-dir build/ci -R '^(profile\.lint|profile\.lint\.agb-hle)$'` | ❌ W0 (agb-hle) | ⬜ pending |
-| 45-03-01 | 03 | 3 | HLE-03 | Spoofing/Tampering | `--profile` valid forms pass verbatim; no flag stays `none` | unit | `ctest --test-dir build/ci -R '^runner\.profile'` | ❌ W0 | ⬜ pending |
-| 45-03-02 | 03 | 3 | HLE-03 | Tampering | Unknown/malformed provider → REFUSED `bad-bios-provider`; missing/unreadable → `profile-missing`/`profile-unreadable`; all `guest-not-executed` | unit | `ctest --test-dir build/ci -R '^runner\.profile\.refusal'` | ❌ W0 | ⬜ pending |
-| 45-03-03 | 03 | 3 | HLE-03 | — | Result claim grammar accepts `hle:cpuset`; existing `agb` pins/results byte-identical | contract/integration | `ctest --test-dir build/ci -R '^(result\.pos\.bios_provider_forms|runner\.result_contract|runner\.relocation)$'` | ✅ existing | ⬜ pending |
+| 45-04-01 | 04 | 4 | HLE-03 | Spoofing/Tampering | `--profile` valid forms pass verbatim; no flag stays `none` | unit | `ctest --test-dir build/ci -R '^runner\.profile'` | ❌ W0 | ⬜ pending |
+| 45-04-02 | 04 | 4 | HLE-03 | Tampering | Unknown/malformed provider → REFUSED `bad-bios-provider`; missing/unreadable → `profile-missing`/`profile-unreadable`; all `guest-not-executed` | unit | `ctest --test-dir build/ci -R '^runner\.profile\.refusal'` | ❌ W0 | ⬜ pending |
+| 45-04-03 | 04 | 4 | HLE-03 | — | Result claim grammar accepts `hle:cpuset`; existing `agb` pins/results byte-identical | contract/integration | `ctest --test-dir build/ci -R '^(result\.pos\.bios_provider_forms|runner\.result_contract|runner\.relocation)$'` | ✅ existing | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -60,7 +60,7 @@ created: "2026-12-08"
 - [ ] `tests/gates/hle_case.cmake` — registry positives and negatives.
 - [ ] `tests/gates/profile_case.cmake` — `bad_hle_service` variants plus the clean `agb-hle` positive.
 - [ ] `tests/gates/runner_case.cmake` (or `tests/runner_test.c`) — `--profile` CLI positive/negative cases.
-- [ ] `tests/gates/phase45_decision.cmake` — G4/SWI record text gate.
+- [ ] `tests/gates/phase45_records.py` — G4/SWI record text gate.
 - [ ] `tests/inventory/ci.txt`, `tests/inventory/hygiene.txt`, `tests/inventory/asan.txt` — every new test line.
 
 *Existing infrastructure covers the result-contract and `agb` pin checks; new files cover the new authorities.*
