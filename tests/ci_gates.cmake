@@ -201,6 +201,14 @@ if(GBL_LANE STREQUAL "ci")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase44.trace.unit PROPERTIES TIMEOUT 60)
 
+  # Phase 45 G4 decision and SWI 0x0B identity record text gate: hermetic, no private evidence.
+  gbl_add_test(
+    NAME gates.phase45.records.unit
+    LABELS gate unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase45_records
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase45.records.unit PROPERTIES TIMEOUT 60)
+
   # Deliberately-broken-gate controls: a mutated copy of the arm or compare gate must
   # fail its own unit tests for the named reason (driver never touches tracked files).
   foreach(case IN ITEMS broken_arm broken_compare broken_compare_guard broken_guard
