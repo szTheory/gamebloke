@@ -380,24 +380,27 @@ The digest above is the current `profiles/agb.json`; it is the v16 pin the gate 
 | A2 | The ARM-only HLE ROM (32-bit copy + 32-bit fill) is sufficient for HLE-08's "Thumb and/or ARM" wording. | Summary | If a reviewer requires Thumb `DF0B` end-to-end, add a second fixture or a Thumb trampoline; layout is feasible but more complex. |
 | A3 | The evidence gate's reverse rule (prefix set + exclude control/positive) matches what reviewers mean by "the manifest and CI inventory agree". | Pattern 4 | If "agree" means a different set, adjust the prefix rule; the manifest list itself is the authority. |
 | A4 | Adding the profile to the default install component is acceptable for `libretro.package.layout` after updating its expectation. | Pattern 3 | If packaging intends the profile only under a component, relocate the install and update the relocation gate to install that component. |
-| A5 | Mailbox case id `0x4801` is a safe arbitrary value. | Pattern 2 | Any non-zero id works; change is cheap. |
+| A5 | Mailbox case id `4801` (decimal, hex `0x12C1`) is a safe arbitrary value, emitted as the JSON string `"4801"` because `runner/result.c` prints `case_id` with `PRIu32` (decimal). | Pattern 2 | Any non-zero id works; change is cheap, but the fixture write, the in-process assert, and the CLI/relocation `"4801"` string assertions must all change together. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Should the HLE ROM exercise Thumb `DF0B` in addition to ARM?**
    - What we know: HLE-08 says "Thumb and/or ARM"; Phase 46 unit tests cover both; the real Golden Sun blocker was Thumb.
    - What's unclear: Whether the milestone reviewer treats ARM-only as sufficient.
    - Recommendation: Ship ARM `EF0B0000` first; add a Thumb trampoline as a second scenario if time allows. Do not block the phase on it.
+   - Resolved: ARM `EF0B0000` only for Phase 47; no Thumb trampoline this phase.
 
 2. **Should `contracts/hle-evidence.json` be validated by a CMake `-P` validator (like `CheckHleServices.cmake`) as well as the Python gate?**
    - What we know: The context says "A gate compares it to the CI inventory"; one gate is sufficient.
    - What's unclear: Whether Phase 49's docs gate will read it with CMake.
    - Recommendation: Keep the Python gate as the authority for now; a CMake schema validator can be added in Phase 49 without moving the file.
+   - Resolved: The hermetic Python gate (`test_hle_evidence.py`) is the sole authority this phase; a CMake schema validator is deferred to Phase 49.
 
 3. **Is the installed profile's `share/gamebloke/profiles/` path stable for a future package layout?**
    - What we know: The context locks this path; no existing `share/gamebloke` install exists.
    - What's unclear: Whether a future libretro/package component wants the same profile.
    - Recommendation: Install once in the default component now; revisit only if packaging splits components.
+   - Resolved: Install once in the default component under `share/gamebloke/profiles/`; no component split this phase.
 
 ## Environment Availability
 

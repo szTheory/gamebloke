@@ -38,10 +38,10 @@ created: "2026-12-09"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 47-01-01 | 01 | 1 | HLE-08 | — | Generated `owned-hle-cpuset.gba` executes CpuSet via the runner and reports `hle:cpuset` with semantic effects | integration | `ctest --test-dir build/ci -R '^hle\.runner\.cpuset$'` | ❌ W0 | ⬜ pending |
+| 47-01-01 | 01 | 1 | HLE-08 | — | Generated `owned-hle-cpuset.gba` executes CpuSet via the runner and reports `hle:cpuset` with semantic effects | integration | `ctest --test-dir build/ci -R '^runner\.unit$'` | ❌ W0 | ⬜ pending |
 | 47-01-02 | 01 | 1 | HLE-08 | — | No-HLE control stops `no-bios-swi`; unsupported SWI under `agb-hle` stops `unsupported-hle-swi` | integration | `ctest --test-dir build/ci -R '^hle\.runner\.cpuset$'` | ❌ W0 | ⬜ pending |
 | 47-02-01 | 02 | 2 | HLE-08 | Tampering | Profile installs under `share/gamebloke/profiles/`; relocated runner reads it and keeps `hle:cpuset` + semantic effects | integration | `ctest --test-dir build/ci -R '^runner\.relocation$'` | ❌ W0 | ⬜ pending |
-| 47-03-01 | 03 | 3 | HLE-08 | Tampering | `contracts/hle-evidence.json` matches the CI inventory; `agb` v16 pin unchanged | gate | `ctest --test-dir build/ci -R '^gates\.hle\.evidence\.unit$'` | ❌ W0 | ⬜ pending |
+| 47-03-01 | 03 | 2 | HLE-08 | Tampering | `contracts/hle-evidence.json` matches the CI inventory; `agb` v16 pin unchanged | gate | `ctest --test-dir build/ci -R '^gates\.hle\.evidence\.unit$'` | ❌ W0 | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
