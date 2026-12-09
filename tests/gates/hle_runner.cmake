@@ -43,6 +43,9 @@ function(run_json name expected_exit expected_status expected_reason)
     message(FATAL_ERROR
       "hle-runner: ${name} exit ${result}, expected ${expected_exit}; stderr=${error}")
   endif()
+  if(NOT "${error}" STREQUAL "")
+    message(FATAL_ERROR "hle-runner: ${name} wrote stderr: ${error}")
+  endif()
   string(JSON actual_status ERROR_VARIABLE json_error GET "${output}" status)
   if(NOT "${json_error}" STREQUAL "NOTFOUND" OR
       NOT "${actual_status}" STREQUAL "${expected_status}")
