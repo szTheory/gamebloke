@@ -50,7 +50,8 @@ file(RENAME "${original_prefix}" "${moved_prefix}")
 
 file(GLOB_RECURSE installed_files LIST_DIRECTORIES FALSE
   RELATIVE "${moved_prefix}" "${moved_prefix}/*")
-if(NOT installed_files STREQUAL "bin/gamebloke-run")
+list(SORT installed_files)
+if(NOT installed_files STREQUAL "bin/gamebloke-run;share/gamebloke/profiles/agb-hle.json")
   message(FATAL_ERROR
     "runner-relocation: unexpected-install-assets: ${installed_files}")
 endif()

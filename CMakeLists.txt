@@ -632,6 +632,8 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
       add_dependencies(gamebloke-run gbl_local_audio_image)
     endif()
     install(TARGETS gamebloke-run RUNTIME DESTINATION bin)
+    install(FILES "${CMAKE_SOURCE_DIR}/profiles/agb-hle.json"
+      DESTINATION share/gamebloke/profiles)
 
     add_executable(gamebloke-run-control ${GBL_RUNNER_SOURCES})
     target_include_directories(gamebloke-run-control PRIVATE src "${GBL_CONTROL_INDEX_DIR}")
