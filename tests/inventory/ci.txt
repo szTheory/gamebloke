@@ -1000,6 +1000,7 @@ hle.nc.missing_services control,hle
 hle.nc.unknown_name control,hle
 hle.nc.usage control,hle
 hle.pos.copy hle,positive
+hle.runner.cpuset gate,hle,integration,runner
 hygiene.hook hygiene,unit
 hygiene.nc.credential control,hygiene
 hygiene.nc.credential_upper control,hygiene

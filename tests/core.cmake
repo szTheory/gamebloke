@@ -106,6 +106,12 @@ gbl_add_test(
     "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
     -DMODE=missing-executable
     -P "${CMAKE_SOURCE_DIR}/tests/gates/runner_relocation.cmake")
+gbl_add_test(
+  NAME hle.runner.cpuset
+  LABELS gate hle integration runner
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+    -P "${CMAKE_SOURCE_DIR}/tests/gates/hle_runner.cmake")
 
 if(GBL_LANE STREQUAL "ci")
   find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
