@@ -1,0 +1,29 @@
+{
+  "schema": "gamebloke.hle-evidence/1",
+  "profile": "agb-hle",
+  "fixture": {
+    "generator": "tests/fixtures/instruction_image.c",
+    "artifact": "generated/fixtures/owned-hle-cpuset.gba"
+  },
+  "agb_profile": {
+    "path": "profiles/agb.json",
+    "profile_version": 16,
+    "sha256": "13173b1bd1df6daae9a21d1f6eda122f3214547ccd47eb04b6afe0fd500fd12d"
+  },
+  "agb_hle_profile": {
+    "path": "profiles/agb-hle.json",
+    "profile_version": 1,
+    "contract_version": 16,
+    "bios_provider": "hle:cpuset"
+  },
+  "checks": [
+    "cpu.hle",
+    "cpu.hle.determinism",
+    "gates.hle.parity.unit",
+    "hle.determinism",
+    "hle.lint",
+    "hle.runner.cpuset",
+    "profile.lint.agb-hle",
+    "runner.relocation"
+  ]
+}
