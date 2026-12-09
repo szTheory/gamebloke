@@ -12,7 +12,7 @@
 
 ## Phases
 
-- [ ] **Phase 45: Authority, Service Identity, and Profile Contract** - Record the G4 decision, confirm SWI 0x0B semantics, define `agb-hle` and the closed registry, make `bios_provider` profile-driven
+- [x] **Phase 45: Authority, Service Identity, and Profile Contract** - Record the G4 decision, confirm SWI 0x0B semantics, define `agb-hle` and the closed registry, make `bios_provider` profile-driven (completed 2026-12-09)
 - [ ] **Phase 46: HLE Dispatch and CpuSet** - ARM/Thumb SWI dispatch and the `hle:cpuset` handler with guard/register/mode behavior, unit matrix, and determinism
 - [ ] **Phase 47: Profile/Runner/Consumer Integration** - Owned synthetic HLE-SWI ROM, installed-consumer/relocation gate, and public-CI inventory over the result contract
 - [ ] **Phase 48: Golden Sun Route Replay (local/private)** - Fresh-state timed-input replay under `agb-hle` that advances past SWI 0x0B to the next named stop
@@ -31,7 +31,7 @@
   3. A new `profiles/agb-hle.json` declares the HLE provider and a closed service registry, and the existing `agb` v16 profile, its pins, and its no-BIOS evidence remain unchanged.
   4. A profile that names a service outside the closed registry (unknown, misspelled, duplicate, or empty) is refused at the profile/contract check instead of silently accepted.
   5. The runner and result contract report `bios_provider` from the active profile, and an unknown or malformed provider produces a stable refusal result.
-**Plans**: 4/4 plans executed
+**Plans**: 4/4 plans complete
 
 Plans:
 **Wave 1**
@@ -94,7 +94,7 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 45. Authority, Service Identity, and Profile Contract | 4/4 | In Progress | - |
+| 45. Authority, Service Identity, and Profile Contract | 4/4 | Complete    | 2026-12-09 |
 | 46. HLE Dispatch and CpuSet | 0/TBD | Not started | - |
 | 47. Profile/Runner/Consumer Integration | 0/TBD | Not started | - |
 | 48. Golden Sun Route Replay (local/private) | 0/TBD | Not started | - |

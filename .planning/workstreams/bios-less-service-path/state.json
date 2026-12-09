@@ -6,7 +6,7 @@
     {
       "number": "45",
       "name": "Authority, Service Identity, and Profile Contract",
-      "status": "in_progress"
+      "status": "complete"
     },
     {
       "number": "46",
@@ -31,8 +31,8 @@
   ],
   "next": {
     "command": "/gsd-progress --next",
-    "label": "Advance to the next step (verify)",
-    "reason": "Phase 1 of 5 · 0% · ready to verify"
+    "label": "Advance to the next step (plan phase 46)",
+    "reason": "Phase 2 of 5 — needs a plan"
   },
-  "updated_at": "2026-12-09T05:22:16.124Z"
+  "updated_at": "2026-12-09T07:06:45.396Z"
 }
