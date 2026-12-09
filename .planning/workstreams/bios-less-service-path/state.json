@@ -6,7 +6,7 @@
     {
       "number": "45",
       "name": "Authority, Service Identity, and Profile Contract",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "46",
@@ -30,9 +30,9 @@
     }
   ],
   "next": {
-    "command": "/gsd-progress",
-    "label": "Show progress",
-    "reason": "Unsure of state — showing progress"
+    "command": "/gsd-progress --next",
+    "label": "Advance to the next step",
+    "reason": "Phase 1 of 5 · 0% · executing"
   },
-  "updated_at": "2026-12-09T04:24:22.949Z"
+  "updated_at": "2026-12-09T04:31:48.661Z"
 }

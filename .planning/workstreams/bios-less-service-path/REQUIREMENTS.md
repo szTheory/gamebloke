@@ -8,7 +8,7 @@ where every result says exactly what it proves and what it does not.
 
 ### Authority and profile
 
-- [ ] **HLE-01**: A tracked decision record captures the owner's G4 choice to
+- [x] **HLE-01**: A tracked decision record captures the owner's G4 choice to
   authorize authored HLE for the named `cpuset` subset and the `agb-hle`
   profile, with no Nintendo BIOS bytes, no BIOS file, and no public-CI use of
   private content.
@@ -79,7 +79,7 @@ Deferred; not in the current roadmap.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| HLE-01 | Phase 45 | Pending |
+| HLE-01 | Phase 45 | Complete |
 | HLE-02 | Phase 45 | Pending |
 | HLE-03 | Phase 45 | Pending |
 | HLE-04 | Phase 46 | Pending |

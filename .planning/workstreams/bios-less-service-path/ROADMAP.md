@@ -31,11 +31,11 @@
   3. A new `profiles/agb-hle.json` declares the HLE provider and a closed service registry, and the existing `agb` v16 profile, its pins, and its no-BIOS evidence remain unchanged.
   4. A profile that names a service outside the closed registry (unknown, misspelled, duplicate, or empty) is refused at the profile/contract check instead of silently accepted.
   5. The runner and result contract report `bios_provider` from the active profile, and an unknown or malformed provider produces a stable refusal result.
-**Plans**: 4 plans
+**Plans**: 1/4 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 45-01-PLAN.md — Record the G4 S1 authorization and the SWI 0x0B identity, with a hermetic text gate (HLE-01)
+- [x] 45-01-PLAN.md — Record the G4 S1 authorization and the SWI 0x0B identity, with a hermetic text gate (HLE-01)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 45-02-PLAN.md — Closed HLE registry + `agb-hle` profile + `contract_version` fallback (tracer; HLE-02)
@@ -94,7 +94,7 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 45. Authority, Service Identity, and Profile Contract | 0/4 | Not started | - |
+| 45. Authority, Service Identity, and Profile Contract | 1/4 | In Progress | - |
 | 46. HLE Dispatch and CpuSet | 0/TBD | Not started | - |
 | 47. Profile/Runner/Consumer Integration | 0/TBD | Not started | - |
 | 48. Golden Sun Route Replay (local/private) | 0/TBD | Not started | - |
