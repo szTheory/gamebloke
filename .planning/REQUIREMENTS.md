@@ -1,1 +1,1 @@
-workstreams/libretro-session-throughput/REQUIREMENTS.md
+workstreams/bios-less-service-path/REQUIREMENTS.md

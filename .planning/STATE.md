@@ -1,1 +1,1 @@
-workstreams/libretro-session-throughput/STATE.md
+workstreams/bios-less-service-path/STATE.md

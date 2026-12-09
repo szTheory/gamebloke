@@ -41,8 +41,9 @@ report, not instrumented). CI keeps characterization only, with no speed
 threshold.
 
 v12.0 Arkanoid Gameplay Witness shipped 2026-12-05 and v13.0 Session Measurement
-and In-Game Throughput shipped 2026-12-06 (see below). No milestone is active;
-the G4 BIOS/HLE choice awaits the owner.
+and In-Game Throughput shipped 2026-12-06 (see below). v14.0 BIOS-Less Service
+Path started 2026-12-08; Phase 45 is gated on the owner's G4 decision
+(`blocking-human`), and no HLE implementation starts before it is recorded.
 
 v9.0 Drill Dozer was closed/rescoped at the prelaunch boundary with
 `gaps_found`, not completed. No Drill Dozer load, guest progress or stop reason,
