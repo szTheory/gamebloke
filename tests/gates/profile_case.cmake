@@ -2313,6 +2313,18 @@ elseif(CASE STREQUAL "bad_hle_service")
   gbl_json_mutate_set("${p}" "\"none\"" bios_provider)
   expect_required_code(bad-hle-service "${p}")
 
+  # The hle object shape is validated for every provider form, so a non-array
+  # or empty services list cannot hide behind a non-hle: provider (WR-03).
+  profile_copy_hle(p none_string)
+  gbl_json_mutate_set("${p}" "\"none\"" bios_provider)
+  gbl_json_mutate_set("${p}" "\"cpuset\"" hle services)
+  expect_required_code(bad-hle-service "${p}")
+
+  profile_copy_hle(p none_empty)
+  gbl_json_mutate_set("${p}" "\"none\"" bios_provider)
+  gbl_json_mutate_remove("${p}" hle services 0)
+  expect_required_code(bad-hle-service "${p}")
+
 else()
   message(FATAL_ERROR "profile-case: unknown case: ${CASE}")
 endif()
