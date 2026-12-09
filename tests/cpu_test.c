@@ -18158,6 +18158,49 @@ static void test_hle_cpuset_io_destination_noop(void)
     gbl_machine_dispose(&machine);
 }
 
+static void test_hle_cpuset_bus_side_effects(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        UINT32_C(2), TEST_CPSR_SYSTEM);
+    test_case(prepared, "bus-side-effect CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    /* Move the SWI to the last ROM word so its trailing fetch falls off the
+     * ROM tail and, like any fallback read, leaves the open-bus latch alone.
+     * That makes the HLE-published latch observable after the unit. */
+    machine.cpu.execution_address = UINT32_C(0x080000BC);
+    machine.cpu.pipeline[0] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x080000BC), UINT32_C(0xEF0B0000), 4u, true
+    };
+    machine.cpu.pipeline[1] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x080000C0), UINT32_C(0xE1A00000), 4u, true
+    };
+    machine.ewram[0x10u] = 0x11u;
+    machine.ewram[0x11u] = 0x22u;
+    machine.ewram[0x12u] = 0x33u;
+    machine.ewram[0x13u] = 0x44u;
+    machine.open_bus = UINT32_C(0xDEADBEEF);
+    machine.dma_stream_valid = true;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  gbl_test_bytes_equal(&machine.iwram[0x20],
+                                       &machine.ewram[0x10], 4u),
+              "bus-side-effect CpuSet still copies in order");
+    test_case(machine.open_bus == UINT32_C(0x44334433),
+              "HLE source reads chain the normal open-bus latch");
+    test_case(!machine.dma_stream_valid,
+              "HLE memory effects invalidate the sequential DMA stream");
+    gbl_machine_dispose(&machine);
+}
+
 static void test_hle_cpuset_32bit_copy(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
@@ -19031,6 +19074,7 @@ static const cpu_test_function hle_functions[] = {
     test_hle_mask_zero_no_bios_control,
     test_hle_cpuset_16bit_copy,
     test_hle_cpuset_io_destination_noop,
+    test_hle_cpuset_bus_side_effects,
     test_hle_cpuset_32bit_copy,
     test_hle_cpuset_16bit_fill,
     test_hle_cpuset_32bit_fill,
@@ -19110,7 +19154,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("irq.boundary", 4u, irq_boundary_functions),
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
-    CPU_TEST_GROUP("hle", 78u, hle_functions),
+    CPU_TEST_GROUP("hle", 82u, hle_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
                    hle_determinism_mutated_functions)

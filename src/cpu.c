@@ -4992,7 +4992,9 @@ static bool gbl_cpu_wait_halted(gbl_machine *machine, uint64_t remaining,
  * projector. Units run in ascending address order (project-selected overlap
  * rule) and each access is aligned down to the unit width (project-selected
  * ARM7 alignment policy). No per-unit gbl_bus_read/gbl_bus_write loop is used,
- * so the fixed cycle policy is charged exactly once elsewhere. */
+ * so the fixed cycle policy is charged exactly once elsewhere. The transfer
+ * still publishes the normal data-access side effects: the chained open-bus
+ * latch from the source reads and a cleared DMA stream-valid flag. */
 static bool gbl_cpu_hle_swi_execute(
     gbl_machine *machine, const gbl_cpu_unit *unit,
     const gbl_machine_time_preview *time_preview)
@@ -5066,6 +5068,10 @@ static bool gbl_cpu_hle_swi_execute(
                 plan->unit_width);
         }
     }
+    /* Match a normal data-access run: reads chain the open-bus latch and any
+     * CPU memory access invalidates a sequential DMA stream. */
+    machine->open_bus = open_bus;
+    machine->dma_stream_valid = false;
     return true;
 }
 
