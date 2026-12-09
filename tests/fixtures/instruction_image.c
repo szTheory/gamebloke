@@ -566,6 +566,16 @@ static void make_exception_image(uint8_t image[IMAGE_SIZE], uint32_t opcode)
     put_u32(image, ARM_CODE_OFFSET, opcode);
 }
 
+/* ARM-only owned fixture layout (0x240 bytes):
+ *   0x000 entry branch -> 0x138
+ *   0xC0  five-word PASS mailbox (success branch target)
+ *   0x138 instruction block
+ *   0x188 literal pool (eight words, 0x188..0x1A7)
+ *   0x1B8 fixed copy/fill source words
+ * THUMB_CODE_OFFSET (0x1A0) is reserved for the separate Thumb fixtures and is
+ * intentionally unused here: this image contains no Thumb code, so the literal
+ * pool overlapping 0x1A0 is harmless. make_hle_cpuset_image rejects any
+ * literal pool that would reach HLE_CPUSET_DATA_OFFSET. */
 enum {
     HLE_CPUSET_MAILBOX_OFFSET = 0xC0u,
     HLE_CPUSET_CODE_OFFSET = 0x138u,
@@ -587,7 +597,9 @@ static void arm_emit_unconditional_branch_to(arm_image_builder *builder,
  * through SWI 0x0B, verified in-guest before the five-word PASS mailbox.
  * The mailbox lives first (reachable only by the success branch) and the
  * instruction block starts after it, keeping the literal pool forward of the
- * code and clear of the fixed source/fill data at HLE_CPUSET_DATA_OFFSET. */
+ * code and clear of the fixed source/fill data at HLE_CPUSET_DATA_OFFSET.
+ * No Thumb code exists here; the reserved THUMB_CODE_OFFSET (0x1A0) is
+ * intentionally unused by this image. */
 static bool make_hle_cpuset_image(uint8_t image[IMAGE_SIZE])
 {
     arm_image_builder builder = { 0 };
