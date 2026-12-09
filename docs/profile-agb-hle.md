@@ -40,8 +40,10 @@ running. No result may claim boot-ROM behavior.
 
 ## BIOS provider
 
-This profile selects `hle:cpuset`, so execution uses the named authored HLE
-service instead of a BIOS. The accepted provider forms are:
+This profile declares `hle:cpuset` as its BIOS provider, so the claim names the
+authored HLE service instead of a BIOS. HLE dispatch and `cpuset` execution are
+not implemented until Phase 46; until then the profile declares the provider
+only. The accepted provider forms are:
 
 - `none`
 - `project-stub`
