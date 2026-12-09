@@ -95,6 +95,25 @@ class IdentityRecordTests(unittest.TestCase):
         self.assertTrue(any("primary AGB System Call Reference" in finding
                             for finding in findings))
 
+    def test_wrong_swi_thumb_is_reported(self) -> None:
+        text = edit(real(records.IDENTITY_NAME), "swi_thumb: 0x0B",
+                    "swi_thumb: 0x0C")
+        findings = records.check_identity(text)
+        self.assertTrue(any("swi_thumb" in finding for finding in findings))
+
+    def test_wrong_swi_arm_is_reported(self) -> None:
+        # The record says the low-byte ARM form is not the same service.
+        text = edit(real(records.IDENTITY_NAME), "swi_arm: 0x0B0000",
+                    "swi_arm: 0x0B")
+        findings = records.check_identity(text)
+        self.assertTrue(any("swi_arm" in finding for finding in findings))
+
+    def test_wrong_status_is_reported(self) -> None:
+        text = edit(real(records.IDENTITY_NAME), "status: recorded",
+                    "status: pending")
+        findings = records.check_identity(text)
+        self.assertTrue(any("status" in finding for finding in findings))
+
     def test_primary_source_claim_is_reported(self) -> None:
         text = real(records.IDENTITY_NAME) + "\nThe identity is primary-source-confirmed.\n"
         self.assertTrue(records.check_identity(text))

@@ -54,8 +54,11 @@ IDENTITY_KEYS = ("schema", "service", "swi_thumb", "swi_arm", "identity_basis",
 IDENTITY_FRONTMATTER = (
     ("schema", "gamebloke.phase45-swi-identity/1"),
     ("service", "CpuSet"),
+    ("swi_thumb", "0x0B"),
+    ("swi_arm", "0x0B0000"),
     ("identity_basis", "secondary-source-qualified"),
     ("primary_source", "unlocated"),
+    ("status", "recorded"),
 )
 IDENTITY_PHRASES = (
     "Thumb `DF0B` resolves to `CpuSet`",
