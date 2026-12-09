@@ -58,6 +58,7 @@ function(gbl__copy_inputs sandbox)
     "${sandbox}/src/dma_internal.h")
   file(COPY_FILE "${SRC}/src/logo_sha256.h" "${sandbox}/src/logo_sha256.h")
   file(COPY_FILE "${SRC}/src/cpu_helpers.h" "${sandbox}/src/cpu_helpers.h")
+  file(COPY_FILE "${SRC}/src/hle_services.h" "${sandbox}/src/hle_services.h")
   file(COPY_FILE "${SRC}/src/ppu_internal.h"
     "${sandbox}/src/ppu_internal.h")
   file(COPY_FILE "${SRC}/src/audio_internal.h"
@@ -180,6 +181,7 @@ function(gbl__copy_loader_inputs sandbox)
   endforeach()
   file(COPY_FILE "${SRC}/src/logo_sha256.h" "${sandbox}/src/logo_sha256.h")
   file(COPY_FILE "${SRC}/src/cpu_helpers.h" "${sandbox}/src/cpu_helpers.h")
+  file(COPY_FILE "${SRC}/src/hle_services.h" "${sandbox}/src/hle_services.h")
   file(COPY_FILE "${SRC}/src/ppu_internal.h"
     "${sandbox}/src/ppu_internal.h")
   file(COPY_FILE "${SRC}/src/audio_internal.h"
@@ -309,6 +311,7 @@ function(gbl__copy_cpu_inputs sandbox)
   endforeach()
   file(COPY_FILE "${SRC}/src/logo_sha256.h" "${sandbox}/src/logo_sha256.h")
   file(COPY_FILE "${SRC}/src/cpu_helpers.h" "${sandbox}/src/cpu_helpers.h")
+  file(COPY_FILE "${SRC}/src/hle_services.h" "${sandbox}/src/hle_services.h")
   file(COPY_FILE "${SRC}/src/ppu_internal.h"
     "${sandbox}/src/ppu_internal.h")
   file(COPY_FILE "${SRC}/src/audio_internal.h"
