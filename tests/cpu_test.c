@@ -18120,6 +18120,44 @@ static void test_hle_cpuset_16bit_copy(void)
     gbl_machine_dispose(&machine);
 }
 
+static void test_hle_cpuset_io_destination_noop(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+    uint32_t dispcnt_before;
+    uint32_t ppu_dispcnt_before;
+
+    /* A CpuSet destination in the IO region is a documented project-selected
+     * no-op; 0x04000000/0x04000001 must not mutate DISPCNT or trip the unit
+     * time-preview consistency check. */
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x04000000),
+        UINT32_C(2), TEST_CPSR_SYSTEM);
+    test_case(prepared, "IO-destination CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.ewram[0x10u] = 0xFFu;
+    machine.ewram[0x11u] = 0xFFu;
+    machine.ewram[0x12u] = 0xFFu;
+    machine.ewram[0x13u] = 0xFFu;
+    dispcnt_before = machine.dispcnt;
+    ppu_dispcnt_before = machine.ppu.dispcnt;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  !machine.cpu.stopped &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_NONE,
+              "IO-destination CpuSet retires without an internal-error stop");
+    test_case(machine.dispcnt == dispcnt_before &&
+                  machine.ppu.dispcnt == ppu_dispcnt_before,
+              "IO-destination CpuSet leaves DISPCNT unchanged");
+    gbl_machine_dispose(&machine);
+}
+
 static void test_hle_cpuset_32bit_copy(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
@@ -18992,6 +19030,7 @@ static const cpu_test_function hle_functions[] = {
     test_hle_arm_condition_false_noop,
     test_hle_mask_zero_no_bios_control,
     test_hle_cpuset_16bit_copy,
+    test_hle_cpuset_io_destination_noop,
     test_hle_cpuset_32bit_copy,
     test_hle_cpuset_16bit_fill,
     test_hle_cpuset_32bit_fill,
@@ -19071,7 +19110,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("irq.boundary", 4u, irq_boundary_functions),
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
-    CPU_TEST_GROUP("hle", 75u, hle_functions),
+    CPU_TEST_GROUP("hle", 78u, hle_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
                    hle_determinism_mutated_functions)

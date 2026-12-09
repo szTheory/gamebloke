@@ -896,8 +896,19 @@ gbl_bus_outcome gbl_bus_project_write_lane(gbl_machine *machine,
                                           uint32_t address, uint8_t value,
                                           uint8_t request_width)
 {
+    const gbl_bus_region region = gbl_bus_region_for_address(address);
+
     if (machine == NULL || !machine->initialized) {
         return GBL_BUS_OUTCOME_UNMAPPED;
+    }
+    /* Keep the documented contract: HLE memory effects are a no-op for IO and
+     * unmapped destinations. The canonical lane writer mutates DISPCNT (and
+     * would make the unit time preview disagree with the machine), so only the
+     * RAM regions reach it here. */
+    if (region == GBL_BUS_REGION_BIOS || region == GBL_BUS_REGION_IO ||
+        region == GBL_BUS_REGION_UNMAPPED ||
+        region == GBL_BUS_REGION_COUNT) {
+        return gbl_bus_region_outcome(region);
     }
     return gbl_bus_write_lane(machine, address, value, request_width);
 }
