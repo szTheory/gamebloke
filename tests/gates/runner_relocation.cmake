@@ -506,6 +506,33 @@ function(gbl_check_relocation_hle prefix out_ok out_reason out_detail)
       "status=${missing_status}; reason=${missing_reason}" PARENT_SCOPE)
     return()
   endif()
+  string(JSON missing_ran ERROR_VARIABLE missing_ran_error
+    GET "${missing_profile_json}" fixture ran)
+  string(JSON missing_termination ERROR_VARIABLE missing_termination_error
+    GET "${missing_profile_json}" termination)
+  if(NOT "${missing_ran_error}" STREQUAL "NOTFOUND" OR
+      NOT "${missing_termination_error}" STREQUAL "NOTFOUND" OR
+      missing_ran OR
+      NOT missing_termination STREQUAL "refused-before-run")
+    set(${out_ok} FALSE PARENT_SCOPE)
+    set(${out_reason} "installed-missing-profile-control-failed" PARENT_SCOPE)
+    set(${out_detail}
+      "ran=${missing_ran}; termination=${missing_termination}" PARENT_SCOPE)
+    return()
+  endif()
+
+  # Match gbl_check_relocation: neither HLE result may expose a host path.
+  foreach(path IN ITEMS "${SRC}" "${BIN}" "${original_prefix}" "${moved_prefix}")
+    foreach(output IN ITEMS "${hle_json}" "${missing_profile_json}")
+      string(FIND "${output}" "${path}" hle_path_index)
+      if(NOT hle_path_index EQUAL -1)
+        set(${out_ok} FALSE PARENT_SCOPE)
+        set(${out_reason} "installed-profile-absolute-path-leak" PARENT_SCOPE)
+        set(${out_detail} "HLE result contains ${path}" PARENT_SCOPE)
+        return()
+      endif()
+    endforeach()
+  endforeach()
 
   set(${out_ok} TRUE PARENT_SCOPE)
   set(${out_reason} "" PARENT_SCOPE)
