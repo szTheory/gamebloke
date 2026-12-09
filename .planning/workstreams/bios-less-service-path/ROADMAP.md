@@ -13,7 +13,7 @@
 ## Phases
 
 - [x] **Phase 45: Authority, Service Identity, and Profile Contract** - Record the G4 decision, confirm SWI 0x0B semantics, define `agb-hle` and the closed registry, make `bios_provider` profile-driven (completed 2026-12-09)
-- [ ] **Phase 46: HLE Dispatch and CpuSet** - ARM/Thumb SWI dispatch and the `hle:cpuset` handler with guard/register/mode behavior, unit matrix, and determinism
+- [x] **Phase 46: HLE Dispatch and CpuSet** - ARM/Thumb SWI dispatch and the `hle:cpuset` handler with guard/register/mode behavior, unit matrix, and determinism (completed 2026-12-09)
 - [ ] **Phase 47: Profile/Runner/Consumer Integration** - Owned synthetic HLE-SWI ROM, installed-consumer/relocation gate, and public-CI inventory over the result contract
 - [ ] **Phase 48: Golden Sun Route Replay (local/private)** - Fresh-state timed-input replay under `agb-hle` that advances past SWI 0x0B to the next named stop
 - [ ] **Phase 49: Evidence, CI, and Close-out** - Docs, ceiling, hygiene, diagnostics, audit, and the separate timeout-recalibration PR
@@ -55,7 +55,7 @@ Plans:
   2. `hle:cpuset` copies and fills 16-bit and 32-bit units using the documented count, width, and fixed-source control bits; the BIOS/unused-region guard refuses out-of-range sources; and the documented register and mode effects hold.
   3. HLE execution does not fetch a BIOS vector, does not enter SVC mode or alter the SVC bank/SPSR, and charges the documented cycle policy; the no-BIOS control still stops at the same PC and cycle.
   4. The CpuSet unit matrix (copy/fill, 16/32-bit, count 0, guard, unaligned, ignored control bits, overlap) and negative controls (HLE off, unknown SWI, guard writes nothing) pass, and two fresh processes produce identical trace, cycles, and mailbox.
-**Plans**: 4/4 plans executed
+**Plans**: 4/4 plans complete
 
 Plans:
 **Wave 1**
@@ -106,7 +106,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 45. Authority, Service Identity, and Profile Contract | 4/4 | Complete    | 2026-12-09 |
-| 46. HLE Dispatch and CpuSet | 4/4 | In Progress | - |
+| 46. HLE Dispatch and CpuSet | 4/4 | Complete    | 2026-12-09 |
 | 47. Profile/Runner/Consumer Integration | 0/TBD | Not started | - |
 | 48. Golden Sun Route Replay (local/private) | 0/TBD | Not started | - |
 | 49. Evidence, CI, and Close-out | 0/TBD | Not started | - |
