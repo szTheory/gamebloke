@@ -19,7 +19,7 @@
         "r2": "control: bits 0-20 unit count; bit 24 fixed-source fill; bit 26 32-bit units; bits 21-23,25,27-31 ignored"
       },
       "guard": "source start and source end must not lie in 0x00000000-0x01FFFFFF; aborted transfer sets Z",
-      "return": "no defined return value",
+      "return": "successful transfer leaves r3 = 0x170 (secondary-source-qualified documented register effect); r2 and caller flags are preserved; 32-bit transfers advance r0/r1 past the written region (32-bit fill advances r0 by 4); 16-bit transfers leave r0/r1 unchanged",
       "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
     }
   ]
