@@ -78,6 +78,18 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan")
         "-DCASE=${case}"
         -P "${CMAKE_SOURCE_DIR}/tests/gates/determinism_case.cmake")
   endforeach()
+
+  # HLE-07: run the cpu_test hle.determinism selector in two fresh OS processes
+  # and compare its printed digest/trace/cycles/instructions/mailbox, with the
+  # one-byte mutation twin as the control. The candidate runs against the
+  # cpu_test binary, which the ci and asan lanes build; the hygiene lane builds
+  # no target, so this gate must not register there.
+  gbl_add_test(
+    NAME hle.determinism
+    LABELS determinism gate integration
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSRC=${CMAKE_SOURCE_DIR}" "-DCANDIDATE=$<TARGET_FILE:cpu_test>"
+      -P "${CMAKE_SOURCE_DIR}/tests/gates/hle_determinism.cmake")
 elseif(GBL_LANE STREQUAL "local-timer0")
   # These checks execute the generated Timer 0 polling guest, which the fixture
   # notice restricts to the explicit local-timer0 lane.
