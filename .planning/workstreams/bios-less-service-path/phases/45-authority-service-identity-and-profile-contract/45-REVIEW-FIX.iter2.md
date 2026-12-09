@@ -1,7 +1,7 @@
 ---
 phase: 45-authority-service-identity-and-profile-contract
 fixed_at: 2026-12-09T06:11:10Z
-review_path: /Users/jon/projects/gamebloke/.planning/workstreams/bios-less-service-path/phases/45-authority-service-identity-and-profile-contract/45-REVIEW.md
+review_path: .planning/workstreams/bios-less-service-path/phases/45-authority-service-identity-and-profile-contract/45-REVIEW.md
 iteration: 1
 findings_in_scope: 7
 fixed: 7
@@ -12,7 +12,7 @@ status: all_fixed
 # Phase 45: Code Review Fix Report
 
 **Fixed at:** 2026-12-09T06:11:10Z
-**Source review:** `/Users/jon/projects/gamebloke/.planning/workstreams/bios-less-service-path/phases/45-authority-service-identity-and-profile-contract/45-REVIEW.md`
+**Source review:** `.planning/workstreams/bios-less-service-path/phases/45-authority-service-identity-and-profile-contract/45-REVIEW.md`
 **Iteration:** 1
 
 **Summary:**

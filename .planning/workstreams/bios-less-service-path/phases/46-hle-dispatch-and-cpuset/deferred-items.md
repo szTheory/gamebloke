@@ -7,7 +7,7 @@ Out-of-scope discoveries that were not fixed by this plan.
 - **Observed during:** full `ctest -LE '^post$'` verification.
 - **Failure:** `hygiene: home-path:` for
   `.planning/workstreams/bios-less-service-path/phases/45-*/45-0*.md`
-  (e.g. `45-01-PLAN.md:63` contains `@/Users/jon/.claude/...`).
+  (e.g. `45-01-PLAN.md:63` contains `@~/.claude/...`).
 - **Cause:** Phase 45 committed planning documents that embed absolute home
   paths; the hygiene tree gate rejects home paths.
 - **Why not fixed here:** Phase 45 planning artifacts are outside this plan's
