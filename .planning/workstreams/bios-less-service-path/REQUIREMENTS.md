@@ -33,7 +33,7 @@ where every result says exactly what it proves and what it does not.
 
 ### Verification and integration
 
-- [ ] **HLE-07**: Unit tests cover the CpuSet matrix (copy/fill, 16/32-bit,
+- [x] **HLE-07**: Unit tests cover the CpuSet matrix (copy/fill, 16/32-bit,
   count 0, guard, unaligned, ignored control bits, overlap) and negative
   controls (HLE off, unknown SWI, guard writes nothing); two fresh processes
   produce identical trace, cycles, and mailbox.
@@ -85,7 +85,7 @@ Deferred; not in the current roadmap.
 | HLE-04 | Phase 46 | Complete |
 | HLE-05 | Phase 46 | Complete |
 | HLE-06 | Phase 46 | Complete |
-| HLE-07 | Phase 46 | Pending |
+| HLE-07 | Phase 46 | Complete |
 | HLE-08 | Phase 47 | Pending |
 | HLE-09 | Phase 48 | Pending |
 | HLE-10 | Phase 49 | Pending |

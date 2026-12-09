@@ -5,16 +5,16 @@ milestone_name: BIOS-Less Service Path
 current_phase: 46
 current_phase_name: HLE Dispatch and CpuSet
 status: executing
-stopped_at: Completed 46-02-PLAN.md
-last_updated: "2026-12-09T17:57:41.680Z"
+stopped_at: Completed 46-03-PLAN.md
+last_updated: "2026-12-09T18:09:10.995Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 46 execution started
-state_head: 3c302682947f43725f06f49867462a8f57aa37cf
+state_head: c63a0eed526f1983a9fee0ef18356aeca6ccc79a
 progress:
   total_phases: 5
   completed_phases: 1
   total_plans: 8
-  completed_plans: 6
+  completed_plans: 7
   percent: 20
 ---
 
@@ -32,7 +32,7 @@ behavior — and every result says exactly what it proves and what it does not.
 ## Current Position
 
 Phase: 46 (HLE Dispatch and CpuSet) — EXECUTING
-Plan: 3 of 4
+Plan: 4 of 4
 Status: Ready to execute
 Last activity: 2026-12-09 — Phase 46 execution started
 
@@ -51,6 +51,7 @@ Progress: [██░░░░░░░░] 20%
 | Phase 45 P04 | 22min | 3 tasks | 9 files |
 | Phase 46 P01 | 12 | 2 tasks | 12 files |
 | Phase 46 P02 | 29 | 3 tasks | 7 files |
+| Phase 46 P03 | 10min | 2 tasks | 3 files |
 
 ## Blockers/Concerns
 
@@ -84,6 +85,9 @@ Progress: [██░░░░░░░░] 20%
 - [Phase 46]: HLE dispatch happens at decode: mask 0 keeps the SWI exception path; a registered service schedules a sequential HLE unit; an unregistered service stops unsupported-hle-swi
 - [Phase 46]: ARM service number is bits 23:16 (EF0B0000); Thumb service is the low byte (DF0B)
 - [Phase 46]: Count 0 is a continuing Z-setting no-op (dispatch-only charge); the source guard stops terminally at the SWI PC with Z and no writes; r3=0x170 only on success and 32-bit transfers advance r0/r1 while 16-bit leave them unchanged
+- [Phase 46]: Runner maps only an exact byte-wise hle:cpuset provider token to GBL_HLE_SERVICE_CPUSET; every other token returns 0
+- [Phase 46]: The profile-derived HLE mask is installed after ROM identity verification and before the run loop; a setter refusal is a stable hle-service-mask-refused harness failure
+- [Phase 46]: Dispatch-observable runner cases assert GUEST_STOP status and reason tokens, not the isolated CPU unit's zero cycle/instruction accounting
 
 ### Pending Todos
 
@@ -91,6 +95,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-09T17:57:41.627Z
-Stopped at: Completed 46-02-PLAN.md
+Last session: 2026-12-09T18:09:10.934Z
+Stopped at: Completed 46-03-PLAN.md
 Resume file: None
