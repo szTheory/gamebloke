@@ -33,6 +33,11 @@ AGB_VERSION = 16
 AGB_HLE_VERSION = 1
 AGB_HLE_CONTRACT_VERSION = 16
 AGB_HLE_PROVIDER = "hle:cpuset"
+EXPECTED_PROFILE = "agb-hle"
+EXPECTED_FIXTURE_GENERATOR = "tests/fixtures/instruction_image.c"
+EXPECTED_FIXTURE_ARTIFACT = "generated/fixtures/owned-hle-cpuset.gba"
+AGB_PROFILE_PATH = "profiles/agb.json"
+AGB_HLE_PROFILE_PATH = "profiles/agb-hle.json"
 
 KNOWN_TOP_KEYS = frozenset({
     "schema", "profile", "fixture", "agb_profile", "agb_hle_profile", "checks",
@@ -119,6 +124,29 @@ def check_evidence(manifest_text: str, ci_text: str, agb_text: str,
         findings.append(
             "manifest: schema is %r, expected %s" % (manifest.get("schema"), SCHEMA))
 
+    # The manifest is the authority for which profile/fixture the evidence
+    # record describes; a wrong profile or fixture pin must fail the gate.
+    if manifest.get("profile") != EXPECTED_PROFILE:
+        findings.append(
+            "manifest: profile is %r, expected %s"
+            % (manifest.get("profile"), EXPECTED_PROFILE))
+    fixture = manifest.get("fixture")
+    if not isinstance(fixture, dict):
+        findings.append("manifest: fixture is not an object")
+    else:
+        for key in sorted(set(fixture) - {"generator", "artifact"}):
+            findings.append("manifest: unknown fixture key: %s" % key)
+        for key in sorted({"generator", "artifact"} - set(fixture)):
+            findings.append("manifest: missing fixture key: %s" % key)
+        if fixture.get("generator") != EXPECTED_FIXTURE_GENERATOR:
+            findings.append(
+                "manifest: fixture.generator is %r, expected %s"
+                % (fixture.get("generator"), EXPECTED_FIXTURE_GENERATOR))
+        if fixture.get("artifact") != EXPECTED_FIXTURE_ARTIFACT:
+            findings.append(
+                "manifest: fixture.artifact is %r, expected %s"
+                % (fixture.get("artifact"), EXPECTED_FIXTURE_ARTIFACT))
+
     checks = manifest.get("checks")
     check_ids: List[str] = []
     if not isinstance(checks, list) or not checks:
@@ -172,6 +200,10 @@ def check_evidence(manifest_text: str, ci_text: str, agb_text: str,
     if not isinstance(agb_pin, dict):
         findings.append("manifest: agb_profile is not an object")
     else:
+        if agb_pin.get("path") != AGB_PROFILE_PATH:
+            findings.append(
+                "manifest: agb_profile.path is %r, expected %s"
+                % (agb_pin.get("path"), AGB_PROFILE_PATH))
         if agb_pin.get("sha256") != AGB_SHA256:
             findings.append(
                 "manifest: agb_profile.sha256 is %r, expected %s"
@@ -203,6 +235,10 @@ def check_evidence(manifest_text: str, ci_text: str, agb_text: str,
     if not isinstance(hle_pin, dict):
         findings.append("manifest: agb_hle_profile is not an object")
     else:
+        if hle_pin.get("path") != AGB_HLE_PROFILE_PATH:
+            findings.append(
+                "manifest: agb_hle_profile.path is %r, expected %s"
+                % (hle_pin.get("path"), AGB_HLE_PROFILE_PATH))
         if hle_pin.get("profile_version") != AGB_HLE_VERSION:
             findings.append("manifest: agb_hle_profile.profile_version drift")
         if hle_pin.get("contract_version") != AGB_HLE_CONTRACT_VERSION:
@@ -290,6 +326,45 @@ class HleEvidenceTests(unittest.TestCase):
                        '"bios_provider": "none"')
         findings = check_evidence(manifest, ci, agb, agb_hle)
         self.assertTrue(any("agb_hle_profile: bios_provider" in finding
+                            for finding in findings), findings)
+
+    def test_wrong_profile_fails(self) -> None:
+        manifest, ci, agb, agb_hle = self.real_args()
+        manifest = edit(manifest, '"profile": "agb-hle"', '"profile": "agb"')
+        findings = check_evidence(manifest, ci, agb, agb_hle)
+        self.assertTrue(any("manifest: profile is" in finding
+                            for finding in findings), findings)
+
+    def test_wrong_fixture_generator_fails(self) -> None:
+        manifest, ci, agb, agb_hle = self.real_args()
+        manifest = edit(manifest, EXPECTED_FIXTURE_GENERATOR,
+                        "tests/fixtures/other_image.c")
+        findings = check_evidence(manifest, ci, agb, agb_hle)
+        self.assertTrue(any("fixture.generator" in finding
+                            for finding in findings), findings)
+
+    def test_wrong_fixture_artifact_fails(self) -> None:
+        manifest, ci, agb, agb_hle = self.real_args()
+        manifest = edit(manifest, EXPECTED_FIXTURE_ARTIFACT,
+                        "generated/fixtures/other.gba")
+        findings = check_evidence(manifest, ci, agb, agb_hle)
+        self.assertTrue(any("fixture.artifact" in finding
+                            for finding in findings), findings)
+
+    def test_wrong_agb_profile_path_fails(self) -> None:
+        manifest, ci, agb, agb_hle = self.real_args()
+        manifest = edit(manifest, '"path": "%s"' % AGB_PROFILE_PATH,
+                        '"path": "profiles/other.json"')
+        findings = check_evidence(manifest, ci, agb, agb_hle)
+        self.assertTrue(any("agb_profile.path" in finding
+                            for finding in findings), findings)
+
+    def test_wrong_agb_hle_profile_path_fails(self) -> None:
+        manifest, ci, agb, agb_hle = self.real_args()
+        manifest = edit(manifest, '"path": "%s"' % AGB_HLE_PROFILE_PATH,
+                        '"path": "profiles/other-hle.json"')
+        findings = check_evidence(manifest, ci, agb, agb_hle)
+        self.assertTrue(any("agb_hle_profile.path" in finding
                             for finding in findings), findings)
 
 
