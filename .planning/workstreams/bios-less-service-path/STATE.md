@@ -5,16 +5,16 @@ milestone_name: BIOS-Less Service Path
 current_phase: 46
 current_phase_name: HLE Dispatch and CpuSet
 status: executing
-stopped_at: Completed 46-01-PLAN.md
-last_updated: "2026-12-09T17:21:54.143Z"
+stopped_at: Completed 46-02-PLAN.md
+last_updated: "2026-12-09T17:57:41.680Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 46 execution started
-state_head: 27a8924c4824fb1c88f5eb2eaf18832f8ef94795
+state_head: 3c302682947f43725f06f49867462a8f57aa37cf
 progress:
   total_phases: 5
   completed_phases: 1
   total_plans: 8
-  completed_plans: 5
+  completed_plans: 6
   percent: 20
 ---
 
@@ -32,7 +32,7 @@ behavior — and every result says exactly what it proves and what it does not.
 ## Current Position
 
 Phase: 46 (HLE Dispatch and CpuSet) — EXECUTING
-Plan: 2 of 4
+Plan: 3 of 4
 Status: Ready to execute
 Last activity: 2026-12-09 — Phase 46 execution started
 
@@ -50,6 +50,7 @@ Progress: [██░░░░░░░░] 20%
 | Phase 45 P03 | 10min | 3 tasks | 11 files |
 | Phase 45 P04 | 22min | 3 tasks | 9 files |
 | Phase 46 P01 | 12 | 2 tasks | 12 files |
+| Phase 46 P02 | 29 | 3 tasks | 7 files |
 
 ## Blockers/Concerns
 
@@ -82,6 +83,7 @@ Progress: [██░░░░░░░░] 20%
 - [Phase 45]: Keep claim.machine/boot/cart and the nested audio/phase10 observations fixed; only claim.bios_provider is profile-driven
 - [Phase 46]: HLE dispatch happens at decode: mask 0 keeps the SWI exception path; a registered service schedules a sequential HLE unit; an unregistered service stops unsupported-hle-swi
 - [Phase 46]: ARM service number is bits 23:16 (EF0B0000); Thumb service is the low byte (DF0B)
+- [Phase 46]: Count 0 is a continuing Z-setting no-op (dispatch-only charge); the source guard stops terminally at the SWI PC with Z and no writes; r3=0x170 only on success and 32-bit transfers advance r0/r1 while 16-bit leave them unchanged
 
 ### Pending Todos
 
@@ -89,6 +91,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-09T17:21:54.089Z
-Stopped at: Completed 46-01-PLAN.md
+Last session: 2026-12-09T17:57:41.627Z
+Stopped at: Completed 46-02-PLAN.md
 Resume file: None

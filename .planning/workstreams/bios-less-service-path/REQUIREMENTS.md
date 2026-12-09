@@ -24,10 +24,10 @@ where every result says exactly what it proves and what it does not.
 - [x] **HLE-04**: The CPU dispatches ARM and Thumb SWI instructions with the
   correct service number and return PC/ISA; a condition-false SWI behaves as a
   no-op; an unsupported service remains a named terminal stop.
-- [ ] **HLE-05**: `hle:cpuset` copies or fills 16-bit and 32-bit units with the
+- [x] **HLE-05**: `hle:cpuset` copies or fills 16-bit and 32-bit units with the
   documented count, width, and fixed-source flags; it applies the BIOS/unused
   region guard and produces the documented register and mode effects.
-- [ ] **HLE-06**: HLE execution does not fetch a BIOS vector, does not enter SVC
+- [x] **HLE-06**: HLE execution does not fetch a BIOS vector, does not enter SVC
   mode or alter the SVC bank/SPSR, and charges a documented cycle policy; the
   no-BIOS control still stops at the same PC and cycle.
 
@@ -83,8 +83,8 @@ Deferred; not in the current roadmap.
 | HLE-02 | Phase 45 | Complete |
 | HLE-03 | Phase 45 | Complete |
 | HLE-04 | Phase 46 | Complete |
-| HLE-05 | Phase 46 | Pending |
-| HLE-06 | Phase 46 | Pending |
+| HLE-05 | Phase 46 | Complete |
+| HLE-06 | Phase 46 | Complete |
 | HLE-07 | Phase 46 | Pending |
 | HLE-08 | Phase 47 | Pending |
 | HLE-09 | Phase 48 | Pending |
