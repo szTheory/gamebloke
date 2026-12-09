@@ -61,6 +61,27 @@ gbl_add_test(
     -DCASE=audio_cli -DVALIDATE_PRODUCER=ON
     ${runner_audio_cli_index_option}
     -P "${CMAKE_SOURCE_DIR}/tests/gates/runner_case.cmake")
+set(runner_profile_index_option "")
+if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan")
+  # These lanes do not generate admitted ARM ROMs; the profile positives run
+  # the same production code against the generated control index.
+  set(runner_profile_index_option -DCONTROL_INDEX=ON)
+endif()
+gbl_add_test(
+  NAME runner.profile
+  LABELS gate integration runner
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+    -DCASE=profile -DVALIDATE_PRODUCER=ON
+    ${runner_profile_index_option}
+    -P "${CMAKE_SOURCE_DIR}/tests/gates/runner_case.cmake")
+gbl_add_test(
+  NAME runner.profile.refusal
+  LABELS gate integration runner
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+    -DCASE=profile_refusal -DVALIDATE_PRODUCER=ON
+    -P "${CMAKE_SOURCE_DIR}/tests/gates/runner_case.cmake")
 gbl_add_test(
   NAME runner.relocation
   LABELS gate integration runner
