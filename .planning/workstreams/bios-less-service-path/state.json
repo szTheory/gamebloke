@@ -16,7 +16,7 @@
     {
       "number": "47",
       "name": "Profile/Runner/Consumer Integration",
-      "status": "in_progress"
+      "status": "complete"
     },
     {
       "number": "48",
@@ -31,8 +31,8 @@
   ],
   "next": {
     "command": "/gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 3 of 5 · 40% · executing"
+    "label": "Advance to the next step (plan phase 48)",
+    "reason": "Phase 4 of 5 — needs a plan"
   },
-  "updated_at": "2026-12-09T22:35:29.506Z"
+  "updated_at": "2026-12-09T23:44:54.501Z"
 }

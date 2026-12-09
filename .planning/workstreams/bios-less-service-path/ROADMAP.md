@@ -14,7 +14,7 @@
 
 - [x] **Phase 45: Authority, Service Identity, and Profile Contract** - Record the G4 decision, confirm SWI 0x0B semantics, define `agb-hle` and the closed registry, make `bios_provider` profile-driven (completed 2026-12-09)
 - [x] **Phase 46: HLE Dispatch and CpuSet** - ARM/Thumb SWI dispatch and the `hle:cpuset` handler with guard/register/mode behavior, unit matrix, and determinism (completed 2026-12-09)
-- [ ] **Phase 47: Profile/Runner/Consumer Integration** - Owned synthetic HLE-SWI ROM, installed-consumer/relocation gate, and public-CI inventory over the result contract
+- [x] **Phase 47: Profile/Runner/Consumer Integration** - Owned synthetic HLE-SWI ROM, installed-consumer/relocation gate, and public-CI inventory over the result contract (completed 2026-12-09)
 - [ ] **Phase 48: Golden Sun Route Replay (local/private)** - Fresh-state timed-input replay under `agb-hle` that advances past SWI 0x0B to the next named stop
 - [ ] **Phase 49: Evidence, CI, and Close-out** - Docs, ceiling, hygiene, diagnostics, audit, and the separate timeout-recalibration PR
 
@@ -77,7 +77,7 @@ Plans:
   2. The installed-consumer/relocation gate proves the `agb-hle` profile and its result claim survive install and relocation of the module.
   3. Public CI runs the dispatch and CpuSet checks using only owned synthetic content — no Nintendo BIOS bytes, no BIOS file, and no private content.
   4. The evidence manifest and CI inventory agree on which HLE checks ran, and the existing `agb` v16 profile pins remain unchanged.
-**Plans**: 3/3 plans executed
+**Plans**: 3/3 plans complete
 
 Plans:
 **Wave 1**
@@ -115,7 +115,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 45. Authority, Service Identity, and Profile Contract | 4/4 | Complete    | 2026-12-09 |
 | 46. HLE Dispatch and CpuSet | 4/4 | Complete    | 2026-12-09 |
-| 47. Profile/Runner/Consumer Integration | 3/3 | In Progress | - |
+| 47. Profile/Runner/Consumer Integration | 3/3 | Complete    | 2026-12-09 |
 | 48. Golden Sun Route Replay (local/private) | 0/TBD | Not started | - |
 | 49. Evidence, CI, and Close-out | 0/TBD | Not started | - |
 
