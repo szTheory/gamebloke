@@ -145,7 +145,6 @@ typedef struct gbl_hle_plan {
     uint32_t count;
     uint8_t unit_width;
     bool fill;
-    bool guard_refused;
 } gbl_hle_plan;
 
 /* One ephemeral decode is used both to preflight this unit and to execute it. */
@@ -2566,7 +2565,6 @@ static bool gbl_cpu_hle_plan_cpuset(gbl_machine *machine,
     plan->count = count;
     plan->unit_width = unit_width;
     plan->fill = fill;
-    plan->guard_refused = false;
 
     /* Count 0 is a continuing no-op: no transfer, Z set, dispatch charged.
      * It is not a terminal stop and not a write. */
@@ -2586,7 +2584,6 @@ static bool gbl_cpu_hle_plan_cpuset(gbl_machine *machine,
 
         if (source < GBL_HLE_CPUSET_GUARD_BASE ||
             source_end < GBL_HLE_CPUSET_GUARD_BASE) {
-            plan->guard_refused = true;
             unit->kind = GBL_CPU_UNIT_HLE_STOP;
             unit->hle_stop_reason = GBL_CPU_STOP_HLE_CPUSET_GUARD;
             return gbl_cpu_add_status_effect(unit, GBL_CPU_CPSR_Z,
@@ -5020,7 +5017,10 @@ static bool gbl_cpu_hle_swi_execute(
         return false;
     }
     plan = &unit->hle_plan;
-    if (plan->count == 0u || plan->guard_refused) {
+    /* The caller only invokes this for kind == GBL_CPU_UNIT_HLE_SWI; a
+     * guard refusal converts the unit to GBL_CPU_UNIT_HLE_STOP before the
+     * run loop can reach execution, so a zero count is the only no-op. */
+    if (plan->count == 0u) {
         return true;
     }
     align_mask = (uint32_t)plan->unit_width - UINT32_C(1);
