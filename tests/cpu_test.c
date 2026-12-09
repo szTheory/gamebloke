@@ -17807,6 +17807,100 @@ static void test_dma_waitcnt_quote_agreement(void)
     gbl_machine_dispose(&machine);
 }
 
+static void test_hle_setter_refusal(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    bool loaded;
+
+    make_empty_image(image);
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "HLE setter test image loads through the canonical ROM bus");
+    if (!loaded) {
+        return;
+    }
+    test_case(machine.hle_service_mask == 0u,
+              "HLE mask starts cleared after machine load");
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_CPUSET) ==
+                  GBL_TIME_STATUS_OK &&
+                  machine.hle_service_mask == GBL_HLE_SERVICE_CPUSET,
+              "HLE setter accepts the registered cpuset mask bit");
+    test_case(gbl_machine_set_hle_services(
+                  &machine,
+                  GBL_HLE_SERVICE_MASK_ALL | UINT32_C(0x80000000)) ==
+                  GBL_TIME_STATUS_INVALID_ARGUMENT &&
+                  machine.hle_service_mask == GBL_HLE_SERVICE_CPUSET,
+              "HLE setter refuses an unknown mask bit without mutation");
+    test_case(gbl_machine_set_hle_services(&machine, 0u) ==
+                  GBL_TIME_STATUS_OK &&
+                  machine.hle_service_mask == 0u,
+              "HLE setter accepts zero to restore the no-BIOS path");
+    test_case(gbl_machine_set_hle_services(NULL, GBL_HLE_SERVICE_CPUSET) ==
+                  GBL_TIME_STATUS_INVALID_ARGUMENT,
+              "HLE setter refuses a null machine");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_thumb_cpuset_copy(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    gbl_trace_record records[8] = { { 0 } };
+    gbl_trace_buffer trace = { records, 8u, 0u, 0u };
+    const uint16_t program[2] = { UINT16_C(0xDF0B), UINT16_C(0x46C0) };
+    uint32_t svc_lr_before;
+    uint32_t spsr_before;
+    bool prepared;
+    bool ran;
+    bool saw_exception = false;
+    size_t index;
+
+    prepared = prepare_thumb_stream(&machine, image, UINT32_C(0x08000000),
+                                    TEST_CPSR_SYSTEM | TEST_CPSR_T, program,
+                                    2u);
+    test_case(prepared, "HLE Thumb SWI image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.ewram[0x10u] = 0x34u;
+    machine.ewram[0x11u] = 0x12u;
+    machine.cpu.r0_7[0] = UINT32_C(0x02000010);
+    machine.cpu.r0_7[1] = UINT32_C(0x03000020);
+    svc_lr_before = machine.cpu.svc_r13_14[1];
+    spsr_before = machine.cpu.spsr[2];
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_CPUSET) ==
+                  GBL_TIME_STATUS_OK,
+              "HLE mask enables cpuset before the Thumb SWI");
+    ran = run_traced_units(&machine, UINT64_C(64), 2u,
+                           GBL_TRACE_CATEGORY_MASK, &trace, &result);
+    for (index = 0u; index < trace.count; ++index) {
+        if (records[index].category == GBL_TRACE_EXCEPTION) {
+            saw_exception = true;
+        }
+    }
+    test_case(ran && result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(2) &&
+                  !machine.cpu.stopped &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_NONE,
+              "Thumb DF0B retires as a sequential HLE unit and continues");
+    test_case(machine.iwram[0x20u] == 0x34u &&
+                  machine.iwram[0x21u] == 0x12u,
+              "CpuSet copies the 16-bit source unit into the destination");
+    test_case(!saw_exception &&
+                  machine.cpu.execution_address == UINT32_C(0x08000004),
+              "HLE SWI fetches the next instruction instead of vector 8");
+    test_case((machine.cpu.cpsr & TEST_CPSR_MODE_MASK) == TEST_CPSR_SYSTEM &&
+                  (machine.cpu.cpsr & TEST_CPSR_T) != 0u &&
+                  machine.cpu.svc_r13_14[1] == svc_lr_before &&
+                  machine.cpu.spsr[2] == spsr_before,
+              "HLE SWI leaves the mode, SVC bank, and SPSR unchanged");
+    gbl_machine_dispose(&machine);
+}
+
 typedef void (*cpu_test_function)(void);
 
 typedef struct cpu_test_group {
@@ -18176,6 +18270,10 @@ static const cpu_test_function ppu_access_controls_functions[] = {
 static const cpu_test_function power_boundary_functions[] = {
     test_power_boundary
 };
+static const cpu_test_function hle_functions[] = {
+    test_hle_setter_refusal,
+    test_hle_thumb_cpuset_copy
+};
 
 static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("unit_boundaries", 66u, unit_boundaries_functions),
@@ -18235,7 +18333,8 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("slots_bounds", 31u, slots_bounds_functions),
     CPU_TEST_GROUP("irq.boundary", 4u, irq_boundary_functions),
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
-    CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions)
+    CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
+    CPU_TEST_GROUP("hle", 12u, hle_functions)
 };
 
 #undef CPU_TEST_GROUP

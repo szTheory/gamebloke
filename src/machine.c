@@ -5776,6 +5776,7 @@ static void gbl_machine_clear_mutable_state(gbl_machine *machine)
     machine->master_cycles = 0u;
     machine->next_event_sequence = 0u;
     machine->power_state = GBL_MACHINE_POWER_RUNNING;
+    machine->hle_service_mask = 0u;
     machine->open_bus = 0u;
     machine->dispcnt = 0u;
     machine->interrupt_flags = 0u;
@@ -5950,5 +5951,16 @@ gbl_time_status gbl_machine_set_power_state(
         return GBL_TIME_STATUS_INVALID_ARGUMENT;
     }
     machine->power_state = state;
+    return GBL_TIME_STATUS_OK;
+}
+
+gbl_time_status gbl_machine_set_hle_services(
+    gbl_machine *machine, uint32_t service_mask)
+{
+    if (machine == NULL || !machine->initialized ||
+        (service_mask & ~GBL_HLE_SERVICE_MASK_ALL) != 0u) {
+        return GBL_TIME_STATUS_INVALID_ARGUMENT;
+    }
+    machine->hle_service_mask = service_mask;
     return GBL_TIME_STATUS_OK;
 }

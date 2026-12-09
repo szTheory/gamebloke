@@ -69,6 +69,7 @@ cpu.dma.refusal core,cpu,unit
 cpu.dma.tracer core,cpu,unit
 cpu.dma.waitcnt core,cpu,unit
 cpu.exceptions core,cpu,unit
+cpu.hle core,cpu,unit
 cpu.irq.boundary core,cpu,unit
 cpu.irq.refusal core,cpu,unit
 cpu.isa_classification core,cpu,unit

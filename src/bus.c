@@ -892,6 +892,16 @@ static gbl_bus_outcome gbl_bus_write_lane(gbl_machine *machine,
     return GBL_BUS_OUTCOME_UNMAPPED;
 }
 
+gbl_bus_outcome gbl_bus_project_write_lane(gbl_machine *machine,
+                                          uint32_t address, uint8_t value,
+                                          uint8_t request_width)
+{
+    if (machine == NULL || !machine->initialized) {
+        return GBL_BUS_OUTCOME_UNMAPPED;
+    }
+    return gbl_bus_write_lane(machine, address, value, request_width);
+}
+
 static gbl_bus_result gbl_bus_read_role(gbl_machine *machine,
                                         uint32_t address, uint8_t width,
                                         gbl_bus_access_class access_class,

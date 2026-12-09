@@ -612,8 +612,16 @@ typedef enum gbl_cpu_stop_reason {
     GBL_CPU_STOP_LATER_ARCHITECTURE_INSTRUCTION = 13,
     GBL_CPU_STOP_INTERNAL_ERROR = 14,
     GBL_CPU_STOP_STOP_REQUESTED = 15,
-    GBL_CPU_STOP_HALT_DEADLOCK = 16
+    GBL_CPU_STOP_HALT_DEADLOCK = 16,
+    GBL_CPU_STOP_UNSUPPORTED_HLE_SWI = 17,
+    GBL_CPU_STOP_HLE_CPUSET_GUARD = 18
 } gbl_cpu_stop_reason;
+
+/* HLE activation mask. One bit per registered service; bit 0 is `cpuset`.
+ * The mask is host configuration, never guest state: a zero mask selects the
+ * unchanged no-BIOS exception path. Unknown bits are refused by the setter. */
+#define GBL_HLE_SERVICE_CPUSET UINT32_C(1u << 0)
+#define GBL_HLE_SERVICE_MASK_ALL GBL_HLE_SERVICE_CPUSET
 
 typedef enum gbl_cpu_power_cause {
     GBL_CPU_POWER_CAUSE_NONE = 0,
@@ -841,6 +849,7 @@ typedef struct gbl_machine {
     uint64_t master_cycles;
     uint64_t next_event_sequence;
     gbl_machine_power_state power_state;
+    uint32_t hle_service_mask;
     uint32_t open_bus;
     uint16_t dispcnt;
     uint16_t interrupt_flags;
@@ -938,6 +947,12 @@ gbl_bus_outcome gbl_bus_project_vram_lane(
     uint8_t *window, size_t window_length, uint32_t window_offset,
     uint16_t dispcnt, uint32_t address, uint8_t value,
     uint8_t request_width);
+/* Non-timing region-write projector used by HLE memory effects. Applies the
+ * canonical region/lane write semantics without preparing or committing time;
+ * IO/unmapped destinations are a documented project-selected no-op. */
+gbl_bus_outcome gbl_bus_project_write_lane(
+    gbl_machine *machine, uint32_t address, uint8_t value,
+    uint8_t request_width);
 bool gbl_bus_quote_observed(
     const gbl_machine *machine, uint32_t address,
     gbl_bus_direction direction, uint8_t width,
@@ -1006,6 +1021,11 @@ void gbl_machine_dispose(gbl_machine *machine);
  * states without mutation; this does not add a guest instruction/register. */
 gbl_time_status gbl_machine_set_power_state(
     gbl_machine *machine, gbl_machine_power_state state);
+/* Internal HLE activation seam. Validates the mask, refuses unknown bits
+ * without mutation, and leaves the canonical machine profile-agnostic. A zero
+ * mask restores the exact no-BIOS path. */
+gbl_time_status gbl_machine_set_hle_services(
+    gbl_machine *machine, uint32_t service_mask);
 
 /* Install a copied, ordered logical keypad timeline. A zero-length timeline
  * accepts NULL and cancels pending input while preserving current key state. */

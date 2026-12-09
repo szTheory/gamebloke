@@ -1870,6 +1870,12 @@ void gbl_runner_classify_guest_stop(gbl_runner_result *result,
         case GBL_CPU_STOP_FIQ_NO_BIOS: name = "no-bios-fiq"; break;
         case GBL_CPU_STOP_STOP_REQUESTED: name = "stop-requested"; break;
         case GBL_CPU_STOP_HALT_DEADLOCK: name = "halt-deadlock"; break;
+        case GBL_CPU_STOP_UNSUPPORTED_HLE_SWI:
+            name = "unsupported-hle-swi";
+            break;
+        case GBL_CPU_STOP_HLE_CPUSET_GUARD:
+            name = "hle-cpuset-guard";
+            break;
         case GBL_CPU_STOP_COPROCESSOR_NO_BIOS:
             name = "no-bios-coprocessor";
             break;

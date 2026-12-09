@@ -3,6 +3,7 @@
 #include "audio_internal.h"
 #include "cpu_helpers.h"
 #include "dma_internal.h"
+#include "hle_services.h"
 
 #include <limits.h>
 
@@ -69,7 +70,9 @@ typedef enum gbl_cpu_unit_kind {
     GBL_CPU_UNIT_UNPREDICTABLE,
     GBL_CPU_UNIT_LATER_ARCHITECTURE,
     GBL_CPU_UNIT_UNDEFINED,
-    GBL_CPU_UNIT_EXCEPTION
+    GBL_CPU_UNIT_EXCEPTION,
+    GBL_CPU_UNIT_HLE_SWI,
+    GBL_CPU_UNIT_HLE_STOP
 } gbl_cpu_unit_kind;
 
 typedef enum gbl_cpu_data_operation {
@@ -139,6 +142,8 @@ typedef struct gbl_cpu_unit {
     uint8_t fetch_result_index;
     uint32_t fetch_result_mask;
     gbl_exception_kind exception_kind;
+    uint32_t hle_source_address;
+    uint32_t hle_destination_address;
     uint32_t fetch_address[GBL_CPU_FETCH_SLOT_MAX];
     uint32_t fetch_result_addend[GBL_CPU_FETCH_SLOT_MAX];
     gbl_bus_access_class fetch_class[GBL_CPU_FETCH_SLOT_MAX];
@@ -2477,10 +2482,59 @@ static bool gbl_cpu_prepare_thumb_multiple_transfer(
     return true;
 }
 
-static bool gbl_cpu_decode_thumb(const gbl_cpu_state *cpu,
-                                 gbl_cpu_unit *unit,
+/* Closed-registry lookup: returns the mask bit for a service number, or 0 when
+ * the service is not registered. The registry is the only source of service
+ * numbers; an unknown SWI never maps to a bit. */
+static uint32_t gbl_cpu_hle_service_mask(uint32_t service)
+{
+    uint32_t mask = 0u;
+
+#define GBL_HLE_SERVICE_LOOKUP(name, swi, service_mask) \
+    if (service == (uint32_t)(swi)) {                   \
+        mask = (uint32_t)(service_mask);                \
+    }
+    GBL_HLE_SERVICE_TABLE(GBL_HLE_SERVICE_LOOKUP)
+#undef GBL_HLE_SERVICE_LOOKUP
+    return mask;
+}
+
+/* Decode-time SWI dispatch. Mask 0 keeps the exact no-BIOS exception path; a
+ * registered service schedules a normal sequential HLE unit (no SVC entry, no
+ * vector 8); any other service is a terminal HLE stop. */
+static bool gbl_cpu_dispatch_swi(gbl_machine *machine, gbl_cpu_unit *unit,
+                                 uint32_t service, uint32_t next_fetch_address,
+                                 bool thumb)
+{
+    const uint32_t service_mask = gbl_cpu_hle_service_mask(service);
+
+    if (machine->hle_service_mask == 0u) {
+        return gbl_cpu_schedule_exception(unit, GBL_EXCEPTION_SWI);
+    }
+    if (service_mask != 0u &&
+        (machine->hle_service_mask & service_mask) != 0u) {
+        const gbl_cpu_state *cpu = &machine->cpu;
+
+        unit->kind = GBL_CPU_UNIT_HLE_SWI;
+        unit->hle_source_address = gbl_cpu_read_register(
+            cpu, (uint8_t)0u, unit->instruction_address,
+            GBL_CPU_PC_READ_NORMAL);
+        unit->hle_destination_address = gbl_cpu_read_register(
+            cpu, (uint8_t)1u, unit->instruction_address,
+            GBL_CPU_PC_READ_NORMAL);
+        if (!gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
+                                               thumb)) {
+            unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+        }
+        return true;
+    }
+    unit->kind = GBL_CPU_UNIT_HLE_STOP;
+    return true;
+}
+
+static bool gbl_cpu_decode_thumb(gbl_machine *machine, gbl_cpu_unit *unit,
                                  uint32_t next_fetch_address)
 {
+    const gbl_cpu_state *cpu = &machine->cpu;
     const uint16_t opcode = (uint16_t)unit->opcode;
     const uint32_t instruction_address = unit->instruction_address;
 
@@ -2498,7 +2552,9 @@ static bool gbl_cpu_decode_thumb(const gbl_cpu_state *cpu,
     }
 
     if ((opcode & UINT16_C(0xFF00)) == UINT16_C(0xDF00)) {
-        return gbl_cpu_schedule_exception(unit, GBL_EXCEPTION_SWI);
+        return gbl_cpu_dispatch_swi(machine, unit,
+                                    (uint32_t)(opcode & UINT16_C(0x00FF)),
+                                    next_fetch_address, true);
     }
 
     /* DDI0100I A7.1.17: BL supplies high and low offsets in two
@@ -3186,7 +3242,7 @@ static bool gbl_cpu_decode(gbl_machine *machine, gbl_cpu_unit *unit)
     }
     if (thumb) {
         return gbl_cpu_finalize_decoded(
-            unit, gbl_cpu_decode_thumb(cpu, unit, next_fetch_address));
+            unit, gbl_cpu_decode_thumb(machine, unit, next_fetch_address));
     }
     if (gbl_cpu_is_arm_psr_transfer(opcode)) {
         return gbl_cpu_finalize_decoded(
@@ -3202,7 +3258,9 @@ static bool gbl_cpu_decode(gbl_machine *machine, gbl_cpu_unit *unit)
             }
             return true;
         }
-        return gbl_cpu_schedule_exception(unit, GBL_EXCEPTION_SWI);
+        return gbl_cpu_dispatch_swi(machine, unit,
+                                    (opcode >> 16u) & UINT32_C(0xFF),
+                                    next_fetch_address, false);
     }
     if ((opcode & UINT32_C(0x0E000000)) == UINT32_C(0x0C000000) ||
         (opcode & UINT32_C(0x0F000000)) == UINT32_C(0x0E000000)) {
@@ -4073,6 +4131,8 @@ static gbl_run_reason gbl_cpu_stop_result(gbl_cpu_stop_reason reason)
     case GBL_CPU_STOP_COPROCESSOR_NO_BIOS:
     case GBL_CPU_STOP_STOP_REQUESTED:
     case GBL_CPU_STOP_HALT_DEADLOCK:
+    case GBL_CPU_STOP_UNSUPPORTED_HLE_SWI:
+    case GBL_CPU_STOP_HLE_CPUSET_GUARD:
         return GBL_RUN_REASON_GUEST_STOP;
     case GBL_CPU_STOP_NONE:
     case GBL_CPU_STOP_BUS_ERROR:
@@ -4783,6 +4843,42 @@ static bool gbl_cpu_wait_halted(gbl_machine *machine, uint64_t remaining,
     return true;
 }
 
+/* Minimal CpuSet tracer effect: copy one 16-bit unit from r0 to r1 without
+ * charging time and without data slots. The fixed cycle policy, guard,
+ * fill/width control, and register effects arrive in later Phase 46 plans. */
+static bool gbl_cpu_hle_swi_execute(
+    gbl_machine *machine, const gbl_cpu_unit *unit,
+    const gbl_machine_time_preview *time_preview)
+{
+    gbl_bus_result source_result;
+    uint32_t open_bus_out = 0u;
+    uint16_t value;
+    uint32_t destination;
+
+    if (machine == NULL || unit == NULL || time_preview == NULL) {
+        return false;
+    }
+    if (!gbl_bus_project_read(machine, time_preview,
+                              unit->hle_source_address,
+                              (uint8_t)GBL_CPU_HALF_WIDTH,
+                              GBL_BUS_CLASS_NONSEQUENTIAL,
+                              GBL_BUS_ROLE_DATA, machine->open_bus,
+                              &source_result, &open_bus_out) ||
+        source_result.status != GBL_BUS_STATUS_OK) {
+        return false;
+    }
+    value = (uint16_t)(source_result.value & UINT32_C(0xFFFF));
+    destination = unit->hle_destination_address;
+    (void)gbl_bus_project_write_lane(
+        machine, destination, (uint8_t)(value & UINT16_C(0x00FF)),
+        (uint8_t)GBL_CPU_HALF_WIDTH);
+    (void)gbl_bus_project_write_lane(
+        machine, destination + UINT32_C(1),
+        (uint8_t)((value >> 8u) & UINT16_C(0x00FF)),
+        (uint8_t)GBL_CPU_HALF_WIDTH);
+    return true;
+}
+
 gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                                  const gbl_run_options *options,
                                  gbl_run_result *result,
@@ -5119,14 +5215,17 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
         unit_start_cycle = machine->master_cycles;
         if (unit.kind == GBL_CPU_UNIT_UNSUPPORTED ||
             unit.kind == GBL_CPU_UNIT_UNPREDICTABLE ||
-            unit.kind == GBL_CPU_UNIT_LATER_ARCHITECTURE) {
+            unit.kind == GBL_CPU_UNIT_LATER_ARCHITECTURE ||
+            unit.kind == GBL_CPU_UNIT_HLE_STOP) {
             machine->cpu.stopped = true;
             machine->cpu.stop_reason =
-                unit.kind == GBL_CPU_UNIT_UNPREDICTABLE
-                    ? GBL_CPU_STOP_UNPREDICTABLE_INSTRUCTION
-                    : unit.kind == GBL_CPU_UNIT_LATER_ARCHITECTURE
-                        ? GBL_CPU_STOP_LATER_ARCHITECTURE_INSTRUCTION
-                        : GBL_CPU_STOP_UNSUPPORTED_INSTRUCTION;
+                unit.kind == GBL_CPU_UNIT_HLE_STOP
+                    ? GBL_CPU_STOP_UNSUPPORTED_HLE_SWI
+                    : unit.kind == GBL_CPU_UNIT_UNPREDICTABLE
+                        ? GBL_CPU_STOP_UNPREDICTABLE_INSTRUCTION
+                        : unit.kind == GBL_CPU_UNIT_LATER_ARCHITECTURE
+                            ? GBL_CPU_STOP_LATER_ARCHITECTURE_INSTRUCTION
+                            : GBL_CPU_STOP_UNSUPPORTED_INSTRUCTION;
             run_result.termination = GBL_RUN_STOPPED;
             run_result.reason = gbl_cpu_stop_result(machine->cpu.stop_reason);
             break;
@@ -5350,6 +5449,14 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             if (data_index < unit.data_slot_count) {
                 break;
             }
+        }
+        if (unit.kind == GBL_CPU_UNIT_HLE_SWI &&
+            !gbl_cpu_hle_swi_execute(machine, &unit, &prepared_time)) {
+            run_result.termination = GBL_RUN_STOPPED;
+            run_result.reason = GBL_RUN_REASON_BUS_ERROR;
+            machine->cpu.stopped = true;
+            machine->cpu.stop_reason = GBL_CPU_STOP_BUS_ERROR;
+            break;
         }
         if (unit.post_data_internal_cycles != 0u) {
             const gbl_bus_result internal_result = gbl_bus_internal(
