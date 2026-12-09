@@ -57,6 +57,13 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
     COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_hle_parity
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.hle.parity.unit PROPERTIES TIMEOUT 60)
+
+  gbl_add_test(
+    NAME gates.hle.evidence.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_hle_evidence
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.hle.evidence.unit PROPERTIES TIMEOUT 60)
 endif()
 
 # hygiene-safe routing control: the hygiene test preset selects by label, so a
