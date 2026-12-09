@@ -55,6 +55,7 @@ typedef struct arm_literal_fixup {
 typedef struct arm_image_builder {
     uint8_t *image;
     size_t cursor;
+    size_t capacity; /* actual target buffer size for bounds checks */
     size_t labels[ARM_LABEL_COUNT];
     bool label_is_set[ARM_LABEL_COUNT];
     arm_branch_fixup branches[ARM_BRANCH_CAPACITY];
@@ -77,7 +78,7 @@ static void put_direct_start_branch(uint8_t *image);
 
 static void arm_emit(arm_image_builder *builder, uint32_t instruction)
 {
-    if (builder->cursor + 4u > PLAYABLE0_IMAGE_SIZE) {
+    if (builder->cursor + 4u > builder->capacity) {
         builder->okay = false;
         return;
     }
@@ -154,7 +155,7 @@ static bool arm_finish(arm_image_builder *builder)
         return false;
     }
     literal_base = builder->cursor;
-    if (literal_base + builder->literal_count * 4u > PLAYABLE0_IMAGE_SIZE) {
+    if (literal_base + builder->literal_count * 4u > builder->capacity) {
         return false;
     }
     for (index = 0u; index < builder->literal_count; ++index) {
@@ -250,6 +251,7 @@ static bool make_playable0_image(uint8_t image[PLAYABLE0_IMAGE_SIZE],
     put_direct_start_branch(image);
     builder.image = image;
     builder.cursor = ARM_CODE_OFFSET;
+    builder.capacity = PLAYABLE0_IMAGE_SIZE;
     builder.okay = true;
 
     arm_load_literal(&builder, 4u, UINT32_C(0x0842), ARM_CONDITION_AL);
@@ -611,6 +613,7 @@ static bool make_hle_cpuset_image(uint8_t image[IMAGE_SIZE])
 
     builder.image = image;
     builder.cursor = HLE_CPUSET_CODE_OFFSET;
+    builder.capacity = IMAGE_SIZE;
     builder.okay = true;
 
     /* CpuSet copy: r0 = ROM source, r1 = IWRAM destination, r2 = control. */
@@ -644,6 +647,12 @@ static bool make_hle_cpuset_image(uint8_t image[IMAGE_SIZE])
     arm_set_label(&builder, fail_label);
     arm_emit(&builder, UINT32_C(0xEAFFFFFE));
 
+    /* The literal pool is written immediately after the instruction block.
+     * Refuse assembly before arm_finish writes it if the pool would reach the
+     * fixed copy/fill source words at HLE_CPUSET_DATA_OFFSET. */
+    if (builder.cursor + builder.literal_count * 4u > HLE_CPUSET_DATA_OFFSET) {
+        return false;
+    }
     if (!arm_finish(&builder)) {
         return false;
     }
