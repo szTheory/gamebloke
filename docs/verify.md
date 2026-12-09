@@ -472,11 +472,14 @@ Every JSON file is read by a strict loader: it rejects any text after the root o
   `bad-status`, `no-sources`, `bad-source-label`, `seed-missing`
   (`registry/disputes.json`).
 - `profile`: `usage`, `bad-schema`, `bad-version`, `missing-field`, `bad-machine`,
-  `bad-boot`, `bad-bios-provider`, `bad-cart`, `missing-source`, `bad-source-label`,
-  `timing-arithmetic`, `hblank-edge-hardcoded`, `unmodeled-missing`,
-  `unmodeled-bad-entry`, `dispute-unknown`, `doc-no-section`, `doc-missing-id`,
-  `doc-extra-id`, `doc-version-mismatch` (`profiles/agb.json` against
-  `docs/profile-agb.md`).
+  `bad-boot`, `bad-bios-provider`, `bad-cart`, `bad-hle-service`, `missing-source`,
+  `bad-source-label`, `timing-arithmetic`, `hblank-edge-hardcoded`,
+  `unmodeled-missing`, `unmodeled-bad-entry`, `dispute-unknown`, `doc-no-section`,
+  `doc-missing-id`, `doc-extra-id`, `doc-version-mismatch` (`profiles/agb.json`
+  against `docs/profile-agb.md`).
+- `hle`: `usage`, `bad-schema`, `missing-field`, `bad-name`, `duplicate-name`,
+  `unknown-name`, `bad-swi`, `bad-encoding`, `bad-identity-basis`,
+  `bad-identity-sources`, `bad-evidence-ceiling` (`contracts/hle-services.json`).
 - `manifest`: `usage`, `bad-schema`, `missing-field`, `wrong-type`, `bad-id`,
   `duplicate-id`, `bad-source-kind`, `unpinned-revision`, `missing-digest`, `bad-url`,
   `bad-path`, `bad-provenance-class`, `bad-bios-requirement`, `bad-permitted-use`,

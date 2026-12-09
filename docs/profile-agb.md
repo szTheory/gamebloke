@@ -28,8 +28,9 @@ number.
 
 ## Machine
 
-The profile id and machine are both `agb`: the original Game Boy Advance. There is
-no other profile id in v1.0.
+The profile id and machine are both `agb`: the original Game Boy Advance. This is
+the default `agb` profile; the opt-in `agb-hle` lineage in `profiles/agb-hle.json`
+describes the same machine beside it.
 
 ## Boot
 
@@ -46,7 +47,9 @@ The v1.0 default is `none`. The accepted provider forms are:
 - `replacement:<name>` joined by an at-sign to a 40-character lowercase hex commit
 - `user-official` joined by an at-sign to a 64-character lowercase hex SHA-256
 
-Names inside an `hle:` list are not checked against a table of BIOS calls.
+Names inside an `hle:` list are grammar-only in the result validator; profile
+validation checks them against the closed registry in `contracts/hle-services.json`
+and reports `bad-hle-service` for an unknown, misspelled, duplicate, or empty name.
 Older milestone labels for BIOS options are not accepted.
 
 ## Cartridge

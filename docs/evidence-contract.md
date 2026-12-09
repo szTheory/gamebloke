@@ -59,10 +59,13 @@ The accepted `bios_provider` forms (the R1 grammar) are:
 - `user-official`, then an at-sign and a 64-character lowercase hex SHA-256 (shape
   `user-official@<sha256>`)
 
-Names inside an `hle:` list are not checked against a table of BIOS calls. The older
-milestone labels (M0, M1, M1b, M2) are retired and match none of the forms. The one
-function that decides this is `gbl_bios_provider_valid` in `cmake/CheckContract.cmake`;
-the profile validator and the result validator both call it.
+Names inside an `hle:` list are grammar-only in the result validator. Profile
+validation checks them against the closed registry in `contracts/hle-services.json`
+and reports `bad-hle-service` for an unknown, misspelled, duplicate, or empty name.
+The older milestone labels (M0, M1, M1b, M2) are retired and match none of the
+forms. The one function that decides the grammar is `gbl_bios_provider_valid` in
+`cmake/CheckContract.cmake`; the profile validator and the result validator both
+call it, and it stays registry-unaware.
 
 ## Result states
 

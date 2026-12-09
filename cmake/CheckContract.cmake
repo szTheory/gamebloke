@@ -114,8 +114,11 @@ endfunction()
 #                                     (no ordering, duplicates allowed)
 #   replacement:<name>@<40 lowercase hex>   <name> is [a-z0-9][a-z0-9._-]*
 #   user-official@<64 lowercase hex>
-# SWI names inside hle: are not checked against a table of BIOS calls, and the
-# retired milestone labels (M0, M1, M1b, M2) match none of the forms.
+# This grammar does not check SWI names inside hle: against a table of BIOS
+# calls. Profile-time validation checks them against contracts/hle-services.json
+# and reports `bad-hle-service`; the grammar stays registry-unaware so the two
+# boundaries remain distinct. The retired milestone labels (M0, M1, M1b, M2)
+# match none of the forms.
 function(gbl_bios_provider_valid out value)
   string(REPEAT "[0-9a-f]" 40 hex40)
   string(REPEAT "[0-9a-f]" 64 hex64)
