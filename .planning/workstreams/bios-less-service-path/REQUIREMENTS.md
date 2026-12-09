@@ -37,7 +37,7 @@ where every result says exactly what it proves and what it does not.
   count 0, guard, unaligned, ignored control bits, overlap) and negative
   controls (HLE off, unknown SWI, guard writes nothing); two fresh processes
   produce identical trace, cycles, and mailbox.
-- [ ] **HLE-08**: An owned synthetic HLE-SWI ROM exercises dispatch and CpuSet
+- [x] **HLE-08**: An owned synthetic HLE-SWI ROM exercises dispatch and CpuSet
   through the runner, and an installed-consumer/relocation gate proves the
   profile and claim survive install; public CI uses only owned synthetic
   content.
@@ -86,7 +86,7 @@ Deferred; not in the current roadmap.
 | HLE-05 | Phase 46 | Complete |
 | HLE-06 | Phase 46 | Complete |
 | HLE-07 | Phase 46 | Complete |
-| HLE-08 | Phase 47 | Pending |
+| HLE-08 | Phase 47 | Complete |
 | HLE-09 | Phase 48 | Pending |
 | HLE-10 | Phase 49 | Pending |
 
