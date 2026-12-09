@@ -355,6 +355,7 @@ A PASS requires magic, version, state 2, non-zero case id, and the completion ma
     "cpu.hle.determinism",
     "gates.hle.parity.unit",
     "hle.determinism",
+    "hle.lint",
     "hle.runner.cpuset",
     "profile.lint.agb-hle",
     "runner.relocation"
