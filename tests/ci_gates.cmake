@@ -28,6 +28,31 @@ gbl_add_test(
   COMMAND sh scripts/check-workflow.sh
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
+# hygiene-safe: the Phase 45 G4 decision and SWI 0x0B identity record gate reads
+# two tracked .planning/ records and needs no build tree. A pull request whose
+# every changed path is under .planning/ skips the heavy ci/asan jobs, so the
+# always-on hygiene job is the only place this gate can run on exactly the
+# change class it guards (CR-01). Registering it here makes Python a hygiene
+# lane dependency; the record check is hermetic, so that is the whole cost.
+if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
+  find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+  gbl_add_test(
+    NAME gates.phase45.records.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase45_records
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase45.records.unit PROPERTIES TIMEOUT 60)
+endif()
+
+# hygiene-safe routing control: the hygiene test preset selects by label, so a
+# filter or inventory edit could silently drop the record gate. This fails when
+# the gate is missing from the hygiene inventory or no hygiene label selects it.
+gbl_add_test(
+  NAME gates.phase45.records.routing
+  LABELS gate hygiene
+  COMMAND "${CMAKE_COMMAND}" "-DSRC=${CMAKE_SOURCE_DIR}"
+    -P "${CMAKE_SOURCE_DIR}/tests/gates/phase45_routing.cmake")
+
 if(GBL_LANE STREQUAL "ci")
   # Classifier case table (D-11): heavy=false only for a complete, .planning/-only listing.
   gbl_add_test(
@@ -165,8 +190,9 @@ if(GBL_LANE STREQUAL "ci")
         -P "${CMAKE_SOURCE_DIR}/tests/ci/ruleset_cases.cmake")
   endforeach()
 
-  # Python gate unit tests (GATE-01). ci lane only: the hygiene lane has no Python
-  # guarantee. Later plans add modules to this one-line list.
+  # Python gate unit tests (GATE-01). Python is resolved above for both the ci
+  # and hygiene lanes (the shared Phase 45 record gate); these remaining tests
+  # run in ci only. Later plans add modules to this one-line list.
   find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
   foreach(module IN ITEMS arm compare fresh_clone receipts)
     gbl_add_test(
@@ -200,14 +226,6 @@ if(GBL_LANE STREQUAL "ci")
     COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase44_trace
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase44.trace.unit PROPERTIES TIMEOUT 60)
-
-  # Phase 45 G4 decision and SWI 0x0B identity record text gate: hermetic, no private evidence.
-  gbl_add_test(
-    NAME gates.phase45.records.unit
-    LABELS gate unit
-    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase45_records
-    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
-  set_tests_properties(gates.phase45.records.unit PROPERTIES TIMEOUT 60)
 
   # Deliberately-broken-gate controls: a mutated copy of the arm or compare gate must
   # fail its own unit tests for the named reason (driver never touches tracked files).

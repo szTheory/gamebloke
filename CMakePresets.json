@@ -122,7 +122,7 @@
         "outputOnFailure": true,
         "outputJUnitFile": "${sourceDir}/build/hygiene/junit.xml"
       },
-      "filter": { "include": { "label": "^(hygiene|signature|manifest|pins)$" } },
+      "filter": { "include": { "label": "^(hygiene|signature|manifest|pins|records)$" } },
       "execution": { "noTestsAction": "error", "stopOnFailure": true }
     },
     {
