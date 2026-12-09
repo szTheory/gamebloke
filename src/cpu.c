@@ -28,6 +28,27 @@
 #define GBL_CPU_MODE_UND UINT32_C(0x0000001B)
 #define GBL_CPU_RESULT_SLOT_MAX GBL_CPU_DATA_SLOT_MAX
 #define GBL_CPU_REGISTER_EFFECT_MAX 16u
+
+/* Project-selected deterministic HLE cycle policy, not hardware timing:
+ * a fixed dispatch cost plus a per-unit transfer cost (1 per 16-bit unit,
+ * 2 per 32-bit unit). Cheap to retune; the charge must stay exactly once. */
+#define GBL_HLE_DISPATCH_CYCLES UINT64_C(4)
+#define GBL_HLE_CYCLES_PER_HALFWORD UINT64_C(1)
+#define GBL_HLE_CYCLES_PER_WORD UINT64_C(2)
+
+/* CpuSet control word (GBA BIOS Reference, secondary-source-qualified):
+ * bits 0-20 unit count, bit 24 fixed-source fill, bit 26 32-bit units.
+ * All other bits are ignored. */
+#define GBL_HLE_CPUSET_COUNT_MASK UINT32_C(0x001FFFFF)
+#define GBL_HLE_CPUSET_FILL_BIT UINT32_C(0x01000000)
+#define GBL_HLE_CPUSET_WIDTH32_BIT UINT32_C(0x04000000)
+
+/* The BIOS/unused region lies below 0x02000000; CpuSet refuses a source
+ * range that starts or ends there (project-selected terminal guard). */
+#define GBL_HLE_CPUSET_GUARD_BASE UINT32_C(0x02000000)
+
+/* Documented register effect: a successful CpuSet leaves r3 at 0x170. */
+#define GBL_HLE_CPUSET_R3_RESULT UINT32_C(0x170)
 #define GBL_CPU_STATUS_EFFECT_MAX 1u
 #define GBL_CPU_TRACE_UNIT_RECORD_MAX \
     (1u + GBL_CPU_DATA_SLOT_MAX + GBL_CPU_FETCH_SLOT_MAX)
@@ -115,6 +136,19 @@ typedef enum gbl_cpu_pc_read_context {
     GBL_CPU_PC_READ_THUMB_ALIGNED_ADDRESS = 3
 } gbl_cpu_pc_read_context;
 
+/* CpuSet plan: decoded control word plus the source/destination registers.
+ * Filled at decode (plan) time so the guard and cycle policy are decided
+ * before any memory effect; embedded in the ephemeral unit. */
+typedef struct gbl_hle_plan {
+    uint32_t source_address;
+    uint32_t destination_address;
+    uint32_t control;
+    uint32_t count;
+    uint8_t unit_width;
+    bool fill;
+    bool guard_refused;
+} gbl_hle_plan;
+
 /* One ephemeral decode is used both to preflight this unit and to execute it. */
 typedef struct gbl_cpu_unit {
     gbl_cpu_unit_kind kind;
@@ -142,8 +176,9 @@ typedef struct gbl_cpu_unit {
     uint8_t fetch_result_index;
     uint32_t fetch_result_mask;
     gbl_exception_kind exception_kind;
-    uint32_t hle_source_address;
-    uint32_t hle_destination_address;
+    gbl_hle_plan hle_plan;
+    gbl_cpu_stop_reason hle_stop_reason;
+    uint64_t hle_internal_cycles;
     uint32_t fetch_address[GBL_CPU_FETCH_SLOT_MAX];
     uint32_t fetch_result_addend[GBL_CPU_FETCH_SLOT_MAX];
     gbl_bus_access_class fetch_class[GBL_CPU_FETCH_SLOT_MAX];
@@ -270,6 +305,10 @@ static bool gbl_cpu_unit_cost(const gbl_machine *machine,
         return false;
     }
     internal_total += (uint64_t)unit->post_data_internal_cycles;
+    if (unit->hle_internal_cycles > UINT64_MAX - internal_total) {
+        return false;
+    }
+    internal_total += unit->hle_internal_cycles;
     if (internal_total > UINT64_MAX - bus_total) {
         return false;
     }
@@ -2498,6 +2537,95 @@ static uint32_t gbl_cpu_hle_service_mask(uint32_t service)
     return mask;
 }
 
+/* Plan the CpuSet transfer from the current registers. The guard and cycle
+ * policy are decided here, before any memory effect; effects are scheduled on
+ * the unit and committed by the normal effect path. Returns false only on an
+ * internal capacity failure (mapped to an unsupported unit by the caller). */
+static bool gbl_cpu_hle_plan_cpuset(gbl_machine *machine,
+                                    gbl_cpu_unit *unit)
+{
+    const gbl_cpu_state *cpu = &machine->cpu;
+    gbl_hle_plan *plan = &unit->hle_plan;
+    const uint32_t source = gbl_cpu_read_register(
+        cpu, (uint8_t)0u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    const uint32_t destination = gbl_cpu_read_register(
+        cpu, (uint8_t)1u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    const uint32_t control = gbl_cpu_read_register(
+        cpu, (uint8_t)2u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    const uint32_t count = control & GBL_HLE_CPUSET_COUNT_MASK;
+    const bool fill = (control & GBL_HLE_CPUSET_FILL_BIT) != 0u;
+    const bool width32 = (control & GBL_HLE_CPUSET_WIDTH32_BIT) != 0u;
+    const uint8_t unit_width =
+        width32 ? (uint8_t)GBL_CPU_WORD_WIDTH
+                : (uint8_t)GBL_CPU_HALF_WIDTH;
+
+    plan->source_address = source;
+    plan->destination_address = destination;
+    plan->control = control;
+    plan->count = count;
+    plan->unit_width = unit_width;
+    plan->fill = fill;
+    plan->guard_refused = false;
+
+    /* Count 0 is a continuing no-op: no transfer, Z set, dispatch charged.
+     * It is not a terminal stop and not a write. */
+    if (count == 0u) {
+        unit->hle_internal_cycles = GBL_HLE_DISPATCH_CYCLES;
+        return gbl_cpu_add_status_effect(unit, GBL_CPU_CPSR_Z,
+                                         GBL_CPU_CPSR_Z);
+    }
+
+    /* Guard before any write: the source range is the fixed unit for a fill
+     * and count units for a copy. Refuse when either the start or the
+     * unsigned-wrapped end lies in the BIOS/unused region. */
+    {
+        const uint32_t source_span =
+            fill ? (uint32_t)unit_width : count * (uint32_t)unit_width;
+        const uint32_t source_end = source + source_span;
+
+        if (source < GBL_HLE_CPUSET_GUARD_BASE ||
+            source_end < GBL_HLE_CPUSET_GUARD_BASE) {
+            plan->guard_refused = true;
+            unit->kind = GBL_CPU_UNIT_HLE_STOP;
+            unit->hle_stop_reason = GBL_CPU_STOP_HLE_CPUSET_GUARD;
+            return gbl_cpu_add_status_effect(unit, GBL_CPU_CPSR_Z,
+                                             GBL_CPU_CPSR_Z);
+        }
+    }
+
+    unit->hle_internal_cycles =
+        GBL_HLE_DISPATCH_CYCLES +
+        (uint64_t)count * (width32 ? GBL_HLE_CYCLES_PER_WORD
+                                   : GBL_HLE_CYCLES_PER_HALFWORD);
+
+    /* Successful transfer effects: r3 = 0x170; r2 and caller flags are
+     * preserved (no effect emitted). 32-bit transfers advance r0/r1 past the
+     * written region (32-bit fill advances r0 by 4); 16-bit transfers leave
+     * them unchanged. The 16-bit fill / 32-bit copy paths were not measured
+     * by the hardware audit, so the addressing-mode rule is project-selected. */
+    if (!gbl_cpu_add_literal_register_effect(unit, (uint8_t)3u, cpu->cpsr,
+                                             GBL_HLE_CPUSET_R3_RESULT)) {
+        return false;
+    }
+    if (width32) {
+        const uint32_t source_advance =
+            fill ? UINT32_C(4) : count * UINT32_C(4);
+        const uint32_t destination_advance = count * UINT32_C(4);
+
+        if (!gbl_cpu_add_literal_register_effect(
+                unit, (uint8_t)0u, cpu->cpsr, source + source_advance) ||
+            !gbl_cpu_add_literal_register_effect(
+                unit, (uint8_t)1u, cpu->cpsr,
+                destination + destination_advance)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Decode-time SWI dispatch. Mask 0 keeps the exact no-BIOS exception path; a
  * registered service schedules a normal sequential HLE unit (no SVC entry, no
  * vector 8); any other service is a terminal HLE stop. */
@@ -2512,22 +2640,21 @@ static bool gbl_cpu_dispatch_swi(gbl_machine *machine, gbl_cpu_unit *unit,
     }
     if (service_mask != 0u &&
         (machine->hle_service_mask & service_mask) != 0u) {
-        const gbl_cpu_state *cpu = &machine->cpu;
-
         unit->kind = GBL_CPU_UNIT_HLE_SWI;
-        unit->hle_source_address = gbl_cpu_read_register(
-            cpu, (uint8_t)0u, unit->instruction_address,
-            GBL_CPU_PC_READ_NORMAL);
-        unit->hle_destination_address = gbl_cpu_read_register(
-            cpu, (uint8_t)1u, unit->instruction_address,
-            GBL_CPU_PC_READ_NORMAL);
-        if (!gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
+        if (!gbl_cpu_hle_plan_cpuset(machine, unit)) {
+            unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+            return true;
+        }
+        /* A tripped guard is planned as a terminal HLE stop with no fetch. */
+        if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
+            !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
                                                thumb)) {
             unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
         }
         return true;
     }
     unit->kind = GBL_CPU_UNIT_HLE_STOP;
+    unit->hle_stop_reason = GBL_CPU_STOP_UNSUPPORTED_HLE_SWI;
     return true;
 }
 
@@ -3385,6 +3512,7 @@ static bool gbl_cpu_preflight(const gbl_machine *machine,
     if (unit->timing_prepared) {
         size_t expected_operation_count =
             (unit->internal_cycles != 0u ? 1u : 0u) +
+            (unit->hle_internal_cycles != 0u ? 1u : 0u) +
             (size_t)unit->data_slot_count +
             (unit->post_data_internal_cycles != 0u ? 1u : 0u) +
             (size_t)unit->post_data_pipeline_cycles +
@@ -3392,7 +3520,8 @@ static bool gbl_cpu_preflight(const gbl_machine *machine,
         size_t operation_index;
 
         expected_internal_cycles = (uint64_t)unit->internal_cycles +
-                                   (uint64_t)unit->post_data_internal_cycles;
+                                   (uint64_t)unit->post_data_internal_cycles +
+                                   unit->hle_internal_cycles;
         expected_pipeline_bus_cycles =
             (uint64_t)unit->post_data_pipeline_cycles;
         expected_bus_cycles = expected_pipeline_bus_cycles;
@@ -4235,6 +4364,21 @@ static bool gbl_cpu_build_time_operations(
             return false;
         }
     }
+    /* The HLE fixed cycle policy is one internal operation, appended once so
+     * the operation-count and cycle-accounting preflight match the charge. */
+    if (unit->hle_internal_cycles != 0u) {
+        if (unit->hle_internal_cycles > UINT64_MAX - internal_total ||
+            !gbl_cpu_append_time_operation(
+                operations, count, GBL_TIME_OPERATION_INTERNAL, 0u, 0u, 0u,
+                unit->hle_internal_cycles)) {
+            return false;
+        }
+        internal_total += unit->hle_internal_cycles;
+        if (!gbl_cpu_prepare_time_prefix(machine, operations, *count,
+                                         &candidate, time_status)) {
+            return false;
+        }
+    }
     for (index = 0u; index < unit->data_slot_count; ++index) {
         const gbl_cpu_data_slot *slot = &unit->data_slots[index];
         const gbl_time_operation_kind kind =
@@ -4843,39 +4987,85 @@ static bool gbl_cpu_wait_halted(gbl_machine *machine, uint64_t remaining,
     return true;
 }
 
-/* Minimal CpuSet tracer effect: copy one 16-bit unit from r0 to r1 without
- * charging time and without data slots. The fixed cycle policy, guard,
- * fill/width control, and register effects arrive in later Phase 46 plans. */
+/* Execute a planned CpuSet transfer through the non-timing region projectors.
+ * Reads are non-mutating; destination bytes go through the public byte-lane
+ * projector. Units run in ascending address order (project-selected overlap
+ * rule) and each access is aligned down to the unit width (project-selected
+ * ARM7 alignment policy). No per-unit gbl_bus_read/gbl_bus_write loop is used,
+ * so the fixed cycle policy is charged exactly once elsewhere. */
 static bool gbl_cpu_hle_swi_execute(
     gbl_machine *machine, const gbl_cpu_unit *unit,
     const gbl_machine_time_preview *time_preview)
 {
-    gbl_bus_result source_result;
-    uint32_t open_bus_out = 0u;
-    uint16_t value;
-    uint32_t destination;
+    const gbl_hle_plan *plan;
+    uint32_t align_mask;
+    uint32_t source_base;
+    uint32_t destination_base;
+    uint32_t open_bus;
+    uint32_t fixed_value = 0u;
+    uint32_t index;
 
     if (machine == NULL || unit == NULL || time_preview == NULL) {
         return false;
     }
-    if (!gbl_bus_project_read(machine, time_preview,
-                              unit->hle_source_address,
-                              (uint8_t)GBL_CPU_HALF_WIDTH,
-                              GBL_BUS_CLASS_NONSEQUENTIAL,
-                              GBL_BUS_ROLE_DATA, machine->open_bus,
-                              &source_result, &open_bus_out) ||
-        source_result.status != GBL_BUS_STATUS_OK) {
-        return false;
+    plan = &unit->hle_plan;
+    if (plan->count == 0u || plan->guard_refused) {
+        return true;
     }
-    value = (uint16_t)(source_result.value & UINT32_C(0xFFFF));
-    destination = unit->hle_destination_address;
-    (void)gbl_bus_project_write_lane(
-        machine, destination, (uint8_t)(value & UINT16_C(0x00FF)),
-        (uint8_t)GBL_CPU_HALF_WIDTH);
-    (void)gbl_bus_project_write_lane(
-        machine, destination + UINT32_C(1),
-        (uint8_t)((value >> 8u) & UINT16_C(0x00FF)),
-        (uint8_t)GBL_CPU_HALF_WIDTH);
+    align_mask = (uint32_t)plan->unit_width - UINT32_C(1);
+    source_base = plan->source_address & ~align_mask;
+    destination_base = plan->destination_address & ~align_mask;
+    open_bus = machine->open_bus;
+
+    /* A fill reads its one fixed source unit once and reuses it. */
+    if (plan->fill) {
+        gbl_bus_result fixed_result;
+        uint32_t next_open_bus;
+
+        if (!gbl_bus_project_read(machine, time_preview, source_base,
+                                  plan->unit_width,
+                                  GBL_BUS_CLASS_NONSEQUENTIAL,
+                                  GBL_BUS_ROLE_DATA, open_bus,
+                                  &fixed_result, &next_open_bus) ||
+            fixed_result.status != GBL_BUS_STATUS_OK) {
+            return false;
+        }
+        fixed_value = fixed_result.value;
+        open_bus = next_open_bus;
+    }
+
+    for (index = 0u; index < plan->count; ++index) {
+        uint32_t value;
+        uint32_t destination;
+        uint32_t lane;
+
+        if (plan->fill) {
+            value = fixed_value;
+        } else {
+            gbl_bus_result source_result;
+            uint32_t next_open_bus;
+
+            if (!gbl_bus_project_read(
+                    machine, time_preview,
+                    source_base + index * (uint32_t)plan->unit_width,
+                    plan->unit_width, GBL_BUS_CLASS_NONSEQUENTIAL,
+                    GBL_BUS_ROLE_DATA, open_bus, &source_result,
+                    &next_open_bus) ||
+                source_result.status != GBL_BUS_STATUS_OK) {
+                return false;
+            }
+            value = source_result.value;
+            open_bus = next_open_bus;
+        }
+        destination =
+            destination_base + index * (uint32_t)plan->unit_width;
+        for (lane = 0u; lane < (uint32_t)plan->unit_width; ++lane) {
+            (void)gbl_bus_project_write_lane(
+                machine, destination + lane,
+                (uint8_t)((value >> (lane * 8u)) & UINT32_C(0xFF)),
+                plan->unit_width);
+        }
+    }
     return true;
 }
 
@@ -5217,10 +5407,16 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             unit.kind == GBL_CPU_UNIT_UNPREDICTABLE ||
             unit.kind == GBL_CPU_UNIT_LATER_ARCHITECTURE ||
             unit.kind == GBL_CPU_UNIT_HLE_STOP) {
+            /* The CpuSet guard stop sets Z before stopping with no memory or
+             * register writes; the unsupported-service stop touches nothing. */
+            if (unit.kind == GBL_CPU_UNIT_HLE_STOP &&
+                unit.hle_stop_reason == GBL_CPU_STOP_HLE_CPUSET_GUARD) {
+                gbl_cpu_commit_effects(&machine->cpu, &unit);
+            }
             machine->cpu.stopped = true;
             machine->cpu.stop_reason =
                 unit.kind == GBL_CPU_UNIT_HLE_STOP
-                    ? GBL_CPU_STOP_UNSUPPORTED_HLE_SWI
+                    ? unit.hle_stop_reason
                     : unit.kind == GBL_CPU_UNIT_UNPREDICTABLE
                         ? GBL_CPU_STOP_UNPREDICTABLE_INSTRUCTION
                         : unit.kind == GBL_CPU_UNIT_LATER_ARCHITECTURE
@@ -5384,6 +5580,22 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
 
             if (internal_result.status != GBL_BUS_STATUS_OK ||
                 internal_result.cycles != (uint64_t)unit.internal_cycles) {
+                run_result.termination = GBL_RUN_STOPPED;
+                run_result.reason = GBL_RUN_REASON_BUS_ERROR;
+                machine->cpu.stopped = true;
+                machine->cpu.stop_reason = GBL_CPU_STOP_BUS_ERROR;
+                break;
+            }
+        }
+        /* HLE fixed cycle policy: charged exactly once here, through the
+         * canonical time authority, before the CpuSet memory effects and the
+         * next fetch. The guard path never reaches this block. */
+        if (unit.hle_internal_cycles != 0u) {
+            const gbl_bus_result internal_result =
+                gbl_bus_internal(machine, unit.hle_internal_cycles);
+
+            if (internal_result.status != GBL_BUS_STATUS_OK ||
+                internal_result.cycles != unit.hle_internal_cycles) {
                 run_result.termination = GBL_RUN_STOPPED;
                 run_result.reason = GBL_RUN_REASON_BUS_ERROR;
                 machine->cpu.stopped = true;
