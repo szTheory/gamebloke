@@ -1,9 +1,9 @@
 ---
 phase: "47"
 slug: "profile-runner-consumer-integration"
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: validated
+nyquist_compliant: true
+wave_0_complete: true
 created: "2026-12-09"
 ---
 
@@ -38,10 +38,10 @@ created: "2026-12-09"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 47-01-01 | 01 | 1 | HLE-08 | — | Generated `owned-hle-cpuset.gba` executes CpuSet via the runner and reports `hle:cpuset` with semantic effects | integration | `ctest --test-dir build/ci -R '^runner\.unit$'` | ❌ W0 | ⬜ pending |
-| 47-01-02 | 01 | 1 | HLE-08 | — | No-HLE control stops `no-bios-swi`; unsupported SWI under `agb-hle` stops `unsupported-hle-swi` | integration | `ctest --test-dir build/ci -R '^hle\.runner\.cpuset$'` | ❌ W0 | ⬜ pending |
-| 47-02-01 | 02 | 2 | HLE-08 | Tampering | Profile installs under `share/gamebloke/profiles/`; relocated runner reads it and keeps `hle:cpuset` + semantic effects | integration | `ctest --test-dir build/ci -R '^runner\.relocation$'` | ❌ W0 | ⬜ pending |
-| 47-03-01 | 03 | 2 | HLE-08 | Tampering | `contracts/hle-evidence.json` matches the CI inventory; `agb` v16 pin unchanged | gate | `ctest --test-dir build/ci -R '^gates\.hle\.evidence\.unit$'` | ❌ W0 | ⬜ pending |
+| 47-01-01 | 01 | 1 | HLE-08 | — | Generated `owned-hle-cpuset.gba` executes CpuSet via the runner and reports `hle:cpuset` with semantic effects | integration | `ctest --test-dir build/ci -R '^runner\.unit$'` | ✅ | ✅ green |
+| 47-01-02 | 01 | 1 | HLE-08 | — | No-HLE control stops `no-bios-swi`; unsupported SWI under `agb-hle` stops `unsupported-hle-swi` | integration | `ctest --test-dir build/ci -R '^hle\.runner\.cpuset$'` | ✅ | ✅ green |
+| 47-02-01 | 02 | 2 | HLE-08 | Tampering | Profile installs under `share/gamebloke/profiles/`; relocated runner reads it and keeps `hle:cpuset` + semantic effects | integration | `ctest --test-dir build/ci -R '^runner\.relocation$'` | ✅ | ✅ green |
+| 47-03-01 | 03 | 2 | HLE-08 | Tampering | `contracts/hle-evidence.json` matches the CI inventory; `agb` v16 pin unchanged | gate | `ctest --test-dir build/ci -R '^gates\.hle\.evidence\.unit$'` | ✅ | ✅ green |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -49,13 +49,13 @@ created: "2026-12-09"
 
 ## Wave 0 Requirements
 
-- [ ] `tests/fixtures/instruction_image.c` — emit `owned-hle-cpuset.gba` in `generate_all`.
-- [ ] `tests/runner_test.c` — in-process HLE runner case; `GBL_RUNNER_TEST_COUNT` bump.
-- [ ] `tests/gates/runner_case.cmake` / `tests/core.cmake` — `hle.runner.cpuset` registration.
-- [ ] `CMakeLists.txt` — install the profile under `share/gamebloke/profiles/`.
-- [ ] `tests/gates/runner_relocation.cmake` — relocated runner + profile assertion; update expected install assets.
-- [ ] `contracts/hle-evidence.json` + `tests/gates/test_hle_evidence.py` — manifest/inventory/pin gate.
-- [ ] Inventory updates: `tests/inventory/ci.txt`, `asan.txt`, `hygiene.txt` (exact labels).
+- [x] `tests/fixtures/instruction_image.c` — emit `owned-hle-cpuset.gba` in `generate_all`.
+- [x] `tests/runner_test.c` — in-process HLE runner case; `GBL_RUNNER_TEST_COUNT` bump.
+- [x] `tests/gates/runner_case.cmake` / `tests/core.cmake` — `hle.runner.cpuset` registration.
+- [x] `CMakeLists.txt` — install the profile under `share/gamebloke/profiles/`.
+- [x] `tests/gates/runner_relocation.cmake` — relocated runner + profile assertion; update expected install assets.
+- [x] `contracts/hle-evidence.json` + `tests/gates/test_hle_evidence.py` — manifest/inventory/pin gate.
+- [x] Inventory updates: `tests/inventory/ci.txt`, `asan.txt`, `hygiene.txt` (exact labels).
 
 *No framework install needed; CTest is present.*
 
@@ -73,11 +73,19 @@ created: "2026-12-09"
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 240s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references
+- [x] No watch-mode flags
+- [x] Feedback latency < 240s
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending
+**Approval:** 2026-12-09 — 15/15 targeted tests passed
+
+## Validation Audit 2026-12-09
+
+| Metric | Count |
+|---|---|
+| Gaps found | 0 |
+| Resolved | 0 |
+| Escalated | 0 |
