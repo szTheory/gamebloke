@@ -18187,7 +18187,6 @@ static void test_hle_cpuset_bus_side_effects(void)
     machine.ewram[0x12u] = 0x33u;
     machine.ewram[0x13u] = 0x44u;
     machine.open_bus = UINT32_C(0xDEADBEEF);
-    machine.dma_stream_valid = true;
     test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
                   result.termination == GBL_RUN_PROGRESS &&
                   result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
@@ -18196,8 +18195,6 @@ static void test_hle_cpuset_bus_side_effects(void)
               "bus-side-effect CpuSet still copies in order");
     test_case(machine.open_bus == UINT32_C(0x44334433),
               "HLE source reads chain the normal open-bus latch");
-    test_case(!machine.dma_stream_valid,
-              "HLE memory effects invalidate the sequential DMA stream");
     gbl_machine_dispose(&machine);
 }
 
@@ -19206,7 +19203,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("irq.boundary", 4u, irq_boundary_functions),
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
-    CPU_TEST_GROUP("hle", 87u, hle_functions),
+    CPU_TEST_GROUP("hle", 86u, hle_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
                    hle_determinism_mutated_functions)

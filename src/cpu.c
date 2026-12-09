@@ -5000,8 +5000,10 @@ static bool gbl_cpu_wait_halted(gbl_machine *machine, uint64_t remaining,
  * rule) and each access is aligned down to the unit width (project-selected
  * ARM7 alignment policy). No per-unit gbl_bus_read/gbl_bus_write loop is used,
  * so the fixed cycle policy is charged exactly once elsewhere. The transfer
- * still publishes the normal data-access side effects: the chained open-bus
- * latch from the source reads and a cleared DMA stream-valid flag. Source
+ * still publishes the normal data-access side effect: the chained open-bus
+ * latch from the source reads. Sequential DMA-stream invalidation is left to
+ * the trailing instruction fetch that every successful HLE unit schedules;
+ * that fetch goes through gbl_bus_read_role, which clears the flag. Source
  * reads sample the HLE-charge-time preview, not the end-of-unit projection, so
  * time-dependent I/O sees the documented completion point. */
 static bool gbl_cpu_hle_swi_execute(
@@ -5077,10 +5079,10 @@ static bool gbl_cpu_hle_swi_execute(
                 plan->unit_width);
         }
     }
-    /* Match a normal data-access run: reads chain the open-bus latch and any
-     * CPU memory access invalidates a sequential DMA stream. */
+    /* Match a normal data-access run: reads chain the open-bus latch. The
+     * trailing fetch scheduled by the SWI dispatch owns invalidation of the
+     * sequential DMA stream (gbl_bus_read_role clears it), so no clear here. */
     machine->open_bus = open_bus;
-    machine->dma_stream_valid = false;
     return true;
 }
 
