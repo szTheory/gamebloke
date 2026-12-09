@@ -253,6 +253,15 @@ gbl_add_test(
     "-DVOCAB=${CMAKE_SOURCE_DIR}/contracts/evidence.json"
     -P "${CMAKE_SOURCE_DIR}/cmake/CheckProfile.cmake")
 
+gbl_add_test(
+  NAME profile.lint.agb-hle
+  LABELS gate profile
+  COMMAND "${CMAKE_COMMAND}" "-DPROFILE=${CMAKE_SOURCE_DIR}/profiles/agb-hle.json"
+    "-DDOC=${CMAKE_SOURCE_DIR}/docs/profile-agb-hle.md"
+    "-DREGISTRY=${CMAKE_SOURCE_DIR}/registry/disputes.json"
+    "-DVOCAB=${CMAKE_SOURCE_DIR}/contracts/evidence.json"
+    -P "${CMAKE_SOURCE_DIR}/cmake/CheckProfile.cmake")
+
 foreach(case IN ITEMS
     audio_mix audio_policy bad_bios_provider bad_boot bad_cart bad_machine bad_schema bad_source_label bad_version
     bus_policy_doc bus_policy_missing bus_policy_source bus_policy_value
