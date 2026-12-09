@@ -142,7 +142,6 @@ typedef enum gbl_cpu_pc_read_context {
 typedef struct gbl_hle_plan {
     uint32_t source_address;
     uint32_t destination_address;
-    uint32_t control;
     uint32_t count;
     uint8_t unit_width;
     bool fill;
@@ -2564,7 +2563,6 @@ static bool gbl_cpu_hle_plan_cpuset(gbl_machine *machine,
 
     plan->source_address = source;
     plan->destination_address = destination;
-    plan->control = control;
     plan->count = count;
     plan->unit_width = unit_width;
     plan->fill = fill;
