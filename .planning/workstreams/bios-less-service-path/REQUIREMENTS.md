@@ -21,7 +21,7 @@ where every result says exactly what it proves and what it does not.
 
 ### HLE semantics
 
-- [ ] **HLE-04**: The CPU dispatches ARM and Thumb SWI instructions with the
+- [x] **HLE-04**: The CPU dispatches ARM and Thumb SWI instructions with the
   correct service number and return PC/ISA; a condition-false SWI behaves as a
   no-op; an unsupported service remains a named terminal stop.
 - [ ] **HLE-05**: `hle:cpuset` copies or fills 16-bit and 32-bit units with the
@@ -82,7 +82,7 @@ Deferred; not in the current roadmap.
 | HLE-01 | Phase 45 | Complete |
 | HLE-02 | Phase 45 | Complete |
 | HLE-03 | Phase 45 | Complete |
-| HLE-04 | Phase 46 | Pending |
+| HLE-04 | Phase 46 | Complete |
 | HLE-05 | Phase 46 | Pending |
 | HLE-06 | Phase 46 | Pending |
 | HLE-07 | Phase 46 | Pending |

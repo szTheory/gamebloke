@@ -55,11 +55,11 @@ Plans:
   2. `hle:cpuset` copies and fills 16-bit and 32-bit units using the documented count, width, and fixed-source control bits; the BIOS/unused-region guard refuses out-of-range sources; and the documented register and mode effects hold.
   3. HLE execution does not fetch a BIOS vector, does not enter SVC mode or alter the SVC bank/SPSR, and charges the documented cycle policy; the no-BIOS control still stops at the same PC and cycle.
   4. The CpuSet unit matrix (copy/fill, 16/32-bit, count 0, guard, unaligned, ignored control bits, overlap) and negative controls (HLE off, unknown SWI, guard writes nothing) pass, and two fresh processes produce identical trace, cycles, and mailbox.
-**Plans**: 4 plans
+**Plans**: 1/4 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 46-01-PLAN.md — HLE core seam, Thumb/ARM SWI dispatch (ARM bits 23:16), and one 16-bit `cpuset` copy end-to-end (HLE-04)
+- [x] 46-01-PLAN.md — HLE core seam, Thumb/ARM SWI dispatch (ARM bits 23:16), and one 16-bit `cpuset` copy end-to-end (HLE-04)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 46-02-PLAN.md — Full `cpuset` copy/fill + source guard + register/mode effects + fixed cycle policy + unchanged no-BIOS control (HLE-05, HLE-06)
@@ -106,7 +106,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 45. Authority, Service Identity, and Profile Contract | 4/4 | Complete    | 2026-12-09 |
-| 46. HLE Dispatch and CpuSet | 0/4 | Planned | - |
+| 46. HLE Dispatch and CpuSet | 1/4 | In Progress | - |
 | 47. Profile/Runner/Consumer Integration | 0/TBD | Not started | - |
 | 48. Golden Sun Route Replay (local/private) | 0/TBD | Not started | - |
 | 49. Evidence, CI, and Close-out | 0/TBD | Not started | - |
