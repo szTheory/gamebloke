@@ -433,6 +433,10 @@ foreach(selector IN ITEMS arithmetic arm_alu arm_block arm_block_banks arm_block
     COMMAND $<TARGET_FILE:cpu_test> ${selector})
 endforeach()
 gbl_add_test(
+  NAME cpu.hle.determinism
+  LABELS cpu core unit
+  COMMAND $<TARGET_FILE:cpu_test> hle.determinism)
+gbl_add_test(
   NAME cpu.waitcnt
   LABELS cpu core unit
   COMMAND $<TARGET_FILE:cpu_test> waitcnt.cpu)
