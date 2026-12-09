@@ -44,6 +44,21 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
   set_tests_properties(gates.phase45.records.unit PROPERTIES TIMEOUT 60)
 endif()
 
+# hygiene-safe: the Phase 46 HLE registry parity gate compares the hand-maintained
+# C table in src/hle_services.h to contracts/hle-services.json (the authority) and
+# needs no build tree, so it runs in both lanes. The `records` label keeps the
+# gate selected by the hygiene test preset's label filter; without it the gate
+# would be registered but never run in the hygiene lane.
+if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
+  find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+  gbl_add_test(
+    NAME gates.hle.parity.unit
+    LABELS gate parity records
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_hle_parity
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.hle.parity.unit PROPERTIES TIMEOUT 60)
+endif()
+
 # hygiene-safe routing control: the hygiene test preset selects by label, so a
 # filter or inventory edit could silently drop the record gate. This fails when
 # the gate is missing from the hygiene inventory or no hygiene label selects it.
