@@ -12,6 +12,9 @@
 
 #define GBL_RUNNER_MAX_ROM_BYTES ((size_t)UINT32_C(0x02000000))
 #define GBL_RUNNER_MAX_PROFILE_BYTES ((size_t)(1024u * 1024u))
+/* 255 stored bytes plus the NUL. cmake/CheckContract.cmake's
+ * gbl_bios_provider_valid enforces the same bound, so profile.lint and the
+ * runner reader accept the same providers. */
 #define GBL_RUNNER_BIOS_PROVIDER_CAPACITY 256u
 #define GBL_RUNNER_MAX_TRACE_RECORDS ((size_t)65536u)
 #define GBL_RUNNER_FIXTURE_ID_CAPACITY 128u

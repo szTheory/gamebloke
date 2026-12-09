@@ -59,6 +59,10 @@ The accepted `bios_provider` forms (the R1 grammar) are:
 - `user-official`, then an at-sign and a 64-character lowercase hex SHA-256 (shape
   `user-official@<sha256>`)
 
+The whole value is at most 255 bytes, the stored-provider bound the runner's
+claim buffer can carry. A longer value fails the grammar even when its form
+matches, so the profile validator and the runner accept the same language.
+
 Names inside an `hle:` list are grammar-only in the result validator. Profile
 validation checks them against the closed registry in `contracts/hle-services.json`
 and reports `bad-hle-service` for an unknown, misspelled, duplicate, or empty name.

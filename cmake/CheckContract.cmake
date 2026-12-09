@@ -114,6 +114,10 @@ endfunction()
 #                                     (no ordering, duplicates allowed)
 #   replacement:<name>@<40 lowercase hex>   <name> is [a-z0-9][a-z0-9._-]*
 #   user-official@<64 lowercase hex>
+# The whole value is at most 255 bytes, the stored-provider bound the runner's
+# claim buffer can carry (GBL_RUNNER_BIOS_PROVIDER_CAPACITY is 256, so 255 bytes
+# plus the NUL). Bounding it here keeps profile.lint and the runner reader
+# accepting the same language.
 # This grammar does not check SWI names inside hle: against a table of BIOS
 # calls. Profile-time validation checks them against contracts/hle-services.json
 # and reports `bad-hle-service`; the grammar stays registry-unaware so the two
@@ -129,6 +133,12 @@ function(gbl_bios_provider_valid out value)
       OR "${value}" MATCHES "^replacement:[a-z0-9][a-z0-9._-]*@${hex40}$"
       OR "${value}" MATCHES "^user-official@${hex64}$")
     set(ok TRUE)
+  endif()
+  if(ok)
+    string(LENGTH "${value}" value_length)
+    if(value_length GREATER 255)
+      set(ok FALSE)
+    endif()
   endif()
   set(${out} ${ok} PARENT_SCOPE)
 endfunction()

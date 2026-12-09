@@ -572,12 +572,19 @@ if(DEFINED CASE AND CASE STREQUAL "profile")
     guest-mailbox-pass --rom "${profile_rom}" --fixture "${profile_fixture_id}"
     --cycles 1000)
   expect_json_field("${profile_default_json}" none claim bios_provider)
+  # The grammar's 255-byte bound is the runner's stored-provider bound, so the
+  # exact boundary a gate accepts must round-trip through the claim (WR-02).
+  string(REPEAT "a" 251 boundary_name)
+  set(boundary_provider "hle:${boundary_name}")
+  file(WRITE "${profile_dir}/valid-hle-boundary.json"
+    "{\"bios_provider\":\"${boundary_provider}\"}")
   foreach(pair IN ITEMS
       "none;valid-none.json"
       "project-stub;valid-project-stub.json"
       "hle:cpuset;valid-hle.json"
       "replacement:x@0123456789abcdef0123456789abcdef01234567;valid-replacement.json"
-      "user-official@0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef;valid-user-official.json")
+      "user-official@0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef;valid-user-official.json"
+      "${boundary_provider};valid-hle-boundary.json")
     list(GET pair 0 expected_provider)
     list(GET pair 1 profile_file)
     run_json(profile_valid_json "profile-${profile_file}" "${profile_runner}"

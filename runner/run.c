@@ -274,8 +274,10 @@ static bool gbl_runner_lower_hex_char(unsigned char character)
             character <= (unsigned char)'f');
 }
 
-/* Mirrors cmake/CheckContract.cmake's gbl_bios_provider_valid exactly. The
- * grammar stays registry-unaware; profile-time closure lives in CMake. */
+/* Mirrors cmake/CheckContract.cmake's gbl_bios_provider_valid exactly, including
+ * the 255-byte stored-provider bound (GBL_RUNNER_BIOS_PROVIDER_CAPACITY is 256,
+ * so 255 bytes plus the NUL). The grammar stays registry-unaware; profile-time
+ * closure lives in CMake. */
 static bool gbl_runner_bios_provider_valid(const char *value)
 {
     const char *cursor;

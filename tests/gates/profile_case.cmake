@@ -1997,6 +1997,22 @@ elseif(CASE STREQUAL "bad_bios_provider")
     math(EXPR i "${i}+1")
   endforeach()
 
+  # The grammar shares the runner's 255-byte stored-provider bound. A longer
+  # value must be refused, and the exact boundary must still be accepted, so
+  # profile.lint cannot accept a provider the runner would refuse (WR-02).
+  string(REPEAT "a" 252 overlong_name)
+  set(overlong "hle:${overlong_name}")
+  gbl_bios_provider_valid(provider_valid "${overlong}")
+  if(provider_valid)
+    message(FATAL_ERROR "profile-case: overlong BIOS provider accepted")
+  endif()
+  string(REPEAT "a" 251 boundary_name)
+  set(boundary "hle:${boundary_name}")
+  gbl_bios_provider_valid(provider_valid "${boundary}")
+  if(NOT provider_valid)
+    message(FATAL_ERROR "profile-case: boundary BIOS provider refused")
+  endif()
+
 elseif(CASE STREQUAL "bad_cart")
   profile_copy(p kind)
   gbl_json_mutate_set("${p}" "\"flash\"" cart kind)
