@@ -4,17 +4,17 @@ milestone: v14.0
 milestone_name: BIOS-Less Service Path
 current_phase: 46
 current_phase_name: HLE Dispatch and CpuSet
-status: executing
-stopped_at: Completed 46-03-PLAN.md
-last_updated: "2026-12-09T18:09:10.995Z"
+status: verifying
+stopped_at: Completed 46-04-PLAN.md
+last_updated: "2026-12-09T18:16:30.149Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 46 execution started
-state_head: c63a0eed526f1983a9fee0ef18356aeca6ccc79a
+state_head: e1c9f1ae4ea968f53f8eb61f88544a4754005a5f
 progress:
   total_phases: 5
   completed_phases: 1
   total_plans: 8
-  completed_plans: 7
+  completed_plans: 8
   percent: 20
 ---
 
@@ -33,7 +33,7 @@ behavior — and every result says exactly what it proves and what it does not.
 
 Phase: 46 (HLE Dispatch and CpuSet) — EXECUTING
 Plan: 4 of 4
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-09 — Phase 46 execution started
 
 Progress: [██░░░░░░░░] 20%
@@ -52,6 +52,7 @@ Progress: [██░░░░░░░░] 20%
 | Phase 46 P01 | 12 | 2 tasks | 12 files |
 | Phase 46 P02 | 29 | 3 tasks | 7 files |
 | Phase 46 P03 | 10min | 2 tasks | 3 files |
+| Phase 46 P04 | 5min | 3 tasks | 9 files |
 
 ## Blockers/Concerns
 
@@ -88,6 +89,8 @@ Progress: [██░░░░░░░░] 20%
 - [Phase 46]: Runner maps only an exact byte-wise hle:cpuset provider token to GBL_HLE_SERVICE_CPUSET; every other token returns 0
 - [Phase 46]: The profile-derived HLE mask is installed after ROM identity verification and before the run loop; a setter refusal is a stable hle-service-mask-refused harness failure
 - [Phase 46]: Dispatch-observable runner cases assert GUEST_STOP status and reason tokens, not the isolated CPU unit's zero cycle/instruction accounting
+- [Phase 46]: The parity gate compares per-name SWI mappings against contracts/hle-services.json and pins cpuset to SWI 11 and mask bit 0 read from include/gamebloke/gamebloke.h
+- [Phase 46]: The determinism mutation control asserts only the destination digest changes while trace/cycles/instructions/mailbox stay identical, proving sensitivity to copied destination bytes
 
 ### Pending Todos
 
@@ -95,6 +98,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-09T18:09:10.934Z
-Stopped at: Completed 46-03-PLAN.md
+Last session: 2026-12-09T18:16:30.095Z
+Stopped at: Completed 46-04-PLAN.md
 Resume file: None

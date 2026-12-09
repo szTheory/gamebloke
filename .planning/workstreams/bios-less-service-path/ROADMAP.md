@@ -55,7 +55,7 @@ Plans:
   2. `hle:cpuset` copies and fills 16-bit and 32-bit units using the documented count, width, and fixed-source control bits; the BIOS/unused-region guard refuses out-of-range sources; and the documented register and mode effects hold.
   3. HLE execution does not fetch a BIOS vector, does not enter SVC mode or alter the SVC bank/SPSR, and charges the documented cycle policy; the no-BIOS control still stops at the same PC and cycle.
   4. The CpuSet unit matrix (copy/fill, 16/32-bit, count 0, guard, unaligned, ignored control bits, overlap) and negative controls (HLE off, unknown SWI, guard writes nothing) pass, and two fresh processes produce identical trace, cycles, and mailbox.
-**Plans**: 3/4 plans executed
+**Plans**: 4/4 plans executed
 
 Plans:
 **Wave 1**
@@ -66,7 +66,7 @@ Plans:
 - [x] 46-03-PLAN.md — Runner profile->mask mapping and the two named stop classifications (HLE-04, HLE-07)
 
 **Wave 3** *(blocked on Waves 1 and 2 completion)*
-- [ ] 46-04-PLAN.md — Registry parity and fresh-process determinism gates, lane inventories, and doc corrections (HLE-07)
+- [x] 46-04-PLAN.md — Registry parity and fresh-process determinism gates, lane inventories, and doc corrections (HLE-07)
 
 ### Phase 47: Profile/Runner/Consumer Integration
 **Goal**: An owned synthetic HLE-SWI ROM exercises dispatch and CpuSet through the real runner under `agb-hle`, and an installed-consumer/relocation gate proves the profile and its claim survive install — all in public CI using only owned synthetic content, with the `agb` v16 pins unchanged.
@@ -106,7 +106,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 45. Authority, Service Identity, and Profile Contract | 4/4 | Complete    | 2026-12-09 |
-| 46. HLE Dispatch and CpuSet | 3/4 | In Progress | - |
+| 46. HLE Dispatch and CpuSet | 4/4 | In Progress | - |
 | 47. Profile/Runner/Consumer Integration | 0/TBD | Not started | - |
 | 48. Golden Sun Route Replay (local/private) | 0/TBD | Not started | - |
 | 49. Evidence, CI, and Close-out | 0/TBD | Not started | - |
