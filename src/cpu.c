@@ -4326,7 +4326,9 @@ static bool gbl_cpu_prepare_time_prefix(
 static bool gbl_cpu_build_time_operations(
     const gbl_machine *machine, gbl_cpu_unit *unit,
     gbl_time_operation operations[GBL_TIME_OPERATION_MAX], size_t *count,
-    gbl_machine_time_preview *prepared_time, gbl_time_status *time_status)
+    gbl_machine_time_preview *prepared_time,
+    gbl_machine_time_preview *hle_time_preview,
+    gbl_time_status *time_status)
 {
     gbl_machine_time_preview candidate;
     uint32_t projected_open_bus;
@@ -4377,6 +4379,11 @@ static bool gbl_cpu_build_time_operations(
         if (!gbl_cpu_prepare_time_prefix(machine, operations, *count,
                                          &candidate, time_status)) {
             return false;
+        }
+        /* HLE source reads sample here: after the fixed dispatch/transfer
+         * charge but before the data slots, post-data work and next fetch. */
+        if (hle_time_preview != NULL) {
+            gbl_machine_time_preview_assign(hle_time_preview, &candidate);
         }
     }
     for (index = 0u; index < unit->data_slot_count; ++index) {
@@ -4994,7 +5001,9 @@ static bool gbl_cpu_wait_halted(gbl_machine *machine, uint64_t remaining,
  * ARM7 alignment policy). No per-unit gbl_bus_read/gbl_bus_write loop is used,
  * so the fixed cycle policy is charged exactly once elsewhere. The transfer
  * still publishes the normal data-access side effects: the chained open-bus
- * latch from the source reads and a cleared DMA stream-valid flag. */
+ * latch from the source reads and a cleared DMA stream-valid flag. Source
+ * reads sample the HLE-charge-time preview, not the end-of-unit projection, so
+ * time-dependent I/O sees the documented completion point. */
 static bool gbl_cpu_hle_swi_execute(
     gbl_machine *machine, const gbl_cpu_unit *unit,
     const gbl_machine_time_preview *time_preview)
@@ -5126,6 +5135,7 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
         };
         gbl_time_operation time_operations[GBL_TIME_OPERATION_MAX] = { { 0 } };
         gbl_machine_time_preview prepared_time;
+        gbl_machine_time_preview hle_time_preview;
         size_t time_operation_count = 0u;
         size_t trace_record_count = 0u;
         size_t staged_audio_bytes = 0u;
@@ -5435,9 +5445,10 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
         /* Everything but the ignored row-capture tail is defined before the
          * builder publishes into it (see gbl_machine_time_preview_reset). */
         gbl_machine_time_preview_reset(&prepared_time);
+        gbl_machine_time_preview_reset(&hle_time_preview);
         if (!gbl_cpu_build_time_operations(
                 machine, &unit, time_operations, &time_operation_count,
-                &prepared_time, &time_status)) {
+                &prepared_time, &hle_time_preview, &time_status)) {
             run_result.termination = GBL_RUN_STOPPED;
             run_result.reason = time_status == GBL_TIME_STATUS_INVALID_ARGUMENT
                                     ? GBL_RUN_REASON_INVALID_CPU_STATE
@@ -5669,7 +5680,7 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             }
         }
         if (unit.kind == GBL_CPU_UNIT_HLE_SWI &&
-            !gbl_cpu_hle_swi_execute(machine, &unit, &prepared_time)) {
+            !gbl_cpu_hle_swi_execute(machine, &unit, &hle_time_preview)) {
             run_result.termination = GBL_RUN_STOPPED;
             run_result.reason = GBL_RUN_REASON_BUS_ERROR;
             machine->cpu.stopped = true;

@@ -18201,6 +18201,57 @@ static void test_hle_cpuset_bus_side_effects(void)
     gbl_machine_dispose(&machine);
 }
 
+static void test_hle_cpuset_source_samples_charge_point(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    gbl_bus_result timer_write;
+    bool prepared;
+    uint32_t copied;
+
+    /* A time-dependent I/O source (timer 0 counter, divisor 1) must be sampled
+     * at the HLE-charge point, before the trailing fetch advances machine
+     * time. If the end-of-unit preview were used the copy would equal the
+     * counter at unit completion instead. */
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x04000100), UINT32_C(0x03000020),
+        UINT32_C(1), TEST_CPSR_SYSTEM);
+    test_case(prepared, "time-dependent-source CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    timer_write = gbl_bus_write(&machine, UINT32_C(0x04000102), 2u,
+                                GBL_BUS_CLASS_NONSEQUENTIAL,
+                                UINT32_C(0x0080));
+    test_case(timer_write.status == GBL_BUS_STATUS_OK,
+              "timer 0 enables with divisor 1 before the CpuSet");
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  !machine.cpu.stopped,
+              "time-dependent-source CpuSet retires");
+    copied = (uint32_t)machine.iwram[0x20] |
+             ((uint32_t)machine.iwram[0x21] << 8u);
+    {
+        gbl_machine_time_preview end_preview = { 0 };
+        uint32_t counter_at_end = 0u;
+
+        test_case(gbl_machine_prepare_time(&machine, machine.master_cycles,
+                                           &end_preview) ==
+                      GBL_TIME_STATUS_OK,
+                  "end-of-unit timer preview prepares");
+        counter_at_end =
+            (uint32_t)gbl_timer_read(&end_preview, UINT32_C(0x04000100)) |
+            ((uint32_t)gbl_timer_read(&end_preview,
+                                      UINT32_C(0x04000101))
+             << 8u);
+        test_case(copied > 0u && copied < counter_at_end,
+                  "HLE source read samples before the trailing fetch");
+    }
+    gbl_machine_dispose(&machine);
+}
+
 static void test_hle_cpuset_32bit_copy(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
@@ -19075,6 +19126,7 @@ static const cpu_test_function hle_functions[] = {
     test_hle_cpuset_16bit_copy,
     test_hle_cpuset_io_destination_noop,
     test_hle_cpuset_bus_side_effects,
+    test_hle_cpuset_source_samples_charge_point,
     test_hle_cpuset_32bit_copy,
     test_hle_cpuset_16bit_fill,
     test_hle_cpuset_32bit_fill,
@@ -19154,7 +19206,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("irq.boundary", 4u, irq_boundary_functions),
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
-    CPU_TEST_GROUP("hle", 82u, hle_functions),
+    CPU_TEST_GROUP("hle", 87u, hle_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
                    hle_determinism_mutated_functions)
