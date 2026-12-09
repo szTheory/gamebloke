@@ -80,6 +80,25 @@ Decided autonomously as reversible planning choices:
   and `boot` stay fixed.
 - Gate: `gate_class: blocking-human` plus `status: authorized`.
 
+## Post-research decisions (2026-12-08)
+
+| Option | Description | Selected |
+|--------|-------------|----------|
+| `contract_version: 16` | Keep `profile_version: 1`; add the shared policy-contract version the clone implements; four minimum checks read it with a fallback. | ✓ |
+| `profile_lineage` | Gate the four minimums by an explicit lineage field. | |
+| Revise to 16 | Use `profile_version: 16` and record the deviation. | |
+
+**User's choice:** Add `contract_version: 16`.
+**Notes:** `agb` v16 behavior stays unchanged; `profile_version` remains the
+lineage's own revision.
+
+| Option | Description | Selected |
+|--------|-------------|----------|
+| Distinct codes | `profile-missing`, `profile-unreadable`, `bad-bios-provider`, all REFUSED with `guest-not-executed`. | ✓ |
+| One code for all | Every profile-load failure uses `bad-bios-provider`. | |
+
+**User's choice:** Distinct codes.
+
 ## Claude's Discretion
 
 Internal JSON key names beyond the required registry fields, the reader's

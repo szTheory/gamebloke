@@ -40,6 +40,13 @@ v16 profile, its pins, and its no-BIOS evidence remain unchanged.
   (timing, bus, ppu, audio, irq/input/power, unmodeled, etc.) without changing
   the `agb` profile, its pins, or its evidence. — **Reversibility:** costly —
   the version is a published profile contract consumed by docs and gates.
+- Because the validator's policy-contract minimums (CPU ≥5, IRQ ≥7, PPU ≥15,
+  audio ≥16) would reject `profile_version: 1`, the profile also carries
+  `contract_version: 16` — the shared policy contract its cloned sections
+  implement. The four minimum checks read `contract_version` with a fallback to
+  `profile_version`, so `agb` v16 behavior is unchanged. `profile_version`
+  remains the lineage's own revision. — **Reversibility:** costly — the field is
+  part of the published profile contract and both profile docs.
 - Add `docs/profile-agb-hle.md` as the narrative document for the new profile so
   the existing `CheckProfile.cmake` doc-sync validation applies. Update
   `docs/evidence-contract.md` and the `gbl_bios_provider_valid` comment to state
@@ -62,6 +69,10 @@ v16 profile, its pins, and its no-BIOS evidence remain unchanged.
   `refusal.code: "bad-bios-provider"` and postcondition `guest-not-executed`.
   No new result state or vocabulary entry. — **Reversibility:** costly — result
   contract consumers and gates pin the refusal shape.
+- A missing or unreadable `--profile` file refuses with distinct codes:
+  `profile-missing` and `profile-unreadable`, same `REFUSED` state and
+  `guest-not-executed` postcondition. Specific codes match the repo's existing
+  refusal style (`rom-empty`, `rom-too-short`) and aid diagnosis.
 
 ### Decision and identity records
 - The G4 decision record is `phases/45-.../45-G4-DECISION.md`, with frontmatter
