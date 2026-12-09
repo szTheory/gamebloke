@@ -33,6 +33,11 @@ MASK_DEF_RE = re.compile(
 R3_DEF_RE = re.compile(
     r"#define\s+GBL_HLE_CPUSET_R3_RESULT\s+"
     r"UINT32_C\(\s*(0[xX][0-9A-Fa-f]+|\d+)[uUlL]*\s*\)")
+# The r3 register-effect call must pass GBL_HLE_CPUSET_R3_RESULT, not a
+# literal; a literal here would silently diverge from the documented constant.
+R3_EFFECT_RE = re.compile(
+    r"gbl_cpu_add_literal_register_effect\(\s*unit,\s*\(uint8_t\)3u,"
+    r"[^;]*GBL_HLE_CPUSET_R3_RESULT")
 
 
 def real(path: Path) -> str:
@@ -161,6 +166,10 @@ def check_parity(table_text: str, contract_text: str, mask_text: str,
                     findings.append(
                         "contract: cpuset return does not record r3 = %s"
                         % effect)
+            if R3_EFFECT_RE.search(cpu_text) is None:
+                findings.append(
+                    "cpu: r3 effect site does not write "
+                    "GBL_HLE_CPUSET_R3_RESULT")
 
     return findings
 
@@ -230,6 +239,17 @@ class HleParityTests(unittest.TestCase):
         findings = check_parity(real(HEADER), real(CONTRACT), real(MASK_HEADER),
                                 cpu)
         self.assertTrue(any("R3_RESULT definition is missing" in finding
+                            for finding in findings), findings)
+
+    def test_r3_effect_site_literal_fails(self) -> None:
+        mutated, count = R3_EFFECT_RE.subn(
+            "gbl_cpu_add_literal_register_effect(unit, (uint8_t)3u, "
+            "cpu->cpsr, UINT32_C(0x171))",
+            real(CPU_SOURCE), count=1)
+        self.assertEqual(count, 1)
+        findings = check_parity(real(HEADER), real(CONTRACT), real(MASK_HEADER),
+                                mutated)
+        self.assertTrue(any("r3 effect site" in finding
                             for finding in findings), findings)
 
 
