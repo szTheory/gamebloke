@@ -4,17 +4,18 @@ milestone: v14.0
 milestone_name: BIOS-Less Service Path
 current_phase: 47
 current_phase_name: Profile/Runner/Consumer Integration
+current_plan: 3
 status: executing
-stopped_at: Completed 47-01-PLAN.md
-last_updated: "2026-12-09T22:18:45.207Z"
+stopped_at: Completed 47-02-PLAN.md
+last_updated: "2026-12-09T22:36:00.935Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 46 complete, transitioned to Phase 47
-state_head: e1e3f120b2e05b815ef4b43bc671da697443cc89
+state_head: 423dc71d2e9fe6f4cf4ed1f43aba19ea4112fb18
 progress:
   total_phases: 5
   completed_phases: 2
   total_plans: 11
-  completed_plans: 9
+  completed_plans: 10
   percent: 40
 ---
 
@@ -31,10 +32,11 @@ behavior — and every result says exactly what it proves and what it does not.
 
 ## Current Position
 
-Phase: 47 (Profile/Runner/Consumer Integration) — READY TO EXECUTE
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-09 — Phase 46 complete, transitioned to Phase 47
+Phase: 47 (Profile/Runner/Consumer Integration) — IN PROGRESS
+Current Plan: 3
+Total Plans in Phase: 3
+Status: In progress — 47-02 complete
+Last activity: 2026-12-09 — 47-02 installed profile and relocation gate complete
 
 Progress: [████░░░░░░] 40%
 
@@ -54,6 +56,7 @@ Progress: [████░░░░░░] 40%
 | Phase 46 P03 | 10min | 2 tasks | 3 files |
 | Phase 46 P04 | 5min | 3 tasks | 9 files |
 | Phase 47 P01 | 15m | 2 tasks | 9 files |
+| Phase 47 P02 | ~10m | 2 tasks | 3 files |
 
 ## Blockers/Concerns
 
@@ -94,6 +97,7 @@ Progress: [████░░░░░░] 40%
 - [Phase 46]: The determinism mutation control asserts only the destination digest changes while trace/cycles/instructions/mailbox stay identical, proving sensitivity to copied destination bytes
 - [Phase 47]: Mailbox-first layout in owned-hle-cpuset.gba: entry branch jumps to the CpuSet block at 0x138, which branches back to the 0xC0 mailbox only on verified success
 - [Phase 47]: A destination mismatch holds a bounded loop rather than writing a second FAIL mailbox, preserving ARM-only 0x240-byte layout
+- [Phase 47]: Install agb-hle.json in the default component; both exact-layout gates and the relocated runner consume share/gamebloke/profiles/agb-hle.json.
 
 ### Pending Todos
 
@@ -101,6 +105,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-09T22:18:45.118Z
-Stopped at: Completed 47-01-PLAN.md
+Last session: 2026-12-09T22:36:00.861Z
+Stopped at: Completed 47-02-PLAN.md
 Resume file: None

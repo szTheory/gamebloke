@@ -77,14 +77,14 @@ Plans:
   2. The installed-consumer/relocation gate proves the `agb-hle` profile and its result claim survive install and relocation of the module.
   3. Public CI runs the dispatch and CpuSet checks using only owned synthetic content — no Nintendo BIOS bytes, no BIOS file, and no private content.
   4. The evidence manifest and CI inventory agree on which HLE checks ran, and the existing `agb` v16 profile pins remain unchanged.
-**Plans**: 1/3 plans executed
+**Plans**: 2/3 plans executed
 
 Plans:
 **Wave 1**
 - [x] 47-01-PLAN.md — Owned synthetic HLE-SWI ROM, control index, and in-process + CLI runner gate (HLE-08)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 47-02-PLAN.md — Install profile + relocation gate extension (HLE-08)
+- [x] 47-02-PLAN.md — Install profile + relocation gate extension (HLE-08)
 - [ ] 47-03-PLAN.md — HLE evidence manifest + inventory gate + v16 pin (HLE-08)
 
 ### Phase 48: Golden Sun Route Replay (local/private)
@@ -115,7 +115,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 45. Authority, Service Identity, and Profile Contract | 4/4 | Complete    | 2026-12-09 |
 | 46. HLE Dispatch and CpuSet | 4/4 | Complete    | 2026-12-09 |
-| 47. Profile/Runner/Consumer Integration | 1/3 | In Progress | - |
+| 47. Profile/Runner/Consumer Integration | 2/3 | In Progress | - |
 | 48. Golden Sun Route Replay (local/private) | 0/TBD | Not started | - |
 | 49. Evidence, CI, and Close-out | 0/TBD | Not started | - |
 
