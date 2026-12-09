@@ -2344,6 +2344,17 @@ elseif(CASE STREQUAL "bad_hle_service")
   check_command(hle_names_cmd "${p}" "${d}")
   gbl_expect_fail(COMMAND ${hle_names_cmd} REGEX "profile: doc-hle-mismatch")
 
+  # An extra backticked name appended to the pinned sentence is a mismatch,
+  # not a substring hit (WR-03 residual).
+  profile_copy_hle(p hle_extra_name)
+  doc_copy_hle(d hle_extra_name)
+  gbl_text_mutate("${d}"
+    "list names `cpuset`, whose"
+    "list names `cpuset`, `other`, whose")
+  check_command(hle_extra_name_cmd "${p}" "${d}")
+  gbl_expect_fail(COMMAND ${hle_extra_name_cmd}
+    REGEX "profile: doc-hle-mismatch")
+
 else()
   message(FATAL_ERROR "profile-case: unknown case: ${CASE}")
 endif()

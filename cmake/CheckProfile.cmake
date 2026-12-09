@@ -3215,7 +3215,9 @@ endfunction()
 
 # gbl__profile_doc_hle_sync(<normalized-text> <profile-json>): when the profile
 # declares hle.services, the narrative must name exactly that set in its pinned
-# sentence, so adding or renaming a service is a two-file change.
+# sentence, so adding or renaming a service is a two-file change. The match is
+# bounded to the sentence: an extra backticked name after the pinned phrase is
+# a mismatch, not a substring hit.
 function(gbl__profile_doc_hle_sync normalized_text profile)
   gbl_json_type(services_ty "${profile}" hle services)
   if(NOT "${services_ty}" STREQUAL "ARRAY")
@@ -3237,8 +3239,26 @@ function(gbl__profile_doc_hle_sync normalized_text profile)
   # The pinned sentence wraps across source lines; collapse whitespace runs so
   # the check matches the prose, not its line breaks.
   string(REGEX REPLACE "[ \t\n]+" " " flat "${normalized_text}")
-  string(FIND "${flat}" "`hle.services` list names `${display}`" at)
-  if(at EQUAL -1)
+  set(pinned "`hle.services` list names `${display}`")
+  string(FIND "${flat}" "${pinned}" at)
+  set(mismatch TRUE)
+  if(NOT at EQUAL -1)
+    # Bound the match to the pinned sentence: any further backticked name
+    # before its terminating punctuation means the narrative names an extra
+    # service, so the documented set is not the profile's set.
+    string(LENGTH "${pinned}" pinned_length)
+    math(EXPR after "${at}+${pinned_length}")
+    string(LENGTH "${flat}" flat_length)
+    set(sentence_tail "")
+    if(after LESS flat_length)
+      string(SUBSTRING "${flat}" ${after} -1 sentence_tail)
+    endif()
+    string(REGEX MATCH "^[^.!?]*" sentence_tail "${sentence_tail}")
+    if(NOT sentence_tail MATCHES "`")
+      set(mismatch FALSE)
+    endif()
+  endif()
+  if(mismatch)
     gbl_finding(profile doc-hle-mismatch
       "hle.services list names `${display}`")
   endif()
