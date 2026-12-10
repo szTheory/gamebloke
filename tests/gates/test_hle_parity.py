@@ -64,9 +64,14 @@ MASK_BITS = {
     "vblankintrwait": 4,
     "irq": 5,
 }
-# Only `cpuset` has an implemented planner in Phase 50; every other registered
-# service is `none` and takes the named not-implemented stop.
-CPUSET_PLANNER = "cpuset"
+# Explicit planner-tag mapping: `cpuset` and `irq` are implemented planners;
+# every other registered service is `none` and takes the named not-implemented
+# stop. A new implemented planner must add an entry here in the same change that
+# adds its C planner tag.
+PLANNERS = {
+    "cpuset": "cpuset",
+    "irq": "irq",
+}
 NONE_PLANNER = "none"
 
 
@@ -206,8 +211,7 @@ def check_parity(table_text: str, contract_text: str, mask_text: str,
                     % (name.upper(), shift, MASK_BITS[name]))
         else:
             findings.append("mask: no pinned bit for service %s" % name)
-        expected_planner = (CPUSET_PLANNER if name == "cpuset"
-                            else NONE_PLANNER)
+        expected_planner = PLANNERS.get(name, NONE_PLANNER)
         if planner != expected_planner:
             findings.append(
                 "table: %s planner tag is %r, expected %r"
@@ -426,6 +430,13 @@ class HleParityTests(unittest.TestCase):
         table = edit(real(HEADER), "X(irq, irq,", "X(irq, swi,")
         findings = check_parity(table, real(CONTRACT), real(MASK_HEADER))
         self.assertTrue(any("kind mismatch for irq" in finding
+                            for finding in findings), findings)
+
+    def test_irq_planner_tag_fails(self) -> None:
+        table = edit(real(HEADER), "GBL_HLE_SERVICE_IRQ, irq)",
+                     "GBL_HLE_SERVICE_IRQ, none)")
+        findings = check_parity(table, real(CONTRACT), real(MASK_HEADER))
+        self.assertTrue(any("irq planner tag" in finding
                             for finding in findings), findings)
 
     def test_wrong_planner_fails(self) -> None:

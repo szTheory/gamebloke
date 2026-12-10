@@ -11,15 +11,16 @@
  * hand-maintained list plus the gate). Each entry is
  * X(name, kind, swi, mask_bit, planner).
  *
- * The planner tag is `cpuset` for the one implemented service and `none` for a
- * registered-but-unimplemented service; `none` dispatches to a named terminal
- * stop, never the CpuSet planner. `irq` rows carry GBL_HLE_NO_SWI. */
+ * The planner tag is `cpuset` for the implemented CpuSet SWI planner, `irq`
+ * for the implemented asynchronous boundary trampoline planner, and `none` for
+ * a registered-but-unimplemented service; `none` dispatches to a named terminal
+ * stop, never a real planner. `irq` rows carry GBL_HLE_NO_SWI. */
 #define GBL_HLE_SERVICE_TABLE(X) \
     X(cpuset, swi, 11u, GBL_HLE_SERVICE_CPUSET, cpuset) \
     X(cpufastset, swi, 12u, GBL_HLE_SERVICE_CPUFASTSET, none) \
     X(halt, swi, 2u, GBL_HLE_SERVICE_HALT, none) \
     X(intrwait, swi, 4u, GBL_HLE_SERVICE_INTRWAIT, none) \
     X(vblankintrwait, swi, 5u, GBL_HLE_SERVICE_VBLANKINTRWAIT, none) \
-    X(irq, irq, GBL_HLE_NO_SWI, GBL_HLE_SERVICE_IRQ, none)
+    X(irq, irq, GBL_HLE_NO_SWI, GBL_HLE_SERVICE_IRQ, irq)
 
 #endif
