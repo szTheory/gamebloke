@@ -54,7 +54,7 @@ re_verification:
 
 The prior verification's single gap — absolute home paths in `51-REVIEW-FIX.md` failing `hygiene.tree` — is closed:
 
-- `git diff c10effbe..HEAD` shows exactly one changed file: `51-REVIEW-FIX.md` (2 lines), replacing both `/Users/jon/...` paths with repo-relative `.planning/...` paths.
+- `git diff c10effbe..HEAD` shows exactly one changed file: `51-REVIEW-FIX.md` (2 lines), replacing both absolute home-directory paths with repo-relative `.planning/...` paths.
 - `grep -rn -E "/Users/|/home/"` over the phase directory (excluding this report) returns no matches.
 - `ctest --test-dir build/ci -R '^hygiene\.tree$'` passes.
 - `covered_digest` is unchanged (`910b226…`), confirming no implementation, test, contract, or profile file changed in the gap-closure round — so truths 1-17 retain their prior evidence and were re-confirmed by the green lane.

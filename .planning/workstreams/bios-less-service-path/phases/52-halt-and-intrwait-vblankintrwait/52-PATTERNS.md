@@ -4,7 +4,7 @@
 **Files analyzed:** 11 modified, 0 new
 **Analogs found:** 11 / 11 (all analogs are in-repo and git-tracked)
 
-All paths below are repo-relative under `/Users/jon/projects/gamebloke` and were
+All paths below are repo-relative under the repository root and were
 verified with `git ls-files`; no gitignored mirror paths are named.
 
 ## File Classification
