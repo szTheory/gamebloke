@@ -199,7 +199,7 @@ if(GBL_LANE STREQUAL "ci")
     LABELS gate unit
     COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase44_trace
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
-  set_tests_properties(gates.phase44.trace.unit PROPERTIES TIMEOUT 60)
+  set_tests_properties(gates.phase44.trace.unit PROPERTIES TIMEOUT 45)
 
   # Deliberately-broken-gate controls: a mutated copy of the arm or compare gate must
   # fail its own unit tests for the named reason (driver never touches tracked files).
