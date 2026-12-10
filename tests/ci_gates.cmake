@@ -93,6 +93,18 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
     COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase54_owner_session
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase54.owner-session.unit PROPERTIES TIMEOUT 60)
+
+  # The Phase 55 evidence-ceiling gate reads the tracked v15.0 ceiling record,
+  # the pinned profiles/agb.json bytes and the three Phase 55 lane records, and
+  # needs no build tree. It shares this ci+hygiene block so a .planning/-only or
+  # docs-only pull request still runs it; the `records` label keeps the hygiene
+  # preset selecting it.
+  gbl_add_test(
+    NAME gates.phase55.evidence.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase55_evidence
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase55.evidence.unit PROPERTIES TIMEOUT 60)
 endif()
 
 # hygiene-safe: the Phase 46 HLE registry parity gate compares the hand-maintained
