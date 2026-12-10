@@ -173,7 +173,21 @@ static bool gbl_test_guest_stop_json_matrix(void)
         { GBL_EXCEPTION_NONE, GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED,
           "hle-service-not-implemented", true },
         { GBL_EXCEPTION_NONE, GBL_CPU_STOP_HLE_CPUSET_GUARD,
-          "hle-cpuset-guard", true }
+          "hle-cpuset-guard", true },
+        { GBL_EXCEPTION_NONE, GBL_CPU_STOP_HLE_IRQ_HANDLER_ZERO,
+          "hle-irq-handler-zero", true },
+        { GBL_EXCEPTION_NONE, GBL_CPU_STOP_HLE_IRQ_STACK_INVALID,
+          "hle-irq-stack-invalid", true },
+        { GBL_EXCEPTION_NONE, GBL_CPU_STOP_HLE_IRQ_HANDLER_BIOS,
+          "hle-irq-handler-bios", true },
+        { GBL_EXCEPTION_NONE, GBL_CPU_STOP_HLE_IRQ_HANDLER_IO,
+          "hle-irq-handler-io", true },
+        { GBL_EXCEPTION_NONE, GBL_CPU_STOP_HLE_IRQ_HANDLER_UNALIGNED,
+          "hle-irq-handler-unaligned", true },
+        { GBL_EXCEPTION_NONE, GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED,
+          "hle-irq-handler-unmapped", true },
+        { GBL_EXCEPTION_NONE, GBL_CPU_STOP_HLE_IRQ_NESTED,
+          "hle-irq-nested", true }
     };
     const gbl_cpu_exception_context context = {
         UINT32_C(0x08000100), UINT32_C(0x08000104), UINT32_C(0x08000200),

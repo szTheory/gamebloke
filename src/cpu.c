@@ -2676,36 +2676,104 @@ static bool gbl_cpu_hle_irq_frame_region_valid(uint32_t address)
     return region == GBL_BUS_REGION_EWRAM || region == GBL_BUS_REGION_IWRAM;
 }
 
+static bool gbl_cpu_hle_fetch_region_valid(gbl_bus_region region)
+{
+    return region == GBL_BUS_REGION_EWRAM || region == GBL_BUS_REGION_IWRAM ||
+           region == GBL_BUS_REGION_ROM;
+}
+
+/* Classify the guest-controlled handler pointer word into a validated ARM fetch
+ * address or a named terminal stop. Zero, BIOS, I/O, unaligned, unmapped, and
+ * ROM-tail pointers are refused before any fetch or write, so a hostile word
+ * never executes open-bus bytes or jumps to 0x0. Bit 0 is cleared to force ARM
+ * (it is never a Thumb selector); a set bit 1 is an unaligned refusal. The
+ * handler and its +4 refill word must both land in a fetchable region, and a
+ * ROM pointer must sit inside the loaded image for the full 8-byte refill. */
+static uint32_t gbl_cpu_hle_validate_handler(const gbl_machine *machine,
+                                             uint32_t handler_word,
+                                             gbl_cpu_stop_reason *reason)
+{
+    uint32_t handler;
+    uint32_t second_handler;
+    gbl_bus_region handler_region;
+    gbl_bus_region second_region;
+    uint64_t rom_end;
+
+    if (handler_word == 0u) {
+        *reason = GBL_CPU_STOP_HLE_IRQ_HANDLER_ZERO;
+        return 0u;
+    }
+    handler = handler_word & ~UINT32_C(1);
+    if ((handler & UINT32_C(2)) != 0u) {
+        *reason = GBL_CPU_STOP_HLE_IRQ_HANDLER_UNALIGNED;
+        return 0u;
+    }
+    if (!gbl_cpu_address_add(handler, UINT32_C(4), &second_handler)) {
+        *reason = GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED;
+        return 0u;
+    }
+    handler_region = gbl_bus_region_for_address(handler);
+    second_region = gbl_bus_region_for_address(second_handler);
+    if (handler_region == GBL_BUS_REGION_BIOS ||
+        second_region == GBL_BUS_REGION_BIOS) {
+        *reason = GBL_CPU_STOP_HLE_IRQ_HANDLER_BIOS;
+        return 0u;
+    }
+    if (handler_region == GBL_BUS_REGION_IO ||
+        second_region == GBL_BUS_REGION_IO) {
+        *reason = GBL_CPU_STOP_HLE_IRQ_HANDLER_IO;
+        return 0u;
+    }
+    if (!gbl_cpu_hle_fetch_region_valid(handler_region) ||
+        !gbl_cpu_hle_fetch_region_valid(second_region)) {
+        *reason = GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED;
+        return 0u;
+    }
+    if (handler_region == GBL_BUS_REGION_ROM ||
+        second_region == GBL_BUS_REGION_ROM) {
+        rom_end = UINT64_C(0x08000000) + (uint64_t)machine->rom_length;
+        if ((uint64_t)handler + UINT64_C(8) > rom_end) {
+            *reason = GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED;
+            return 0u;
+        }
+    }
+    *reason = GBL_CPU_STOP_NONE;
+    return handler;
+}
+
 /* Plan the HLE IRQ trampoline entry at the instruction boundary. Every value,
  * guard decision, and cycle cost is decided here, before any memory effect: a
- * zero handler word or an invalid IRQ stack span becomes a named terminal stop
- * that schedules no fetch and no write. The frame is the BIOS-specified
- * {r0-r3, r12, lr} shape; r4-r11 are not saved. */
+ * re-entrant entry, an invalid handler pointer, or an invalid IRQ stack span
+ * becomes a named terminal stop that schedules no fetch and no write. The frame
+ * is the BIOS-specified {r0-r3, r12, lr} shape; r4-r11 are not saved. */
 static bool gbl_cpu_plan_hle_irq_entry(gbl_machine *machine,
                                        gbl_cpu_unit *unit,
                                        uint32_t next_instruction_address)
 {
     const gbl_cpu_state *cpu = &machine->cpu;
-    const uint32_t handler_word = gbl_cpu_hle_handler_word(machine);
+    gbl_cpu_stop_reason handler_reason = GBL_CPU_STOP_NONE;
     uint32_t handler;
     uint32_t second_handler;
     uint32_t sp_irq;
     uint32_t frame_base;
     uint32_t return_address;
 
-    if (handler_word == 0u) {
+    /* Refuse a re-entrant entry before reading the pointer or touching the
+     * stack: the single trampoline frame and SPSR_irq/LR_irq must survive. */
+    if (cpu->irq_trampoline_active) {
         unit->kind = GBL_CPU_UNIT_HLE_STOP;
-        unit->hle_stop_reason = GBL_CPU_STOP_HLE_IRQ_HANDLER_ZERO;
+        unit->hle_stop_reason = GBL_CPU_STOP_HLE_IRQ_NESTED;
         return true;
     }
-    /* Force ARM: bit 0 is ignored, never a Thumb selector. The full
-     * alignment, region, and ROM-extent class table is a later plan. */
-    handler = handler_word & ~UINT32_C(1);
-    if (!gbl_cpu_address_add(handler, UINT32_C(4), &second_handler)) {
+    handler = gbl_cpu_hle_validate_handler(machine,
+                                           gbl_cpu_hle_handler_word(machine),
+                                           &handler_reason);
+    if (handler == 0u) {
         unit->kind = GBL_CPU_UNIT_HLE_STOP;
-        unit->hle_stop_reason = GBL_CPU_STOP_HLE_IRQ_HANDLER_ZERO;
+        unit->hle_stop_reason = handler_reason;
         return true;
     }
+    second_handler = handler + UINT32_C(4);
 
     sp_irq = cpu->irq_r13_14[0];
     if ((sp_irq & UINT32_C(3)) != 0u || sp_irq < UINT32_C(24)) {
@@ -4485,6 +4553,11 @@ static gbl_run_reason gbl_cpu_stop_result(gbl_cpu_stop_reason reason)
     case GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED:
     case GBL_CPU_STOP_HLE_IRQ_HANDLER_ZERO:
     case GBL_CPU_STOP_HLE_IRQ_STACK_INVALID:
+    case GBL_CPU_STOP_HLE_IRQ_HANDLER_BIOS:
+    case GBL_CPU_STOP_HLE_IRQ_HANDLER_IO:
+    case GBL_CPU_STOP_HLE_IRQ_HANDLER_UNALIGNED:
+    case GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED:
+    case GBL_CPU_STOP_HLE_IRQ_NESTED:
         return GBL_RUN_REASON_GUEST_STOP;
     case GBL_CPU_STOP_NONE:
     case GBL_CPU_STOP_BUS_ERROR:

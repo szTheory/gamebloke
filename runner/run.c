@@ -1987,6 +1987,27 @@ void gbl_runner_classify_guest_stop(gbl_runner_result *result,
         case GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED:
             name = "hle-service-not-implemented";
             break;
+        case GBL_CPU_STOP_HLE_IRQ_HANDLER_ZERO:
+            name = "hle-irq-handler-zero";
+            break;
+        case GBL_CPU_STOP_HLE_IRQ_STACK_INVALID:
+            name = "hle-irq-stack-invalid";
+            break;
+        case GBL_CPU_STOP_HLE_IRQ_HANDLER_BIOS:
+            name = "hle-irq-handler-bios";
+            break;
+        case GBL_CPU_STOP_HLE_IRQ_HANDLER_IO:
+            name = "hle-irq-handler-io";
+            break;
+        case GBL_CPU_STOP_HLE_IRQ_HANDLER_UNALIGNED:
+            name = "hle-irq-handler-unaligned";
+            break;
+        case GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED:
+            name = "hle-irq-handler-unmapped";
+            break;
+        case GBL_CPU_STOP_HLE_IRQ_NESTED:
+            name = "hle-irq-nested";
+            break;
         case GBL_CPU_STOP_COPROCESSOR_NO_BIOS:
             name = "no-bios-coprocessor";
             break;
