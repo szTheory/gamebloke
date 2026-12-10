@@ -174,6 +174,8 @@ static bool gbl_test_guest_stop_json_matrix(void)
           "hle-service-not-implemented", true },
         { GBL_EXCEPTION_NONE, GBL_CPU_STOP_HLE_CPUSET_GUARD,
           "hle-cpuset-guard", true },
+        { GBL_EXCEPTION_NONE, GBL_CPU_STOP_HLE_CPUFASTSET_GUARD,
+          "hle-cpufastset-guard", true },
         { GBL_EXCEPTION_NONE, GBL_CPU_STOP_HLE_IRQ_HANDLER_ZERO,
           "hle-irq-handler-zero", true },
         { GBL_EXCEPTION_NONE, GBL_CPU_STOP_HLE_IRQ_STACK_INVALID,
