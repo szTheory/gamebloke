@@ -81,6 +81,29 @@ expect_json_field("${HLE_JSON}" "hle:cpuset" claim bios_provider)
 expect_json_field("${HLE_JSON}" "pass" semantic state)
 expect_json_field("${HLE_JSON}" "4801" semantic case_id)
 
+# Parser positive: a bounded multi-token list maps each name to its mask bit.
+set(parser_dir "${BIN}/hle-runner")
+file(MAKE_DIRECTORY "${parser_dir}")
+set(multi_profile "${parser_dir}/multi.json")
+file(WRITE "${multi_profile}" "{\"bios_provider\":\"hle:cpuset,cpufastset\"}")
+run_json(hle-multi 0 PASS guest-mailbox-pass
+  --rom "${hle_rom}"
+  --fixture synthetic-control-hle-cpuset
+  --cycles 1000
+  --profile "${multi_profile}")
+expect_json_field("${HLE_JSON}" "hle:cpuset,cpufastset" claim bios_provider)
+
+# Parser refusal: an unknown hle: name refuses the run before execution.
+set(unknown_profile "${parser_dir}/unknown.json")
+file(WRITE "${unknown_profile}" "{\"bios_provider\":\"hle:unknown\"}")
+run_json(hle-unknown 1 REFUSED unknown-hle-service
+  --rom "${hle_rom}"
+  --fixture synthetic-control-hle-cpuset
+  --cycles 1000
+  --profile "${unknown_profile}")
+expect_json_field("${HLE_JSON}" unknown-hle-service refusal code)
+expect_json_field("${HLE_JSON}" guest-not-executed refusal postcondition)
+
 # Control 1: the same ROM with no HLE profile stops on the no-BIOS SWI path.
 run_json(no-hle 1 GUEST_STOP no-bios-swi
   --rom "${hle_rom}"
@@ -93,4 +116,4 @@ run_json(unsupported-hle 1 GUEST_STOP unsupported-hle-swi
   --cycles 1000
   --profile "${profile}")
 
-message("hle-runner: ok (PASS hle:cpuset; no-bios-swi; unsupported-hle-swi)")
+message("hle-runner: ok (PASS hle:cpuset and multi-token; no-bios-swi; unsupported-hle-swi; unknown-hle-service refusal)")
