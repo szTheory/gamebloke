@@ -18420,6 +18420,119 @@ static void test_hle_cpufastset_mask_zero_control(void)
     gbl_machine_dispose(&machine);
 }
 
+static void test_hle_cpufastset_copy_overshoot(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    uint8_t expected[64];
+    uint32_t index;
+    bool prepared;
+    const uint32_t control = UINT32_C(12); /* count 12, copy, no bit 26 */
+
+    prepared = hle_prepare_arm_cpufastset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        control, TEST_CPSR_SYSTEM);
+    test_case(prepared, "cpufastset overshoot image prepares");
+    if (!prepared) {
+        return;
+    }
+    for (index = 0u; index < 64u; ++index) {
+        expected[index] = (uint8_t)(0x61u + index);
+        machine.ewram[0x10u + index] = expected[index];
+    }
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(36) &&
+                  !machine.cpu.stopped,
+              "CpuFastSet count 12 copy charges 4 + 2 x 16 rounded words once");
+    test_case(gbl_test_bytes_equal(&machine.iwram[0x20], expected, 64u),
+              "CpuFastSet count 12 writes sixteen words, overshooting by four");
+    test_case(machine.cpu.r0_7[0] == UINT32_C(0x02000050) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000060) &&
+                  machine.cpu.r0_7[2] == control,
+              "CpuFastSet count 12 advances r0/r1 to the rounded end and preserves r2");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpufastset_fill_rounds(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    const uint8_t fixed[4] = { 0xEFu, 0xBEu, 0xADu, 0xDEu };
+    uint8_t expected[32];
+    uint32_t index;
+    bool prepared;
+    const uint32_t control = UINT32_C(0x01000001); /* fill, count 1 */
+
+    prepared = hle_prepare_arm_cpufastset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        control, TEST_CPSR_SYSTEM);
+    test_case(prepared, "cpufastset fill-rounds image prepares");
+    if (!prepared) {
+        return;
+    }
+    for (index = 0u; index < 4u; ++index) {
+        machine.ewram[0x10u + index] = fixed[index];
+    }
+    for (index = 0u; index < 8u; ++index) {
+        expected[index * 4u] = fixed[0];
+        expected[index * 4u + 1u] = fixed[1];
+        expected[index * 4u + 2u] = fixed[2];
+        expected[index * 4u + 3u] = fixed[3];
+    }
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(20) &&
+                  !machine.cpu.stopped,
+              "CpuFastSet fill count 1 charges 4 + 2 x 8 rounded words once");
+    test_case(gbl_test_bytes_equal(&machine.iwram[0x20], expected, 32u),
+              "CpuFastSet fill replicates the fixed word across eight rounded words");
+    test_case(machine.cpu.r0_7[0] == UINT32_C(0x02000014) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000040) &&
+                  machine.cpu.r0_7[2] == control,
+              "CpuFastSet fill advances r0 by 4 and r1 by the rounded span");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpufastset_bit26_ignored(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    uint8_t expected[32];
+    uint32_t index;
+    bool prepared;
+    const uint32_t control = UINT32_C(0x04000001); /* bit 26 set, count 1 */
+
+    prepared = hle_prepare_arm_cpufastset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        control, TEST_CPSR_SYSTEM);
+    test_case(prepared, "cpufastset bit-26 image prepares");
+    if (!prepared) {
+        return;
+    }
+    for (index = 0u; index < 32u; ++index) {
+        expected[index] = (uint8_t)(0x81u + index);
+        machine.ewram[0x10u + index] = expected[index];
+    }
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(20) &&
+                  !machine.cpu.stopped,
+              "bit 26 does not change the CpuFastSet 32-bit cycle policy");
+    test_case(gbl_test_bytes_equal(&machine.iwram[0x20], expected, 32u),
+              "bit 26 set still performs the same eight-word 32-bit copy");
+    gbl_machine_dispose(&machine);
+}
+
 static void test_hle_arm_condition_false_noop(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
@@ -18714,6 +18827,45 @@ static void test_hle_cpuset_32bit_copy(void)
                   (machine.cpu.cpsr & (TEST_CPSR_N | TEST_CPSR_C)) ==
                       (TEST_CPSR_N | TEST_CPSR_C),
               "32-bit copy advances r0/r1 past the region, preserving r2/flags");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpufastset_cpuset_unchanged(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    uint32_t index;
+    bool prepared;
+    const uint32_t control = UINT32_C(0x04000002); /* count 2, 32-bit copy */
+
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        control, TEST_CPSR_SYSTEM);
+    test_case(prepared, "CpuSet isolation image prepares");
+    if (!prepared) {
+        return;
+    }
+    for (index = 0u; index < 8u; ++index) {
+        machine.ewram[0x10u + index] = (uint8_t)(0x21u + index);
+    }
+    machine.iwram[0x28u] = 0xA5u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(8) &&
+                  !machine.cpu.stopped,
+              "CpuSet still charges exactly 4 + 2 x 2 cycles after the CpuFastSet decode");
+    test_case(gbl_test_bytes_equal(&machine.iwram[0x20], &machine.ewram[0x10],
+                                   8u) &&
+                  machine.iwram[0x28u] == 0xA5u,
+              "CpuSet copies exactly two words and leaves the next word untouched");
+    test_case(machine.cpu.r0_7[3] == UINT32_C(0x170) &&
+                  machine.cpu.r0_7[0] == UINT32_C(0x02000018) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000028) &&
+                  machine.cpu.r0_7[2] == control,
+              "CpuSet still advances r0/r1 by count, preserves r2, and pins r3");
     gbl_machine_dispose(&machine);
 }
 
@@ -20954,7 +21106,11 @@ static const cpu_test_function hle_cpufastset_functions[] = {
     test_hle_cpufastset_guard_wrapped_end,
     test_hle_cpufastset_register_policy,
     test_hle_cpufastset_thumb_dispatch,
-    test_hle_cpufastset_mask_zero_control
+    test_hle_cpufastset_mask_zero_control,
+    test_hle_cpufastset_copy_overshoot,
+    test_hle_cpufastset_fill_rounds,
+    test_hle_cpufastset_bit26_ignored,
+    test_hle_cpufastset_cpuset_unchanged
 };
 static const cpu_test_function hle_irq_functions[] = {
     test_hle_irq_round_trip,
@@ -21049,7 +21205,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
     CPU_TEST_GROUP("hle", 86u, hle_functions),
-    CPU_TEST_GROUP("hle.cpufastset", 26u, hle_cpufastset_functions),
+    CPU_TEST_GROUP("hle.cpufastset", 41u, hle_cpufastset_functions),
     CPU_TEST_GROUP("hle.irq", 52u, hle_irq_functions),
     CPU_TEST_GROUP("hle.wait", 30u, hle_wait_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
