@@ -6,7 +6,7 @@ if(GBL_LANE STREQUAL "diagnostics" OR GBL_REQUIRE_DIAGNOSTICS)
   set(gbl_require_source_authority TRUE)
 endif()
 gbl_ci_preflight("${CMAKE_CURRENT_SOURCE_DIR}" "${gbl_require_source_authority}")
-project(gamebloke VERSION 0.1.0 LANGUAGES C)
+project(gamebloke VERSION 0.2.0 LANGUAGES C)
 
 # Keep the public API version stable while making each Libretro build
 # distinguishable in frontend core information. The source fingerprint covers

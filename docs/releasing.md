@@ -1,7 +1,7 @@
 # Releasing Gamebloke
 
 The Libretro core is packaged and published by `.github/workflows/release.yml`
-on a three-component semver tag push such as `v0.1.0-alpha.1` (or by a manual
+on a three-component semver tag push such as `v0.2.0-alpha.1` (or by a manual
 `workflow_dispatch` with a tag input). Two-component GSD milestone tags such as
 `v15.0` do not trigger a core release. The
 workflow builds on the `ubuntu-26.04` GitHub runner, so the artifact is a Linux
@@ -15,8 +15,8 @@ workflow builds on the `ubuntu-26.04` GitHub runner, so the artifact is a Linux
 3. Commit, then tag and push:
 
    ```sh
-   git tag v0.1.0-alpha.1
-   git push origin v0.1.0-alpha.1
+   git tag v0.2.0-alpha.1
+   git push origin v0.2.0-alpha.1
    ```
 
 4. The release workflow builds the core, packages
@@ -31,7 +31,7 @@ workflow builds on the `ubuntu-26.04` GitHub runner, so the artifact is a Linux
 ```sh
 cmake --preset ci
 cmake --build build/ci --target gamebloke_libretro
-sh scripts/package-libretro-release.sh build/ci dist v0.1.0-alpha.1
+sh scripts/package-libretro-release.sh build/ci dist v0.2.0-alpha.1
 ```
 
 The script writes `gamebloke_libretro.so`, `gamebloke_libretro.info`,
@@ -41,7 +41,7 @@ private content.
 
 ## Versioning
 
-GSD milestone numbers (v15.0) are separate from software versions (0.1.0).
-Prereleases use a semver tag with a hyphen, such as `v0.1.0-alpha.1`; GitHub
+GSD milestone numbers (v15.0) are separate from software versions (0.2.0).
+Prereleases use a semver tag with a hyphen, such as `v0.2.0-alpha.1`; GitHub
 marks them as prereleases. Fixes can be released frequently by tagging the
 next prerelease.
