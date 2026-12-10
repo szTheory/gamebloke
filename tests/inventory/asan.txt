@@ -903,6 +903,7 @@ inventory.junit post
 keypad.condition core,time,timer,unit
 keypad.refusal core,time,timer,unit
 keypad.timeline core,time,timer,unit
+libfuturo.rgb24 gate,unit
 loader.diagnostics core,loader,unit
 loader.integration core,integration,loader,unit
 loader.lengths core,loader,unit

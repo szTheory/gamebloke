@@ -11,6 +11,18 @@ gbl_add_test(
   LABELS runner unit
   COMMAND $<TARGET_FILE:hash_test>)
 
+# The libfuturo RGB24 conversion test is owned-synthetic: convert.c plus a
+# known-answer test only. tests/core.cmake is included for the ci and asan
+# lanes, so both inventories list this row.
+add_executable(libfuturo_rgb24_test
+  tests/gates/libfuturo_rgb24_test.c examples/libfuturo-adapter/convert.c)
+target_include_directories(libfuturo_rgb24_test PRIVATE examples/libfuturo-adapter)
+target_link_libraries(libfuturo_rgb24_test PRIVATE gbl_warnings)
+gbl_add_test(
+  NAME libfuturo.rgb24
+  LABELS gate unit
+  COMMAND $<TARGET_FILE:libfuturo_rgb24_test>)
+
 gbl_add_test(
   NAME runner.version
   LABELS runner unit
