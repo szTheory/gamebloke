@@ -4,6 +4,45 @@
 **Domain:** GBA HLE core (C17), decode-time SWI planner/executor, runner result/evidence, owned synthetic fixtures
 **Confidence:** HIGH for repository facts and integration seams; MEDIUM for CpuFastSet service semantics (secondary-source-qualified); MEDIUM for the project-selected guard/register/cycle policy.
 
+<user_constraints>
+## User Constraints (from CONTEXT.md)
+
+### Locked Decisions
+
+#### CpuFastSet decode
+- Always 32-bit; `count = r2 & 0x1FFFFF` (21-bit word count); bit 24 selects
+  fixed-source fill; there is no bit-26 datasize bit. — **Reversibility:** costly —
+  the decode is a guest-visible contract.
+- GBA rounds the count up to a multiple of 8 words, so a count of 12 writes 16
+  words and may overshoot the destination by up to 7 words; document the overshoot.
+- Abort on count 0. Guard the rounded, 32-bit-wrapped source span against the
+  BIOS/unused region below `0x02000000`; evaluate the guard on the rounded span.
+- Register effects: `r0`/`r1` advance, `r2` preserved; `r3` is unspecified (do not
+  pin a value beyond the recorded policy). — **Reversibility:** one-way — the
+  register/guard semantics become the service contract.
+
+#### Planner and evidence
+- Give `CpuFastSet` its own planner/executor; `cpuset` stays byte-identical.
+- Owned synthetic service ROMs and evidence rows cover the batch in public CI,
+  with a mask-0 control.
+- An installed-consumer/relocation check proves the profile and claim survive
+  install.
+- Public CI uses only owned synthetic content — no BIOS bytes, save files, or
+  private content.
+
+#### Decided autonomously
+- [Tests] Q: "How is the rounded-count overshoot tested?" → Selected: "seed the words beyond the logical destination and assert the documented overshoot write" — cheap to undo: test-only.
+- [Guard] Q: "Guard on start or rounded end?" → Selected: "guard the rounded, 32-bit-wrapped source span" — cheap to undo: internal policy.
+- [Evidence] Q: "New fixture or reuse?" → Selected: "one owned synthetic CpuFastSet ROM in the existing component; no new dependency" — cheap to undo: test-only.
+
+### Claude's Discretion
+- Exact refusal-code names, the evidence-row ID, and the test selector name,
+  following existing conventions.
+
+### Deferred Ideas (OUT OF SCOPE)
+- LZ77, Div, Sqrt, affine BIOS services; `HALTCNT` as a writable register.
+</user_constraints>
+
 ## Summary
 
 Phase 53 has two coupled deliverables. First, `CpuFastSet` (SWI `0x0C`) must get its
@@ -68,45 +107,6 @@ actionable directives that constrain this phase:
 - **CI timeouts:** calibrate to about 1.5x the observed maximum from hosted history;
   never add retry-on-test-failure.
 
-<user_constraints>
-## User Constraints (from CONTEXT.md)
-
-### Locked Decisions
-
-#### CpuFastSet decode
-- Always 32-bit; `count = r2 & 0x1FFFFF` (21-bit word count); bit 24 selects
-  fixed-source fill; there is no bit-26 datasize bit. — **Reversibility:** costly —
-  the decode is a guest-visible contract.
-- GBA rounds the count up to a multiple of 8 words, so a count of 12 writes 16
-  words and may overshoot the destination by up to 7 words; document the overshoot.
-- Abort on count 0. Guard the rounded, 32-bit-wrapped source span against the
-  BIOS/unused region below `0x02000000`; evaluate the guard on the rounded span.
-- Register effects: `r0`/`r1` advance, `r2` preserved; `r3` is unspecified (do not
-  pin a value beyond the recorded policy). — **Reversibility:** one-way — the
-  register/guard semantics become the service contract.
-
-#### Planner and evidence
-- Give `CpuFastSet` its own planner/executor; `cpuset` stays byte-identical.
-- Owned synthetic service ROMs and evidence rows cover the batch in public CI,
-  with a mask-0 control.
-- An installed-consumer/relocation check proves the profile and claim survive
-  install.
-- Public CI uses only owned synthetic content — no BIOS bytes, save files, or
-  private content.
-
-#### Decided autonomously
-- [Tests] Q: "How is the rounded-count overshoot tested?" → Selected: "seed the words beyond the logical destination and assert the documented overshoot write" — cheap to undo: test-only.
-- [Guard] Q: "Guard on start or rounded end?" → Selected: "guard the rounded, 32-bit-wrapped source span" — cheap to undo: internal policy.
-- [Evidence] Q: "New fixture or reuse?" → Selected: "one owned synthetic CpuFastSet ROM in the existing component; no new dependency" — cheap to undo: test-only.
-
-### Claude's Discretion
-- Exact refusal-code names, the evidence-row ID, and the test selector name,
-  following existing conventions.
-
-### Deferred Ideas (OUT OF SCOPE)
-- LZ77, Div, Sqrt, affine BIOS services; `HALTCNT` as a writable register.
-</user_constraints>
-
 <phase_requirements>
 ## Phase Requirements
 
@@ -114,6 +114,8 @@ actionable directives that constrain this phase:
 |----|-------------|------------------|
 | HLE-21 | `CpuFastSet` uses its own decode: 32-bit units, `count = r2 & 0x1FFFFF`, fill bit 24, no bit-26, count rounded up to 8-word blocks with documented overshoot, source guard on the rounded 32-bit-wrapped span, and count 0 aborts; register effects follow the recorded policy. | Sections **CpuFastSet decode contract**, **Planner/executor placement**, and **Common Pitfalls 1-3**. |
 | HLE-22 | Owned synthetic service ROMs and evidence rows cover the batch in public CI; an installed-consumer/relocation check proves the profile and claim survive install; public CI uses only owned synthetic content. | Sections **Evidence registration chain**, **Installed-consumer/relocation check**, and **Validation Architecture**. |
+
+</phase_requirements>
 
 ## Architectural Responsibility Map
 
