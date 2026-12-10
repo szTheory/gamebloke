@@ -5,16 +5,16 @@ milestone_name: First Visible Session
 current_phase: 55
 current_phase_name: Re-profile, jsmolka, libfuturo, and Close-out
 status: executing
-stopped_at: Completed 55-03-PLAN.md
-last_updated: "2026-12-10T21:06:57.142Z"
+stopped_at: Completed 55-04-PLAN.md
+last_updated: "2026-12-10T21:11:57.114Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 55 execution started
-state_head: 3447b05fde96690c9b9b4ce0202cb100cbf7714f
+state_head: d61444c637f300910aa347fa307d724a6338174d
 progress:
   total_phases: 6
   completed_phases: 4
   total_plans: 30
-  completed_plans: 27
+  completed_plans: 28
 ---
 
 # Project State
@@ -31,7 +31,7 @@ behavior — and every result says exactly what it proves and what it does not.
 ## Current Position
 
 Phase: 55 (Re-profile, jsmolka, libfuturo, and Close-out) — EXECUTING
-Plan: 4 of 6
+Plan: 5 of 6
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 55 execution started
 
@@ -80,6 +80,7 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 | Phase 55 P01 | 7min | 2 tasks | 5 files |
 | Phase 55 P02 | 6min | 2 tasks | 4 files |
 | Phase 55 P03 | 2min | 2 tasks | 6 files |
+| Phase 55 P04 | 2min | 2 tasks | 23 files |
 
 ## Blockers/Concerns
 
@@ -193,6 +194,9 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 - [Phase 55]: jsmolka: raised the local-only startup probe budget from 50 to 100 cycles because the bootstrap stack push completes at guest cycle 57 (Rule 3 blocking fix; no suite test, stop, or count changed)
 - [Phase 55]: 55-03: the libfuturo conversion shares the Libretro adapter's expand5 and BGR555 extraction, writes R/G/B at stride 720/extent 115,200, and preserves the caller tail past 115,200
 - [Phase 55]: 55-03: short source or capacity refuses by writing nothing and setting extent 0; libfuturo.rgb24 is registered for the ci and asan lanes with sorted gate,unit inventory rows
+- [Phase 55]: 55-04: restored the Phase 21 archive from the gsd/v4.0-audio tip 614d1c10 (preflight verified), not a72dd49c
+- [Phase 55]: 55-04: the local driver configures against an installed GameblokeCoreApi prefix so gamebloke::api resolves; convert.c stays pure and no libfuturo header or library is linked
+- [Phase 55]: 55-04: recorded the actual libfuturo checkout HEAD 73bc0515 (the research/env 3ff0dae/34b77498 were stale) and re-confirmed LF_VIDEO_RGB24=2
 
 ### Pending Todos
 
@@ -200,8 +204,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T21:06:56.854Z
-Stopped at: Completed 55-03-PLAN.md
+Last session: 2026-12-10T21:11:56.793Z
+Stopped at: Completed 55-04-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
