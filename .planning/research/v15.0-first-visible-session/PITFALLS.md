@@ -663,7 +663,7 @@ A `srm`/`state` file appears; a screenshot contains Golden Sun; the session is d
 | Phase 21 archive | The archive is absent from `main`; the libfuturo validation cannot run | Restore it or use the tracked literals | P55 |
 | CI timeout | Copying a timeout instead of measuring | Use ~1.5x observed maximum; recalibrate on runner image change | P53/P55 |
 | Inventory canaries | Inserting a row breaks a neighbor canary (v14.0 lesson) | Update neighbors and hygiene in the same change | P50 |
-| Absolute paths | Plan artifacts embed `/Users/...` | Use repo-relative or `~` forms | P50/P55 |
+| Absolute paths | Plan artifacts embed an absolute home-directory path | Use repo-relative or `~` forms | P50/P55 |
 | Gate-only plans | A new gate without a behavior test (process brake) | Require a behavior test with each new gate | P50/P55 |
 
 ---
