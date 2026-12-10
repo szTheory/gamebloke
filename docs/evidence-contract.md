@@ -488,7 +488,9 @@ identity and the
 unmeasured register, unaligned, overlap and cycle behaviors are
 secondary-source-qualified or project-selected, not hardware-qualified.
 The exact v14.0 evidence ceiling and its explicit non-claims are recorded in
-[v14.0-evidence-ceiling.md](v14.0-evidence-ceiling.md).
+[v14.0-evidence-ceiling.md](v14.0-evidence-ceiling.md). The exact v15.0 evidence
+ceiling and its explicit non-claims are recorded in
+[v15.0-evidence-ceiling.md](v15.0-evidence-ceiling.md).
 Physical-controller discovery and host presentation remain unsupported. Audio has a fixed-grid software PCM
 model for four PSG channels and two Direct Sound latches, with source routing and gains
 recorded in the profile. PWM carrier behavior, SOUNDBIAS quantization, analog output, host

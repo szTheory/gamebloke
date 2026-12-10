@@ -1059,6 +1059,73 @@ speed, or frontend qualification. Presentation and playability remain
 `blocking-human`. This section makes no compatibility, accuracy, real-time,
 presentation, or Nintendo BIOS equivalence claim.
 
+## Libfuturo RGB24 prototype
+
+Subject: the local prototype `examples/libfuturo-adapter`, a thin driver that
+reads the archived Phase 21 BIOS-free diagnostic
+(`phase21-diagnostic.gba`), advances it through the installed
+`GameblokeCoreApi` package, and converts one complete BGR555LE frame to the
+libfuturo RGB24 geometry with the pure function `gbl_rgb24_from_bgr555`. The
+prototype restores and reads the Phase 21 archive; it does not link libfuturo,
+vendor its header, declare a GBA profile, or file an extension request.
+
+This is a format-fit proof for one diagnostic on one host, not an adoption or
+frontend claim.
+
+### Report shape
+
+The local driver prints one line, `libfuturo-adapter: pass`, after checking the
+archived literals. The pure conversion is separately covered by
+`libfuturo.rgb24`, an owned-synthetic known-answer test in the ci and asan
+lanes. Raw diagnostic bytes and receipts stay in ignored local storage; the
+restored archive is tracked planning text.
+
+### Counters
+
+- Source frame: 76,800 bytes of BGR555LE at source stride 480, read as one
+  complete frame; the four caller tail bytes past 76,800 stay unchanged.
+- Destination frame: RGB24 at stride 720 and extent 115,200 bytes, three bytes
+  per pixel in red, green, blue order.
+- Row 1 at source byte 480 is `1f 00 e0 03 00 00`; the converted row 1 at
+  destination byte 720 is `ff 00 00 00 ff 00 00 00 00`.
+- The mid-value vector `0x0010` maps to `84 00 00`.
+- The guest terminal is 197,285 cycles and 17,957 retired instructions for the
+  archived diagnostic; these identify the frame, not a speed measure.
+
+### Controls
+
+`libfuturo.rgb24` is owned-synthetic: it pins the five-bit expansion for each
+channel, the row-1 pixels, the 115,200-byte extent at stride 720, and the
+unchanged byte at offset 115,200 when capacity allows. It also refuses a short
+source or short capacity by writing nothing and setting the destination extent
+to zero. The vectors carry their provenance in the test header; no external
+fixture is read.
+
+### Running it locally
+
+The archive preflight and the driver are local-only:
+
+```sh
+sh scripts/check-installed-consumer.sh --archive-preflight
+cmake -S examples/libfuturo-adapter -B build/libfuturo-adapter \
+  -Dgamebloke_DIR="$PWD/build/lib/cmake/gamebloke"
+cmake --build build/libfuturo-adapter
+./build/libfuturo-adapter/gamebloke-libfuturo-adapter \
+  build/phase21-local/fixture/phase21-diagnostic.gba
+ctest --test-dir build/ci -R '^libfuturo\.rgb24$' --output-on-failure
+```
+
+The archive preflight prints `phase21-archive: references verified`. The driver
+configures against an installed package prefix and links `gamebloke::api`; it
+reads only the local diagnostic.
+
+### What the report does not establish
+
+It does not establish an integration with libfuturo, a GBA profile, an
+extension-request filing, presentation, or behavior beyond this one diagnostic
+and this one host. There is no Nintendo BIOS equivalence, compatibility,
+accuracy, playability, real-time behavior, or presentation claim.
+
 ## When the core runs slower than real time
 
 This section is read from `adapters/libretro/gamebloke_libretro.c`. This is not a playability, audible-output, or RetroArch frontend-qualification claim.

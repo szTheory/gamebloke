@@ -89,7 +89,9 @@ cycle policy is project-selected, not hardware timing. The exact v14.0 evidence
 ceiling — one build/host for one owner-authorized local Golden Sun replay
 advanced past SWI 0x0B, with no Nintendo BIOS equivalence, compatibility,
 accuracy, playability, real-time behavior, or presentation claim — is recorded in
-[v14.0-evidence-ceiling.md](v14.0-evidence-ceiling.md). The accepted provider
+[v14.0-evidence-ceiling.md](v14.0-evidence-ceiling.md). The exact v15.0 evidence
+ceiling and its explicit non-claims are recorded in
+[v15.0-evidence-ceiling.md](v15.0-evidence-ceiling.md). The accepted provider
 forms are:
 
 - `none`
