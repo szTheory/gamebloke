@@ -675,9 +675,9 @@ session report section of `docs/verification.md`). Two ci-lane tests cover it:
   `libretro_hle_session` consumer against the owned synthetic fixtures. It runs
   the scenarios `hle-pass`, `hle-reset`, `mask0`, `invalid-option`,
   `fallback-v0`, `input-none`, `input-held`, `input-disabled-none`,
-  `input-disabled-held`, `boot-sp`, and `stale`, then mutates one report field
-  per judge rule. It carries the labels `gate hle integration libretro` and a
-  timeout of 5 seconds.
+  `input-disabled-held`, `boot-sp`, `stale`, and `epoch`, then mutates one
+  report field per judge rule. It carries the labels `gate hle integration
+  libretro` and a timeout of 5 seconds.
 - `hle.libretro-session-controls` is the offline twin: it needs only `-DSRC`,
   mutates one field per judge rule, and proves every rule can fail on synthetic
   input. It carries the labels `control hle libretro` and a timeout of 60
