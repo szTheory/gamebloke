@@ -88,8 +88,18 @@ class ReplayRecordTests(unittest.TestCase):
         findings = replay.check_replay(text)
         self.assertTrue(any("BIOS filename" in finding for finding in findings))
 
+    def test_second_bios_filename_is_reported(self) -> None:
+        text = real() + "\nbios: bios.bin\n"
+        findings = replay.check_replay(text)
+        self.assertTrue(any("BIOS filename" in finding for finding in findings))
+
     def test_save_filename_is_reported(self) -> None:
         text = real() + "\nsave: game.sav\n"
+        findings = replay.check_replay(text)
+        self.assertTrue(any("save filename" in finding for finding in findings))
+
+    def test_srm_save_filename_is_reported(self) -> None:
+        text = real() + "\nsave: game.srm\n"
         findings = replay.check_replay(text)
         self.assertTrue(any("save filename" in finding for finding in findings))
 
@@ -118,10 +128,27 @@ class ReplayRecordTests(unittest.TestCase):
         findings = replay.check_replay(text)
         self.assertTrue(any("not decimal" in finding for finding in findings))
 
+    def test_not_recorded_stop_pc_is_accepted(self) -> None:
+        text = edit(real(), "next_stop_pc: 0x08006866", "next_stop_pc: not-recorded")
+        self.assertEqual(replay.check_replay(text), [])
+
+    def test_repeated_header_key_is_reported(self) -> None:
+        text = edit(real(), "status: GUEST_STOP",
+                    "status: GUEST_STOP\nstatus: GUEST_STOP")
+        findings = replay.check_replay(text)
+        self.assertTrue(any("repeated" in finding for finding in findings))
+
     def test_present_digest_is_reported(self) -> None:
         text = edit(real(), "rom_digest: omitted", "rom_digest: " + "0" * 40)
         findings = replay.check_replay(text)
         self.assertTrue(any("rom_digest" in finding for finding in findings))
+
+    def test_present_64hex_digest_is_reported(self) -> None:
+        text = edit(real(), "rom_digest: omitted",
+                    "rom_digest: " + "deadbeef" * 8)
+        findings = replay.check_replay(text)
+        self.assertTrue(any("rom_digest" in finding for finding in findings))
+        self.assertTrue(any("64-hex digest" in finding for finding in findings))
 
     def test_prior_stop_pc_is_reported(self) -> None:
         text = edit(real(), "next_stop_pc: 0x08006866", "next_stop_pc: 0x08006864")
@@ -147,6 +174,13 @@ class ValidateTests(unittest.TestCase):
             path.write_text(drop_line(real(), "frame_state: "), encoding="utf-8")
             findings = replay.validate(path)
             self.assertTrue(any("frame_state" in finding for finding in findings))
+
+    def test_non_utf8_file_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="gamebloke-p48-replay-") as tmp:
+            path = Path(tmp) / replay.REPLAY_NAME
+            path.write_bytes(real().encode("utf-8") + b"\xff\xfe")
+            findings = replay.validate(path)
+            self.assertTrue(any("not valid UTF-8" in finding for finding in findings))
 
 
 class CommandTests(unittest.TestCase):
