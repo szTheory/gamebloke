@@ -519,6 +519,7 @@ diagnostics.native.arm_transfer cpu,diagnostics,unit
 diagnostics.native.budget cpu,diagnostics,unit
 diagnostics.native.decode cpu,diagnostics,unit
 diagnostics.native.exceptions cpu,diagnostics,unit
+diagnostics.native.hle cpu,diagnostics,unit
 diagnostics.native.isa_classification cpu,diagnostics,unit
 diagnostics.native.lifecycle cpu,diagnostics,unit
 diagnostics.native.loaded_pc cpu,diagnostics,unit
