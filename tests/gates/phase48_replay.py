@@ -80,6 +80,7 @@ FORBIDDEN_PATTERNS = (
 HEADER_RE = re.compile(r"^([a-z0-9_]+): (.+)$")
 BUILD_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 TOKEN_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+DECIMAL_RE = re.compile(r"[0-9]+")
 PC_RE = re.compile(r"^0x[0-9a-f]{8}$")
 # NUL and C0 controls other than tab, newline and carriage return.
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
@@ -191,7 +192,7 @@ def check_replay(text: str) -> List[str]:
                         % (REPLAY_NAME, PRIOR_STOP_PC))
 
     cycles = header.get("next_stop_cycles", "")
-    if not cycles.isdigit():
+    if DECIMAL_RE.fullmatch(cycles) is None:
         findings.append("%s: next_stop_cycles is not decimal" % REPLAY_NAME)
     elif int(cycles) <= PRIOR_STOP_CYCLES:
         findings.append("%s: next_stop_cycles is not greater than %d"

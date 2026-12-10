@@ -113,6 +113,11 @@ class ReplayRecordTests(unittest.TestCase):
         findings = replay.check_replay(text)
         self.assertTrue(any("stop_reason" in finding for finding in findings))
 
+    def test_non_decimal_unicode_cycles_is_reported(self) -> None:
+        text = edit(real(), "next_stop_cycles: 198573", "next_stop_cycles: ²")
+        findings = replay.check_replay(text)
+        self.assertTrue(any("not decimal" in finding for finding in findings))
+
     def test_present_digest_is_reported(self) -> None:
         text = edit(real(), "rom_digest: omitted", "rom_digest: " + "0" * 40)
         findings = replay.check_replay(text)
