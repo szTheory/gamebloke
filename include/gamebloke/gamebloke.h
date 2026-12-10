@@ -637,6 +637,16 @@ typedef enum gbl_cpu_stop_reason {
 /* Sentinel for a registry row with no SWI number (`irq` kind). */
 #define GBL_HLE_NO_SWI UINT32_MAX
 
+/* Project-selected BIOS-boot emulation state, not Nintendo BIOS equivalence.
+ * The runner applies it once after reset and ROM load; the adapter re-applies
+ * it after every reset. A zero handler pointer means "no handler installed"
+ * and is a named stop, never a jump to 0x0. */
+#define GBL_HLE_BOOT_SP_IRQ UINT32_C(0x03007FA0)
+#define GBL_HLE_BOOT_SP_SVC UINT32_C(0x03007FE0)
+#define GBL_HLE_BOOT_SP_USR UINT32_C(0x03007F00)
+#define GBL_HLE_BOOT_FLAG_WORD_ADDRESS UINT32_C(0x03007FF8)
+#define GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS UINT32_C(0x03007FFC)
+
 typedef enum gbl_cpu_power_cause {
     GBL_CPU_POWER_CAUSE_NONE = 0,
     GBL_CPU_POWER_CAUSE_WAKE_PENDING = 1,
@@ -1040,6 +1050,10 @@ gbl_time_status gbl_machine_set_power_state(
  * mask restores the exact no-BIOS path. */
 gbl_time_status gbl_machine_set_hle_services(
     gbl_machine *machine, uint32_t service_mask);
+/* Internal HLE boot-state seam. Applies the fixed project-selected boot state
+ * only on a freshly reset/loaded machine; refuses without mutation otherwise.
+ * Explicit by design: the mask setter never applies it. */
+gbl_time_status gbl_machine_apply_hle_boot_state(gbl_machine *machine);
 
 /* Install a copied, ordered logical keypad timeline. A zero-length timeline
  * accepts NULL and cancels pending input while preserving current key state. */

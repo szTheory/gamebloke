@@ -5964,3 +5964,24 @@ gbl_time_status gbl_machine_set_hle_services(
     machine->hle_service_mask = service_mask;
     return GBL_TIME_STATUS_OK;
 }
+
+gbl_time_status gbl_machine_apply_hle_boot_state(gbl_machine *machine)
+{
+    if (machine == NULL || !machine->initialized ||
+        machine->cpu.retired_instructions != 0u ||
+        machine->master_cycles != 0u) {
+        return GBL_TIME_STATUS_INVALID_ARGUMENT;
+    }
+    /* r13 in User/System, IRQ, and SVC modes. */
+    machine->cpu.usr_r8_14[5] = GBL_HLE_BOOT_SP_USR;
+    machine->cpu.irq_r13_14[0] = GBL_HLE_BOOT_SP_IRQ;
+    machine->cpu.svc_r13_14[0] = GBL_HLE_BOOT_SP_SVC;
+    /* IWRAM is zero after reset; write explicitly to pin the policy. */
+    machine->iwram[0x7FF8] = 0u;
+    machine->iwram[0x7FF9] = 0u;
+    machine->iwram[0x7FFC] = 0u;
+    machine->iwram[0x7FFD] = 0u;
+    machine->iwram[0x7FFE] = 0u;
+    machine->iwram[0x7FFF] = 0u;
+    return GBL_TIME_STATUS_OK;
+}
