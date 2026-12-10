@@ -401,6 +401,40 @@
 
 ---
 
+## Milestone: v14.0 — BIOS-Less Service Path
+
+**Shipped:** 2026-12-09
+**Phases:** 5 | **Plans:** 15 | **Tasks:** 23
+
+### What Was Built
+- A tracked G4 S1 authorization and secondary-source-qualified SWI 0x0B identity record.
+- A closed `hle:cpuset` registry, an opt-in `agb-hle` profile (lineage v1 / contract v16), and profile-driven `bios_provider`.
+- Decode-time ARM/Thumb HLE dispatch, the full CpuSet copy/fill/guard/register/cycle policy, and two named stops.
+- An owned synthetic HLE ROM, install/relocation proof, an evidence manifest, and fresh-process determinism.
+- One local/private Golden Sun replay that advanced past SWI 0x0B to `no-bios-irq` at 198,573 cycles.
+
+### What Worked
+- Treating the profile/registry as the single authority and keeping the grammar registry-unaware made the refusal controls small and provable.
+- Generated owned fixtures and hermetic gates kept public CI free of private content.
+- Separating the timeout recalibration into its own PR kept HLE behavior reviewable on its own.
+
+### What Was Inefficient
+- Several plan-checker passes were spent on mechanical notation/inventory issues that a tighter plan template would have avoided.
+- The Phase 45 inventory insertion broke a Phase 44 neighbor canary and the Phase 45 plans embedded absolute home paths; both were caught late and repaired in Phase 46.
+- A provider rate limit interrupted one executor after its implementation commits; the orchestrator had to reconcile the SUMMARY.
+
+### Patterns Established
+- Contract → profile → runner mask → core dispatch → result claim is one traceable chain with a gate at each boundary.
+- Evidence manifests list the exact CI check ids and are reconciled in both directions against the inventory.
+- Local/private commercial evidence is a sanitized tracked record plus ignored private result/trace, with a gate that refuses digests and private paths.
+
+### Key Lessons
+- Do not insert inventory rows without updating neighbor canaries and hygiene expectations in the same change.
+- Keep planning artifacts free of absolute host paths; use repo-relative or `~` forms.
+- When a subagent is interrupted, reconcile on-disk commits and verified tests before re-dispatching.
+
+---
+
 ## Cross-Milestone Trends
 
 Ten milestone entries are recorded in this retrospective. Each established that evidence must be bound to the exact claim and that missing observations stay open instead of being inferred from adjacent results.
