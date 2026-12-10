@@ -249,6 +249,15 @@ if(GBL_LANE STREQUAL "ci")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase44.trace.unit PROPERTIES TIMEOUT 60)
 
+  # Phase 48 local/private replay record gate: hermetic over the tracked
+  # 48-REPLAY.md (no private evidence, Docker, host runner or network).
+  gbl_add_test(
+    NAME gates.phase48.replay.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase48_replay
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase48.replay.unit PROPERTIES TIMEOUT 60)
+
   # Deliberately-broken-gate controls: a mutated copy of the arm or compare gate must
   # fail its own unit tests for the named reason (driver never touches tracked files).
   foreach(case IN ITEMS broken_arm broken_compare broken_compare_guard broken_guard

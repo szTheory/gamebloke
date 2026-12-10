@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Hermetic text gate for the Phase 48 local/private Golden Sun replay record.
+
+It reads only the tracked `48-REPLAY.md` and asserts its required ordered
+frontmatter, required phrases and forbidden content. No private evidence, Docker,
+host runner, network or build is needed. The frontmatter parsing mirrors the
+Phase 45 record gate: `---` delimiters, one `key: value` line per header key, a
+fixed ordered key set and a trailing newline.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Tuple
+
+REPLAY_NAME = "48-REPLAY.md"
+PHASE_DIR = "48-golden-sun-route-replay-local-private"
+DEFAULT_REPLAY_PATH = (
+    Path(__file__).resolve().parents[2]
+    / ".planning" / "workstreams" / "bios-less-service-path" / "phases" / PHASE_DIR
+    / REPLAY_NAME
+)
+
+REQUIRED_KEYS = (
+    "schema", "phase", "rom_file", "profile", "bios_provider", "input_timeline",
+    "build_commit", "host", "toolchain", "loader_admission", "status",
+    "stop_reason", "termination", "next_stop_pc", "next_stop_cycles",
+    "frame_state", "frame_reason", "save_access", "save_access_basis",
+    "presentation", "presentation_reason", "rom_digest",
+)
+
+REQUIRED_VALUES = (
+    ("schema", "gamebloke.phase48-replay/1"),
+    ("phase", "48"),
+    ("rom_file", "Golden Sun (USA, Europe).gba"),
+    ("profile", "agb-hle"),
+    ("bios_provider", "hle:cpuset"),
+    ("input_timeline", "script-zero-events"),
+    ("loader_admission", "admitted"),
+    ("status", "GUEST_STOP"),
+    ("frame_state", "valid"),
+    ("frame_reason", "none"),
+    ("save_access", "none-observed"),
+    ("presentation", "not-observed"),
+    ("rom_digest", "omitted"),
+)
+
+REQUIRED_PHRASES = (
+    "0x08006864",
+    "34,935",
+    "one build/host",
+    "no playability, compatibility, accuracy, or presentation claim",
+    "headless",
+)
+
+# A 64-hex digest must not appear anywhere in the record; the lookarounds keep a
+# 40-hex build commit or a longer run of hex from matching.
+FORBIDDEN_PATTERNS = (
+    (re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])"), "a 64-hex digest"),
+    (re.compile(r"/private/"), "/private/ path"),
+    (re.compile(r"/Users/"), "home path"),
+    (re.compile(r"~/"), "home path"),
+    (re.compile(r"gba_bios\.bin", re.IGNORECASE), "BIOS filename"),
+    (re.compile(r"bios\.bin", re.IGNORECASE), "BIOS filename"),
+    (re.compile(r"owner-roms", re.IGNORECASE), "owner-roms path"),
+    (re.compile(r"\.sav\b", re.IGNORECASE), "save filename"),
+    (re.compile(r"\.srm\b", re.IGNORECASE), "save filename"),
+    (re.compile(r"BIOS bytes", re.IGNORECASE), "BIOS bytes"),
+    (re.compile(r"BIOS file", re.IGNORECASE), "BIOS file"),
+)
+
+HEADER_RE = re.compile(r"^([a-z0-9_]+): (.+)$")
+BUILD_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+TOKEN_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+PC_RE = re.compile(r"^0x[0-9a-f]{8}$")
+# NUL and C0 controls other than tab, newline and carriage return.
+CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+PRIOR_STOP_PC = "0x08006864"
+PRIOR_STOP_CYCLES = 34935
+
+
+class RecordError(Exception):
+    """A malformed record; carries a stable reason string."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def bad(reason: str) -> RecordError:
+    return RecordError(reason)
+
+
+def normalize(text: str) -> str:
+    """Collapse every run of whitespace so wrapped prose matches a pinned phrase."""
+    return " ".join(text.split())
+
+
+def parse_frontmatter(text: str) -> Tuple[Dict[str, str], List[str]]:
+    """Return the header mapping and its key order, or refuse a malformed header."""
+    if not text.endswith("\n"):
+        raise bad("the record does not end in a newline")
+    lines = text[:-1].split("\n")
+    if not lines or lines[0] != "---":
+        raise bad("front matter is missing")
+    try:
+        close = lines.index("---", 1)
+    except ValueError:
+        raise bad("front matter is unclosed")
+    header: Dict[str, str] = {}
+    order: List[str] = []
+    for line in lines[1:close]:
+        found = HEADER_RE.match(line)
+        if found is None:
+            raise bad("a header line is not 'key: value'")
+        key = found.group(1)
+        if key in header:
+            raise bad("a header key is repeated: " + key)
+        order.append(key)
+        header[key] = found.group(2)
+    return header, order
+
+
+def check_replay(text: str) -> List[str]:
+    """Every finding for the record text; an empty list means the gate passes."""
+    findings: List[str] = []
+
+    if CONTROL_RE.search(text):
+        findings.append("%s: contains NUL or a disallowed control character" % REPLAY_NAME)
+
+    try:
+        header, order = parse_frontmatter(text)
+    except RecordError as exc:
+        return ["%s: %s" % (REPLAY_NAME, exc.reason)] + findings
+
+    if list(order) != list(REQUIRED_KEYS):
+        findings.append("%s: header keys differ from the fixed ordered set" % REPLAY_NAME)
+
+    for key in REQUIRED_KEYS:
+        if key not in header:
+            findings.append("%s: missing required key %s" % (REPLAY_NAME, key))
+
+    for key, value in REQUIRED_VALUES:
+        if key in header and header[key] != value:
+            findings.append("%s: %s is %r, expected %r"
+                            % (REPLAY_NAME, key, header[key], value))
+
+    build_commit = header.get("build_commit", "")
+    if not BUILD_COMMIT_RE.match(build_commit):
+        findings.append("%s: build_commit is not 40 lowercase hex" % REPLAY_NAME)
+
+    for key in ("stop_reason", "termination"):
+        value = header.get(key, "")
+        if not TOKEN_RE.match(value):
+            findings.append("%s: %s is not a lowercase hyphenated token" % (REPLAY_NAME, key))
+
+    pc = header.get("next_stop_pc", "")
+    if pc == "not-recorded":
+        pass
+    elif not PC_RE.match(pc):
+        findings.append("%s: next_stop_pc is not 0x + 8 lowercase hex or not-recorded"
+                        % REPLAY_NAME)
+    elif pc == PRIOR_STOP_PC:
+        findings.append("%s: next_stop_pc is the prior stop %s, not a later stop"
+                        % (REPLAY_NAME, PRIOR_STOP_PC))
+
+    cycles = header.get("next_stop_cycles", "")
+    if not cycles.isdigit():
+        findings.append("%s: next_stop_cycles is not decimal" % REPLAY_NAME)
+    elif int(cycles) <= PRIOR_STOP_CYCLES:
+        findings.append("%s: next_stop_cycles is not greater than %d"
+                        % (REPLAY_NAME, PRIOR_STOP_CYCLES))
+
+    flat = normalize(text)
+    for phrase in REQUIRED_PHRASES:
+        if phrase not in flat:
+            findings.append("%s: missing phrase %r" % (REPLAY_NAME, phrase))
+
+    for pattern, label in FORBIDDEN_PATTERNS:
+        if pattern.search(text):
+            findings.append("%s: forbidden content: %s" % (REPLAY_NAME, label))
+
+    return findings
+
+
+def validate(path: Path) -> List[str]:
+    """Every finding for the record at path; empty means the gate passes."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return ["%s: not valid UTF-8 text" % REPLAY_NAME]
+    except OSError as exc:
+        return ["%s: unreadable: %s" % (REPLAY_NAME, exc.strerror)]
+    return check_replay(text)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("replay", nargs="?", help="path to 48-REPLAY.md")
+    parser.add_argument("--replay", dest="replay_flag", help="path to 48-REPLAY.md")
+    args = parser.parse_args(argv)
+    chosen = args.replay_flag or args.replay
+    path = Path(chosen) if chosen else DEFAULT_REPLAY_PATH
+    findings = validate(path)
+    if findings:
+        for finding in findings:
+            print("phase48-replay: " + finding, file=sys.stderr)
+        return 2
+    print("phase48-replay ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

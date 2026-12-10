@@ -980,6 +980,7 @@ gates.phase43.profile.unit gate,unit
 gates.phase44.trace.unit gate,unit
 gates.phase45.records.routing gate,hygiene
 gates.phase45.records.unit gate,records,unit
+gates.phase48.replay.unit gate,records,unit
 gates.python.nc.broken_arm control,gate
 gates.python.nc.broken_compare control,gate
 gates.python.nc.broken_compare_guard control,gate
