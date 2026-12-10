@@ -37,8 +37,8 @@ R3_EFFECT_RE = re.compile(
     r"gbl_cpu_add_literal_register_effect\(\s*unit,\s*\(uint8_t\)3u,"
     r"[^;]*GBL_HLE_CPUSET_R3_RESULT")
 
-# The mask bit every service is pinned to. Phase 50 pins the tracer pair; a new
-# service must add its bit here in the same change that adds the C macro.
+# The mask bit every service is pinned to, in registry order. A new service must
+# add its bit here in the same change that adds the C macro.
 MASK_BITS = {
     "cpuset": 0,
     "cpufastset": 1,
@@ -273,6 +273,31 @@ class HleParityTests(unittest.TestCase):
         mask = edit(real(MASK_HEADER), "UINT32_C(1u << 1)", "UINT32_C(1u << 2)")
         findings = check_parity(real(HEADER), real(CONTRACT), mask)
         self.assertTrue(any("expected bit 1" in finding
+                            for finding in findings), findings)
+
+    def test_halt_mask_bit_fails(self) -> None:
+        mask = edit(real(MASK_HEADER), "UINT32_C(1u << 2)", "UINT32_C(1u << 3)")
+        findings = check_parity(real(HEADER), real(CONTRACT), mask)
+        self.assertTrue(any("expected bit 2" in finding
+                            for finding in findings), findings)
+
+    def test_irq_mask_bit_fails(self) -> None:
+        mask = edit(real(MASK_HEADER), "UINT32_C(1u << 5)", "UINT32_C(1u << 4)")
+        findings = check_parity(real(HEADER), real(CONTRACT), mask)
+        self.assertTrue(any("expected bit 5" in finding
+                            for finding in findings), findings)
+
+    def test_irq_row_with_swi_fails(self) -> None:
+        table = edit(real(HEADER), "X(irq, irq, GBL_HLE_NO_SWI",
+                     "X(irq, irq, 7u")
+        findings = check_parity(table, real(CONTRACT), real(MASK_HEADER))
+        self.assertTrue(any("irq row irq carries an SWI number" in finding
+                            for finding in findings), findings)
+
+    def test_irq_kind_drift_fails(self) -> None:
+        table = edit(real(HEADER), "X(irq, irq,", "X(irq, swi,")
+        findings = check_parity(table, real(CONTRACT), real(MASK_HEADER))
+        self.assertTrue(any("kind mismatch for irq" in finding
                             for finding in findings), findings)
 
     def test_wrong_planner_fails(self) -> None:
