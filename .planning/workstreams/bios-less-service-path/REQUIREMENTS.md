@@ -73,7 +73,7 @@ where every result says exactly what it proves and what it does not.
 - [ ] **HLE-25**: An owner-run RetroArch session on a permitted host records a
   fresh valid frame and input response; presentation and playability remain
   `blocking-human` and are not claimed from the automated proof.
-- [ ] **HLE-26**: A local/private Golden Sun replay under `agb-hle` records loader
+- [x] **HLE-26**: A local/private Golden Sun replay under `agb-hle` records loader
   admission, the next stop, frame validity, save access, and presentation
   separately; it makes no compatibility, accuracy, or playability claim.
 
@@ -138,7 +138,7 @@ Deferred; not in the current roadmap.
 | HLE-23 | Phase 54 | Pending |
 | HLE-24 | Phase 54 | Complete |
 | HLE-25 | Phase 54 | Pending |
-| HLE-26 | Phase 54 | Pending |
+| HLE-26 | Phase 54 | Complete |
 | HLE-27 | Phase 55 | Pending |
 | HLE-28 | Phase 55 | Pending |
 | HLE-29 | Phase 55 | Pending |

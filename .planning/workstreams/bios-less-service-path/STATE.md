@@ -5,16 +5,16 @@ milestone_name: First Visible Session
 current_phase: 54
 current_phase_name: Visible RetroArch Session and Golden Sun Replay
 status: executing
-stopped_at: Completed 54-01-PLAN.md
-last_updated: "2026-12-10T17:21:28.074Z"
+stopped_at: Completed 54-05-PLAN.md
+last_updated: "2026-12-10T17:33:19.248Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 54 execution started
-state_head: 121793d1bb2d33de1209cd4711396444322202bd
+state_head: 1bb0d927982bb3554fcbabb87fabb37a493b8fb7
 progress:
   total_phases: 6
   completed_phases: 4
   total_plans: 24
-  completed_plans: 19
+  completed_plans: 20
 ---
 
 # Project State
@@ -31,7 +31,7 @@ behavior — and every result says exactly what it proves and what it does not.
 ## Current Position
 
 Phase: 54 (Visible RetroArch Session and Golden Sun Replay) — EXECUTING
-Plan: 2 of 6
+Plan: 3 of 6
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 54 execution started
 
@@ -72,6 +72,7 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 | Phase 53 P03 | 4 min | 2 tasks | 7 files |
 | Phase 53 P04 | 3 min | 1 tasks | 1 files |
 | Phase 54 P01 | 3min | 2 tasks | 4 files |
+| Phase 54 P05 | 9min | 2 tasks | 6 files |
 
 ## Blockers/Concerns
 
@@ -168,6 +169,9 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 - [Phase 53]: The installed/moved runner re-runs owned-hle-cpufastset.gba under the installed agb-hle profile, asserting the full provider and case 4802, with a mask-0 control that stops no-bios-swi
 - [Phase 54]: capture_epoch increments once per complete 160-row publish transition and is zero on fresh/reset state; frame_epoch semantics untouched
 - [Phase 54]: capture_epoch is covered by gbl_test_ppu_equal, both state digests, and the phase10-preview-publish-epoch-accepted mutation so an ignored field fails
+- [Phase 54]: Phase 54-05: recorded the measured Golden Sun agb-hle v2 HARNESS_FAIL/cpu-time-refused outcome verbatim; did not infer a guest next stop
+- [Phase 54]: Phase 54-05: pinned every fixed and observed replay value after observation; no gate check was relaxed to match
+- [Phase 54]: Phase 54-05: raw result JSON and trace stay in ignored local evidence; the tracked record omits the ROM and input digests
 
 ### Pending Todos
 
@@ -175,8 +179,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T17:21:27.857Z
-Stopped at: Completed 54-01-PLAN.md
+Last session: 2026-12-10T17:33:18.965Z
+Stopped at: Completed 54-05-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
