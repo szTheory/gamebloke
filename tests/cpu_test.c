@@ -19381,6 +19381,290 @@ static void test_hle_irq_return_forms(void)
     }
 }
 
+/* HLE-15 negative control: a no-op handler round trip must leave IF, the flag
+ * word, IME, IE, and the handler pointer untouched and must not touch the
+ * interrupt-control registers. The before/after flag-word capture is the
+ * no-write proof; a trace address at 0x03007FF8 cannot distinguish the BX LR
+ * sentinel refill read from a write because a record carries no direction. */
+static void test_hle_irq_must_not_effects(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    gbl_trace_record records[64] = { { 0 } };
+    gbl_trace_buffer trace = { records, 64u, 0u, 0u };
+    const uint32_t flag_word = UINT32_C(0xDEADBEEF);
+    const size_t flag_offset =
+        (size_t)(GBL_HLE_BOOT_FLAG_WORD_ADDRESS - UINT32_C(0x03000000));
+    const size_t handler_offset =
+        (size_t)(GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS - UINT32_C(0x03000000));
+    uint32_t flag_before = 0u;
+    uint32_t handler_before = 0u;
+    uint16_t if_before = 0u;
+    uint16_t ie_before = 0u;
+    uint16_t ime_before = 0u;
+    bool prepared = prepare_hle_irq_machine(&machine, image);
+    bool ran = false;
+    bool no_forbidden_bus = true;
+    size_t record_index;
+
+    if (prepared) {
+        write_word(machine.iwram, flag_offset, flag_word);
+        flag_before = read_test_word(machine.iwram, flag_offset);
+        handler_before = read_test_word(machine.iwram, handler_offset);
+        if_before = machine.interrupt_flags;
+        ie_before = machine.interrupt_enable;
+        ime_before = machine.interrupt_master_enable;
+        ran = run_traced_units(&machine, UINT64_C(64), 3u,
+                               (uint32_t)GBL_TRACE_CATEGORY_MASK, &trace,
+                               &result);
+        for (record_index = 0u; record_index < trace.count; ++record_index) {
+            const uint32_t address = records[record_index].address;
+
+            if (records[record_index].category == GBL_TRACE_BUS &&
+                (address == UINT32_C(0x04000200) ||
+                 address == UINT32_C(0x04000202) ||
+                 address == UINT32_C(0x04000208))) {
+                no_forbidden_bus = false;
+            }
+        }
+    }
+    test_case(prepared && ran,
+              "the must-not fixture completes a traced no-op handler round trip");
+    test_case(prepared &&
+                  read_test_word(machine.iwram, flag_offset) == flag_before &&
+                  read_test_word(machine.iwram, handler_offset) ==
+                      handler_before &&
+                  machine.interrupt_flags == if_before &&
+                  machine.interrupt_enable == ie_before &&
+                  machine.interrupt_master_enable == ime_before,
+              "the trampoline leaves IF, the flag word, IME, IE, and the handler pointer unchanged");
+    test_case(prepared && no_forbidden_bus,
+              "no bus trace record addresses REG_IE, REG_IF, or REG_IME");
+    test_case(prepared && !machine.cpu.stopped &&
+                  !machine.cpu.irq_trampoline_active &&
+                  machine.cpu.execution_address == UINT32_C(0x08000000),
+              "the no-op round trip returns without servicing the interrupt");
+    gbl_machine_dispose(&machine);
+}
+
+/* HLE-17 trace/instruction stability. Asynchronous entry and epilogue units
+ * never retire an instruction or emit a GBL_TRACE_INSTRUCTION record, so the
+ * instruction trace count equals result.instructions and the retired delta. The
+ * sentinel is intercepted before decode, so it never appears as an instruction
+ * record; the resumed instruction is an ordinary retired record. */
+static void test_hle_irq_trace_count_stability(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine entry_machine = { 0 };
+    gbl_machine round_machine = { 0 };
+    gbl_run_result entry_result = { 0 };
+    gbl_run_result round_result = { 0 };
+    gbl_run_result resumed_result = { 0 };
+    gbl_trace_record entry_records[32] = { { 0 } };
+    gbl_trace_record round_records[64] = { { 0 } };
+    gbl_trace_record resumed_records[16] = { { 0 } };
+    gbl_trace_buffer entry_trace = { entry_records, 32u, 0u, 0u };
+    gbl_trace_buffer round_trace = { round_records, 64u, 0u, 0u };
+    gbl_trace_buffer resumed_trace = { resumed_records, 16u, 0u, 0u };
+    const uint32_t sentinel = GBL_HLE_IRQ_RETURN_SENTINEL;
+    uint64_t entry_retired_before = 0u;
+    uint64_t round_retired_before = 0u;
+    uint64_t resumed_retired_before = 0u;
+    uint64_t entry_instruction_records = 0u;
+    uint64_t round_instruction_records = 0u;
+    uint64_t resumed_instruction_records = 0u;
+    bool entry_prepared = prepare_hle_irq_machine(&entry_machine, image);
+    bool entry_ran = false;
+    bool round_prepared = false;
+    bool round_ran = false;
+    bool resumed_ran = false;
+    bool sentinel_recorded = false;
+    bool resumed_recorded = false;
+    size_t index;
+
+    if (entry_prepared) {
+        entry_retired_before = entry_machine.cpu.retired_instructions;
+        entry_ran = run_traced_units(&entry_machine, UINT64_C(64), 1u,
+                                     GBL_TRACE_CATEGORY_MASK, &entry_trace,
+                                     &entry_result);
+        for (index = 0u; index < entry_trace.count; ++index) {
+            if (entry_records[index].category == GBL_TRACE_INSTRUCTION) {
+                entry_instruction_records++;
+            }
+        }
+    }
+    test_case(entry_prepared && entry_ran &&
+                  entry_result.instructions == 0u &&
+                  entry_machine.cpu.retired_instructions ==
+                      entry_retired_before &&
+                  entry_instruction_records == 0u,
+              "an entry-only async unit retires no instruction and emits no instruction record");
+    gbl_machine_dispose(&entry_machine);
+
+    round_prepared = prepare_hle_irq_machine(&round_machine, image);
+    if (round_prepared) {
+        round_retired_before = round_machine.cpu.retired_instructions;
+        round_ran = run_traced_units(&round_machine, UINT64_C(64), 3u,
+                                     GBL_TRACE_CATEGORY_MASK, &round_trace,
+                                     &round_result);
+        for (index = 0u; index < round_trace.count; ++index) {
+            if (round_records[index].category == GBL_TRACE_INSTRUCTION) {
+                round_instruction_records++;
+                if (round_records[index].instruction_address == sentinel ||
+                    round_records[index].instruction_address ==
+                        sentinel - UINT32_C(4)) {
+                    sentinel_recorded = true;
+                }
+            }
+        }
+    }
+    test_case(round_prepared && round_ran &&
+                  round_result.instructions == 1u &&
+                  round_instruction_records == round_result.instructions &&
+                  round_machine.cpu.retired_instructions -
+                          round_retired_before ==
+                      round_result.instructions,
+              "a full round trip instruction-record count equals the retired instruction count");
+    test_case(round_prepared && round_ran && !sentinel_recorded,
+              "the sentinel and sentinel - 4 never appear as instruction records");
+
+    if (round_prepared) {
+        /* Clear the pending source so the resume boundary does not re-enter the
+         * trampoline; the interrupted instruction then retires normally. */
+        round_machine.interrupt_flags = 0u;
+        resumed_retired_before = round_machine.cpu.retired_instructions;
+        resumed_ran = run_traced_units(&round_machine, UINT64_C(64), 2u,
+                                       GBL_TRACE_CATEGORY_MASK,
+                                       &resumed_trace, &resumed_result);
+        for (index = 0u; index < resumed_trace.count; ++index) {
+            if (resumed_records[index].category == GBL_TRACE_INSTRUCTION) {
+                resumed_instruction_records++;
+                if (resumed_records[index].instruction_address ==
+                    UINT32_C(0x08000000)) {
+                    resumed_recorded = true;
+                }
+            }
+        }
+    }
+    test_case(round_prepared && resumed_ran &&
+                  resumed_result.instructions == 1u &&
+                  resumed_instruction_records ==
+                      resumed_result.instructions &&
+                  round_machine.cpu.retired_instructions -
+                          resumed_retired_before ==
+                      resumed_result.instructions &&
+                  resumed_recorded,
+              "the resumed interrupted instruction retires once and appears in the instruction trace");
+    gbl_machine_dispose(&round_machine);
+}
+
+static bool run_hle_irq_mask_control_traced(gbl_machine *machine,
+                                            uint32_t mask,
+                                            gbl_trace_buffer *trace,
+                                            gbl_run_result *result)
+{
+    bool ready = prepare_irq_boundary_machine(machine, false);
+
+    if (ready && mask != 0u) {
+        ready = gbl_machine_set_hle_services(machine, mask) ==
+                GBL_TIME_STATUS_OK;
+    }
+    if (ready) {
+        machine->interrupt_flags = UINT16_C(0x0008);
+        machine->interrupt_enable = UINT16_C(0x0008);
+        machine->interrupt_master_enable = 1u;
+        ready = run_traced_units(machine, 8u, 0u, GBL_TRACE_CATEGORY_MASK,
+                                 trace, result);
+    }
+    return ready;
+}
+
+/* HLE-14/HLE-17 mask gate: with the IRQ bit clear the existing no-bios-irq
+ * stop must be byte-identical to mask 0, including every trace record. */
+static void test_hle_irq_mask_irq_bit_clear_control(void)
+{
+    gbl_machine mask_zero = { 0 };
+    gbl_machine mask_cpuset = { 0 };
+    gbl_run_result zero_result = { 0 };
+    gbl_run_result cpuset_result = { 0 };
+    gbl_trace_record zero_records[16] = { { 0 } };
+    gbl_trace_record cpuset_records[16] = { { 0 } };
+    gbl_trace_buffer zero_trace = { zero_records, 16u, 0u, 0u };
+    gbl_trace_buffer cpuset_trace = { cpuset_records, 16u, 0u, 0u };
+    bool zero_ok = run_hle_irq_mask_control_traced(
+        &mask_zero, 0u, &zero_trace, &zero_result);
+    bool cpuset_ok = run_hle_irq_mask_control_traced(
+        &mask_cpuset, GBL_HLE_SERVICE_CPUSET, &cpuset_trace, &cpuset_result);
+    bool records_equal = zero_trace.count == cpuset_trace.count;
+    size_t index;
+
+    for (index = 0u; records_equal && index < zero_trace.count; ++index) {
+        records_equal = arm_block_trace_record_equal(
+            &zero_records[index], &cpuset_records[index]);
+    }
+    test_case(zero_ok && zero_result.termination == GBL_RUN_STOPPED &&
+                  zero_result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  zero_result.cycles == 1u &&
+                  zero_result.instructions == 0u &&
+                  mask_zero.cpu.stop_reason == GBL_CPU_STOP_IRQ_NO_BIOS,
+              "mask 0 keeps the no-bios-irq stop with a traced run");
+    test_case(cpuset_ok && cpuset_result.termination == GBL_RUN_STOPPED &&
+                  cpuset_result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  cpuset_result.cycles == 1u &&
+                  cpuset_result.instructions == 0u &&
+                  mask_cpuset.cpu.stop_reason == GBL_CPU_STOP_IRQ_NO_BIOS,
+              "the IRQ-bit-clear mask keeps the no-bios-irq stop with a traced run");
+    test_case(zero_ok && cpuset_ok && records_equal &&
+                  zero_result.cycles == cpuset_result.cycles &&
+                  zero_result.instructions == cpuset_result.instructions &&
+                  zero_result.bus_cycles == cpuset_result.bus_cycles &&
+                  zero_result.internal_cycles ==
+                      cpuset_result.internal_cycles &&
+                  zero_result.termination == cpuset_result.termination &&
+                  zero_result.reason == cpuset_result.reason &&
+                  mask_zero.cpu.last_exception.kind ==
+                      mask_cpuset.cpu.last_exception.kind &&
+                  mask_zero.cpu.stop_reason == mask_cpuset.cpu.stop_reason &&
+                  mask_zero.cpu.irq_observation.sample_cycle ==
+                      mask_cpuset.cpu.irq_observation.sample_cycle &&
+                  mask_zero.cpu.irq_observation.entry_cycle ==
+                      mask_cpuset.cpu.irq_observation.entry_cycle &&
+                  mask_zero.cpu.irq_observation.entry_internal_cycles ==
+                      mask_cpuset.cpu.irq_observation
+                          .entry_internal_cycles &&
+                  mask_zero.cpu.irq_observation.next_instruction_address ==
+                      mask_cpuset.cpu.irq_observation
+                          .next_instruction_address &&
+                  mask_zero.cpu.irq_observation.following_instruction_address ==
+                      mask_cpuset.cpu.irq_observation
+                          .following_instruction_address &&
+                  mask_zero.cpu.irq_observation.interrupt_flags ==
+                      mask_cpuset.cpu.irq_observation.interrupt_flags &&
+                  mask_zero.cpu.irq_observation.interrupt_enable ==
+                      mask_cpuset.cpu.irq_observation.interrupt_enable &&
+                  mask_zero.cpu.irq_observation.eligible_sources ==
+                      mask_cpuset.cpu.irq_observation.eligible_sources &&
+                  mask_zero.cpu.irq_observation.interrupt_master_enable ==
+                      mask_cpuset.cpu.irq_observation
+                          .interrupt_master_enable &&
+                  mask_zero.cpu.irq_observation.sampled ==
+                      mask_cpuset.cpu.irq_observation.sampled &&
+                  mask_zero.cpu.irq_observation.eligible ==
+                      mask_cpuset.cpu.irq_observation.eligible &&
+                  mask_zero.cpu.irq_observation.master_enabled ==
+                      mask_cpuset.cpu.irq_observation.master_enabled &&
+                  mask_zero.cpu.irq_observation.cpu_masked ==
+                      mask_cpuset.cpu.irq_observation.cpu_masked &&
+                  mask_zero.cpu.irq_observation.accepted ==
+                      mask_cpuset.cpu.irq_observation.accepted &&
+                  mask_zero.cpu.irq_observation.entered ==
+                      mask_cpuset.cpu.irq_observation.entered,
+              "mask 0 and IRQ-bit-clear runs are byte-identical no-bios-irq stops");
+    gbl_machine_dispose(&mask_zero);
+    gbl_machine_dispose(&mask_cpuset);
+}
+
 /* Build the fixed CpuSet determinism fixture. The optional mutation flips one
  * source byte so the printed destination digest must differ; the trace,
  * cycle, instruction, and mailbox fields stay identical. */
@@ -19867,7 +20151,10 @@ static const cpu_test_function hle_irq_functions[] = {
     test_hle_irq_pointer_classes,
     test_hle_irq_nested_refusal,
     test_hle_irq_stack_invalid,
-    test_hle_irq_return_forms
+    test_hle_irq_return_forms,
+    test_hle_irq_must_not_effects,
+    test_hle_irq_trace_count_stability,
+    test_hle_irq_mask_irq_bit_clear_control
 };
 static const cpu_test_function hle_determinism_functions[] = {
     test_hle_determinism
@@ -19935,7 +20222,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
     CPU_TEST_GROUP("hle", 95u, hle_functions),
-    CPU_TEST_GROUP("hle.irq", 33u, hle_irq_functions),
+    CPU_TEST_GROUP("hle.irq", 44u, hle_irq_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
