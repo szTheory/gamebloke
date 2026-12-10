@@ -5,16 +5,16 @@ milestone_name: First Visible Session
 current_phase: 54
 current_phase_name: Visible RetroArch Session and Golden Sun Replay
 status: executing
-stopped_at: Completed 54-05-PLAN.md
-last_updated: "2026-12-10T17:33:19.248Z"
+stopped_at: Completed 54-02-PLAN.md
+last_updated: "2026-12-10T17:41:36.774Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 54 execution started
-state_head: 1bb0d927982bb3554fcbabb87fabb37a493b8fb7
+state_head: e4dc108412ae1416bbd2b8037ad63ec7741d0ec8
 progress:
   total_phases: 6
   completed_phases: 4
   total_plans: 24
-  completed_plans: 20
+  completed_plans: 21
 ---
 
 # Project State
@@ -31,7 +31,7 @@ behavior — and every result says exactly what it proves and what it does not.
 ## Current Position
 
 Phase: 54 (Visible RetroArch Session and Golden Sun Replay) — EXECUTING
-Plan: 3 of 6
+Plan: 5 of 6
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 54 execution started
 
@@ -73,6 +73,7 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 | Phase 53 P04 | 3 min | 1 tasks | 1 files |
 | Phase 54 P01 | 3min | 2 tasks | 4 files |
 | Phase 54 P05 | 9min | 2 tasks | 6 files |
+| Phase 54 P02 | 3min | 3 tasks | 2 files |
 
 ## Blockers/Concerns
 
@@ -172,6 +173,8 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 - [Phase 54]: Phase 54-05: recorded the measured Golden Sun agb-hle v2 HARNESS_FAIL/cpu-time-refused outcome verbatim; did not infer a guest next stop
 - [Phase 54]: Phase 54-05: pinned every fixed and observed replay value after observation; no gate check was relaxed to match
 - [Phase 54]: Phase 54-05: raw result JSON and trace stay in ignored local evidence; the tracked record omits the ROM and input digests
+- [Phase 54]: Phase 54-02: gamebloke_hle maps empty/unset/none to mask 0 and agb-hle to GBL_HLE_SERVICE_MASK_ALL; any other non-empty value refuses the load with fixed text and destroys the machine
+- [Phase 54]: Phase 54-02: the reset re-apply runs after the terminal-flag clear so a refusal's sticky flag survives; copy/delivery stay byte-identical and the frame-observation marker is the freshness authority
 
 ### Pending Todos
 
@@ -179,8 +182,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T17:33:18.965Z
-Stopped at: Completed 54-05-PLAN.md
+Last session: 2026-12-10T17:41:36.585Z
+Stopped at: Completed 54-02-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

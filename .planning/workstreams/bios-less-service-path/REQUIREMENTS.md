@@ -64,7 +64,7 @@ where every result says exactly what it proves and what it does not.
 
 ### Visible session
 
-- [ ] **HLE-23**: The Libretro adapter exposes a `gamebloke_hle` core option
+- [x] **HLE-23**: The Libretro adapter exposes a `gamebloke_hle` core option
   (`none` default, `agb-hle`), installs the mask after load, and re-applies the
   mask and boot state after every reset; the default `none` path stays unchanged.
 - [x] **HLE-24**: A per-run frame epoch and capture-completeness observation
@@ -135,7 +135,7 @@ Deferred; not in the current roadmap.
 | HLE-20 | Phase 52 | Complete |
 | HLE-21 | Phase 53 | Complete |
 | HLE-22 | Phase 53 | Complete |
-| HLE-23 | Phase 54 | Pending |
+| HLE-23 | Phase 54 | Complete |
 | HLE-24 | Phase 54 | Complete |
 | HLE-25 | Phase 54 | Pending |
 | HLE-26 | Phase 54 | Complete |
