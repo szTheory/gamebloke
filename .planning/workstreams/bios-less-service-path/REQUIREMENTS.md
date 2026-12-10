@@ -104,7 +104,8 @@ Deferred; not in the current roadmap.
 - Save/backup media and cartridge save types.
 - A real-time target and any speed gate; RetroArch presentation qualification.
 - LibFuturo Player and Playstead reuse after a real frontend session.
-- License/release readiness and publication.
+- License/release readiness and publication — resolved 2026-12-10 by the owner:
+  Apache-2.0 root `LICENSE` and the `v0.1.0-alpha.1` core prerelease.
 
 ## Out of Scope
 
@@ -116,7 +117,7 @@ Deferred; not in the current roadmap.
 | Real-time or speed claim | No owner target; performance stays characterization-only. |
 | Hardware accuracy or physical qualification | Separate human gate requiring owner hardware. |
 | LibFuturo/Playstead adoption | Prototype only; no link, GBA profile, or extension-request filing. |
-| License or release publication | Owner gate; the repo has no root LICENSE. |
+| License or release publication | Owner gate; resolved 2026-12-10 for the Apache-2.0 root `LICENSE` and the `v0.1.0-alpha.1` core prerelease. |
 | Speculative SWI services | The milestone implements only the named batch; the next stop is recorded, not guessed. |
 
 ## Traceability

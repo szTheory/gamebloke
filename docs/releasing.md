@@ -1,7 +1,9 @@
 # Releasing Gamebloke
 
 The Libretro core is packaged and published by `.github/workflows/release.yml`
-on a `v*` tag push (or by a manual `workflow_dispatch` with a tag input). The
+on a three-component semver tag push such as `v0.1.0-alpha.1` (or by a manual
+`workflow_dispatch` with a tag input). Two-component GSD milestone tags such as
+`v15.0` do not trigger a core release. The
 workflow builds on the `ubuntu-26.04` GitHub runner, so the artifact is a Linux
 **x86_64** `gamebloke_libretro.so` suitable for a Steam Deck.
 
