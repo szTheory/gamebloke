@@ -57,6 +57,12 @@ class ReplayRecordTests(unittest.TestCase):
         findings = replay.check_replay(text)
         self.assertTrue(any("64-hex digest" in finding for finding in findings))
 
+    def test_split_digest_is_reported(self) -> None:
+        digest = "deadbeef" * 8
+        text = real() + "\nsha256: " + digest[:32] + "\n" + digest[32:] + "\n"
+        findings = replay.check_replay(text)
+        self.assertTrue(any("64-hex digest" in finding for finding in findings))
+
     def test_private_path_is_reported(self) -> None:
         text = real() + "\nevidence: /private/evidence/result.json\n"
         findings = replay.check_replay(text)

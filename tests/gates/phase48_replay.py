@@ -206,6 +206,11 @@ def check_replay(text: str) -> List[str]:
         if pattern.search(text):
             findings.append("%s: forbidden content: %s" % (REPLAY_NAME, label))
 
+    # A digest split across whitespace or a line wrap is not matched above; scan
+    # the whitespace-stripped copy so a wrapped Markdown body cannot evade.
+    if DIGEST_RE.search(text) is None and DIGEST_RE.search(re.sub(r"\s+", "", text)):
+        findings.append("%s: forbidden content: a 64-hex digest" % REPLAY_NAME)
+
     return findings
 
 
