@@ -44,13 +44,24 @@ running. No result may claim boot-ROM behavior.
 
 This profile declares `hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq`
 as its BIOS provider, so the claim names the authored HLE services instead of a
-BIOS. ARM and Thumb SWI dispatch, `hle:cpuset` copy/fill, and the `hle:irq`
-trampoline are implemented under the opt-in `agb-hle` profile; the remaining
-names are registered with the `swi` or `irq` kind their registry entries record.
-The core dispatches only a registered service that is implemented: a
-registered-but-unimplemented service takes the named
-`hle-service-not-implemented` stop, never the CpuSet planner, and the source
-guard stops as before, without fetching a BIOS vector or entering SVC mode.
+BIOS. ARM and Thumb SWI dispatch, the `hle:cpuset` copy/fill, the `hle:irq`
+trampoline, and the Halt, IntrWait, and VBlankIntrWait wait services are
+implemented under the opt-in `agb-hle` profile. The core dispatches only a
+registered service that is implemented:
+cpufastset is the remaining registered-but-unimplemented service, which takes
+the named `hle-service-not-implemented` stop, never the CpuSet planner, and the
+source guard stops as before, without fetching a BIOS vector or entering SVC
+mode.
+
+The wait services are project-selected, specification-based behavior. Halt maps
+to the existing HALTED power state, wakes on `(IE AND IF) != 0` independent of
+`IME` and `CPSR.I`, returns immediately when an interrupt is already pending,
+and does not clear `IF`. IntrWait and VBlankIntrWait preserve the caller's
+`CPSR.I`, do not set `IE`, and force `IME=1`; they
+wait on the 16-bit flag word at 0x03007FF8 while the guest handler runs, and
+clear matched bits on return; a masked wait ends in the bounded cycle-budget
+wait timeout. VBlankIntrWait is IntrWait(1, 1). These rules describe the
+authored HLE behavior and claim no Nintendo BIOS equivalence.
 
 The IRQ trampoline is implemented as a project-selected, secondary-source-qualified
 dispatcher. When the IRQ HLE bit is set and a boundary IRQ is accepted, it enters
