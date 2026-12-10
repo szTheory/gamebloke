@@ -5965,6 +5965,20 @@ gbl_time_status gbl_machine_set_hle_services(
     return GBL_TIME_STATUS_OK;
 }
 
+/* Clear a 32-bit IWRAM word at an absolute 0x03000000-based boot-state address.
+ * The offset is derived from the caller's GBL_HLE_BOOT_* constant so the clear
+ * and the trampoline reader cannot drift apart; the parity gate pins both to
+ * the profile. */
+static void gbl_machine_clear_iwram_word(gbl_machine *machine, uint32_t address)
+{
+    const size_t offset = (size_t)(address - UINT32_C(0x03000000));
+
+    machine->iwram[offset] = 0u;
+    machine->iwram[offset + 1u] = 0u;
+    machine->iwram[offset + 2u] = 0u;
+    machine->iwram[offset + 3u] = 0u;
+}
+
 gbl_time_status gbl_machine_apply_hle_boot_state(gbl_machine *machine)
 {
     if (machine == NULL || !machine->initialized ||
@@ -5978,14 +5992,10 @@ gbl_time_status gbl_machine_apply_hle_boot_state(gbl_machine *machine)
     machine->cpu.svc_r13_14[0] = GBL_HLE_BOOT_SP_SVC;
     /* IWRAM is zero after reset; write explicitly to pin the policy. The flag
      * word at 0x03007FF8 and the handler pointer at 0x03007FFC are 32-bit
-     * words, so clear all four bytes of each. */
-    machine->iwram[0x7FF8] = 0u;
-    machine->iwram[0x7FF9] = 0u;
-    machine->iwram[0x7FFA] = 0u;
-    machine->iwram[0x7FFB] = 0u;
-    machine->iwram[0x7FFC] = 0u;
-    machine->iwram[0x7FFD] = 0u;
-    machine->iwram[0x7FFE] = 0u;
-    machine->iwram[0x7FFF] = 0u;
+     * words, so clear all four bytes of each. Both offsets come from the pinned
+     * GBL_HLE_BOOT_* constants, matching the trampoline reader. */
+    gbl_machine_clear_iwram_word(machine, GBL_HLE_BOOT_FLAG_WORD_ADDRESS);
+    gbl_machine_clear_iwram_word(machine,
+                                 GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS);
     return GBL_TIME_STATUS_OK;
 }

@@ -23,6 +23,7 @@ HEADER = REPO_ROOT / "src" / "hle_services.h"
 CONTRACT = REPO_ROOT / "contracts" / "hle-services.json"
 MASK_HEADER = REPO_ROOT / "include" / "gamebloke" / "gamebloke.h"
 CPU_SOURCE = REPO_ROOT / "src" / "cpu.c"
+MACHINE_SOURCE = REPO_ROOT / "src" / "machine.c"
 PROFILE = REPO_ROOT / "profiles" / "agb-hle.json"
 
 TABLE_RE = re.compile(
@@ -43,6 +44,16 @@ R3_EFFECT_RE = re.compile(
 BOOT_DEF_RE = re.compile(
     r"#define\s+(GBL_HLE_BOOT_[A-Z0-9_]+)\s+"
     r"UINT32_C\(\s*(0[xX][0-9A-Fa-f]+|\d+)[uUlL]*\s*\)")
+# The machine boot-state apply must clear the flag word and handler pointer via
+# the pinned constants, so its offsets cannot drift from the trampoline reader.
+MACHINE_CLEAR_RE = re.compile(
+    r"gbl_machine_clear_iwram_word\(\s*machine\s*,\s*"
+    r"(GBL_HLE_BOOT_[A-Z0-9_]+)\s*\)")
+MACHINE_TAIL_LITERAL_RE = re.compile(r"iwram\[\s*0[xX]7FF[89A-Fa-f]")
+MACHINE_BOOT_CLEAR_FIELDS = (
+    "GBL_HLE_BOOT_FLAG_WORD_ADDRESS",
+    "GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS",
+)
 # The five C boot-state constants and the profile key each must equal.
 BOOT_FIELDS = {
     "GBL_HLE_BOOT_SP_IRQ": "sp_irq",
@@ -317,6 +328,23 @@ def check_boot_state_parity(mask_text: str,
     return findings
 
 
+def check_machine_boot_state(machine_text: str) -> List[str]:
+    """The machine boot-state clear must derive both offsets from the pinned
+    ``GBL_HLE_BOOT_*`` constants, not hardcode the IWRAM tail indices."""
+    findings: List[str] = []
+    cleared = set(MACHINE_CLEAR_RE.findall(machine_text))
+    for c_name in MACHINE_BOOT_CLEAR_FIELDS:
+        if c_name not in cleared:
+            findings.append(
+                "machine: boot state does not clear %s from the constant"
+                % c_name)
+    if MACHINE_TAIL_LITERAL_RE.search(machine_text) is not None:
+        findings.append(
+            "machine: boot state hardcodes an IWRAM tail offset instead of "
+            "the GBL_HLE_BOOT_* constant")
+    return findings
+
+
 class HleParityTests(unittest.TestCase):
     def test_real_table_matches_contract(self) -> None:
         self.assertEqual(
@@ -326,6 +354,27 @@ class HleParityTests(unittest.TestCase):
     def test_real_boot_state_matches_profile(self) -> None:
         self.assertEqual(
             check_boot_state_parity(real(MASK_HEADER), real(PROFILE)), [])
+
+    def test_real_machine_boot_state_uses_constants(self) -> None:
+        self.assertEqual(check_machine_boot_state(real(MACHINE_SOURCE)), [])
+
+    def test_machine_boot_literal_offset_fails(self) -> None:
+        machine = edit(
+            real(MACHINE_SOURCE),
+            "gbl_machine_clear_iwram_word(machine, "
+            "GBL_HLE_BOOT_FLAG_WORD_ADDRESS);",
+            "machine->iwram[0x7FF8] = 0u;")
+        findings = check_machine_boot_state(machine)
+        self.assertTrue(
+            any("GBL_HLE_BOOT_FLAG_WORD_ADDRESS" in finding
+                for finding in findings), findings)
+
+    def test_machine_boot_hardcoded_tail_fails(self) -> None:
+        machine = real(MACHINE_SOURCE) + "\n/* iwram[0x7FFC] */\n"
+        findings = check_machine_boot_state(machine)
+        self.assertTrue(
+            any("hardcodes an IWRAM tail offset" in finding
+                for finding in findings), findings)
 
     def test_boot_constant_drift_fails(self) -> None:
         mask = edit(real(MASK_HEADER), "UINT32_C(0x03007FA0)",
