@@ -1,11 +1,14 @@
 ---
 phase: 55-re-profile-jsmolka-libfuturo-and-close-out
-verified: 2026-12-10T22:54:39Z
+verified: 2026-12-10T23:14:02Z
 status: passed
 score: 19/19 must-haves verified
 covered_files:
   - .github/workflows/release.yml
   - .gitignore
+  - .planning/workstreams/bios-less-service-path/REQUIREMENTS.md
+  - .planning/workstreams/bios-less-service-path/ROADMAP.md
+  - .planning/workstreams/bios-less-service-path/STATE.md
   - .planning/workstreams/bios-less-service-path/phases/55-re-profile-jsmolka-libfuturo-and-close-out/55-01-PLAN.md
   - .planning/workstreams/bios-less-service-path/phases/55-re-profile-jsmolka-libfuturo-and-close-out/55-01-SUMMARY.md
   - .planning/workstreams/bios-less-service-path/phases/55-re-profile-jsmolka-libfuturo-and-close-out/55-02-PLAN.md
@@ -19,9 +22,14 @@ covered_files:
   - .planning/workstreams/bios-less-service-path/phases/55-re-profile-jsmolka-libfuturo-and-close-out/55-06-PLAN.md
   - .planning/workstreams/bios-less-service-path/phases/55-re-profile-jsmolka-libfuturo-and-close-out/55-06-SUMMARY.md
   - .planning/workstreams/bios-less-service-path/phases/55-re-profile-jsmolka-libfuturo-and-close-out/55-CLOSE-OUT.md
+  - .planning/workstreams/bios-less-service-path/phases/55-re-profile-jsmolka-libfuturo-and-close-out/55-JSMOLKA.md
+  - .planning/workstreams/bios-less-service-path/phases/55-re-profile-jsmolka-libfuturo-and-close-out/55-LIBFUTURO.md
+  - .planning/workstreams/bios-less-service-path/phases/55-re-profile-jsmolka-libfuturo-and-close-out/55-REPROFILE.md
+  - .planning/workstreams/bios-less-service-path/state.json
   - docs/evidence-contract.md
   - docs/jsmolka-source-audit.md
   - docs/profile-agb-hle.md
+  - docs/releasing.md
   - docs/v15.0-evidence-ceiling.md
   - docs/verification.md
   - docs/verify.md
@@ -43,7 +51,7 @@ covered_files:
   - tests/inventory/diagnostics-thumb.txt
   - tests/inventory/diagnostics.txt
   - tests/inventory/hygiene.txt
-covered_digest: "v4:sha256:9091b14786073b134ce9dee4b051076ec20b82fdfce4570634a46c40b8f8fc58"
+covered_digest: "v4:sha256:c78c450175dab799b8755e37dc04ed6c133388bcf601286ffcf6620b58e659d7"
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:
@@ -57,9 +65,9 @@ re_verification:
 # Phase 55: Re-profile, jsmolka, libfuturo, and Close-out — Verification Report
 
 **Phase Goal:** The three local-only lanes report honest, source-bound results without blocking the critical path, and the milestone closes with an exact evidence ceiling: a characterization-only re-profile, a jsmolka pass-count lane, a thin libfuturo adapter prototype, and documentation that keeps the `agb` v16 evidence and claims nothing beyond it.
-**Verified:** 2026-12-10T22:54:39Z (HEAD `e4c91742`)
+**Verified:** 2026-12-10T23:14:02Z (HEAD `861cf81c`)
 **Status:** passed
-**Re-verification:** Yes — regenerated at the current HEAD after gate-compliance fixes changed the covered-file digest; previous pass was at `bc9124ab` (19/19, passed).
+**Re-verification:** Yes — regenerated at the current HEAD after the milestone-close bookkeeping and release-trigger edits changed the covered-file digest; previous pass was at `e4c91742` (19/19, passed).
 
 ## Goal Achievement
 
@@ -68,23 +76,23 @@ re_verification:
 | # | Truth | Status | Evidence |
 |---|-------|--------|----------|
 | 1 | The re-profile record is bound to the exact owned fixture (SHA-256 `b04e9232…b48`), the Release build commit `a5209986…`, the `agb/direct-start/none/rom-only` profile, and the guest-work counters. | ✓ VERIFIED | `55-REPROFILE.md:4-13`; fixture `shasum` = `b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48`; receipt `workload.profile` and `guest_work` match the record field-for-field. |
-| 2 | The measured rate is reported against the exact derived `59.7275 Hz` with `59.737 Hz` named nominal, and states no speed threshold, no pass/fail, and no cross-workload delta. | ✓ VERIFIED | `55-REPROFILE.md:19-21,56-69`; `docs/verification.md` Phase 55 dated table; gate requires both cadences and `no speed threshold`. |
+| 2 | The measured rate is reported against the exact derived `59.7275 Hz` with `59.737 Hz` named nominal, and states no speed threshold, no pass/fail, and no cross-workload delta. | ✓ VERIFIED | `55-REPROFILE.md:19-21,56-69`; `docs/verification.md:648-680` dated Phase 55 table; gate requires both cadences and `no speed threshold`. |
 | 3 | The re-profile lane is `measured` with a receipt that passes `validate --kind measurement --require-files`; no measurement is invented. | ✓ VERIFIED | `phase41_measure.py validate --kind measurement --require-files --receipt … run-20261210T205014Z-a464974d/measurement.json` → `validate ok … status=measured`; capture receipt also validates (`captures=3`). |
 | 4 | Raw receipts stay in ignored `private/`; the tracked record carries only sanitized run ids, counters, and rate, with no `/private/` or home path. | ✓ VERIFIED | Record uses relative `private/...` paths; gate `FORBIDDEN_PATTERNS` (including `/private/`, `/Users/`) passes. |
 | 5 | The Phase 41 and Phase 43 harnesses are reused unchanged; no new benchmark, profiler, or package is added. | ✓ VERIFIED | `git diff --stat a5209986..HEAD -- tests/gates/phase41_measure.py tests/gates/phase43_profile.py tests/gates/phase35_benchmark.py` is empty; no dependency was added. |
 | 6 | The jsmolka record binds ARM 91 / Thumb 102 / Memory 13 to revision `a7113b67…` and the named stop tests/opcodes, and states it is not a full-suite pass. | ✓ VERIFIED | `55-JSMOLKA.md:5,11-13,26-48`; `docs/jsmolka-source-audit.md` `## Pass counts at the pinned revision`; result docs show ARM/Thumb `GUEST_STOP` and memory `PASS` with value 0. |
-| 7 | The jsmolka lane is local-only and is not a CI gate; it refuses hosted CI. | ✓ VERIFIED | No `jsmolka` row in `tests/inventory/{ci,hygiene,asan}.txt`; `scripts/run-local-cpu-suites.sh` retains `local-cpu-suites: public-ci-refused`. |
+| 7 | The jsmolka lane is local-only and is not a CI gate; it refuses hosted CI. | ✓ VERIFIED | No `jsmolka` row in `tests/inventory/{ci,hygiene,asan}.txt`; `scripts/run-local-cpu-suites.sh:54` retains `local-cpu-suites: public-ci-refused`. |
 | 8 | The jsmolka record and new table contain no ROM/derived digest, `/private/` path, or home path; ROMs stay ignored. | ✓ VERIFIED | Gate `check_jsmolka` (64-hex digest + path patterns) passes; record cites only the 40-hex revision. |
 | 9 | The jsmolka lane uses the existing scripts; no upstream test body is edited and no stop is counted as PASS. | ✓ VERIFIED | Result docs are `GUEST_STOP`/`unpredictable-instruction` (not PASS) and memory is `PASS`; `jsmolka_case.cmake` received only a documented 50→100-cycle startup-probe budget change (see Info note), no test body/stop/count change. |
-| 10 | The conversion maps BGR555LE→RGB24 with `expand5 = (c << 3) \| (c >> 2)`, R/G/B order, source stride 480, destination stride 720, extent 115,200, bit 15 masked, and caller tail preserved. | ✓ VERIFIED | `examples/libfuturo-adapter/convert.c:4-33`; `convert.h:9-16`; same expansion/extraction as `adapters/libretro/gamebloke_libretro.c`. |
+| 10 | The conversion maps BGR555LE→RGB24 with `expand5 = (c << 3) \| (c >> 2)`, R/G/B order, source stride 480, destination stride 720, extent 115,200, bit 15 masked, and caller tail preserved. | ✓ VERIFIED | `examples/libfuturo-adapter/convert.c:4-33`; `convert.h:9-16`; same expansion/extraction as `adapters/libretro/gamebloke_libretro.c:302-326`. |
 | 11 | The owned-synthetic test proves the exact vectors (including nonzero blue and full white), row 1 at byte 720, full extent, tail preservation, bit-15 masking, and both refusals, and is registered in ci and asan. | ✓ VERIFIED | `tests/gates/libfuturo_rgb24_test.c:156-181`; `ctest -R '^libfuturo\.rgb24$'` passes; rows in `tests/inventory/ci.txt:1070` and `tests/inventory/asan.txt:906`. |
 | 12 | The conversion function is pure and stateless, so concurrent calls share no mutable state. | ✓ VERIFIED | `convert.c` has no global/static mutable state and writes only to caller-provided `dst`; `expand5` is a pure static helper. |
 | 13 | The Phase 21 archive is restored and tracked, and `--archive-preflight` prints `phase21-archive: references verified`. | ✓ VERIFIED | `sh scripts/check-installed-consumer.sh --archive-preflight` → exit 0 with that exact line; 20 tracked files; no `/private/` or `/Users/` content in the archive. |
 | 14 | The local driver validates the archived literals through an installed `GameblokeCoreApi` package and makes no libfuturo link, vendored header, GBA profile, or extension-request filing. | ✓ VERIFIED | `./build/libfuturo-adapter/gamebloke-libfuturo-adapter build/phase21-local/fixture/phase21-diagnostic.gba` → `libfuturo-adapter: pass` (exit 0); fixture SHA `761db470…e339`; `CMakeLists.txt` links only `gamebloke::api`, no libfuturo `find_package`/link. |
 | 15 | `55-LIBFUTURO.md` records the execution-time libfuturo HEAD and the no-adoption boundary. | ✓ VERIFIED | `55-LIBFUTURO.md:7,100-110`; gate pins `libfuturo_head: 73bc0515…` and `archive_tip: 614d1c10…`. |
-| 16 | `docs/v15.0-evidence-ceiling.md` states the exact ceiling, the exact non-claim sentence, the open owner gates, the unchanged `agb` v16 pin, the Phase 54 filename policy, and no tag/release/publication. | ✓ VERIFIED | `docs/v15.0-evidence-ceiling.md:7-60`; `shasum profiles/agb.json` = v16 pin; `git log -- profiles/agb.json` shows no v15 change. |
+| 16 | `docs/v15.0-evidence-ceiling.md` states the exact ceiling, the exact non-claim sentence, the open owner gates, the unchanged `agb` v16 pin, the Phase 54 filename policy, and no tag/release/publication. | ✓ VERIFIED | `docs/v15.0-evidence-ceiling.md:1-60`; `shasum profiles/agb.json` = `13173b1b…`; `git log -- profiles/agb.json` shows no v15 change; gate requires every phrase. |
 | 17 | The hermetic gate checks the ceiling and all three lane records, accepts both re-profile shapes, refuses overclaims/missing phrases/wrong pins/digests/private paths/missing `blocking-human`, and is registered in ci and hygiene. | ✓ VERIFIED | `tests/gates/phase55_evidence.py` imports `phase49_evidence` and copies the Phase 54 machinery; `python3 -B tests/gates/phase55_evidence.py` → `phase55-evidence ok`; 60 unit tests pass; `tests/ci_gates.cmake:103-107`; sorted rows in `ci.txt:991` and `hygiene.txt:52`. |
-| 18 | The close-out and REQUIREMENTS/ROADMAP/STATE record only evidenced completion; HLE-25 remains Pending `blocking-human`; the milestone is not declared complete; `54-REPLAY.md` is unmodified. | ✓ VERIFIED | `55-CLOSE-OUT.md`; `REQUIREMENTS.md:73,140-145` (HLE-25 `[ ]`/Pending); `ROADMAP.md` Phase 55 complete, Phase 54 In Progress; `STATE.md` 5/6 phases, `verification_deferred_human`; `git diff a5209986..HEAD -- …/54-REPLAY.md` empty; `54-OWNER-SESSION.md` `status: blocking-human`. |
+| 18 | The close-out and REQUIREMENTS/ROADMAP/STATE record only evidenced completion; HLE-25 remains Pending `blocking-human`; the milestone is not declared complete; `54-REPLAY.md` is unmodified. | ✓ VERIFIED | `55-CLOSE-OUT.md`; `REQUIREMENTS.md:73,140-146` (HLE-25 `[ ]`/Pending); workstream `ROADMAP.md` Phase 55 complete, Phase 54 In Progress; `STATE.md` 5/6 phases, `verification_deferred_human`; `git diff a5209986..HEAD -- …/54-REPLAY.md` empty; `54-OWNER-SESSION.md:4` `status: blocking-human`. |
 | 19 | The public docs carry the libfuturo RGB24 report section and v15 ceiling cross-links. | ✓ VERIFIED | `docs/verification.md:1064` `## Libfuturo RGB24 prototype`; `docs/evidence-contract.md:493` and `docs/profile-agb-hle.md:94` link `v15.0-evidence-ceiling.md`. |
 
 **Score:** 19/19 truths verified (0 present-but-behavior-unverified; 0 overrides)
@@ -95,7 +103,7 @@ None — no must-have is deferred to a later phase. HLE-25 is a Phase 54 `blocki
 
 ### Advisory (New Scope, Unevidenced)
 
-None. This pass re-derived the must-haves from ROADMAP.md success criteria and PLAN frontmatter; no new-scope blocker was raised.
+None. This pass re-derived the must-haves from the prior pass and ROADMAP.md success criteria; no new-scope blocker was raised.
 
 ### Required Artifacts
 
@@ -106,14 +114,14 @@ None. This pass re-derived the must-haves from ROADMAP.md success criteria and P
 | `55-LIBFUTURO.md` | validated prototype record with HEAD and no-adoption | ✓ VERIFIED | Actual execution-time HEAD, measured/inspected/fit/follow-up, four `none` fields. |
 | `55-CLOSE-OUT.md` | close-out of commands, results, open gates | ✓ VERIFIED | CI/hygiene/diagnostics, tag/release checks, v16 pin, Phase 54 replay, owner gates; LICENSE/prerelease addendum present. |
 | `docs/v15.0-evidence-ceiling.md` | exact v15.0 ceiling | ✓ VERIFIED | All required phrases and non-claims. |
-| `tests/gates/phase55_evidence.py` | hermetic ceiling/lane gate | ✓ VERIFIED | 631 lines; imports Phase 49; copies Phase 54 frontmatter/redaction; archive path scan added. |
+| `tests/gates/phase55_evidence.py` | hermetic ceiling/lane gate | ✓ VERIFIED | Imports Phase 49; copies Phase 54 frontmatter/redaction; archive path scan. |
 | `tests/gates/test_phase55_evidence.py` | positive/negative controls | ✓ VERIFIED | 60 tests pass; red case per rule; home-path control built at runtime. |
 | `examples/libfuturo-adapter/convert.{c,h}` | pure BGR555LE→RGB24 | ✓ VERIFIED | Constants, `_Static_assert`, documented NULL contract, correct math. |
 | `tests/gates/libfuturo_rgb24_test.c` | owned-synthetic known-answer test | ✓ VERIFIED | 14 cases incl. blue `0x7c00` and white `0x7fff`. |
 | `examples/libfuturo-adapter/main.c` | local validation driver | ✓ VERIFIED | 300 lines; runs and prints `pass`; links only `gamebloke::api`. |
-| `tests/core.cmake` | `libfuturo.rgb24` registration | ✓ VERIFIED | Lines 17-24; `runner.version` pin now matches project version `0.1.0`. |
+| `tests/core.cmake` | `libfuturo.rgb24` registration | ✓ VERIFIED | Lines 17-24; `runner.version` pin matches project version `0.1.0`. |
 | `.planning/milestones/v5.0-phases/21-installed-consumer-proof-and-libfuturo-fit/` | restored Phase 21 archive | ✓ VERIFIED | 20 tracked files; preflight passes. |
-| `docs/verification.md` | libfuturo report + dated Phase 55 tables | ✓ VERIFIED | Sections at 646 and 1064. |
+| `docs/verification.md` | libfuturo report + dated Phase 55 tables | ✓ VERIFIED | Sections at 648, 831 and 1064. |
 
 ### Key Link Verification
 
@@ -121,17 +129,17 @@ None. This pass re-derived the must-haves from ROADMAP.md success criteria and P
 |------|----|-----|--------|---------|
 | `tests/gates/phase41_measure.py` | `55-REPROFILE.md` | validated receipt workload/guest_work/variants/driver | WIRED | Receipt fields match the record exactly. |
 | `tests/gates/phase43_profile.py` | `docs/verification.md` | capture leaves/count | WIRED | Three captures' leaves match the dated table. |
-| `tests/gates/jsmolka_case.cmake` | `docs/jsmolka-source-audit.md` | pinned revision/addresses/registers | WIRED | Revision and stop tests present. |
+| `tests/gates/jsmolka_case.cmake` | `docs/jsmolka-source-audit.md` | pinned revision/addresses/registers | WIRED | Revision and stop tests present (verb: `verified: true`). |
 | `scripts/run-local-cpu-suites.sh` | `55-JSMOLKA.md` | result status/reason/observation | WIRED | ARM/Thumb `GUEST_STOP`; memory `PASS` value 0. |
-| `examples/libfuturo-adapter/convert.c` | `adapters/libretro/gamebloke_libretro.c` | same `expand5`/BGR555 extraction | WIRED | Identical expansion policy. |
-| `tests/gates/libfuturo_rgb24_test.c` | `examples/libfuturo-adapter/convert.c` | known-answer vectors | WIRED | Test includes `convert.h` and links `convert.c` in CMake. |
-| `examples/libfuturo-adapter/main.c` | `include/gamebloke/gamebloke_v1.h` | create/load/advance/read-video | WIRED | API calls and literals present; driver passes. |
-| `examples/libfuturo-adapter/CMakeLists.txt` | installed `gameblokeConfig.cmake` | `find_package(gamebloke CONFIG)` | WIRED | Configured against `build/lib/cmake/gamebloke`; built and ran. |
-| `tests/gates/phase55_evidence.py` | `docs/v15.0-evidence-ceiling.md` | `RECORD_NAME`/`DEFAULT_RECORD_PATH` | WIRED | Gate reads the tracked record. |
+| `examples/libfuturo-adapter/convert.c` | `adapters/libretro/gamebloke_libretro.c` | same `expand5`/BGR555 extraction | WIRED | Identical expansion policy (verb: `verified: true`). |
+| `tests/gates/libfuturo_rgb24_test.c` | `examples/libfuturo-adapter/convert.c` | known-answer vectors | WIRED | Test includes `convert.h`; CMake compiles `convert.c` into the test target. |
+| `examples/libfuturo-adapter/main.c` | `include/gamebloke/gamebloke_v1.h` | create/load/advance/read-video | WIRED | `gbl_v1_create`, `gbl_v1_load_rom`, `gbl_v1_advance`, `gbl_v1_read_video` present; driver passes. |
+| `examples/libfuturo-adapter/CMakeLists.txt` | installed `gameblokeConfig.cmake` | `find_package(gamebloke CONFIG)` | WIRED | `find_package(gamebloke CONFIG REQUIRED)` + `gamebloke::api`; built and ran. |
+| `tests/gates/phase55_evidence.py` | `docs/v15.0-evidence-ceiling.md` | `RECORD_NAME`/`DEFAULT_RECORD_PATH` | WIRED | Gate reads the tracked record; gate passes. |
 | `tests/gates/phase55_evidence.py` | three lane records | `DEFAULT_*_PATH` constants | WIRED | Gate reads and validates all three. |
 | `tests/ci_gates.cmake` | `tests/inventory/ci.txt` | sorted registration row | WIRED | `gates.phase55.evidence.unit gate,records,unit`. |
 
-> Note: `gsd-tools query verify.key-links` reports `Target not referenced in source` for several links because its heuristic looks for the literal target filename; manual inspection of constants, includes, calls, and CMake links confirms every link is wired, and the gates that exercise them pass (same heuristic limitation recorded in the Phase 54 verification).
+> Note: `gsd-tools query verify.key-links` reports `Target not referenced in source` for several links because its heuristic looks for the literal target filename; manual inspection of constants, includes, calls, and CMake links confirms every link is wired, and the gates that exercise them pass (same heuristic limitation recorded in the Phase 54 verification and the prior Phase 55 pass).
 
 ### Data-Flow Trace (Level 4)
 
@@ -155,7 +163,7 @@ None. This pass re-derived the must-haves from ROADMAP.md success criteria and P
 | Local libfuturo driver | `./build/libfuturo-adapter/gamebloke-libfuturo-adapter …/phase21-diagnostic.gba` | `libfuturo-adapter: pass`, exit 0 | ✓ PASS |
 | Workflow policy | `sh scripts/check-workflow.sh` | `workflow: ok (2 files, 8 jobs)`, exit 0 | ✓ PASS |
 | Hygiene | `sh scripts/hygiene.sh --tree` | `hygiene: ok (1292 files)` | ✓ PASS |
-| Full ci lane | `cmake --workflow --preset ci` (fresh evidence at this HEAD) | exit 0; inventory expected 1338, ran 1337, skipped 1 (allowed `signature.owner_local`) | ✓ PASS (cited) |
+| Full ci lane | `cmake --workflow --preset ci` (fresh HEAD run cited; not re-run per instruction) | exit 0; inventory expected 1338, ran 1337, skipped 1 (allowed `signature.owner_local`) | ✓ PASS (cited) |
 
 ### Probe Execution
 
@@ -185,7 +193,7 @@ N/A — no `scripts/*/tests/probe-*.sh` probes are declared or implied; the phas
 | HLE-28 | 55-02 | jsmolka local lane reports source-bound pass counts, not a full-suite pass, not a CI gate | ✓ SATISFIED | `55-JSMOLKA.md`; audit table; result docs; not in inventories. |
 | HLE-29 | 55-03, 55-04 | Thin BGR555LE→RGB24 prototype validates archived Phase 21 literals; no link/vendored header/GBA profile/filing | ✓ SATISFIED | `convert.{c,h}`; `libfuturo.rgb24`; restored archive + preflight; driver `pass`. |
 | HLE-30 | 55-05, 55-06 | Docs and milestone record state the exact ceiling, keep `agb` v16, claim nothing beyond | ✓ SATISFIED | `docs/v15.0-evidence-ceiling.md`; gate; close-out; REQUIREMENTS/ROADMAP/STATE. |
-| HLE-25 | Phase 54 | Owner-run RetroArch session; presentation/playability `blocking-human` | ⚠️ NOT THIS PHASE | Remains `[ ]`/Pending in REQUIREMENTS.md; `54-OWNER-SESSION.md` `status: blocking-human`. Correctly recorded as an open gate, not claimed. |
+| HLE-25 | Phase 54 | Owner-run RetroArch session; presentation/playability `blocking-human` | ⚠️ NOT THIS PHASE | Remains `[ ]`/Pending in REQUIREMENTS.md; `54-OWNER-SESSION.md:4` `status: blocking-human`. Correctly recorded as an open gate, not claimed. |
 
 No orphaned requirements: REQUIREMENTS.md maps HLE-27..30 to Phase 55, and every ID is claimed by at least one plan.
 
@@ -193,15 +201,17 @@ No orphaned requirements: REQUIREMENTS.md maps HLE-27..30 to Phase 55, and every
 
 | File | Line | Pattern | Severity | Impact |
 |------|------|---------|----------|--------|
-| — | — | No `TBD`/`FIXME`/`XXX`, no placeholder/empty-implementation stubs in phase-modified code | ℹ️ Info | None |
-| `55-CLOSE-OUT.md` | 65-67, 99-104 | Post-phase owner release `9bea4302` added a root Apache-2.0 `LICENSE` and published the `v0.1.0-alpha.1` core prerelease; the close-out now carries an addendum recording that, so the earlier "no LICENSE / no release" lines are superseded in place | ℹ️ Info | Resolved by the addendum; the phase's own v15.0 checks remain correct (no `v15*` tag, no v15.0 release). |
+| — | — | No `TBD`/`FIXME`/`XXX`, no placeholder/empty-implementation stubs in phase-modified code or the milestone-close docs | ℹ️ Info | None |
+| `docs/v15.0-evidence-ceiling.md` | Open owner gates | Still lists "The license and publication gate remains open"; `REQUIREMENTS.md` and the `55-CLOSE-OUT.md` addendum record it resolved on 2026-12-10 (Apache-2.0 `LICENSE`, `v0.1.0-alpha.1` prerelease) | ℹ️ Info | Conservative under-claim, not an over-claim; the milestone's own "no tag, no release, no publication" scope remains true, and the hermetic gate still passes. |
+| `55-CLOSE-OUT.md` | 65-67, 99-104 | Post-phase owner release `9bea4302` added a root Apache-2.0 `LICENSE` and published the `v0.1.0-alpha.1` core prerelease; the close-out carries an addendum recording that, so the earlier "no LICENSE / no release" lines are superseded in place | ℹ️ Info | Resolved by the addendum; the phase's own v15.0 checks remain correct (no `v15*` tag, no v15.0 release). |
 | `tests/core.cmake` | 30 | `runner.version` pin updated `0.0.0`→`0.1.0` to match `project(gamebloke VERSION 0.1.0)`; gate-compliance fix, not a behavior change | ℹ️ Info | None — the test asserts the real binary version. |
-| `.github/workflows/release.yml` | 17-18, 28-29 | Top-level permissions narrowed to `contents: read`, `contents: write` scoped to the `linux-x86_64` job, and `TAG` moved to job `env` | ℹ️ Info | Policy compliance; the release job still publishes. |
+| `.github/workflows/release.yml` | 7-12 | Tag trigger narrowed from `v*` to `v[0-9]*.[0-9]*.[0-9]*` so two-component GSD milestone tags cannot trigger a core release | ℹ️ Info | Policy compliance; documented in `docs/releasing.md`; no v15 tag or release exists. |
 | `scripts/check-workflow.sh` | 34, 114-117, 229-231 | Documented single exception allowing `contents: write` on `release.yml`'s `linux-x86_64` job | ℹ️ Info | Narrow, documented exception; all other jobs still checked. |
 | `tests/gates/test_phase55_evidence.py` | 342-343 | Home-path control built at runtime (`"/" + "Users/..."`) so the gate source itself carries no literal home path | ℹ️ Info | Cosmetic/test-only; the control still exercises the redaction rule. |
 | `tests/gates/jsmolka_case.cmake` | probe budget | Local-only startup probe budget changed 50→100 cycles (documented Rule 3 deviation) | ℹ️ Info | No test body, stop, or count changed; substantive constraints hold. |
 | `tests/gates/libfuturo_rgb24_test.c` | 9-14 | Header provenance comment lists the original vectors but not the added blue/white vectors | ℹ️ Info | Cosmetic; the test body exercises them. |
 | `55-LIBFUTURO.md` | 7 | `libfuturo_head` is the execution-time HEAD (`73bc0515`); the adjacent local checkout has since moved | ℹ️ Info | Dated record is correct for its run; the gate pins the execution-time value. |
+| `.planning/ROADMAP.md` | Phases list | Root roadmap still shows the v15.0 phases unchecked; the active workstream record is `.planning/workstreams/bios-less-service-path/ROADMAP.md`, which marks Phase 55 complete | ℹ️ Info | Pre-existing overview-level file, unchanged by this phase and not part of its covered set; no phase-55 claim depends on it. |
 
 ### Human Verification Required
 
@@ -209,11 +219,11 @@ N/A — infrastructure/evidence phase with no user-facing elements; all acceptan
 
 ### Gaps Summary
 
-No gaps. All four roadmap success criteria and the plan-level must-haves are implemented, wired, and exercised by passing checks at HEAD `e4c91742`. The re-profile is bound to the exact fixture, build, profile, and counters and validates against its receipt; the jsmolka lane reports honest named-stop counts and stays out of CI; the libfuturo conversion and archive validation pass locally with no adoption commitment; and the evidence ceiling, hermetic gate, close-out, and workstream state reflect only evidenced completion while HLE-25 remains `blocking-human`.
+No gaps. All four roadmap success criteria and the plan-level must-haves are implemented, wired, and exercised by passing checks at HEAD `861cf81c`. The re-profile is bound to the exact fixture, build, profile, and counters and validates against its receipt; the jsmolka lane reports honest named-stop counts and stays out of CI; the libfuturo conversion and archive validation pass locally with no adoption commitment; and the evidence ceiling, hermetic gate, close-out, and workstream state reflect only evidenced completion while HLE-25 remains `blocking-human`.
 
-This report was regenerated because the earlier pass (`bc9124ab`) went stale when five covered files changed: `tests/core.cmake` (version pin), `.github/workflows/release.yml` (permission/env policy), `scripts/check-workflow.sh` (documented release-job exception), `tests/gates/test_phase55_evidence.py` (runtime-built home-path control), and `55-CLOSE-OUT.md` (LICENSE/prerelease addendum). Each is a gate-compliance fix that leaves phase behavior unchanged; all re-verified green at the current HEAD. Remaining observations are informational only (documented jsmolka probe-budget change, cosmetic test-header comment, dated libfuturo HEAD).
+This report was regenerated because the earlier pass (`e4c91742`) went stale when the milestone-close work changed covered files afterwards: `REQUIREMENTS.md` (license/release gate marked resolved), `ROADMAP.md`/`STATE.md`/`state.json` (phase completion bookkeeping), `.github/workflows/release.yml` (semver-only tag trigger), and `docs/releasing.md` (trigger documentation). The diff `e4c91742..861cf81c` touches no Phase 55 implementation, lane record, test, or inventory file, so no phase behavior changed. Every truth re-verified green at the current HEAD via targeted checks; the full `ci` lane result is cited from the fresh HEAD run rather than re-run, per the verification instruction.
 
 ---
 
-_Verified: 2026-12-10T22:54:39Z_
+_Verified: 2026-12-10T23:14:02Z_
 _Verifier: Claude (gsd-verifier)_
