@@ -13,6 +13,7 @@ Out-of-scope discoveries that were not fixed by this plan.
 - **Why not fixed here:** Phase 45 planning artifacts are outside this plan's
   scope. Fixing them means rewriting committed Phase 45 plans, which should be
   done by the owning gate/phase.
+  status: acknowledged
 
 ## Pre-existing failure: `gates.phase44.trace.unit`
 
@@ -36,3 +37,4 @@ Out-of-scope discoveries that were not fixed by this plan.
   update it to the current sorted order).
 - **Impact on Phase 46:** none. `cpu.hle` (72 assertions) and
   `cpu.hle.determinism` pass; the pre-existing failure is the only CI failure.
+  status: acknowledged
