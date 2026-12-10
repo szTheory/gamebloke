@@ -2606,7 +2606,8 @@ class DocsTests(unittest.TestCase):
     """
 
     HEADINGS = ("Profile claim ceiling", "Profile window and method", "How to run the profile",
-                "Decision record", "Bounded fix outcome", "Profile CI scope")
+                "Decision record", "Bounded fix outcome", "Profile CI scope",
+                "Dated capture (Phase 55)")
     NEGATION = re.compile(r"\b(no|not|never|without|nothing|neither)\b", re.I)
     ALWAYS = ("capture", "validate-receipt", "decide", "validate-decision", "prof03-gate")
     NOT_TRIGGERED = ("PROF-03 was not triggered: no leaf cleared 20 percent of sampled time in "
