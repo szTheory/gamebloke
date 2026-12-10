@@ -5,16 +5,16 @@ milestone_name: First Visible Session
 current_phase: 50
 current_phase_name: Contract, Registry, Profile, and HLE Boot State
 status: executing
-stopped_at: Completed 50-02-PLAN.md
-last_updated: "2026-12-10T06:28:59.231Z"
+stopped_at: Completed 50-03-PLAN.md
+last_updated: "2026-12-10T06:39:22.238Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 50 execution started
-state_head: b396851858eea3723a080f79d8f66a00f96938de
+state_head: 4a14ee5ef350bf5d37a16888d79a9fd4e17b3972
 progress:
   total_phases: 6
   completed_phases: 0
   total_plans: 6
-  completed_plans: 2
+  completed_plans: 3
 ---
 
 # Project State
@@ -31,7 +31,7 @@ behavior — and every result says exactly what it proves and what it does not.
 ## Current Position
 
 Phase: 50 (Contract, Registry, Profile, and HLE Boot State) — EXECUTING
-Plan: 3 of 6
+Plan: 4 of 6
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 50 execution started
 
@@ -61,6 +61,7 @@ Progress: [░░░░░░░░░░] 0% (0/6 phases, 0 plans)
 | Phase 49 P03 | 2m46s | 1 tasks | 2 files |
 | Phase 50 P01 | 14min | 1 tasks | 11 files |
 | Phase 50 P02 | 9min | 2 tasks | 9 files |
+| Phase 50 P03 | 6min | 3 tasks | 5 files |
 
 ## Blockers/Concerns
 
@@ -129,6 +130,9 @@ Progress: [░░░░░░░░░░] 0% (0/6 phases, 0 plans)
 - [Phase 50]: The closed set is six services; irq is kind irq with no SWI and no encodings, and GBL_HLE_NO_SWI keeps it out of the SWI lookup.
 - [Phase 50]: Mask bits 2-5 are halt, intrwait, vblankintrwait, and irq; GBL_HLE_SERVICE_MASK_ALL is six bits.
 - [Phase 50]: The parity gate pins the full mask-bit order and adds irq-with-SWI and irq kind-drift controls.
+- [Phase 50]: Runner provider parser validates token shape and count first, then resolves names, so an over-six-token list is TOO_MANY even when a name is unknown
+- [Phase 50]: TOO_MANY shares unknown-hle-service with UNKNOWN; MALFORMED uses malformed-hle-provider; duplicates are idempotent
+- [Phase 50]: The mask-0 differential compares no-profile and bios_provider none status, reason, cycles, instructions, and trace bytes exactly
 
 ### Pending Todos
 
@@ -136,8 +140,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T06:28:59.212Z
-Stopped at: Completed 50-02-PLAN.md
+Last session: 2026-12-10T06:39:22.210Z
+Stopped at: Completed 50-03-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

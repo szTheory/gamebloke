@@ -13,7 +13,7 @@ where every result says exactly what it proves and what it does not.
   `vblankintrwait`, and `irq`; unknown, empty, duplicate, or misspelled names
   are refused at profile time; the `agb` v16 profile and its pins remain
   unchanged.
-- [ ] **HLE-12**: The runner accepts a bounded comma-separated provider list and
+- [x] **HLE-12**: The runner accepts a bounded comma-separated provider list and
   maps it to the HLE mask; unknown or malformed tokens refuse the run with a
   stable result; the mask-0 no-BIOS path stays byte-identical.
 - [ ] **HLE-13**: The `agb-hle` profile v2 declares the full provider/service
@@ -124,7 +124,7 @@ Deferred; not in the current roadmap.
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | HLE-11 | Phase 50 | Complete |
-| HLE-12 | Phase 50 | Pending |
+| HLE-12 | Phase 50 | Complete |
 | HLE-13 | Phase 50 | Pending |
 | HLE-14 | Phase 51 | Pending |
 | HLE-15 | Phase 51 | Pending |
