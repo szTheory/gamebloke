@@ -17991,6 +17991,87 @@ static void test_hle_arm_unsupported_stop(void)
     gbl_machine_dispose(&machine);
 }
 
+static void test_hle_cpufastset_named_stop(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_machine cpuset_machine = { 0 };
+    gbl_run_result result;
+    const uint16_t fastset_program[2] = { UINT16_C(0xDF0C), UINT16_C(0x46C0) };
+    const uint16_t cpuset_program[2] = { UINT16_C(0xDF0B), UINT16_C(0x46C0) };
+    bool prepared;
+    bool ran;
+
+    /* SWI 0x0C under the CPUFASTSET bit must take the named stop, never the
+     * CpuSet planner: the registers below would produce a copy if it leaked. */
+    prepared = prepare_thumb_stream(&machine, image, UINT32_C(0x08000000),
+                                    TEST_CPSR_SYSTEM | TEST_CPSR_T,
+                                    fastset_program, 2u);
+    test_case(prepared, "HLE cpufastset Thumb SWI image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.ewram[0x10u] = 0x34u;
+    machine.ewram[0x11u] = 0x12u;
+    machine.iwram[0x20u] = 0xA5u;
+    machine.cpu.r0_7[0] = UINT32_C(0x02000010);
+    machine.cpu.r0_7[1] = UINT32_C(0x03000020);
+    machine.cpu.r0_7[2] = UINT32_C(1);
+    machine.cpu.r0_7[3] = UINT32_C(0xDEADBEEF);
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_CPUFASTSET) ==
+                  GBL_TIME_STATUS_OK,
+              "HLE mask enables cpufastset before the Thumb SWI");
+    ran = run_units(&machine, UINT64_C(64), 1u, &result);
+    test_case(ran && result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 0u && result.instructions == 0u &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason ==
+                      GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED &&
+                  machine.cpu.execution_address == UINT32_C(0x08000000),
+              "Thumb DF0C stops hle-service-not-implemented at the SWI PC");
+    test_case(machine.iwram[0x20u] == 0xA5u &&
+                  machine.ewram[0x10u] == 0x34u &&
+                  machine.ewram[0x11u] == 0x12u,
+              "cpufastset stop performs no CpuSet memory effect");
+    test_case(machine.cpu.r0_7[0] == UINT32_C(0x02000010) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000020) &&
+                  machine.cpu.r0_7[3] == UINT32_C(0xDEADBEEF),
+              "cpufastset stop leaves r0/r1/r3 unchanged");
+    gbl_machine_dispose(&machine);
+
+    /* The cpuset row keeps its implemented planner. */
+    prepared = prepare_thumb_stream(&cpuset_machine, image,
+                                    UINT32_C(0x08000000),
+                                    TEST_CPSR_SYSTEM | TEST_CPSR_T,
+                                    cpuset_program, 2u);
+    test_case(prepared, "HLE cpuset control image prepares");
+    if (!prepared) {
+        return;
+    }
+    cpuset_machine.ewram[0x10u] = 0x34u;
+    cpuset_machine.ewram[0x11u] = 0x12u;
+    cpuset_machine.cpu.r0_7[0] = UINT32_C(0x02000010);
+    cpuset_machine.cpu.r0_7[1] = UINT32_C(0x03000020);
+    cpuset_machine.cpu.r0_7[2] = UINT32_C(1);
+    test_case(gbl_machine_set_hle_services(&cpuset_machine,
+                                           GBL_HLE_SERVICE_CPUSET) ==
+                  GBL_TIME_STATUS_OK,
+              "HLE mask enables cpuset for the control SWI");
+    ran = run_units(&cpuset_machine, UINT64_C(64), 2u, &result);
+    test_case(ran && result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(2) &&
+                  !cpuset_machine.cpu.stopped &&
+                  cpuset_machine.cpu.stop_reason == GBL_CPU_STOP_NONE,
+              "SWI 0x0B under cpuset still retires as a sequential HLE unit");
+    test_case(cpuset_machine.iwram[0x20u] == 0x34u &&
+                  cpuset_machine.iwram[0x21u] == 0x12u,
+              "SWI 0x0B under cpuset still copies its source unit");
+    gbl_machine_dispose(&cpuset_machine);
+}
+
 static void test_hle_arm_condition_false_noop(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
@@ -19118,6 +19199,7 @@ static const cpu_test_function hle_functions[] = {
     test_hle_thumb_cpuset_copy,
     test_hle_arm_dispatch,
     test_hle_arm_unsupported_stop,
+    test_hle_cpufastset_named_stop,
     test_hle_arm_condition_false_noop,
     test_hle_mask_zero_no_bios_control,
     test_hle_cpuset_16bit_copy,
@@ -19203,7 +19285,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("irq.boundary", 4u, irq_boundary_functions),
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
-    CPU_TEST_GROUP("hle", 86u, hle_functions),
+    CPU_TEST_GROUP("hle", 95u, hle_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
                    hle_determinism_mutated_functions)

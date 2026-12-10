@@ -2519,20 +2519,49 @@ static bool gbl_cpu_prepare_thumb_multiple_transfer(
     return true;
 }
 
+/* Registry planner tags. `cpuset` names the one implemented planner; `none`
+ * marks a registered-but-unimplemented service, which takes a named terminal
+ * stop instead of the CpuSet planner. */
+typedef enum gbl_hle_planner {
+    GBL_HLE_PLANNER_NONE = 0,
+    GBL_HLE_PLANNER_CPUSET = 1
+} gbl_hle_planner;
+
+#define GBL_HLE_PLANNER_none GBL_HLE_PLANNER_NONE
+#define GBL_HLE_PLANNER_cpuset GBL_HLE_PLANNER_CPUSET
+
 /* Closed-registry lookup: returns the mask bit for a service number, or 0 when
  * the service is not registered. The registry is the only source of service
- * numbers; an unknown SWI never maps to a bit. */
+ * numbers; an unknown SWI never maps to a bit. An `irq` row carries
+ * GBL_HLE_NO_SWI and is skipped. */
 static uint32_t gbl_cpu_hle_service_mask(uint32_t service)
 {
     uint32_t mask = 0u;
 
-#define GBL_HLE_SERVICE_LOOKUP(name, swi, service_mask) \
-    if (service == (uint32_t)(swi)) {                   \
-        mask = (uint32_t)(service_mask);                \
+#define GBL_HLE_SERVICE_LOOKUP(name, kind, swi, service_mask, planner) \
+    if ((uint32_t)(swi) != GBL_HLE_NO_SWI &&                           \
+        service == (uint32_t)(swi)) {                                  \
+        mask = (uint32_t)(service_mask);                               \
     }
     GBL_HLE_SERVICE_TABLE(GBL_HLE_SERVICE_LOOKUP)
 #undef GBL_HLE_SERVICE_LOOKUP
     return mask;
+}
+
+/* The planner tag for a registered service. Only a registered SWI resolves;
+ * every other service reports `none`. */
+static gbl_hle_planner gbl_cpu_hle_service_planner(uint32_t service)
+{
+    gbl_hle_planner planner = GBL_HLE_PLANNER_NONE;
+
+#define GBL_HLE_PLANNER_LOOKUP(name, kind, swi, service_mask, tag) \
+    if ((uint32_t)(swi) != GBL_HLE_NO_SWI &&                       \
+        service == (uint32_t)(swi)) {                              \
+        planner = GBL_HLE_PLANNER_##tag;                           \
+    }
+    GBL_HLE_SERVICE_TABLE(GBL_HLE_PLANNER_LOOKUP)
+#undef GBL_HLE_PLANNER_LOOKUP
+    return planner;
 }
 
 /* Plan the CpuSet transfer from the current registers. The guard and cycle
@@ -2622,8 +2651,9 @@ static bool gbl_cpu_hle_plan_cpuset(gbl_machine *machine,
 }
 
 /* Decode-time SWI dispatch. Mask 0 keeps the exact no-BIOS exception path; a
- * registered service schedules a normal sequential HLE unit (no SVC entry, no
- * vector 8); any other service is a terminal HLE stop. */
+ * registered service runs its planner tag: `cpuset` schedules a normal
+ * sequential HLE unit (no SVC entry, no vector 8), and `none` takes a named
+ * terminal stop. Any other service is a terminal HLE stop. */
 static bool gbl_cpu_dispatch_swi(gbl_machine *machine, gbl_cpu_unit *unit,
                                  uint32_t service, uint32_t next_fetch_address,
                                  bool thumb)
@@ -2635,18 +2665,29 @@ static bool gbl_cpu_dispatch_swi(gbl_machine *machine, gbl_cpu_unit *unit,
     }
     if (service_mask != 0u &&
         (machine->hle_service_mask & service_mask) != 0u) {
-        unit->kind = GBL_CPU_UNIT_HLE_SWI;
-        if (!gbl_cpu_hle_plan_cpuset(machine, unit)) {
-            unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+        switch (gbl_cpu_hle_service_planner(service)) {
+        case GBL_HLE_PLANNER_CPUSET:
+            unit->kind = GBL_CPU_UNIT_HLE_SWI;
+            if (!gbl_cpu_hle_plan_cpuset(machine, unit)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+                return true;
+            }
+            /* A tripped guard is planned as a terminal HLE stop with no
+             * fetch. */
+            if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
+                !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
+                                                   thumb)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+            }
+            return true;
+        case GBL_HLE_PLANNER_NONE:
+        default:
+            /* Registered but unimplemented: a named terminal stop, never
+             * CpuSet count, bit-26, or r3 semantics. */
+            unit->kind = GBL_CPU_UNIT_HLE_STOP;
+            unit->hle_stop_reason = GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED;
             return true;
         }
-        /* A tripped guard is planned as a terminal HLE stop with no fetch. */
-        if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
-            !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
-                                               thumb)) {
-            unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
-        }
-        return true;
     }
     unit->kind = GBL_CPU_UNIT_HLE_STOP;
     unit->hle_stop_reason = GBL_CPU_STOP_UNSUPPORTED_HLE_SWI;
@@ -4257,6 +4298,7 @@ static gbl_run_reason gbl_cpu_stop_result(gbl_cpu_stop_reason reason)
     case GBL_CPU_STOP_HALT_DEADLOCK:
     case GBL_CPU_STOP_UNSUPPORTED_HLE_SWI:
     case GBL_CPU_STOP_HLE_CPUSET_GUARD:
+    case GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED:
         return GBL_RUN_REASON_GUEST_STOP;
     case GBL_CPU_STOP_NONE:
     case GBL_CPU_STOP_BUS_ERROR:

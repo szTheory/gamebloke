@@ -614,14 +614,21 @@ typedef enum gbl_cpu_stop_reason {
     GBL_CPU_STOP_STOP_REQUESTED = 15,
     GBL_CPU_STOP_HALT_DEADLOCK = 16,
     GBL_CPU_STOP_UNSUPPORTED_HLE_SWI = 17,
-    GBL_CPU_STOP_HLE_CPUSET_GUARD = 18
+    GBL_CPU_STOP_HLE_CPUSET_GUARD = 18,
+    GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED = 19
 } gbl_cpu_stop_reason;
 
-/* HLE activation mask. One bit per registered service; bit 0 is `cpuset`.
- * The mask is host configuration, never guest state: a zero mask selects the
- * unchanged no-BIOS exception path. Unknown bits are refused by the setter. */
+/* HLE activation mask. One bit per registered service; bit 0 is `cpuset` and
+ * bit 1 is `cpufastset`. The mask is host configuration, never guest state: a
+ * zero mask selects the unchanged no-BIOS exception path. Unknown bits are
+ * refused by the setter. */
 #define GBL_HLE_SERVICE_CPUSET UINT32_C(1u << 0)
-#define GBL_HLE_SERVICE_MASK_ALL GBL_HLE_SERVICE_CPUSET
+#define GBL_HLE_SERVICE_CPUFASTSET UINT32_C(1u << 1)
+#define GBL_HLE_SERVICE_MASK_ALL \
+    (GBL_HLE_SERVICE_CPUSET | GBL_HLE_SERVICE_CPUFASTSET)
+
+/* Sentinel for a registry row with no SWI number (`irq` kind). */
+#define GBL_HLE_NO_SWI UINT32_MAX
 
 typedef enum gbl_cpu_power_cause {
     GBL_CPU_POWER_CAUSE_NONE = 0,

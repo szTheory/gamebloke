@@ -1,8 +1,9 @@
 {
-  "schema": "gamebloke.hle-services/1",
+  "schema": "gamebloke.hle-services/2",
   "services": [
     {
       "name": "cpuset",
+      "kind": "swi",
       "swi": 11,
       "encodings": {
         "thumb": "DF0B",
@@ -20,6 +21,22 @@
       },
       "guard": "source start and source end must not lie in 0x00000000-0x01FFFFFF; aborted transfer sets Z",
       "return": "successful transfer leaves r3 = 0x170 (secondary-source-qualified documented register effect); r2 and caller flags are preserved; 32-bit transfers advance r0/r1 past the written region (32-bit fill advances r0 by 4); 16-bit transfers leave r0/r1 unchanged",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "cpufastset",
+      "kind": "swi",
+      "swi": 12,
+      "encodings": {
+        "thumb": "DF0C",
+        "arm": "EF0C0000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x0C CpuFastSet"
+      ],
+      "return": "registered in Phase 50 but not implemented; the dispatcher stops with hle-service-not-implemented and claims no register effects",
       "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
     }
   ]

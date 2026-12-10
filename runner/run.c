@@ -1890,6 +1890,9 @@ void gbl_runner_classify_guest_stop(gbl_runner_result *result,
         case GBL_CPU_STOP_HLE_CPUSET_GUARD:
             name = "hle-cpuset-guard";
             break;
+        case GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED:
+            name = "hle-service-not-implemented";
+            break;
         case GBL_CPU_STOP_COPROCESSOR_NO_BIOS:
             name = "no-bios-coprocessor";
             break;

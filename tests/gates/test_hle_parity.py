@@ -1,11 +1,11 @@
-"""Hermetic parity gate for the Phase 46 HLE service registry.
+"""Hermetic parity gate for the HLE service registry.
 
 The hand-maintained C table in ``src/hle_services.h`` is a mirror of the
 authority in ``contracts/hle-services.json``. This gate parses both and fails on
-any drift: a missing service, an extra service, a wrong SWI number, a wrong mask
-bit, or a malformed table row. No build tree, Docker, host runner, network or
-private evidence is needed; negative cases mutate in-memory copies, never the
-tracked files.
+any drift: a missing service, an extra service, a wrong kind, a wrong SWI
+number, a wrong mask bit, a wrong planner tag, or a malformed table row. No
+build tree, Docker, host runner, network or private evidence is needed; negative
+cases mutate in-memory copies, never the tracked files.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import json
 import re
 import unittest
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HEADER = REPO_ROOT / "src" / "hle_services.h"
@@ -25,11 +25,9 @@ CPU_SOURCE = REPO_ROOT / "src" / "cpu.c"
 TABLE_RE = re.compile(
     r"#define\s+GBL_HLE_SERVICE_TABLE\(X\)(.*?)(?=\n#|\Z)", re.DOTALL)
 ROW_RE = re.compile(
-    r"X\(\s*([A-Za-z0-9_]+)\s*,\s*([^,()]+?)\s*,\s*([^,()]+?)\s*\)")
+    r"X\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,\s*([^,()]+?)\s*,"
+    r"\s*([^,()]+?)\s*,\s*([A-Za-z0-9_]+)\s*\)")
 SWI_SUFFIX_RE = re.compile(r"[uUlL]+$")
-MASK_DEF_RE = re.compile(
-    r"#define\s+GBL_HLE_SERVICE_CPUSET\s+"
-    r"UINT32_C\(\s*1[uU]?\s*<<\s*(\d+)[uU]?\s*\)")
 R3_DEF_RE = re.compile(
     r"#define\s+GBL_HLE_CPUSET_R3_RESULT\s+"
     r"UINT32_C\(\s*(0[xX][0-9A-Fa-f]+|\d+)[uUlL]*\s*\)")
@@ -38,6 +36,14 @@ R3_DEF_RE = re.compile(
 R3_EFFECT_RE = re.compile(
     r"gbl_cpu_add_literal_register_effect\(\s*unit,\s*\(uint8_t\)3u,"
     r"[^;]*GBL_HLE_CPUSET_R3_RESULT")
+
+# The mask bit every service is pinned to. Phase 50 pins the tracer pair; a new
+# service must add its bit here in the same change that adds the C macro.
+MASK_BITS = {"cpuset": 0, "cpufastset": 1}
+# Only `cpuset` has an implemented planner in Phase 50; every other registered
+# service is `none` and takes the named not-implemented stop.
+CPUSET_PLANNER = "cpuset"
+NONE_PLANNER = "none"
 
 
 def real(path: Path) -> str:
@@ -58,23 +64,31 @@ def drop_line(text: str, prefix: str) -> str:
     return "\n".join(kept)
 
 
-def parse_swi(text: str) -> int:
-    return int(SWI_SUFFIX_RE.sub("", text.strip()), 0)
+def parse_swi(text: str) -> Optional[int]:
+    token = text.strip()
+    if token == "GBL_HLE_NO_SWI":
+        return None
+    return int(SWI_SUFFIX_RE.sub("", token), 0)
 
 
-def mask_shift(text: str) -> int:
-    found = MASK_DEF_RE.search(text)
-    assert found is not None, "GBL_HLE_SERVICE_CPUSET definition is missing"
+def mask_shift(text: str, name: str) -> Optional[int]:
+    pattern = re.compile(
+        r"#define\s+GBL_HLE_SERVICE_%s\s+"
+        r"UINT32_C\(\s*1[uU]?\s*<<\s*(\d+)[uU]?\s*\)"
+        % re.escape(name.upper()))
+    found = pattern.search(text)
+    if found is None:
+        return None
     return int(found.group(1))
 
 
-def parse_table(text: str) -> Tuple[List[Tuple[str, str, str]], List[str]]:
-    """Return the X(name, swi, mask) rows and any malformed-row findings."""
+def parse_table(text: str) -> Tuple[List[Tuple[str, str, str, str, str]], List[str]]:
+    """Return the X(name, kind, swi, mask, planner) rows and malformed findings."""
     found = TABLE_RE.search(text)
     if found is None:
         return [], ["table: GBL_HLE_SERVICE_TABLE macro is missing"]
     body = found.group(1).replace("\\\n", "\n")
-    rows: List[Tuple[str, str, str]] = []
+    rows: List[Tuple[str, str, str, str, str]] = []
     findings: List[str] = []
     for raw in body.split("\n"):
         line = raw.strip()
@@ -84,7 +98,9 @@ def parse_table(text: str) -> Tuple[List[Tuple[str, str, str]], List[str]]:
         if row is None:
             findings.append("table: malformed row: %r" % line)
             continue
-        rows.append((row.group(1), row.group(2), row.group(3)))
+        rows.append(
+            (row.group(1), row.group(2), row.group(3), row.group(4),
+             row.group(5)))
     return rows, findings
 
 
@@ -101,51 +117,77 @@ def check_parity(table_text: str, contract_text: str, mask_text: str,
     except (ValueError, KeyError, TypeError) as exc:
         return findings + ["contract: cannot parse services: %s" % exc]
 
-    expected: Dict[str, int] = {}
+    expected: Dict[str, Tuple[str, Optional[int]]] = {}
     for entry in services:
-        if not isinstance(entry, dict) or "name" not in entry or "swi" not in entry:
+        if (not isinstance(entry, dict) or "name" not in entry
+                or "kind" not in entry):
             findings.append("contract: malformed service entry")
             continue
-        expected[entry["name"]] = int(entry["swi"])
+        kind = entry["kind"]
+        if kind not in ("swi", "irq"):
+            findings.append(
+                "contract: bad kind for %s: %r" % (entry["name"], kind))
+            continue
+        if kind == "swi" and "swi" not in entry:
+            findings.append(
+                "contract: swi service without SWI: %s" % entry["name"])
+            continue
+        expected[entry["name"]] = (
+            kind, int(entry["swi"]) if kind == "swi" else None)
 
-    actual: Dict[str, int] = {}
-    for name, swi_text, _mask in rows:
+    actual: Dict[str, Tuple[str, Optional[int], str, str]] = {}
+    for name, kind, swi_text, mask, planner in rows:
         if name in actual:
             findings.append("table: duplicate service: %s" % name)
         try:
-            actual[name] = parse_swi(swi_text)
+            swi = parse_swi(swi_text)
         except ValueError:
             findings.append("table: bad SWI literal for %s: %r" % (name, swi_text))
+            swi = None
+        actual[name] = (kind, swi, mask, planner)
 
     for name in sorted(set(expected) - set(actual)):
         findings.append("table: missing service: %s" % name)
     for name in sorted(set(actual) - set(expected)):
         findings.append("table: extra service: %s" % name)
     for name in sorted(set(expected) & set(actual)):
-        if expected[name] != actual[name]:
+        exp_kind, exp_swi = expected[name]
+        act_kind, act_swi, _mask, _planner = actual[name]
+        if exp_kind != act_kind:
             findings.append(
-                "table: wrong SWI number for %s: %d != %d"
-                % (name, actual[name], expected[name]))
-
-    cpuset = [row for row in rows if row[0] == "cpuset"]
-    if not cpuset:
-        findings.append("table: cpuset row is missing")
-    else:
-        _name, swi_text, mask = cpuset[0]
-        try:
-            if parse_swi(swi_text) != 11:
-                findings.append("table: cpuset SWI is not 11")
-        except ValueError:
-            findings.append("table: cpuset SWI literal is malformed")
-        if mask != "GBL_HLE_SERVICE_CPUSET":
+                "table: kind mismatch for %s: %s != %s"
+                % (name, act_kind, exp_kind))
+        if exp_kind == "swi" and act_swi != exp_swi:
             findings.append(
-                "table: cpuset mask token is %r, expected GBL_HLE_SERVICE_CPUSET"
-                % mask)
+                "table: wrong SWI number for %s: %s != %s"
+                % (name, act_swi, exp_swi))
+        if exp_kind == "irq" and act_swi is not None:
+            findings.append("table: irq row %s carries an SWI number" % name)
 
-    if mask_shift(mask_text) != 0:
-        findings.append(
-            "mask: GBL_HLE_SERVICE_CPUSET is bit %d, expected bit 0"
-            % mask_shift(mask_text))
+    for name, (_kind, _swi, mask, planner) in actual.items():
+        expected_mask = "GBL_HLE_SERVICE_%s" % name.upper()
+        if mask != expected_mask:
+            findings.append(
+                "table: %s mask token is %r, expected %s"
+                % (name, mask, expected_mask))
+        if name in MASK_BITS:
+            shift = mask_shift(mask_text, name)
+            if shift is None:
+                findings.append(
+                    "mask: GBL_HLE_SERVICE_%s definition is missing"
+                    % name.upper())
+            elif shift != MASK_BITS[name]:
+                findings.append(
+                    "mask: GBL_HLE_SERVICE_%s is bit %d, expected bit %d"
+                    % (name.upper(), shift, MASK_BITS[name]))
+        else:
+            findings.append("mask: no pinned bit for service %s" % name)
+        expected_planner = (CPUSET_PLANNER if name == "cpuset"
+                            else NONE_PLANNER)
+        if planner != expected_planner:
+            findings.append(
+                "table: %s planner tag is %r, expected %r"
+                % (name, planner, expected_planner))
 
     if cpu_text is not None:
         cpuset_entry = None
@@ -188,11 +230,17 @@ class HleParityTests(unittest.TestCase):
 
     def test_extra_service_fails(self) -> None:
         table = edit(real(HEADER),
-                     "X(cpuset, 11u, GBL_HLE_SERVICE_CPUSET)",
-                     "X(cpuset, 11u, GBL_HLE_SERVICE_CPUSET) \\\n"
-                     "    X(fastset, 12u, GBL_HLE_SERVICE_CPUSET)")
+                     "X(cpuset, swi, 11u, GBL_HLE_SERVICE_CPUSET, cpuset)",
+                     "X(cpuset, swi, 11u, GBL_HLE_SERVICE_CPUSET, cpuset) \\\n"
+                     "    X(fastset, swi, 12u, GBL_HLE_SERVICE_CPUSET, none)")
         findings = check_parity(table, real(CONTRACT), real(MASK_HEADER))
         self.assertTrue(any("extra service: fastset" in finding
+                            for finding in findings), findings)
+
+    def test_wrong_kind_fails(self) -> None:
+        table = edit(real(HEADER), "X(cpuset, swi, 11u", "X(cpuset, irq, 11u")
+        findings = check_parity(table, real(CONTRACT), real(MASK_HEADER))
+        self.assertTrue(any("kind mismatch for cpuset" in finding
                             for finding in findings), findings)
 
     def test_wrong_swi_number_fails(self) -> None:
@@ -202,8 +250,8 @@ class HleParityTests(unittest.TestCase):
                             for finding in findings), findings)
 
     def test_wrong_mask_token_fails(self) -> None:
-        table = edit(real(HEADER), "GBL_HLE_SERVICE_CPUSET)",
-                     "GBL_HLE_SERVICE_OTHER)")
+        table = edit(real(HEADER), "GBL_HLE_SERVICE_CPUSET, cpuset)",
+                     "GBL_HLE_SERVICE_OTHER, cpuset)")
         findings = check_parity(table, real(CONTRACT), real(MASK_HEADER))
         self.assertTrue(any("cpuset mask token" in finding
                             for finding in findings), findings)
@@ -212,6 +260,19 @@ class HleParityTests(unittest.TestCase):
         mask = edit(real(MASK_HEADER), "UINT32_C(1u << 0)", "UINT32_C(1u << 1)")
         findings = check_parity(real(HEADER), real(CONTRACT), mask)
         self.assertTrue(any("expected bit 0" in finding
+                            for finding in findings), findings)
+
+    def test_cpufastset_mask_bit_fails(self) -> None:
+        mask = edit(real(MASK_HEADER), "UINT32_C(1u << 1)", "UINT32_C(1u << 2)")
+        findings = check_parity(real(HEADER), real(CONTRACT), mask)
+        self.assertTrue(any("expected bit 1" in finding
+                            for finding in findings), findings)
+
+    def test_wrong_planner_fails(self) -> None:
+        table = edit(real(HEADER), "GBL_HLE_SERVICE_CPUFASTSET, none)",
+                     "GBL_HLE_SERVICE_CPUFASTSET, cpuset)")
+        findings = check_parity(table, real(CONTRACT), real(MASK_HEADER))
+        self.assertTrue(any("cpufastset planner tag" in finding
                             for finding in findings), findings)
 
     def test_malformed_table_row_fails(self) -> None:
