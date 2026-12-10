@@ -152,4 +152,5 @@ Deferred; not in the current roadmap.
 ---
 
 *Requirements defined: 2026-12-09*
-*Last updated: 2026-12-09 after v15.0 milestone start*
+*Last updated: 2026-12-10 after the Phase 55 close-out; HLE-25 remains Pending
+`blocking-human`*

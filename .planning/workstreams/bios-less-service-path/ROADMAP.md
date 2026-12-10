@@ -12,7 +12,7 @@
 - [x] **Phase 52: Halt and IntrWait/VBlankIntrWait** - Map `Halt` to the existing HALTED state, implement the flag-word wait that lets the guest handler run, and give each SWI its own planner (completed 2026-12-10)
 - [x] **Phase 53: CpuFastSet and Runner/Result/Evidence Integration** - Dedicated `CpuFastSet` decode plus owned synthetic service ROMs, evidence rows, and the installed-consumer check (completed 2026-12-10)
 - [ ] **Phase 54: Visible RetroArch Session and Golden Sun Replay** - `gamebloke_hle` core option, fresh-frame and input-response proof, an owner RetroArch session, and the local Golden Sun replay
-- [ ] **Phase 55: Re-profile, jsmolka, libfuturo, and Close-out** - Characterization re-profile, jsmolka pass counts, the libfuturo adapter prototype, and the v15.0 evidence ceiling
+- [x] **Phase 55: Re-profile, jsmolka, libfuturo, and Close-out** - Characterization re-profile, jsmolka pass counts, the libfuturo adapter prototype, and the v15.0 evidence ceiling (completed 2026-12-10)
 
 <details>
 <summary>✅ v14.0 BIOS-Less Service Path (Phases 45-49) — SHIPPED 2026-12-09</summary>
@@ -144,7 +144,7 @@ Plans:
 - [x] 55-05-PLAN.md — v15.0 evidence ceiling and hermetic gate (HLE-30)
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 55-06-PLAN.md — v15.0 close-out docs and state (HLE-30)
+- [x] 55-06-PLAN.md — v15.0 close-out docs and state (HLE-30)
 
 **Cross-cutting constraints:** <!-- gsd:generated -->
 - No tag, release, or publication is created, and `profiles/agb.json` remains unchanged at the v16 pin.
@@ -183,4 +183,4 @@ Phases execute in numeric order: 50 → 51 → 52 → 53 → 54 → 55
 | 52. Halt and IntrWait/VBlankIntrWait | 4/4 | Complete    | 2026-12-10 |
 | 53. CpuFastSet and Runner/Result/Evidence Integration | 4/4 | Complete    | 2026-12-10 |
 | 54. Visible RetroArch Session and Golden Sun Replay | 6/6 | In Progress | - |
-| 55. Re-profile, jsmolka, libfuturo, and Close-out | 5/6 | In Progress | - |
+| 55. Re-profile, jsmolka, libfuturo, and Close-out | 5/6 | In Progress |  |

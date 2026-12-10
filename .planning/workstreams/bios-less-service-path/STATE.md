@@ -4,17 +4,17 @@ milestone: v15.0
 milestone_name: First Visible Session
 current_phase: 55
 current_phase_name: Re-profile, jsmolka, libfuturo, and Close-out
-status: executing
-stopped_at: Completed 55-05-PLAN.md
-last_updated: "2026-12-10T21:20:28.127Z"
+status: verifying
+stopped_at: Completed 55-06-PLAN.md
+last_updated: "2026-12-10T21:40:00.000Z"
 last_activity: 2026-12-10
-last_activity_desc: Phase 55 execution started
-state_head: 829a4a2912068a7965073706427654ea36ca5117
+last_activity_desc: Phase 55 close-out recorded; milestone awaits HLE-25 and audit
+state_head: 3a3c4d74899add3cca43c1f577d780b576220c8f
 progress:
   total_phases: 6
-  completed_phases: 4
+  completed_phases: 5
   total_plans: 30
-  completed_plans: 29
+  completed_plans: 30
 ---
 
 # Project State
@@ -30,12 +30,12 @@ behavior — and every result says exactly what it proves and what it does not.
 
 ## Current Position
 
-Phase: 55 (Re-profile, jsmolka, libfuturo, and Close-out) — EXECUTING
+Phase: 55 (Re-profile, jsmolka, libfuturo, and Close-out) — COMPLETE
 Plan: 6 of 6
-Status: Ready to execute
-Last activity: 2026-12-10 — Phase 55 execution started
+Status: Complete; the milestone awaits the HLE-25 owner session and /gsd-audit-milestone
+Last activity: 2026-12-10 — Phase 55 close-out recorded
 
-Progress: [███████░░░] 67% (0/6 phases, 0 plans)
+Progress: [████████░░] 83% (5/6 phases, 30/30 plans)
 
 
 ## Performance Metrics
@@ -82,6 +82,7 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 | Phase 55 P03 | 2min | 2 tasks | 6 files |
 | Phase 55 P04 | 2min | 2 tasks | 23 files |
 | Phase 55 P05 | 8min | 2 tasks | 7 files |
+| Phase 55 P06 | 15min | 2 tasks | 4 files |
 
 ## Blockers/Concerns
 
@@ -99,6 +100,9 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
   patched Arkanoid fixture; a target remains a decision for a later milestone.
 - **libfuturo extension requests — OPEN owner gate:** draft the 16-bit video and
   intra-advance input requests; filing them is external publication.
+- **HLE-25 owner session — OPEN `blocking-human`:** the permitted-host RetroArch
+  session has not run; the v15.0 milestone is not complete until it does and
+  `/gsd-verify-work 54` passes.
 
 ## Accumulated Context
 
@@ -209,17 +213,18 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T21:20:27.850Z
-Stopped at: Completed 55-05-PLAN.md
+Last session: 2026-12-10T21:40:00.000Z
+Stopped at: Completed 55-06-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
 
-- Owner: confirm a real-time target and regression bar (open gate; not required
-  for v15.0, which stays characterization-only).
-- Next: `/gsd-plan-phase 50` (Contract, Registry, Profile, and HLE Boot State).
-- Later owner gates: presentation/playability/real-time (Phase 54), libfuturo
-  extension-request filing (Phase 55), license/publication.
+- Owner: run the HLE-25 permitted-host RetroArch session, then run
+  `/gsd-verify-work 54`; the milestone stays open until it passes.
+- Next: `/gsd-audit-milestone` for v15.0 (do not declare the milestone complete
+  while HLE-25 is open).
+- Owner gates: real-time target and regression bar, libfuturo extension-request
+  filing, license/publication, and the Phase 54 replay filename policy question.
 
 ## Deferred Verification
 
