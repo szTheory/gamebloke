@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
 milestone: v14.0
-milestone_name: BIOS-Less Service Path
 status: Awaiting next milestone
 stopped_at: Phase 49 complete — all phases complete
-last_updated: "2026-12-10T02:19:09.285Z"
+last_updated: "2026-12-10T02:53:51.742Z"
 last_activity: 2026-12-09
-last_activity_desc: Milestone v14.0 completed and archived
-state_head: eaa36f0563124af22a5b1b2f44011ab99fb80f76
+last_activity_desc: "Milestone v14.0 shipped as PR #27"
+state_head: e2e181cbdc2aad0cfb5c72b11bd8e7a3c2b88cd3
 progress:
   total_phases: 5
   completed_phases: 5
   total_plans: 15
   completed_plans: 15
   percent: 100
+milestone_name: BIOS-Less Service Path
 current_phase: 49
 ---
 
@@ -33,7 +33,7 @@ behavior — and every result says exactly what it proves and what it does not.
 Phase: Milestone v14.0 complete
 Plan: —
 Status: Awaiting next milestone
-Last activity: 2026-12-09 — Milestone v14.0 completed and archived
+Last activity: 2026-12-09 -- Milestone v14.0 shipped as PR #27
 
 ## Performance Metrics
 
