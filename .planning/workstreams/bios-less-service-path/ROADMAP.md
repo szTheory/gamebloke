@@ -110,7 +110,15 @@ Plans:
   2. The `agb` v16 evidence is preserved, and the record claims no Nintendo BIOS equivalence, compatibility, accuracy, playability, real-time behavior, or presentation.
   3. Gate, hygiene, and diagnostic checks pass, and the `gates.phase44.trace.unit` timeout recalibration lands in a separate PR rather than mixed with HLE behavior.
   4. The milestone close-out produces no tag and no release, and the audit records the ceiling and the open owner gates (presentation/playability/real-time remain `blocking-human`).
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+**Wave 1**
+- [ ] 49-01-PLAN.md — Evidence ceiling record, hermetic gate, and targeted docs corrections (HLE-10)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 49-02-PLAN.md — Close-out workflows, no tag/release, and the tracked close-out record (HLE-10)
+- [ ] 49-03-PLAN.md — Separate phase44 trace timeout PR off origin/main (HLE-10)
 
 ## Progress
 
