@@ -73,7 +73,7 @@ sh scripts/play-hle-session-local.sh --smoke
 
 - `Gamebloke local BIOS-free .gba content loaded`
 - `Gamebloke marker hle-option value=agb-hle mask=0x0000003f boot_state=applied`
-- at least one `Gamebloke marker frame-observation ... fresh=1 capture_state=2 captured_rows=160`
+- at least one `Gamebloke marker frame-observation ... capture_state=2 captured_rows=160 fresh=1`
 
 It then asserts that the task-local `saves/` and `states/` directories are
 empty and contain no `.srm` or state file. If a save or state file appears, the
@@ -102,7 +102,7 @@ Fill these fields in `54-OWNER-SESSION.md` and set `status: observed`:
 | `host` | the permitted host and OS |
 | `retroarch_version` | the RetroArch version (target 1.22.2) |
 | `core_version` | the Gamebloke core version from Core Information |
-| `frame_observation` | the observed `frame-observation` marker (`fresh=1 capture_state=2 captured_rows=160`) |
+| `frame_observation` | the observed `frame-observation` marker (`capture_state=2 captured_rows=160 fresh=1`) |
 | `input_response` | that the held-input frame visibly differs from the no-input frame |
 | `save_evidence` | that `saves/` and `states/` stayed empty |
 | `presentation` | what the owner saw, as an observation only |

@@ -199,7 +199,7 @@ if [ "$mode" = smoke ]; then
     if [ -f "$log_file" ] && [ -f "$screenshot" ] &&
        grep -q 'Gamebloke local BIOS-free .gba content loaded' "$log_file" &&
        grep -q 'Gamebloke marker hle-option value=agb-hle mask=0x0000003f boot_state=applied' "$log_file" &&
-       grep -qE 'Gamebloke marker frame-observation .*fresh=1 capture_state=2 captured_rows=160' "$log_file"; then
+       grep -qE 'Gamebloke marker frame-observation .*capture_state=2 captured_rows=160 fresh=1' "$log_file"; then
       leftover=$(find "$retroarch_dir/saves" "$retroarch_dir/states" -type f | head -n 1)
       if [ -n "$leftover" ]; then
         printf 'play-hle-session-local: save or state file appeared during the run: %s\n' \
