@@ -201,3 +201,15 @@ Resume file: None
 - Next: `/gsd-plan-phase 50` (Contract, Registry, Profile, and HLE Boot State).
 - Later owner gates: presentation/playability/real-time (Phase 54), libfuturo
   extension-request filing (Phase 55), license/publication.
+
+## Deferred Verification
+
+| Phase | State | Resume |
+|-------|-------|--------|
+| 54 | verification_deferred_human | /gsd-verify-work 54 |
+
+Phase 54's automated verification passed (11/12 must-haves; 1336/1336
+regression tests). The one open item is HLE-25, the owner-run RetroArch session
+on a permitted macOS host; `54-OWNER-SESSION.md` remains `status: blocking-human`.
+The phase is left at `human_needed` and is NOT marked complete until the owner
+runs the session and `/gsd-verify-work 54` passes.
