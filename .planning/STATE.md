@@ -4,17 +4,17 @@ milestone: v15.0
 milestone_name: First Visible Session
 current_phase: 50
 current_phase_name: Contract, Registry, Profile, and HLE Boot State
-status: executing
-stopped_at: Completed 50-05-PLAN.md
-last_updated: "2026-12-10T06:59:53.515Z"
+status: verifying
+stopped_at: Completed 50-06-PLAN.md
+last_updated: "2026-12-10T07:09:10.561Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 50 execution started
-state_head: 15139022d8e987f78c5f530959cbcdebe92fcb11
+state_head: 6d2b29bfea5d6eae909869bbf94d85fa47317c03
 progress:
   total_phases: 6
   completed_phases: 0
   total_plans: 6
-  completed_plans: 5
+  completed_plans: 6
 ---
 
 # Project State
@@ -32,7 +32,7 @@ behavior — and every result says exactly what it proves and what it does not.
 
 Phase: 50 (Contract, Registry, Profile, and HLE Boot State) — EXECUTING
 Plan: 6 of 6
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-10 — Phase 50 execution started
 
 Progress: [░░░░░░░░░░] 0% (0/6 phases, 0 plans)
@@ -64,6 +64,7 @@ Progress: [░░░░░░░░░░] 0% (0/6 phases, 0 plans)
 | Phase 50 P03 | 6min | 3 tasks | 5 files |
 | Phase 50 P04 | 7min | 2 tasks | 8 files |
 | Phase 50 P05 | 6 min | 1 tasks | 5 files |
+| Phase 50 P06 | 8min | 3 tasks | 7 files |
 
 ## Blockers/Concerns
 
@@ -141,6 +142,10 @@ Progress: [░░░░░░░░░░] 0% (0/6 phases, 0 plans)
 - [Phase 50]: The boot-state value check runs from gbl__profile_required_fields and is gated on a non-empty hle.services array, so agb v16 skips it and the required-fields-only negatives still reach it.
 - [Phase 50]: The equivalence label gets its own reason code so an unnegated Nintendo BIOS claim is reported as bad-bios-boot-state-equivalence, not a generic value mismatch.
 - [Phase 50]: The doc sync compares the whole pinned ## BIOS boot state table exactly, so a stale value, a missing section, or an extra row all report doc-bios-boot-state-mismatch.
+- [Phase 50]: The boot state is applied by an explicit gbl_machine_apply_hle_boot_state, never as a side effect of gbl_machine_set_hle_services, so low-level CPU tests that set only the mask keep their state.
+- [Phase 50]: The apply refuses a null, uninitialized, clocked, or retired machine without mutation, pinning the reset/ROM-load window.
+- [Phase 50]: The runner calls the apply only when the installed mask is nonzero, so the mask-0 no-BIOS path is untouched.
+- [Phase 50]: gates.hle.parity.unit parses the five C boot-state constants and the profile bios_boot_state object, requiring equal values and zero flag-word and handler-pointer values.
 
 ### Pending Todos
 
@@ -148,8 +153,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T06:59:53.494Z
-Stopped at: Completed 50-05-PLAN.md
+Last session: 2026-12-10T07:09:10.543Z
+Stopped at: Completed 50-06-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
