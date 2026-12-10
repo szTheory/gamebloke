@@ -10,7 +10,7 @@
 - [x] **Phase 50: Contract, Registry, Profile, and HLE Boot State** - Extend the closed HLE registry with an explicit `kind`, the new services, a bounded provider-list parser, `agb-hle` v2, and the project-selected BIOS boot state (completed 2026-12-10)
 - [x] **Phase 51: IRQ Trampoline** - Enter IRQ mode, push `{r0-r3,r12,lr}`, dispatch to the guest handler at `0x03007FFC`, and return through a sentinel, with mask 0 byte-identical (completed 2026-12-10)
 - [x] **Phase 52: Halt and IntrWait/VBlankIntrWait** - Map `Halt` to the existing HALTED state, implement the flag-word wait that lets the guest handler run, and give each SWI its own planner (completed 2026-12-10)
-- [ ] **Phase 53: CpuFastSet and Runner/Result/Evidence Integration** - Dedicated `CpuFastSet` decode plus owned synthetic service ROMs, evidence rows, and the installed-consumer check
+- [x] **Phase 53: CpuFastSet and Runner/Result/Evidence Integration** - Dedicated `CpuFastSet` decode plus owned synthetic service ROMs, evidence rows, and the installed-consumer check (completed 2026-12-10)
 - [ ] **Phase 54: Visible RetroArch Session and Golden Sun Replay** - `gamebloke_hle` core option, fresh-frame and input-response proof, an owner RetroArch session, and the local Golden Sun replay
 - [ ] **Phase 55: Re-profile, jsmolka, libfuturo, and Close-out** - Characterization re-profile, jsmolka pass counts, the libfuturo adapter prototype, and the v15.0 evidence ceiling
 
@@ -86,7 +86,7 @@ Plans:
   2. Owned synthetic service ROMs and evidence rows cover the batch in public CI, with a mask-0 control.
   3. An installed-consumer/relocation check proves the profile and claim survive install.
   4. Public CI uses only owned synthetic content — no BIOS bytes, save files, or private content.
-**Plans**: 4/4 plans executed
+**Plans**: 4/4 plans complete
 - [x] 53-01-PLAN.md
 - [x] 53-02-PLAN.md
 - [x] 53-03-PLAN.md
@@ -148,6 +148,6 @@ Phases execute in numeric order: 50 → 51 → 52 → 53 → 54 → 55
 | 50. Contract, Registry, Profile, and HLE Boot State | 6/6 | Complete    | 2026-12-10 |
 | 51. IRQ Trampoline | 4/4 | Complete    | 2026-12-10 |
 | 52. Halt and IntrWait/VBlankIntrWait | 4/4 | Complete    | 2026-12-10 |
-| 53. CpuFastSet and Runner/Result/Evidence Integration | 4/4 | In Progress | - |
+| 53. CpuFastSet and Runner/Result/Evidence Integration | 4/4 | Complete    | 2026-12-10 |
 | 54. Visible RetroArch Session and Golden Sun Replay | 0/TBD | Not started | - |
 | 55. Re-profile, jsmolka, libfuturo, and Close-out | 0/TBD | Not started | - |
