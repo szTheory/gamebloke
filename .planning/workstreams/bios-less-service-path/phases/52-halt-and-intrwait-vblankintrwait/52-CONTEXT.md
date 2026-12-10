@@ -48,7 +48,7 @@ does not implement `CpuFastSet` (Phase 53) or the visible session (Phase 54).
   dispatch seam used by every service.
 
 ### Decided autonomously
-- [Tests] Q: "How is the flag word seeded?" → Selected: "the synthetic handler increments a memory counter and ORs the serviced bit into 0x03007FF8" — cheap to undo: test-only.
+- [Tests] Q: "How is the flag word seeded?" → Selected: "the synthetic handler increments a memory counter and stores the serviced halfword into 0x03007FF8" — cheap to undo: test-only. The pre-clear removes the serviced bit before the wait, so the store is equivalent to ORing the serviced bit into the flag word for this test.
 - [Timeout] Q: "What bounds a hung wait?" → Selected: "the existing unit/cycle budget, surfaced as a named wait-timeout stop" — cheap to undo: internal policy.
 - [VBlank] Q: "Separate service or wrapper?" → Selected: "VBlankIntrWait delegates to IntrWait(1,1)" — cheap to undo: internal code.
 

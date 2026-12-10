@@ -38,10 +38,14 @@ created: "2026-12-10"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| TBD | TBD | TBD | HLE-18 | T-52-01 | `Halt` enters HALTED, wakes on `(IE & IF) != 0` independent of IME/CPSR.I, preserves IF | unit | `build/ci/cpu_test hle.wait` | ❌ Wave 0 | ⬜ pending |
-| TBD | TBD | TBD | HLE-19 | T-52-02 | `IntrWait` preserves CPSR.I, forces IME=1, waits on the flag word with the handler running, clears matched bits, completes `r0=0`; VBlank is `IntrWait(1,1)` | unit | `build/ci/cpu_test hle.wait` | ❌ Wave 0 | ⬜ pending |
-| TBD | TBD | TBD | HLE-20 | T-52-03 | Per-service plan/executor dispatch; `cpuset` byte-identical; registry planner tags pinned | unit + gate | `build/ci/cpu_test hle`, `build/ci/cpu_test hle.irq`, `ctest --test-dir build/ci -R "gates\.hle\.parity\.unit"` | ✅ existing | ⬜ pending |
-| TBD | TBD | TBD | HLE-20 | T-52-04 | Evidence manifest/inventory registration | gate | `ctest --test-dir build/ci -R "gates\.hle\.evidence\.unit"` | ✅ existing | ⬜ pending |
+| T1 | 52-01 | 1 | HLE-18 | T-52-01 | Halt dispatches through its planner tag; mask 0 keeps the SVC path; an unknown service takes the named terminal stop | unit | `build/ci/cpu_test hle.wait`, `build/ci/cpu_test hle`, `build/ci/cpu_test hle.irq` | new | ⬜ pending |
+| T2 | 52-01 | 1 | HLE-18, HLE-20 | T-52-02 | Halt immediate-pending leaves IF unchanged; mask-zero control; evidence manifest lists `cpu.hle.wait` | unit + gate | `build/ci/cpu_test hle.wait`, `ctest --test-dir build/ci -R "gates\.hle\.evidence\.unit"` | new | ⬜ pending |
+| T1 | 52-02 | 2 | HLE-19 | T-52-03, T-52-05 | IntrWait/VBlank plan and executor; 16-bit flag-word contract preserving the upper halfword; IME written through a data slot | unit | `build/ci/cpu_test hle`, `build/ci/cpu_test hle.irq` | new | ⬜ pending |
+| T2 | 52-02 | 2 | HLE-19, HLE-20 | T-52-04 | Post-sampler completion; serviceability gate (CPSR.I, IME, or empty pipeline) reaches the bounded timeout instead of spinning | unit | `build/ci/cpu_test hle.wait`, `build/ci/cpu_test hle.determinism` | new | ⬜ pending |
+| T1 | 52-03 | 3 | HLE-20 | T-52-06 | `intrwait_active`/`intrwait_flags` in canonical equality, direct-start, digest, and CHECK_CPU_FIELD | unit | `build/ci/cpu_test hle.wait`, `build/ci/cpu_test hle.determinism` | existing | ⬜ pending |
+| T2 | 52-03 | 3 | HLE-20 | T-52-06 | Parity PLANNERS mapping pins halt, intrwait, vblankintrwait; three wrong-tag controls; CpuSet suites unchanged | gate | `ctest --test-dir build/ci -R "gates\.hle\.parity\.unit"`, `build/ci/cpu_test hle` | existing | ⬜ pending |
+| T1 | 52-04 | 4 | HLE-18, HLE-19, HLE-20 | T-52-07 | Contract return text describes implemented behavior and keeps the evidence ceiling | gate | `ctest --test-dir build/ci -R "hle\.lint\|gates\.hle\.parity\.unit\|gates\.hle\.evidence\.unit"`, text greps | existing | ⬜ pending |
+| T2 | 52-04 | 4 | HLE-18, HLE-19, HLE-20 | T-52-07 | Profile narrative names the implemented waits and cpufastset as remaining; no new claim | gate | `ctest --test-dir build/ci -R "profile\.lint\.agb-hle\|gates\.hle\.evidence\.unit"`, text greps | existing | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 

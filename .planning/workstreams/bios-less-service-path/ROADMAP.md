@@ -70,7 +70,12 @@ Plans:
   1. `Halt` maps to the existing HALTED state, wakes on `(IE & IF) != 0` independent of `IME` and `CPSR.I`, returns immediately when an interrupt is already pending, and does not clear `IF`.
   2. `IntrWait` preserves the caller's `CPSR.I`, does not set `IE`, forces `IME=1`, waits on the 16-bit flag word at `0x03007FF8` while the guest handler runs, clears matched bits on return, and completes the `r0=0` immediate case; `VBlankIntrWait` is `IntrWait(1, 1)`.
   3. Each service gets its own SWI plan and executor, the wait-completion check runs after handler return and before decode, and `cpuset` stays byte-identical.
-**Plans**: TBD
+**Plans:** 4 plans
+Plans:
+- [ ] 52-01-PLAN.md — Halt end to end through per-service planner dispatch (wave 1)
+- [ ] 52-02-PLAN.md — IntrWait/VBlankIntrWait flag-word wait and bounded timeout (wave 2)
+- [ ] 52-03-PLAN.md — canonical wait-state coverage and parity planner mapping (wave 3)
+- [ ] 52-04-PLAN.md — contract return text and profile narrative (wave 4)
 
 ### Phase 53: CpuFastSet and Runner/Result/Evidence Integration
 **Goal**: `CpuFastSet` lands with its own decode and register policy, and the batch's evidence is integrated end to end through owned synthetic service ROMs, evidence rows, public CI, and an installed-consumer/relocation check — all with owned synthetic content only.

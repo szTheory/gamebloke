@@ -735,9 +735,9 @@ control when the IRQ becomes pending without a timer/PPU event.
 | A10 | `profiles/agb-hle.json` stays unchanged; wait semantics live in the contract return text and the profile narrative. | Recommended structure | Changing the profile policy table would require a matching doc-table update. |
 | A11 | Golden Sun's handler writes `0x03007FF8`; unverified. | Open Questions | If it does not, `VBlankIntrWait` hangs and the next stop must be recorded honestly (Phase 54). |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Zero `r1` mask policy**
+1. **Zero `r1` mask policy** (RESOLVED)
    - What we know: GBATEK says only the low 16 bits are meaningful; the project
      implements IF/IE bits `0x3FFF`. A zero mask can never complete.
    - What's unclear: whether a zero mask should be a named refusal or a bounded
@@ -745,7 +745,7 @@ control when the IRQ becomes pending without a timer/PPU event.
    - Recommendation: bounded timeout (reuses the existing budget mechanism, no
      new enum); document it in the contract return text.
 
-2. **Wait inside an IRQ handler**
+2. **Wait inside an IRQ handler** (RESOLVED)
    - What we know: the handler runs with `irq_trampoline_active=true`; the
      completion check is gated off during that window.
    - What's unclear: whether to refuse it with `GBL_CPU_STOP_HLE_IRQ_NESTED` or
@@ -753,7 +753,7 @@ control when the IRQ becomes pending without a timer/PPU event.
    - Recommendation: document it as unsupported and bounded; do not add a new
      stop reason in this phase.
 
-3. **Halt immediate-pending observability**
+3. **Halt immediate-pending observability** (RESOLVED)
    - What we know: both "skip HALTED" and "set HALTED, wake pending" satisfy the
      contract.
    - What's unclear: whether the test should assert `power_cause = WAKE_PENDING`
@@ -762,7 +762,7 @@ control when the IRQ becomes pending without a timer/PPU event.
      `wait_cycles == 0` and `IF` unchanged; the existing `wait_halted` pending
      branch still covers externally-set HALTED machines.
 
-4. **Golden Sun handler behavior**
+4. **Golden Sun handler behavior** (RESOLVED)
    - What we know: the local replay's handler pointer and flag-word behavior are
      unverified (SUMMARY.md gaps).
    - What's unclear: whether the handler writes `0x03007FF8`.
@@ -770,7 +770,7 @@ control when the IRQ becomes pending without a timer/PPU event.
      `IF` must hang/time out, and Phase 54 records the next stop rather than
      synthesizing the write.
 
-5. **Profile policy field for IntrWait**
+5. **Profile policy field for IntrWait** (RESOLVED)
    - What we know: `irq_input_power_policy` already pins `halt_wake_condition`,
      `halt_wake_mask_independent`, `timeout_policy`, and `timeout_reason_code`.
    - What's unclear: whether a future phase wants explicit `intrwait_*` fields.
