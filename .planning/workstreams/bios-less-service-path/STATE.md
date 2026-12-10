@@ -5,16 +5,16 @@ milestone_name: First Visible Session
 current_phase: 54
 current_phase_name: Visible RetroArch Session and Golden Sun Replay
 status: executing
-stopped_at: Completed 54-02-PLAN.md
-last_updated: "2026-12-10T17:41:36.774Z"
+stopped_at: Completed 54-03-PLAN.md
+last_updated: "2026-12-10T18:04:02.597Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 54 execution started
-state_head: e4dc108412ae1416bbd2b8037ad63ec7741d0ec8
+state_head: 4e3170801f598b7c94621c2013a5a41b79bf46ed
 progress:
   total_phases: 6
   completed_phases: 4
   total_plans: 24
-  completed_plans: 21
+  completed_plans: 22
 ---
 
 # Project State
@@ -31,7 +31,7 @@ behavior — and every result says exactly what it proves and what it does not.
 ## Current Position
 
 Phase: 54 (Visible RetroArch Session and Golden Sun Replay) — EXECUTING
-Plan: 5 of 6
+Plan: 6 of 6
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 54 execution started
 
@@ -74,6 +74,7 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 | Phase 54 P01 | 3min | 2 tasks | 4 files |
 | Phase 54 P05 | 9min | 2 tasks | 6 files |
 | Phase 54 P02 | 3min | 3 tasks | 2 files |
+| Phase 54 P03 | 17min | 3 tasks | 8 files |
 
 ## Blockers/Concerns
 
@@ -175,6 +176,8 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 - [Phase 54]: Phase 54-05: raw result JSON and trace stay in ignored local evidence; the tracked record omits the ROM and input digests
 - [Phase 54]: Phase 54-02: gamebloke_hle maps empty/unset/none to mask 0 and agb-hle to GBL_HLE_SERVICE_MASK_ALL; any other non-empty value refuses the load with fixed text and destroys the machine
 - [Phase 54]: Phase 54-02: the reset re-apply runs after the terminal-flag clear so a refusal's sticky flag survives; copy/delivery stay byte-identical and the frame-observation marker is the freshness authority
+- [Phase 54]: Phase 54-03: the HLE session consumer (v2/v0 option, reset, hold-A) landed whole in Task 1, so Tasks 2-3 are gate/oracle/controls-only; freshness is judged only from the frame-observation marker
+- [Phase 54]: Phase 54-03: the input proof compares the final frame hash across enabled no-input vs held reports; the input-disabled control must keep its final hash, and the offline twin proves all 29 judge rules can fail
 
 ### Pending Todos
 
@@ -182,8 +185,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T17:41:36.585Z
-Stopped at: Completed 54-02-PLAN.md
+Last session: 2026-12-10T18:04:02.387Z
+Stopped at: Completed 54-03-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
