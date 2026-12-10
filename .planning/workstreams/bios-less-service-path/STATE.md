@@ -5,16 +5,16 @@ milestone_name: First Visible Session
 current_phase: 51
 current_phase_name: IRQ Trampoline
 status: executing
-stopped_at: Completed 51-01-PLAN.md
-last_updated: "2026-12-10T09:30:26.727Z"
+stopped_at: Completed 51-02-PLAN.md
+last_updated: "2026-12-10T09:45:15.495Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 51 execution started
-state_head: 566f19f0dba9be3e9e9a094ee69482d6824a712b
+state_head: 2bd6d9876a25175e0fc776994addae056c3ff809
 progress:
   total_phases: 6
   completed_phases: 1
   total_plans: 10
-  completed_plans: 7
+  completed_plans: 8
 ---
 
 # Project State
@@ -31,7 +31,7 @@ behavior — and every result says exactly what it proves and what it does not.
 ## Current Position
 
 Phase: 51 (IRQ Trampoline) — EXECUTING
-Plan: 2 of 4
+Plan: 3 of 4
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 51 execution started
 
@@ -60,6 +60,7 @@ Progress: [██░░░░░░░░] 17% (0/6 phases, 0 plans)
 | Phase 49 P02 | 11m25s | 2 tasks | 4 files |
 | Phase 49 P03 | 2m46s | 1 tasks | 2 files |
 | Phase 51 P01 | 11min | 2 tasks | 7 files |
+| Phase 51 P02 | 10 min | 2 tasks | 7 files |
 
 ## Blockers/Concerns
 
@@ -126,6 +127,8 @@ Progress: [██░░░░░░░░] 17% (0/6 phases, 0 plans)
 - [Phase 51]: The IRQ entry charges one internal cycle through unit.internal_cycles; the six frame writes and six epilogue reads are normal bus data slots so the time components reconcile
 - [Phase 51]: Epilogue register effects pin GBL_CPU_MODE_IRQ literally because SUBS PC, LR, #4 restores CPSR from SPSR_irq before the sentinel gate fires
 - [Phase 51]: The trampoline never acknowledges IF or writes 0x03007FF8; tests clear IF to simulate the guest handler's ack before the resume run
+- [Phase 51]: IRQ handler pointer validation classifies zero/BIOS/IO/unaligned/unmapped/ROM-tail with distinct named stops before any fetch or write; bit 0 forces ARM and bit 1 is an unaligned stop.
+- [Phase 51]: A re-entrant IRQ is refused with hle-irq-nested before the pointer read or stack touch, preserving SPSR_irq, LR_irq, and the frame.
 
 ### Pending Todos
 
@@ -133,8 +136,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T09:30:26.677Z
-Stopped at: Completed 51-01-PLAN.md
+Last session: 2026-12-10T09:45:15.445Z
+Stopped at: Completed 51-02-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

@@ -56,9 +56,9 @@ Plans:
   2. The trampoline does not acknowledge `IF`, does not write `0x03007FF8`, does not set `IME` or `IE`, and does not install a default handler.
   3. Handler pointers that are zero, in BIOS/unused or I/O space, unaligned, or unmapped produce a distinct named terminal HLE stop; all four documented return forms are intercepted; a nested entry is refused or bounded with a named stop.
   4. The trampoline matrix (four return forms, pointer classes, Thumb bit, nested policy) and a mask-0 negative control pass, with trace and instruction counts stable; with the IRQ bit clear the `no-bios-irq` stop remains byte-identical.
-**Plans**: 1/4 plans executed
+**Plans**: 2/4 plans executed
 - [x] 51-01-PLAN.md
-- [ ] 51-02-PLAN.md
+- [x] 51-02-PLAN.md
 - [ ] 51-03-PLAN.md
 - [ ] 51-04-PLAN.md
 
@@ -137,7 +137,7 @@ Phases execute in numeric order: 50 → 51 → 52 → 53 → 54 → 55
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 50. Contract, Registry, Profile, and HLE Boot State | 6/6 | Complete    | 2026-12-10 |
-| 51. IRQ Trampoline | 1/4 | In Progress | - |
+| 51. IRQ Trampoline | 2/4 | In Progress | - |
 | 52. Halt and IntrWait/VBlankIntrWait | 0/TBD | Not started | - |
 | 53. CpuFastSet and Runner/Result/Evidence Integration | 0/TBD | Not started | - |
 | 54. Visible RetroArch Session and Golden Sun Replay | 0/TBD | Not started | - |
