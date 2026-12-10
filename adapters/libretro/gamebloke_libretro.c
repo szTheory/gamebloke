@@ -29,6 +29,8 @@ static bool gbl_retro_have_frame;
 static bool gbl_retro_terminal_reported;
 static bool gbl_retro_delivery_marker_reported;
 static bool gbl_retro_complete_marker_reported;
+static uint32_t gbl_retro_hle_mask;
+static uint64_t gbl_retro_run_index;
 static int16_t gbl_retro_audio_queue[GBL_RETRO_AUDIO_QUEUE_FRAMES * 2u];
 static int16_t gbl_retro_audio_batch_buffer[
     GBL_RETRO_AUDIO_QUEUE_FRAMES * 2u];
@@ -66,6 +68,72 @@ static struct retro_input_descriptor gbl_retro_input_descriptors[] = {
     { 0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_L, "GBA L" },
     { 0u, 0u, 0u, 0u, NULL }
 };
+
+static struct retro_core_option_v2_definition gbl_retro_option_defs[] = {
+    {
+        "gamebloke_hle",
+        "HLE services",
+        "HLE services",
+        "Install the project-selected HLE service mask after load; not Nintendo BIOS emulation. Restart content after changing.",
+        "Install the project-selected HLE service mask after load; not Nintendo BIOS emulation. Restart content after changing.",
+        NULL,
+        {
+            { "none", "None (BIOS-none)" },
+            { "agb-hle", "agb-hle (HLE services)" },
+            { NULL, NULL }
+        },
+        "none"
+    },
+    { 0 }
+};
+
+static struct retro_core_options_v2 gbl_retro_options = {
+    NULL,
+    gbl_retro_option_defs
+};
+
+static struct retro_variable gbl_retro_variables[] = {
+    { "gamebloke_hle", "HLE services; none|agb-hle" },
+    { NULL, NULL }
+};
+
+static void gbl_retro_register_hle_option(retro_environment_t callback)
+{
+    unsigned version = 0u;
+
+    if (callback == NULL) return;
+    if (!callback(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &version)) {
+        version = 0u;
+    }
+    if (version >= 2u) {
+        (void)callback(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2,
+                       &gbl_retro_options);
+    } else {
+        (void)callback(RETRO_ENVIRONMENT_SET_VARIABLES,
+                       gbl_retro_variables);
+    }
+}
+
+static bool gbl_retro_hle_option_mask(uint32_t *mask_out)
+{
+    struct retro_variable variable = { "gamebloke_hle", NULL };
+    const char *value = NULL;
+
+    *mask_out = 0u;
+    if (gbl_retro_environment == NULL) return true;
+    if (gbl_retro_environment(RETRO_ENVIRONMENT_GET_VARIABLE, &variable)) {
+        value = variable.value;
+    }
+    if (value == NULL || value[0] == '\0' || strcmp(value, "none") == 0) {
+        *mask_out = 0u;
+        return true;
+    }
+    if (strcmp(value, "agb-hle") == 0) {
+        *mask_out = GBL_HLE_SERVICE_MASK_ALL;
+        return true;
+    }
+    return false;
+}
 
 static void gbl_retro_message(enum retro_log_level level, const char *format,
                               ...)
@@ -225,6 +293,8 @@ static void gbl_retro_machine_destroy(void)
                               GBL_PPU_LINE_CYCLES;
     gbl_retro_have_frame = false;
     gbl_retro_terminal_reported = false;
+    gbl_retro_hle_mask = 0u;
+    gbl_retro_run_index = 0u;
     memset(gbl_retro_pixels, 0, sizeof(gbl_retro_pixels));
     gbl_retro_audio_clear(true);
 }
@@ -326,6 +396,7 @@ RETRO_API void retro_set_environment(retro_environment_t callback)
     }
     (void)callback(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS,
                    gbl_retro_input_descriptors);
+    gbl_retro_register_hle_option(callback);
 }
 
 RETRO_API void retro_set_video_refresh(retro_video_refresh_t callback)
@@ -614,6 +685,37 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     if (load.status != GBL_LOAD_STATUS_OK) {
         gbl_retro_machine_destroy();
         return false;
+    }
+    {
+        uint32_t hle_mask = 0u;
+
+        if (!gbl_retro_hle_option_mask(&hle_mask)) {
+            gbl_retro_message(RETRO_LOG_ERROR,
+                "Gamebloke refused load: gamebloke_hle value is not none or agb-hle.");
+            gbl_retro_machine_destroy();
+            return false;
+        }
+        if (gbl_machine_set_hle_services(gbl_retro_machine, hle_mask) !=
+            GBL_TIME_STATUS_OK) {
+            gbl_retro_message(RETRO_LOG_ERROR,
+                "Gamebloke refused load: HLE service mask was refused.");
+            gbl_retro_machine_destroy();
+            return false;
+        }
+        if (hle_mask != 0u &&
+            gbl_machine_apply_hle_boot_state(gbl_retro_machine) !=
+                GBL_TIME_STATUS_OK) {
+            gbl_retro_message(RETRO_LOG_ERROR,
+                "Gamebloke refused load: HLE boot state was refused.");
+            gbl_retro_machine_destroy();
+            return false;
+        }
+        gbl_retro_hle_mask = hle_mask;
+        gbl_retro_message(RETRO_LOG_DEBUG,
+            "Gamebloke marker hle-option value=%s mask=0x%08" PRIx32
+            " boot_state=%s",
+            hle_mask != 0u ? "agb-hle" : "none", hle_mask,
+            hle_mask != 0u ? "applied" : "not-applied");
     }
     gbl_retro_loaded = true;
     gbl_retro_next_deadline = (uint64_t)GBL_PPU_VISIBLE_LINES *
