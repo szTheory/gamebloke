@@ -5,16 +5,16 @@ milestone_name: First Visible Session
 current_phase: 52
 current_phase_name: Halt and IntrWait/VBlankIntrWait
 status: executing
-stopped_at: Completed 52-02-PLAN.md
-last_updated: "2026-12-10T12:33:39.521Z"
+stopped_at: Completed 52-03-PLAN.md
+last_updated: "2026-12-10T12:37:25.524Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 52 execution started
-state_head: 5deb53c222532d1c32781e6ecf83073c02ece67d
+state_head: f0e44fba8dd8a19823079a5a53fb6e39cdab96b4
 progress:
   total_phases: 6
   completed_phases: 2
   total_plans: 14
-  completed_plans: 12
+  completed_plans: 13
 ---
 
 # Project State
@@ -31,7 +31,7 @@ behavior — and every result says exactly what it proves and what it does not.
 ## Current Position
 
 Phase: 52 (Halt and IntrWait/VBlankIntrWait) — EXECUTING
-Plan: 3 of 4
+Plan: 4 of 4
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 52 execution started
 
@@ -65,6 +65,7 @@ Progress: [███░░░░░░░] 33% (0/6 phases, 0 plans)
 | Phase 51 P04 | 10min | 2 tasks | 4 files |
 | Phase 52 P01 | 5 min | 2 tasks | 6 files |
 | Phase 52 P02 | 4 min | 2 tasks | 4 files |
+| Phase 52 P03 | 1 min | 2 tasks | 3 files |
 
 ## Blockers/Concerns
 
@@ -144,6 +145,8 @@ Progress: [███░░░░░░░] 33% (0/6 phases, 0 plans)
 - [Phase 52]: The parity gate PLANNERS mapping is deferred to plan 52-03; 52-01 changes the halt tag by design and its verify scope excludes the parity gate
 - [Phase 52]: IntrWait completion is the guest 16-bit flag word at 0x03007FF8, never IF; the post-sampler check clears matched bits and the wait state before decode
 - [Phase 52]: IME=1 is committed through a 16-bit data slot so the time preview agrees; the HALT wait is gated on IntrWait serviceability (CPSR.I, IME, pipeline) to reach WAIT_TIMEOUT instead of spinning
+- [Phase 52]: test_hle_wait_state_helpers uses two assertions: a fresh load must be direct-start, and a wait-state change must break direct-start, canonical equality, and the digest at once
+- [Phase 52]: The parity gate fixes a planner mismatch by correcting the registry tag, never by relaxing the gate
 
 ### Pending Todos
 
@@ -151,8 +154,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T12:33:39.433Z
-Stopped at: Completed 52-02-PLAN.md
+Last session: 2026-12-10T12:37:25.433Z
+Stopped at: Completed 52-03-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
