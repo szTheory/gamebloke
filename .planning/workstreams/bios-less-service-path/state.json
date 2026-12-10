@@ -11,7 +11,7 @@
     {
       "number": "51",
       "name": "IRQ Trampoline",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "52",
@@ -36,8 +36,8 @@
   ],
   "next": {
     "command": "/gsd-progress --next",
-    "label": "Advance to the next step (plan phase 51)",
-    "reason": "Phase 2 of 6 — needs a plan"
+    "label": "Advance to the next step",
+    "reason": "Phase 2 of 6 · executing"
   },
-  "updated_at": "2026-12-10T08:01:16.743Z"
+  "updated_at": "2026-12-10T09:30:06.556Z"
 }
