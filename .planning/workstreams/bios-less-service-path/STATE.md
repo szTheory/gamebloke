@@ -5,17 +5,17 @@ milestone_name: BIOS-Less Service Path
 current_phase: 48
 current_phase_name: Golden Sun Route Replay (local/private)
 current_plan: Not started
-status: executing
-stopped_at: Phase 47 complete, ready to plan Phase 48
-last_updated: "2026-12-10T00:21:06.808Z"
+status: verifying
+stopped_at: Completed 48-01-PLAN.md
+last_updated: "2026-12-10T00:25:07.531Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 47 complete, transitioned to Phase 48
-state_head: 068c8a441255638060f9ab661ff8eed544fb9386
+state_head: 149ce3cdbbcd65efe7469150e33b521ea7dab181
 progress:
   total_phases: 5
   completed_phases: 3
   total_plans: 12
-  completed_plans: 11
+  completed_plans: 12
   percent: 60
 ---
 
@@ -32,10 +32,10 @@ behavior — and every result says exactly what it proves and what it does not.
 
 ## Current Position
 
-Phase: 48 (Golden Sun Route Replay (local/private)) — READY TO EXECUTE
-Current Plan: Not started
+Phase: 48 (Golden Sun Route Replay (local/private)) — EXECUTING
+Current Plan: 1
 Total Plans in Phase: 1
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-09 — Phase 47 complete, transitioned to Phase 48
 
 Progress: [██████░░░░] 60%
@@ -57,6 +57,7 @@ Progress: [██████░░░░] 60%
 | Phase 46 P04 | 5min | 3 tasks | 9 files |
 | Phase 47 P01 | 15m | 2 tasks | 9 files |
 | Phase 47 P02 | ~10m | 2 tasks | 3 files |
+| Phase 48 P01 | 3 | 2 tasks | 5 files |
 
 ## Blockers/Concerns
 
@@ -98,6 +99,9 @@ Progress: [██████░░░░] 60%
 - [Phase 47]: Mailbox-first layout in owned-hle-cpuset.gba: entry branch jumps to the CpuSet block at 0x138, which branches back to the 0xC0 mailbox only on verified success
 - [Phase 47]: A destination mismatch holds a bounded loop rather than writing a second FAIL mailbox, preserving ARM-only 0x240-byte layout
 - [Phase 47]: Install agb-hle.json in the default component; both exact-layout gates and the relocated runner consume share/gamebloke/profiles/agb-hle.json.
+- [Phase 48]: Next stop is no-bios-irq at PC 0x08006866 after 198,573 cycles; it is outside the implemented cpuset HLE subset, so the record stops there without inference.
+- [Phase 48]: The tracked 48-REPLAY.md omits the ROM SHA-256 and input digest; they stay only in ignored private evidence.
+- [Phase 48]: gates.phase48.replay.unit is ci-lane only and hermetic; it refuses 64-hex digests, private/home paths, BIOS/save filenames, binary content, non-advancing cycles and a prior-stop PC.
 
 ### Pending Todos
 
@@ -105,6 +109,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-09T22:36:00.861Z
-Stopped at: Phase 47 complete, ready to plan Phase 48
+Last session: 2026-12-10T00:25:07.368Z
+Stopped at: Completed 48-01-PLAN.md
 Resume file: None

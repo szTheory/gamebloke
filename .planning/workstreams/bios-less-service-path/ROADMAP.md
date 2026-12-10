@@ -96,10 +96,10 @@ Plans:
   2. The result records loader admission, guest stop reason (the next named stop), valid-frame status, save access (none observed), and presentation (headless, not observed) as separate fields.
   3. The next stop is named and recorded; when it falls outside the implemented HLE subset, the record stops there without inference or a playability claim.
   4. The replay stays local and private — no Golden Sun content, BIOS bytes, or private artifacts enter the repository's tracked content or public CI.
-**Plans:** 1 plan
+**Plans:** 1/1 plans executed
 
 Plans:
-- [ ] 48-01-PLAN.md — Local/private `agb-hle` Golden Sun replay past SWI 0x0B + tracked `48-REPLAY.md` + hermetic gate (HLE-09)
+- [x] 48-01-PLAN.md — Local/private `agb-hle` Golden Sun replay past SWI 0x0B + tracked `48-REPLAY.md` + hermetic gate (HLE-09)
 
 ### Phase 49: Evidence, CI, and Close-out
 **Goal**: Docs and the milestone record state the exact evidence ceiling, preserve the `agb` v16 evidence, and claim no BIOS equivalence, compatibility, accuracy, playability, real-time behavior, or presentation; hygiene, diagnostics, and audit pass; the CI timeout recalibration lands in a separate PR; and no tag or release is created.
@@ -119,7 +119,7 @@ Plans:
 | 45. Authority, Service Identity, and Profile Contract | 4/4 | Complete    | 2026-12-09 |
 | 46. HLE Dispatch and CpuSet | 4/4 | Complete    | 2026-12-09 |
 | 47. Profile/Runner/Consumer Integration | 3/3 | Complete    | 2026-12-09 |
-| 48. Golden Sun Route Replay (local/private) | 0/1 | Not started | - |
+| 48. Golden Sun Route Replay (local/private) | 1/1 | In Progress | - |
 | 49. Evidence, CI, and Close-out | 0/TBD | Not started | - |
 
 ## Rolling Horizon
