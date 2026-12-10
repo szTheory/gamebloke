@@ -169,6 +169,17 @@ class ProfileTests(unittest.TestCase):
         findings = gate.check_profile(b"{not json")
         self.assertTrue(any("not valid JSON" in finding for finding in findings))
 
+    def test_profile_schema_change_is_reported(self) -> None:
+        document = json.loads(real_profile().decode("utf-8"))
+        document["schema"] = "gamebloke.profile/2"
+        findings = gate.check_profile(json.dumps(document).encode("utf-8"))
+        self.assertTrue(any("schema" in finding for finding in findings))
+
+    def test_profile_top_level_not_object_is_reported(self) -> None:
+        findings = gate.check_profile(json.dumps([1, 2, 3]).encode("utf-8"))
+        self.assertTrue(any("top level is not an object" in finding
+                            for finding in findings))
+
 
 class DocsTests(unittest.TestCase):
     def test_docs_overclaim_is_reported(self) -> None:
