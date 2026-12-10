@@ -996,6 +996,7 @@ gates.python.nc.broken_validate_stale control,gate
 gates.python.pos.clean_copy gate,positive
 hle.determinism determinism,gate,integration
 hle.libretro-session gate,hle,integration,libretro
+hle.libretro-session-controls control,hle,libretro
 hle.lint gate,hle
 hle.nc.bad_encoding control,hle
 hle.nc.bad_evidence_ceiling control,hle

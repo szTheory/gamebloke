@@ -10,7 +10,7 @@ get_filename_component(repo "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 include("${CMAKE_CURRENT_LIST_DIR}/libretro_hle_session_oracle.cmake")
 
 set(stage admission)
-set(checks_remaining admission hle-pass reset mask0 invalid v0 stale boot-sp controls)
+set(checks_remaining admission hle-pass reset mask0 invalid v0 stale boot-sp input controls)
 
 function(session_fail reason)
   list(REMOVE_ITEM checks_remaining "${stage}")
@@ -92,6 +92,21 @@ function(session_require_fail name report expectations reason)
     session_fail("negative-control-wrong-reason: ${name} got '${verdict}'")
   endif()
   message(STATUS "hle-libretro-session: negative_control=${name} failed-as-expected=${reason}")
+endfunction()
+
+# Expectations shared by the four input scenarios.
+function(session_input_expect out sha keyinput)
+  set(expect "{}")
+  session_expect(expect "${expect}" fixture_sha "\"${sha}\"")
+  session_expect(expect "${expect}" registration "\"v2\"")
+  session_expect(expect "${expect}" load_accepted true)
+  session_expect(expect "${expect}" mask "\"0x0000003f\"")
+  session_expect(expect "${expect}" boot_state "\"applied\"")
+  session_expect(expect "${expect}" runs 8)
+  session_expect(expect "${expect}" all_fresh true)
+  session_expect(expect "${expect}" mailbox_present true)
+  session_expect(expect "${expect}" keyinput "\"${keyinput}\"")
+  set(${out} "${expect}" PARENT_SCOPE)
 endfunction()
 
 # --- hle-pass ----------------------------------------------------------------
@@ -226,6 +241,45 @@ session_expect(bootsp_none_expect "${bootsp_none_expect}" keyinput "\"0x03fe\"")
 session_expect(bootsp_none_expect "${bootsp_none_expect}" boot_sp "\"0x00000000\"")
 session_require_pass(boot-sp-none "${bootsp_none_report}" "${bootsp_none_expect}")
 list(REMOVE_ITEM checks_remaining boot-sp)
+
+# --- input proof -------------------------------------------------------------
+# No input vs A held on the enabled guest must change both the raw KEYINPUT word
+# and the final frame hash. The input-disabled control writes the same raw key
+# but always draws neutral, so its final frame hash must not change.
+set(stage input)
+session_run(input_none_report input-none owned-hle-input.gba 8 --option agb-hle)
+session_run(input_held_report input-held owned-hle-input.gba 8 --option agb-hle
+  --hold-a)
+session_run(input_disabled_none_report input-disabled-none
+  owned-hle-input-disabled.gba 8 --option agb-hle)
+session_run(input_disabled_held_report input-disabled-held
+  owned-hle-input-disabled.gba 8 --option agb-hle --hold-a)
+session_input_expect(input_none_expect "${input_none_report_sha}" "0x03ff")
+session_input_expect(input_held_expect "${input_held_report_sha}" "0x03fe")
+session_input_expect(input_disabled_none_expect
+  "${input_disabled_none_report_sha}" "0x03ff")
+session_input_expect(input_disabled_held_expect
+  "${input_disabled_held_report_sha}" "0x03fe")
+session_require_pass(input-none "${input_none_report}" "${input_none_expect}")
+session_require_pass(input-held "${input_held_report}" "${input_held_expect}")
+session_require_pass(input-disabled-none "${input_disabled_none_report}"
+  "${input_disabled_none_expect}")
+session_require_pass(input-disabled-held "${input_disabled_held_report}"
+  "${input_disabled_held_expect}")
+session_read(input_none_final "${input_none_report}" runs 7 frame_sha256)
+session_read(input_held_final "${input_held_report}" runs 7 frame_sha256)
+session_read(input_disabled_none_final "${input_disabled_none_report}" runs 7
+  frame_sha256)
+session_read(input_disabled_held_final "${input_disabled_held_report}" runs 7
+  frame_sha256)
+if(input_none_final STREQUAL input_held_final)
+  session_fail("frame-hash-equal: input-none and input-held share a frame hash")
+endif()
+if(NOT input_disabled_none_final STREQUAL input_disabled_held_final)
+  session_fail("input-disabled-frame-differs: input-disabled frame hash changed under held A")
+endif()
+message(STATUS "hle-libretro-session: input frames enabled-none=${input_none_final} enabled-held=${input_held_final} disabled-none=${input_disabled_none_final} disabled-held=${input_disabled_held_final}")
+list(REMOVE_ITEM checks_remaining input)
 
 # --- controls: one mutation per judge rule --------------------------------
 set(stage controls)

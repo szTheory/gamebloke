@@ -146,7 +146,14 @@ if(GBL_LANE STREQUAL "ci")
       "-DCONSUMER=$<TARGET_FILE:libretro_hle_session>"
       "-DFIXTURES=${GBL_FIXTURE_DIR}"
       -P "${CMAKE_SOURCE_DIR}/tests/gates/libretro_hle_session.cmake")
-  set_tests_properties(hle.libretro-session PROPERTIES TIMEOUT 60)
+  set_tests_properties(hle.libretro-session PROPERTIES TIMEOUT 5)
+
+  gbl_add_test(
+    NAME hle.libretro-session-controls
+    LABELS control hle libretro
+    COMMAND "${CMAKE_COMMAND}" "-DSRC=${CMAKE_SOURCE_DIR}"
+      -P "${CMAKE_SOURCE_DIR}/tests/gates/libretro_hle_session_controls.cmake")
+  set_tests_properties(hle.libretro-session-controls PROPERTIES TIMEOUT 60)
 endif()
 
 add_executable(version_test tests/version_test.c)
