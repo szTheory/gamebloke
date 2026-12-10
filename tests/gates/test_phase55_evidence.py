@@ -280,12 +280,30 @@ class LaneRecordTests(unittest.TestCase):
         findings = gate.check_libfuturo(text)
         self.assertTrue(any("adoption claim" in finding for finding in findings))
 
-    def test_libfuturo_wrong_head_is_reported(self) -> None:
+    def test_libfuturo_malformed_head_is_reported(self) -> None:
         text = edit(real_libfuturo(),
                     "libfuturo_head: 73bc051596985eb1532ed2398e24a49bbe1a9be6",
                     "libfuturo_head: not-a-commit")
         findings = gate.check_libfuturo(text)
         self.assertTrue(any("libfuturo_head is not 40 lowercase hex" in finding
+                            for finding in findings))
+
+    def test_libfuturo_drifted_head_is_reported(self) -> None:
+        text = edit(real_libfuturo(),
+                    "libfuturo_head: 73bc051596985eb1532ed2398e24a49bbe1a9be6",
+                    "libfuturo_head: " + "0" * 40)
+        findings = gate.check_libfuturo(text)
+        self.assertTrue(any("libfuturo_head is" in finding
+                            and "expected" in finding
+                            for finding in findings))
+
+    def test_libfuturo_drifted_archive_tip_is_reported(self) -> None:
+        text = edit(real_libfuturo(),
+                    "archive_tip: 614d1c1082e59112699e5115d4cd92c2949558a3",
+                    "archive_tip: " + "1" * 40)
+        findings = gate.check_libfuturo(text)
+        self.assertTrue(any("archive_tip is" in finding
+                            and "expected" in finding
                             for finding in findings))
 
     def test_libfuturo_wrong_link_is_reported(self) -> None:
@@ -303,6 +321,40 @@ class LaneRecordTests(unittest.TestCase):
         findings = gate.check_libfuturo(text)
         self.assertTrue(any("missing phrase '115,200'" in finding
                             for finding in findings))
+
+
+class ArchiveRestoreTests(unittest.TestCase):
+    def test_real_archive_passes(self) -> None:
+        self.assertEqual(gate.check_archive_restore(), [])
+
+    def test_private_path_in_archive_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "note.md").write_text(
+                "under /private/var/tmp/run\n", encoding="utf-8")
+            findings = gate.check_archive_restore(root)
+            self.assertTrue(any("/private/ path" in finding
+                                for finding in findings))
+
+    def test_home_path_in_archive_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "note.md").write_text(
+                "under /Users/owner/build\n", encoding="utf-8")
+            findings = gate.check_archive_restore(root)
+            self.assertTrue(any("home path" in finding for finding in findings))
+
+    def test_negated_bios_bytes_prose_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "note.md").write_text(
+                "a ROM-only diagnostic with no BIOS bytes\n", encoding="utf-8")
+            self.assertEqual(gate.check_archive_restore(root), [])
+
+    def test_missing_archive_directory_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            findings = gate.check_archive_restore(Path(directory) / "absent")
+            self.assertTrue(any("missing" in finding for finding in findings))
 
 
 class DocsTests(unittest.TestCase):

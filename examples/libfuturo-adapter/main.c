@@ -7,7 +7,6 @@
 
 #include "convert.h"
 
-#include <errno.h>
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -249,9 +248,7 @@ static bool run_adapter(const char *rom_path)
     memset(rgb24_bytes, 0xA5, sizeof rgb24_bytes);
     gbl_rgb24_from_bgr555(video_bytes, (size_t)GBL_V1_VIDEO_BYTES, rgb24_bytes,
                           sizeof rgb24_bytes, &rgb24_extent);
-    if (rgb24_extent != (size_t)GBL_RGB24_BYTES ||
-        (size_t)GBL_RGB24_STRIDE != 720u ||
-        (size_t)GBL_RGB24_BYTES != (size_t)GBL_RGB24_STRIDE * 160u) {
+    if (rgb24_extent != (size_t)GBL_RGB24_BYTES) {
         (void)adapter_failure("rgb24-extent",
                               "expected extent 115200 at stride 720");
         gbl_v1_destroy(machine);

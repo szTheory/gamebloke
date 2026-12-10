@@ -139,6 +139,19 @@ REPROFILE_FORBIDDEN_PATTERNS = tuple(
     if pattern is not DIGEST_RE
 )
 
+# Phase 55 restored the Phase 21 planning archive. Only the absolute-path
+# patterns apply there: the archive's own prose legitimately says "no BIOS
+# bytes" and carries SHA-256 digests.
+ARCHIVE_RESTORE_DIR = (
+    _ROOT / ".planning" / "milestones" / "v5.0-phases"
+    / "21-installed-consumer-proof-and-libfuturo-fit"
+)
+ARCHIVE_PATH_PATTERNS = tuple(
+    (pattern, label)
+    for pattern, label in FORBIDDEN_PATTERNS
+    if label == "home path" or pattern.pattern == "/private/"
+)
+
 HEADER_RE = re.compile(r"^([a-z0-9_]+): (.+)$")
 BUILD_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 # NUL and C0 controls other than tab, newline and carriage return.
@@ -195,6 +208,8 @@ LIBFUTURO_REQUIRED_VALUES = (
     ("schema", "gamebloke.phase55-libfuturo/1"),
     ("phase", "55"),
     ("status", "validated"),
+    ("archive_tip", "614d1c1082e59112699e5115d4cd92c2949558a3"),
+    ("libfuturo_head", "73bc051596985eb1532ed2398e24a49bbe1a9be6"),
     ("link", "none"),
     ("vendored_header", "none"),
     ("gba_profile", "none"),
@@ -355,7 +370,6 @@ def check_profile(profile_bytes: bytes) -> List[str]:
 def _common_lane_findings(
     name: str,
     text: str,
-    header: Dict[str, str],
     patterns,
     scan_digest: bool,
 ) -> List[str]:
@@ -409,7 +423,7 @@ def check_reprofile(text: str) -> List[str]:
         findings.append("%s: assertive overclaim: %s" % (REPROFILE_NAME, label))
 
     findings.extend(_common_lane_findings(
-        REPROFILE_NAME, text, header, REPROFILE_FORBIDDEN_PATTERNS, False))
+        REPROFILE_NAME, text, REPROFILE_FORBIDDEN_PATTERNS, False))
     return findings
 
 
@@ -440,7 +454,7 @@ def check_jsmolka(text: str) -> List[str]:
         findings.append("%s: full-suite claim: %s" % (JSMOLKA_NAME, label))
 
     findings.extend(_common_lane_findings(
-        JSMOLKA_NAME, text, header, FORBIDDEN_PATTERNS, True))
+        JSMOLKA_NAME, text, FORBIDDEN_PATTERNS, True))
     return findings
 
 
@@ -478,7 +492,7 @@ def check_libfuturo(text: str) -> List[str]:
         findings.append("%s: adoption claim: %s" % (LIBFUTURO_NAME, label))
 
     findings.extend(_common_lane_findings(
-        LIBFUTURO_NAME, text, header, FORBIDDEN_PATTERNS, True))
+        LIBFUTURO_NAME, text, FORBIDDEN_PATTERNS, True))
     return findings
 
 
@@ -487,6 +501,29 @@ _LANE_CHECKS = {
     JSMOLKA_NAME: check_jsmolka,
     LIBFUTURO_NAME: check_libfuturo,
 }
+
+
+def check_archive_restore(root: Path = ARCHIVE_RESTORE_DIR) -> List[str]:
+    """Reject absolute home and `/private/` paths in the restored archive."""
+    findings: List[str] = []
+    if not root.is_dir():
+        return ["%s: restored archive directory is missing" % root.name]
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(root)
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            findings.append("%s: not valid UTF-8 text" % relative)
+            continue
+        except OSError as exc:
+            findings.append("%s: unreadable: %s" % (relative, exc.strerror))
+            continue
+        for pattern, label in ARCHIVE_PATH_PATTERNS:
+            if pattern.search(text):
+                findings.append("%s: forbidden content: %s" % (relative, label))
+    return findings
 
 
 def check_lane_records(records: Dict[str, str]) -> List[str]:
@@ -536,6 +573,7 @@ def validate(
         except OSError as exc:
             findings.append("%s: unreadable: %s" % (name, exc.strerror))
     findings.extend(check_lane_records(records))
+    findings.extend(check_archive_restore())
 
     for docs_path in docs_paths:
         try:

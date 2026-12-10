@@ -96,8 +96,10 @@ Progress: [████████░░] 83% (5/6 phases, 30/30 plans)
   private content in public CI. The Golden Sun replay stays local/private.
 - **Real-time target — OPEN owner gate (deferred for v15.0):** the owner chose
   characterization-only for v15.0, so no target or regression bar applies this
-  milestone. The measured rate is ~7 FPS against 59.7 Hz (0.10-0.13x) on the
-  patched Arkanoid fixture; a target remains a decision for a later milestone.
+  milestone. The Phase 55 re-profile measured 20.37-23.86 guest FPS against
+  59.7275 Hz (0.3411-0.3994x) on the patched Arkanoid fixture; the pre-fix
+  Phase 41 characterization was ~7 FPS (0.10-0.13x). A target remains a
+  decision for a later milestone.
 - **libfuturo extension requests — OPEN owner gate:** draft the 16-bit video and
   intra-advance input requests; filing them is external publication.
 - **HLE-25 owner session — OPEN `blocking-human`:** the permitted-host RetroArch

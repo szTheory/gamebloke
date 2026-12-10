@@ -639,9 +639,11 @@ paired delta was -15.4 ms (six of six pairs negative), +3.3 ms (five of six
 positive) and -1.4 ms (three of six positive); the series is not separable and
 no verdict and no cause is claimed. The guest runs at roughly 13 percent of
 the real-time rate on the video-hash plain variant (a ratio of about 0.13
-against 16777216 cycles per second, context only). This table is the only place
-measured numbers are written into tracked documentation or code; the receipt
-holds them in the ignored tree.
+against 16777216 cycles per second, context only). For this Phase 41 dated
+characterization, this table is the only place the measured numbers are
+written; the receipt holds them in the ignored tree. The Phase 55 post-fix
+re-profile below is a separate, later characterization recorded in
+`55-REPROFILE.md`.
 
 #### Post-fix re-profile, 2026-12-10 (Phase 55)
 
@@ -673,10 +675,10 @@ evidence below shows a leaf above about 20 percent of sampled time on the
 in-game workload with same-runner repeatability.
 
 - Re-profile the in-game workload. Evidence: the retained Phase 36 records and
-  the Phase 37 comparison records cover the title workload only. Defer until a
-  profile of this workload exists; `tests/gates/phase36_profile.py` is
-  owner-pinned and hard-wired to the title workload, so a re-profile needs a new
-  harness and a window of several seconds.
+  the Phase 37 comparison records cover the title workload only. Done in Phase
+  55: the post-fix re-profile above used the existing `phase41_measure.py` /
+  `phase43_profile.py` harnesses and is recorded in `55-REPROFILE.md` and
+  `#dated-capture-phase-55`.
 - Hosted-runner variance study. Evidence: this characterization is one local
   host. Defer: no speed gate exists, so hosted variance changes no decision;
   promote before any speed gate is proposed.
@@ -1106,18 +1108,30 @@ fixture is read.
 The archive preflight and the driver are local-only:
 
 ```sh
-sh scripts/check-installed-consumer.sh --archive-preflight
+# Build and install the public package into build/lib/cmake/gamebloke.
+cmake --preset ci
+cmake --build build/ci --target gamebloke_core
+cmake --install build/ci --prefix build --component GameblokeCoreApi
+
+# Generate the local diagnostic; the script also runs the archive preflight
+# and prints `phase21-archive: references verified`.
+sh scripts/check-installed-consumer.sh
+
+# Configure, build and run the adapter against the installed prefix.
 cmake -S examples/libfuturo-adapter -B build/libfuturo-adapter \
   -Dgamebloke_DIR="$PWD/build/lib/cmake/gamebloke"
 cmake --build build/libfuturo-adapter
 ./build/libfuturo-adapter/gamebloke-libfuturo-adapter \
   build/phase21-local/fixture/phase21-diagnostic.gba
+
+# The owned conversion test runs in the build/ci tree configured above.
 ctest --test-dir build/ci -R '^libfuturo\.rgb24$' --output-on-failure
 ```
 
-The archive preflight prints `phase21-archive: references verified`. The driver
-configures against an installed package prefix and links `gamebloke::api`; it
-reads only the local diagnostic.
+`--archive-preflight` alone only verifies the archived references and exits; it
+neither installs the package nor generates the fixture. The driver configures
+against an installed package prefix and links `gamebloke::api`; it reads only
+the local diagnostic.
 
 ### What the report does not establish
 

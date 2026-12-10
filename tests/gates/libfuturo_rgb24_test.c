@@ -168,6 +168,10 @@ int main(void)
                "BGR555 0x0000 converts to 00 00 00");
     check_word(UINT16_C(0x0010), 0x84u, 0x00u, 0x00u,
                "BGR555 0x0010 converts to 84 00 00");
+    check_word(UINT16_C(0x7c00), 0x00u, 0x00u, 0xffu,
+               "BGR555 0x7c00 converts to 00 00 ff");
+    check_word(UINT16_C(0x7fff), 0xffu, 0xffu, 0xffu,
+               "BGR555 0x7fff converts to ff ff ff");
     check_row_one();
     check_bit_15();
     check_refusals();

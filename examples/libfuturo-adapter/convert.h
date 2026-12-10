@@ -11,9 +11,15 @@
 #define GBL_RGB24_STRIDE 720u
 #define GBL_RGB24_PIXELS 38400u
 
+_Static_assert(GBL_RGB24_STRIDE == 720u, "RGB24 stride must be 720");
+_Static_assert(GBL_RGB24_BYTES == GBL_RGB24_STRIDE * 160u,
+               "RGB24 extent must be stride times 160 rows");
+
 /* Converts one complete BGR555LE frame to RGB24.
  *
- * Writes exactly GBL_RGB24_BYTES destination bytes on success and sets
+ * `src`, `dst` and `dst_extent` must be non-NULL; this function does not
+ * check for NULL. Writes exactly GBL_RGB24_BYTES destination bytes on
+ * success and sets
  * *dst_extent to GBL_RGB24_BYTES; any caller tail past that extent is left
  * untouched. Refuses a short source or short destination by writing nothing
  * and setting *dst_extent to 0. */
