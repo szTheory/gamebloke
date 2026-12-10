@@ -90,6 +90,27 @@ The sentinel must be readable and word-aligned because the handler's return bran
 
 **Primary recommendation:** Add `GBL_CPU_UNIT_HLE_IRQ` and `GBL_CPU_UNIT_HLE_IRQ_RETURN` as asynchronous units planned at the boundary sampler / top-of-loop, use the existing data-slot and fetch paths for all memory and time effects, add a single `irq_trampoline_active` state bit, and keep every new branch gated on `GBL_HLE_SERVICE_IRQ` so mask 0 is unchanged.
 
+### Current code map (read this session)
+
+| Concern | Location | What it does today |
+|---------|----------|--------------------|
+| IRQ eligibility + acceptance | `src/cpu.c:5414-5439` | Samples `IF & IE`, `IME`, `CPSR.I`; records `boundary_irq` and `next_instruction_address`. |
+| IRQ exception scheduling | `src/cpu.c:5440-5452` | Schedules `GBL_EXCEPTION_IRQ`, sets `unit.asynchronous`, `instruction_address`, `thumb_state`. |
+| Exception planning (IRQ) | `src/cpu.c:668-676` | Sets mode IRQ, vector 24, `stop_reason = GBL_CPU_STOP_IRQ_NO_BIOS`, `return_address = next + 4`. |
+| Exception entry | `src/cpu.c:756-821` | Charges 1 internal cycle, writes `SPSR_irq`, sets `CPSR = IRQ|I|T0`, writes `LR_irq`, sets vector, sets `stopped = true` and the stop reason. |
+| `GBL_CPU_STOP_IRQ_NO_BIOS` enum | `include/gamebloke/gamebloke.h:608` | Value `9`; maps to runner name `no-bios-irq` at `runner/run.c:1977`. |
+| HLE service mask lookup | `src/cpu.c:2537-2549` | Skips `irq` rows because they carry `GBL_HLE_NO_SWI`; used only for SWI dispatch. |
+| HLE planner tag lookup | `src/cpu.c:2553-2565` | Returns the planner tag for a registered SWI; `irq` is not reachable here. |
+| SWI dispatch switch | `src/cpu.c:2657-2695` | Mask 0 -> exception; `cpuset` -> CpuSet planner; `none` -> named not-implemented stop. |
+| HLE registry rows | `src/hle_services.h:17-23` | `irq` row: `X(irq, irq, GBL_HLE_NO_SWI, GBL_HLE_SERVICE_IRQ, none)`. |
+| IRQ mask bit | `include/gamebloke/gamebloke.h:631` | `#define GBL_HLE_SERVICE_IRQ UINT32_C(1u << 5)`. |
+| IRQ observation struct | `include/gamebloke/gamebloke.h:704-721` | `sampled`, `accepted`, `entered`, `entry_cycle`, `entry_internal_cycles`, `next_instruction_address`. |
+| CPU state | `include/gamebloke/gamebloke.h:732-751` | `irq_r13_14[2]`, `spsr[5]`, `cpsr`, `irq_observation`; no active flag today. |
+| Boot state | `src/machine.c:5968-5991` | Sets `SP_irq=0x03007FA0`, `SP_svc`, `SP_usr`, clears `0x03007FF8`/`0x03007FFC`. |
+| Runner boot-state apply | `runner/run.c:2482-2493` | Applies the boot state when `hle_mask != 0`. |
+| Unit advance / retire | `src/cpu.c:5779-5805` | Branch path sets `execution_address` and increments `retired_instructions`; non-branch path advances sequentially. Async units must not reach the retire increments. |
+| Observation publish | `src/cpu.c:5818-5820` | Copies `boundary_irq` into `machine->cpu.irq_observation` after the unit. |
+
 ## Architectural Responsibility Map
 
 | Capability | Primary Tier | Secondary Tier | Rationale |
@@ -419,18 +440,26 @@ unit.fetch_class[1] = GBL_BUS_CLASS_SEQUENTIAL;
 
 ### Recommended epilogue planner shape (project-selected)
 ```c
-/* Recommended; not existing code. current IRQ SP is the frame base after the push. */
+/* Recommended; not existing code. current IRQ SP is the frame base after the push.
+ * Actual helper signature (src/cpu.c:358-389):
+ *   gbl_cpu_add_data_read_slot(unit, address, width, alignment_lane,
+ *                              rotate_word_read, &result_index)
+ * It assigns result indices 0..5 in call order and increments result_count. */
 const uint32_t sp = machine->cpu.irq_r13_14[0];
 for (i = 0u; i < 6u; ++i) {
-    gbl_cpu_add_data_read_slot(&unit, sp + i * 4u, 4u, GBL_BUS_CLASS_NONSEQUENTIAL,
-                               /* rotate */ false, /* sign */ false, false,
-                               (uint8_t)i);
+    uint8_t result_index;
+    gbl_cpu_add_data_read_slot(&unit, sp + i * 4u, 4u, 0u, false,
+                               &result_index);
 }
 unit.kind = GBL_CPU_UNIT_HLE_IRQ_RETURN;
 unit.asynchronous = true;
-unit.result_count = 6u;
+/* result_count is already 6 (incremented by the six read slots). */
 /* r0-r3,r12 from results 0-4; LR_irq from result 5; SP_irq = sp + 24 */
-gbl_cpu_add_result_register_effect(&unit, 0u, 0u, 0u); /* ... 1..4 */
+gbl_cpu_add_result_register_effect(&unit,  0u, 0u, 0u);
+gbl_cpu_add_result_register_effect(&unit,  1u, 0u, 1u);
+gbl_cpu_add_result_register_effect(&unit,  2u, 0u, 2u);
+gbl_cpu_add_result_register_effect(&unit,  3u, 0u, 3u);
+gbl_cpu_add_result_register_effect(&unit, 12u, 0u, 4u);
 gbl_cpu_add_result_register_effect(&unit, 14u, GBL_CPU_MODE_IRQ, 5u);
 gbl_cpu_add_literal_register_effect(&unit, 13u, GBL_CPU_MODE_IRQ, sp + 24u);
 /* Exactly one status effect: CPSR <- SPSR_irq */
@@ -574,7 +603,7 @@ case GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED:
 
 ### Primary (HIGH confidence)
 - Repository code read directly this session:
-  - `src/cpu.c`: unit kinds `84-97`; `gbl_hle_plan` `142-148`; `gbl_cpu_unit` `151-191`; status-effect cap `52`; exception prepare `595-710` (IRQ `668-676`); enter exception `756-821` (mode set `797-820`); banked register read/write `998-1088`; commit effects `1090-1115`; refill `835-854`; PC write `1577-1603`; schedule exception `1749-1756`; HLE planner/registry `2525-2695`; decode `3326-3525`; preflight `3527-3680`; fetch unit `3800-3865`; stop mapping `4276-4315`; time builder `4363-4542`; HLE SWI execute `5046-5127`; run loop `5129-5831` (boundary sampler `5414-5453`; exception block `5558-5635`; internal charge `5636-5648`; data slots `5665-5723`; fetch `5771-5777`; advance `5779-5805`; observation `5818-5820`).
+  - `src/cpu.c`: unit kinds `84-97`; `gbl_hle_plan` `142-148`; `gbl_cpu_unit` `151-191`; status-effect cap `52`; exception prepare `595-710` (IRQ `668-676`); enter exception `756-821` (mode set `797-820`); banked register read/write `998-1088`; commit effects `1090-1115`; refill `835-854`; PC write `1577-1603`; schedule exception `1749-1756`; HLE planner/registry `2525-2695`; decode `3326-3525`; preflight `3527-3798`; fetch unit `3800-3865`; stop mapping `4276-4315`; time builder `4363-4542`; HLE SWI execute `5046-5127`; run loop `5129-5831` (boundary sampler `5414-5453`; exception block `5558-5635`; internal charge `5636-5648`; data slots `5665-5723`; fetch `5771-5777`; advance `5779-5805`; observation `5818-5820`).
   - `src/machine.c`: reset `5772-5860`; `gbl_machine_set_hle_services` `5957-5966`; `gbl_machine_apply_hle_boot_state` `5968-5991`.
   - `src/hle_services.h:17-23` (six-row registry; `irq` planner `none`).
   - `include/gamebloke/gamebloke.h`: stop reasons `598-619`; mask bits `621-635`; boot constants `640-648`; IRQ observation `701-721`; CPU state `730-751`; machine struct `872-917`; `gbl_bus_region_for_address` declaration `521`.
