@@ -19100,6 +19100,63 @@ static void test_hle_halt_round_trip(void)
     gbl_machine_dispose(&machine);
 }
 
+static void test_hle_halt_immediate_pending(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    bool prepared = prepare_hle_wait_machine(
+        &machine, image, GBL_HLE_SERVICE_HALT, UINT32_C(0xEF020000));
+
+    test_case(prepared,
+              "HLE halt immediate-pending fixture loads and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    machine.interrupt_flags = UINT16_C(0x0008);
+    machine.interrupt_enable = UINT16_C(0x0008);
+    machine.interrupt_master_enable = 0u;
+    machine.cpu.cpsr = TEST_CPSR_SYSTEM | UINT32_C(0x00000080);
+    test_case(run_units(&machine, UINT64_C(64), 2u, &result) &&
+                  machine.power_state == GBL_MACHINE_POWER_RUNNING &&
+                  result.wait_cycles == 0u &&
+                  machine.interrupt_flags == UINT16_C(0x0008) &&
+                  !machine.cpu.stopped,
+              "Halt returns immediately when an interrupt is already pending and leaves IF unchanged");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_halt_mask_zero_control(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool loaded;
+    bool exact;
+
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xEF020000));
+    write_word(image, 0x04u, UINT32_C(0xE3A0002A));
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "mask-zero halt control image loads");
+    if (!loaded) {
+        return;
+    }
+    machine.cpu.cpsr = UINT32_C(0xA000001F);
+    exact = gbl_machine_set_hle_services(&machine, 0u) == GBL_TIME_STATUS_OK &&
+            run_units(&machine, UINT64_C(15), 0u, &result);
+    test_case(exact && result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == UINT64_C(15) &&
+                  result.instructions == UINT64_C(1) &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_SWI_NO_BIOS,
+              "SWI 0x02 with mask 0 takes the no-BIOS SVC stop at 15 cycles / one instruction");
+    test_case(machine.cpu.cpsr == UINT32_C(0xA0000093) &&
+                  machine.cpu.last_exception.kind == GBL_EXCEPTION_SWI,
+              "SWI 0x02 with mask 0 enters SVC and records the SWI exception");
+    gbl_machine_dispose(&machine);
+}
+
 static bool run_hle_irq_mask_control(gbl_machine *machine, uint32_t mask)
 {
     gbl_run_result result = { 0 };
@@ -20419,7 +20476,9 @@ static const cpu_test_function hle_determinism_functions[] = {
     test_hle_determinism_mutated
 };
 static const cpu_test_function hle_wait_functions[] = {
-    test_hle_halt_round_trip
+    test_hle_halt_round_trip,
+    test_hle_halt_immediate_pending,
+    test_hle_halt_mask_zero_control
 };
 
 static const cpu_test_group cpu_test_groups[] = {
@@ -20483,7 +20542,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
     CPU_TEST_GROUP("hle", 95u, hle_functions),
     CPU_TEST_GROUP("hle.irq", 52u, hle_irq_functions),
-    CPU_TEST_GROUP("hle.wait", 3u, hle_wait_functions),
+    CPU_TEST_GROUP("hle.wait", 8u, hle_wait_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
