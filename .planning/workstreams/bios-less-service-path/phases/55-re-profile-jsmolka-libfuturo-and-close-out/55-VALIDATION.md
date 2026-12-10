@@ -38,12 +38,13 @@ created: "2026-12-10"
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
 | 55-01-* | 01 | 1 | HLE-27 | T-55-01 | Re-profile record is source-bound and threshold-free | unit (hermetic) | `ctest --test-dir build/ci -R '^gates\.phase55\.evidence\.unit$' --output-on-failure` | ❌ W0 | ⬜ pending |
 | 55-01-* | 01 | 1 | HLE-27 | T-55-02 | Private receipt is internally consistent | local validation | `python3 -B tests/gates/phase41_measure.py validate --kind measurement --receipt RECEIPT --require-files` | ✅ harness | ⬜ pending |
-| 55-02-* | 02 | 2 | HLE-28 | T-55-03 | jsmolka record uses the source-bound table and named stop | unit (hermetic) | `ctest --test-dir build/ci -R '^gates\.phase55\.evidence\.unit$' --output-on-failure` | ❌ W0 | ⬜ pending |
-| 55-02-* | 02 | 2 | HLE-28 | T-55-04 | Local lane reports the three suite stops | local only | `sh scripts/run-local-cpu-suites.sh --fetch --build-dir build/ci` | ✅ lane | ⬜ pending |
+| 55-02-* | 02 | 1 | HLE-28 | T-55-03 | jsmolka record uses the source-bound table and named stop | unit (hermetic) | `ctest --test-dir build/ci -R '^gates\.phase55\.evidence\.unit$' --output-on-failure` | ❌ W0 | ⬜ pending |
+| 55-02-* | 02 | 1 | HLE-28 | T-55-04 | Local lane reports the three suite stops | local only | `sh scripts/run-local-cpu-suites.sh --fetch --build-dir build/ci` | ✅ lane | ⬜ pending |
 | 55-03-* | 03 | 1 | HLE-29 | T-55-05 | BGR555LE→RGB24 conversion is exact and tail-preserving | unit (owned synthetic) | `ctest --test-dir build/ci -R '^libfuturo\.rgb24$' --output-on-failure` | ❌ W0 | ⬜ pending |
-| 55-03-* | 03 | 1 | HLE-29 | T-55-06 | Archive literals validate after restore | local only | `sh scripts/check-installed-consumer.sh --archive-preflight` | ✅ archive | ⬜ pending |
-| 55-04-* | 04 | 3 | HLE-30 | T-55-07 | Ceiling record states the exact ceiling and non-claims | unit (hermetic) | `ctest --test-dir build/ci -R '^gates\.phase55\.evidence\.unit$' --output-on-failure` | ❌ W0 | ⬜ pending |
-| 55-04-* | 04 | 3 | HLE-30 | T-55-08 | No tag/release/publication; v16 profile unchanged | close-out check | `git tag --list 'v15*'; git ls-remote --tags origin 'v15*'; gh release view v15.0; shasum -a 256 profiles/agb.json` | ✅ commands | ⬜ pending |
+| 55-04-* | 04 | 2 | HLE-29 | T-55-06 | Archive literals validate after restore | local only | `sh scripts/check-installed-consumer.sh --archive-preflight` | ✅ archive | ⬜ pending |
+| 55-05-* | 05 | 3 | HLE-30 | T-55-07 | Ceiling record states the exact ceiling and non-claims | unit (hermetic) | `ctest --test-dir build/ci -R '^gates\.phase55\.evidence\.unit$' --output-on-failure` | ❌ W0 | ⬜ pending |
+| 55-05-* | 05 | 3 | HLE-30 | T-55-08 | Gate registration matches both inventories | unit (hermetic) | `cmake --preset ci && cmake --workflow --preset hygiene` | ❌ W0 | ⬜ pending |
+| 55-06-* | 06 | 4 | HLE-30 | T-55-09 | Close-out and state mark only evidenced completion | close-out check | `git tag --list 'v15*'; git ls-remote --tags origin 'v15*'; gh release view v15.0; shasum -a 256 profiles/agb.json` | ✅ commands | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
