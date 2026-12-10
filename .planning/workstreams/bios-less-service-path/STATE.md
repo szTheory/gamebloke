@@ -4,17 +4,17 @@ milestone: v15.0
 milestone_name: First Visible Session
 current_phase: 54
 current_phase_name: Visible RetroArch Session and Golden Sun Replay
-status: executing
-stopped_at: Completed 54-04-PLAN.md (owner session deferred, blocking-human)
-last_updated: "2026-12-10T18:15:02.464Z"
+status: verifying
+stopped_at: Completed 54-06-PLAN.md
+last_updated: "2026-12-10T18:20:30.316Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 54 execution started
-state_head: e23e8619467076683f4693bbdf9a24b56a4a20eb
+state_head: 61ad85601f5f2fa5cad96ee85c04fa7b22befe6b
 progress:
   total_phases: 6
   completed_phases: 4
   total_plans: 24
-  completed_plans: 23
+  completed_plans: 24
 ---
 
 # Project State
@@ -32,7 +32,7 @@ behavior — and every result says exactly what it proves and what it does not.
 
 Phase: 54 (Visible RetroArch Session and Golden Sun Replay) — EXECUTING
 Plan: 6 of 6
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-10 — Phase 54 execution started
 
 Progress: [███████░░░] 67% (0/6 phases, 0 plans)
@@ -76,6 +76,7 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 | Phase 54 P02 | 3min | 3 tasks | 2 files |
 | Phase 54 P03 | 17min | 3 tasks | 8 files |
 | Phase 54 P04 | 6min | 2 tasks | 8 files |
+| Phase 54 P06 | 2min | 2 tasks | 3 files |
 
 ## Blockers/Concerns
 
@@ -180,6 +181,8 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 - [Phase 54]: Phase 54-03: the HLE session consumer (v2/v0 option, reset, hold-A) landed whole in Task 1, so Tasks 2-3 are gate/oracle/controls-only; freshness is judged only from the frame-observation marker
 - [Phase 54]: Phase 54-03: the input proof compares the final frame hash across enabled no-input vs held reports; the input-disabled control must keep its final hash, and the offline twin proves all 29 judge rules can fail
 - [Phase 54]: Phase 54-04: the owner-run permitted-host session is deferred by owner decision; 54-OWNER-SESSION.md stays status: blocking-human with <owner fills> placeholders, no presentation/playability/real-time claim is made, and HLE-25 remains an open blocking-human gate
+- [Phase 54]: Phase 54-06: the HLE controls twin repeats the Arkanoid doc_claim_check pattern so both lanes scope, fragment-check, ceiling-check, and overclaim-check the same way
+- [Phase 54]: Phase 54-06: registration parity reads tests/core.cmake and tests/ci_gates.cmake and fails a synthetic removed-name copy with registration-missing; HLE-25 stays open blocking-human
 
 ### Pending Todos
 
@@ -187,8 +190,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T18:15:02.230Z
-Stopped at: Completed 54-04-PLAN.md (owner session deferred, blocking-human)
+Last session: 2026-12-10T18:20:30.112Z
+Stopped at: Completed 54-06-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
