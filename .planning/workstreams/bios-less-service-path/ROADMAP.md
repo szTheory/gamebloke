@@ -7,7 +7,7 @@
 
 ## Phases
 
-- [ ] **Phase 50: Contract, Registry, Profile, and HLE Boot State** - Extend the closed HLE registry with an explicit `kind`, the new services, a bounded provider-list parser, `agb-hle` v2, and the project-selected BIOS boot state
+- [x] **Phase 50: Contract, Registry, Profile, and HLE Boot State** - Extend the closed HLE registry with an explicit `kind`, the new services, a bounded provider-list parser, `agb-hle` v2, and the project-selected BIOS boot state (completed 2026-12-10)
 - [ ] **Phase 51: IRQ Trampoline** - Enter IRQ mode, push `{r0-r3,r12,lr}`, dispatch to the guest handler at `0x03007FFC`, and return through a sentinel, with mask 0 byte-identical
 - [ ] **Phase 52: Halt and IntrWait/VBlankIntrWait** - Map `Halt` to the existing HALTED state, implement the flag-word wait that lets the guest handler run, and give each SWI its own planner
 - [ ] **Phase 53: CpuFastSet and Runner/Result/Evidence Integration** - Dedicated `CpuFastSet` decode plus owned synthetic service ROMs, evidence rows, and the installed-consumer check
@@ -38,14 +38,14 @@ Full detail: `milestones/v14.0-ROADMAP.md`
   2. The runner accepts a bounded comma-separated provider list and maps it to the HLE mask; an unknown or malformed token refuses the run with a stable result, and the mask-0 no-BIOS path stays byte-identical.
   3. The `agb-hle` v2 profile declares the full provider/service list and the project-selected BIOS boot state (`SP_irq=0x03007FA0`, `SP_svc=0x03007FE0`, `SP_usr=0x03007F00`, `0x03007FF8=0`, `0x03007FFC=0`), applied once after reset and ROM load and re-applied after every reset, and labeled project-selected rather than BIOS equivalence.
   4. The `agb` v16 profile and its pins remain unchanged, and the profile/registry parity gate plus its negative controls pass.
-**Plans**: 6 plans
+**Plans**: 6/6 plans complete
 Plans:
-- [ ] 50-01-PLAN.md — Registry v2 tracer: cpufastset registration and named unimplemented-service stop
-- [ ] 50-02-PLAN.md — Six-service registry expansion and parity gate
-- [ ] 50-03-PLAN.md — Bounded runner provider-list parser, runner token case, and mask-0 differential control
-- [ ] 50-04-PLAN.md — agb-hle v2 profile, BIOS boot state declaration, and evidence pin wave
-- [ ] 50-05-PLAN.md — Boot-state validator, doc sync, and profile negatives
-- [ ] 50-06-PLAN.md — Explicit boot-state apply API, runner call, and reset/re-apply proof
+- [x] 50-01-PLAN.md — Registry v2 tracer: cpufastset registration and named unimplemented-service stop
+- [x] 50-02-PLAN.md — Six-service registry expansion and parity gate
+- [x] 50-03-PLAN.md — Bounded runner provider-list parser, runner token case, and mask-0 differential control
+- [x] 50-04-PLAN.md — agb-hle v2 profile, BIOS boot state declaration, and evidence pin wave
+- [x] 50-05-PLAN.md — Boot-state validator, doc sync, and profile negatives
+- [x] 50-06-PLAN.md — Explicit boot-state apply API, runner call, and reset/re-apply proof
 
 ### Phase 51: IRQ Trampoline
 **Goal**: When the IRQ HLE capability is enabled, an accepted boundary IRQ enters IRQ mode, saves the BIOS-specified register frame, dispatches to the guest handler at `0x03007FFC`, and returns through a readable sentinel to the interrupted instruction — without acknowledging `IF`, writing the flag word, or installing a default handler.
@@ -132,7 +132,7 @@ Phases execute in numeric order: 50 → 51 → 52 → 53 → 54 → 55
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 50. Contract, Registry, Profile, and HLE Boot State | 0/4 | Not started | - |
+| 50. Contract, Registry, Profile, and HLE Boot State | 6/6 | Complete    | 2026-12-10 |
 | 51. IRQ Trampoline | 0/TBD | Not started | - |
 | 52. Halt and IntrWait/VBlankIntrWait | 0/TBD | Not started | - |
 | 53. CpuFastSet and Runner/Result/Evidence Integration | 0/TBD | Not started | - |

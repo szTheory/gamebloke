@@ -32,7 +32,7 @@ tech-stack:
 
 key-files:
   created:
-    - .planning/phases/50-contract-registry-profile-and-hle-boot-state/deferred-items.md
+    - .planning/workstreams/bios-less-service-path/phases/50-contract-registry-profile-and-hle-boot-state/deferred-items.md
   modified:
     - contracts/hle-services.json
     - cmake/CheckHleServices.cmake

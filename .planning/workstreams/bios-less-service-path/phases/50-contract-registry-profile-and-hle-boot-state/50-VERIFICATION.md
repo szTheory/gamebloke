@@ -4,18 +4,18 @@ verified: 2026-12-10T07:57:37Z
 status: passed
 score: 25/25 must-haves verified
 covered_files:
-  - ".planning/phases/50-contract-registry-profile-and-hle-boot-state/50-01-PLAN.md"
-  - ".planning/phases/50-contract-registry-profile-and-hle-boot-state/50-01-SUMMARY.md"
-  - ".planning/phases/50-contract-registry-profile-and-hle-boot-state/50-02-PLAN.md"
-  - ".planning/phases/50-contract-registry-profile-and-hle-boot-state/50-02-SUMMARY.md"
-  - ".planning/phases/50-contract-registry-profile-and-hle-boot-state/50-03-PLAN.md"
-  - ".planning/phases/50-contract-registry-profile-and-hle-boot-state/50-03-SUMMARY.md"
-  - ".planning/phases/50-contract-registry-profile-and-hle-boot-state/50-04-PLAN.md"
-  - ".planning/phases/50-contract-registry-profile-and-hle-boot-state/50-04-SUMMARY.md"
-  - ".planning/phases/50-contract-registry-profile-and-hle-boot-state/50-05-PLAN.md"
-  - ".planning/phases/50-contract-registry-profile-and-hle-boot-state/50-05-SUMMARY.md"
-  - ".planning/phases/50-contract-registry-profile-and-hle-boot-state/50-06-PLAN.md"
-  - ".planning/phases/50-contract-registry-profile-and-hle-boot-state/50-06-SUMMARY.md"
+  - ".planning/workstreams/bios-less-service-path/phases/50-contract-registry-profile-and-hle-boot-state/50-01-PLAN.md"
+  - ".planning/workstreams/bios-less-service-path/phases/50-contract-registry-profile-and-hle-boot-state/50-01-SUMMARY.md"
+  - ".planning/workstreams/bios-less-service-path/phases/50-contract-registry-profile-and-hle-boot-state/50-02-PLAN.md"
+  - ".planning/workstreams/bios-less-service-path/phases/50-contract-registry-profile-and-hle-boot-state/50-02-SUMMARY.md"
+  - ".planning/workstreams/bios-less-service-path/phases/50-contract-registry-profile-and-hle-boot-state/50-03-PLAN.md"
+  - ".planning/workstreams/bios-less-service-path/phases/50-contract-registry-profile-and-hle-boot-state/50-03-SUMMARY.md"
+  - ".planning/workstreams/bios-less-service-path/phases/50-contract-registry-profile-and-hle-boot-state/50-04-PLAN.md"
+  - ".planning/workstreams/bios-less-service-path/phases/50-contract-registry-profile-and-hle-boot-state/50-04-SUMMARY.md"
+  - ".planning/workstreams/bios-less-service-path/phases/50-contract-registry-profile-and-hle-boot-state/50-05-PLAN.md"
+  - ".planning/workstreams/bios-less-service-path/phases/50-contract-registry-profile-and-hle-boot-state/50-05-SUMMARY.md"
+  - ".planning/workstreams/bios-less-service-path/phases/50-contract-registry-profile-and-hle-boot-state/50-06-PLAN.md"
+  - ".planning/workstreams/bios-less-service-path/phases/50-contract-registry-profile-and-hle-boot-state/50-06-SUMMARY.md"
   - "cmake/CheckContract.cmake"
   - "cmake/CheckHleServices.cmake"
   - "cmake/CheckProfile.cmake"
@@ -44,7 +44,7 @@ covered_files:
   - "tests/inventory/ci.txt"
   - "tests/inventory/hygiene.txt"
   - "tests/runner_test.c"
-covered_digest: "v4:sha256:3f0c5706e1ff6dd029979b4a9ec101c46dddba58de209e89f317820b89b184d5"
+covered_digest: "v4:sha256:c241f15399885204f672d699d235d0fccd0d1d7c4ff0e92d142bc4476c3ece58"
 behavior_unverified: 0
 overrides_applied: 0
 ---

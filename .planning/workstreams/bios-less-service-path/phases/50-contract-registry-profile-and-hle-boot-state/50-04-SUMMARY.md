@@ -162,7 +162,7 @@ status: complete
 ## Issues Encountered
 
 - The first full CI run failed only on `profile.nc.bad_hle_service`; the control anchor was retargeted and the full lane re-run green.
-- `gsd_run query requirements.mark-complete HLE-13` replaced the `.planning/REQUIREMENTS.md` symlink with a regular file instead of writing through it. The symlink was restored with `git checkout -- .planning/REQUIREMENTS.md`, and the HLE-13 checkbox and traceability row were applied directly to `workstreams/bios-less-service-path/REQUIREMENTS.md`.
+- `gsd_run query requirements.mark-complete HLE-13` replaced the `.planning/REQUIREMENTS.md` symlink with a regular file instead of writing through it. The symlink was restored with `git checkout -- .planning/REQUIREMENTS.md`, and the HLE-13 checkbox and traceability row were applied directly to `.planning/workstreams/bios-less-service-path/REQUIREMENTS.md`.
 
 ## User Setup Required
 

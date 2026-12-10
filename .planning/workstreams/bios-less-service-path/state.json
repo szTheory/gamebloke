@@ -1,12 +1,43 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v15.0",
-  "phases": [],
+  "milestone": "v15.0 — First Visible Session",
+  "phases": [
+    {
+      "number": "50",
+      "name": "Contract, Registry, Profile, and HLE Boot State",
+      "status": "complete"
+    },
+    {
+      "number": "51",
+      "name": "IRQ Trampoline",
+      "status": "pending"
+    },
+    {
+      "number": "52",
+      "name": "Halt and IntrWait/VBlankIntrWait",
+      "status": "pending"
+    },
+    {
+      "number": "53",
+      "name": "CpuFastSet and Runner/Result/Evidence Integration",
+      "status": "pending"
+    },
+    {
+      "number": "54",
+      "name": "Visible RetroArch Session and Golden Sun Replay",
+      "status": "pending"
+    },
+    {
+      "number": "55",
+      "name": "Re-profile, jsmolka, libfuturo, and Close-out",
+      "status": "pending"
+    }
+  ],
   "next": {
-    "command": "/gsd-discuss-phase",
-    "label": "Discuss the first phase",
-    "reason": "Project initialized — plan your first phase"
+    "command": "/gsd-progress --next",
+    "label": "Advance to the next step (plan phase 51)",
+    "reason": "Phase 2 of 6 — needs a plan"
   },
-  "updated_at": "2026-12-10T03:52:04.340Z"
+  "updated_at": "2026-12-10T08:01:16.743Z"
 }
