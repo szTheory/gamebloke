@@ -4,18 +4,17 @@ milestone: v15.0
 milestone_name: First Visible Session
 current_phase: 52
 current_phase_name: Halt and IntrWait/VBlankIntrWait
-status: planning
-stopped_at: Phase 51 complete, ready to plan Phase 52
-last_updated: "2026-12-10T11:07:30.244Z"
+status: executing
+stopped_at: Completed 52-01-PLAN.md
+last_updated: "2026-12-10T12:25:25.616Z"
 last_activity: 2026-12-10
-last_activity_desc: Phase 51 complete, transitioned to Phase 52
-state_head: f519a46357765dcea32e096c9b7f2302de7eb71b
+last_activity_desc: Phase 52 execution started
+state_head: 3b7dfefbeac69041fa9fcf518ea0d290ab5bd537
 progress:
   total_phases: 6
   completed_phases: 2
-  total_plans: 10
-  completed_plans: 10
-  percent: 33
+  total_plans: 14
+  completed_plans: 11
 ---
 
 # Project State
@@ -27,14 +26,14 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 **Core value:** A fresh Gamebloke instance, given a named GBA profile, content, and
 timed logical input, produces deterministic, observable, evidence-backed machine
 behavior — and every result says exactly what it proves and what it does not.
-**Current focus:** Phase 51 — IRQ Trampoline
+**Current focus:** Phase 52 — Halt and IntrWait/VBlankIntrWait
 
 ## Current Position
 
-Phase: 52 — Halt and IntrWait/VBlankIntrWait
-Plan: Not started
-Status: Ready to plan
-Last activity: 2026-12-10 — Phase 51 complete, transitioned to Phase 52
+Phase: 52 (Halt and IntrWait/VBlankIntrWait) — EXECUTING
+Plan: 2 of 4
+Status: Ready to execute
+Last activity: 2026-12-10 — Phase 52 execution started
 
 Progress: [███░░░░░░░] 33% (0/6 phases, 0 plans)
 
@@ -64,6 +63,7 @@ Progress: [███░░░░░░░] 33% (0/6 phases, 0 plans)
 | Phase 51 P02 | 10 min | 2 tasks | 7 files |
 | Phase 51 P03 | 8min | 2 tasks | 1 files |
 | Phase 51 P04 | 10min | 2 tasks | 4 files |
+| Phase 52 P01 | 5 min | 2 tasks | 6 files |
 
 ## Blockers/Concerns
 
@@ -138,6 +138,9 @@ Progress: [███░░░░░░░] 33% (0/6 phases, 0 plans)
 - [Phase 51]: The parity gate maps planner tags with an explicit cpuset/irq dict plus a default none, and test_irq_planner_tag_fails fails if the irq row drifts back to none
 - [Phase 51]: The contract return text and profile narrative describe the same frame, sentinel, return forms, pointer classes, and nested refusal; the evidence ceiling stays verbatim
 - [Phase 51]: No new profile field records the sentinel; it stays in the phase record and GBL_HLE_IRQ_RETURN_SENTINEL
+- [Phase 52]: Halt skips HALTED when an interrupt is already pending (true immediate return); gbl_cpu_wait_halted remains the wake authority for an externally HALTED machine
+- [Phase 52]: The CpuSet executor body is byte-identical behind the new per-service dispatcher; only the planner tag assignment is added, proven by cpu.hle, cpu.hle.irq, and cpu.hle.determinism
+- [Phase 52]: The parity gate PLANNERS mapping is deferred to plan 52-03; 52-01 changes the halt tag by design and its verify scope excludes the parity gate
 
 ### Pending Todos
 
@@ -145,8 +148,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T10:10:29.043Z
-Stopped at: Phase 51 complete, ready to plan Phase 52
+Last session: 2026-12-10T12:25:25.529Z
+Stopped at: Completed 52-01-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

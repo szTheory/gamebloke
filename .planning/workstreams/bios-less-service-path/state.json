@@ -16,7 +16,7 @@
     {
       "number": "52",
       "name": "Halt and IntrWait/VBlankIntrWait",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "53",
@@ -36,8 +36,8 @@
   ],
   "next": {
     "command": "/gsd-progress --next",
-    "label": "Advance to the next step (plan phase 52)",
-    "reason": "Phase 3 of 6 — needs a plan"
+    "label": "Advance to the next step",
+    "reason": "Phase 3 of 6 · executing"
   },
-  "updated_at": "2026-12-10T11:07:30.253Z"
+  "updated_at": "2026-12-10T12:25:18.328Z"
 }
