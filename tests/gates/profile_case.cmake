@@ -2327,6 +2327,15 @@ elseif(CASE STREQUAL "bad_hle_service")
   gbl_json_mutate_set("${p}" "\"${first_service}\"" hle services 1)
   expect_required_code(bad-hle-service "${p}")
 
+  # A repeated provider token is refused at profile time. The runner counts raw
+  # tokens, so a duplicate could otherwise pass the set comparison and then be
+  # refused at run time as if a name were unknown.
+  profile_copy_hle(p duplicate_provider)
+  gbl_json_mutate_set("${p}"
+    "\"hle:cpuset,cpuset,cpufastset,halt,intrwait,vblankintrwait,irq\""
+    bios_provider)
+  expect_required_code(bad-hle-service "${p}")
+
   profile_copy_hle(p empty)
   gbl_json_mutate_set("${p}" "\"\"" hle services 0)
   expect_required_code(bad-hle-service "${p}")

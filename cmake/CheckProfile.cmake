@@ -3531,6 +3531,18 @@ function(gbl__profile_hle_closure doc bios registry_names)
   if("${bios}" MATCHES "^hle:(.*)$")
     set(provider_names "${CMAKE_MATCH_1}")
     string(REPLACE "," ";" provider_names "${provider_names}")
+    # The grammar allows repeated names, but the runner counts raw tokens, so a
+    # duplicate can push a set-complete provider over the token cap and be
+    # refused as if a name were unknown. Refuse the duplicate here instead.
+    set(seen_provider_names "")
+    foreach(provider_name IN LISTS provider_names)
+      if("${provider_name}" IN_LIST seen_provider_names)
+        gbl_finding(profile bad-hle-service
+          "bios_provider: duplicate \"${provider_name}\"")
+      else()
+        list(APPEND seen_provider_names "${provider_name}")
+      endif()
+    endforeach()
   endif()
 
   gbl_json_type(hle_ty "${doc}" hle)
