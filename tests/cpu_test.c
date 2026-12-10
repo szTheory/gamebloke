@@ -19089,6 +19089,224 @@ static void test_hle_irq_state_helpers(void)
     gbl_machine_dispose(&machine);
 }
 
+/* Table-driven handler-pointer class matrix for HLE-16. Every refusal must stop
+ * with its exact named reason at zero cycles with no frame, bank, or SPSR
+ * effect; every accepted pointer must enter the trampoline and force ARM. */
+static void test_hle_irq_pointer_classes(void)
+{
+    static const struct {
+        uint32_t handler_word;
+        gbl_cpu_stop_reason reason;
+        const char *description;
+    } cases[] = {
+        { UINT32_C(0x00000000), GBL_CPU_STOP_HLE_IRQ_HANDLER_ZERO,
+          "a zero handler word stops hle-irq-handler-zero before any effect" },
+        { UINT32_C(0x00000010), GBL_CPU_STOP_HLE_IRQ_HANDLER_BIOS,
+          "a BIOS handler word stops hle-irq-handler-bios before any effect" },
+        { UINT32_C(0x04000000), GBL_CPU_STOP_HLE_IRQ_HANDLER_IO,
+          "an I/O handler word stops hle-irq-handler-io before any effect" },
+        { UINT32_C(0x02000002), GBL_CPU_STOP_HLE_IRQ_HANDLER_UNALIGNED,
+          "a bit-1 handler word stops hle-irq-handler-unaligned before any effect" },
+        { UINT32_C(0x05000000), GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED,
+          "an unmapped handler word stops hle-irq-handler-unmapped before any effect" },
+        { UINT32_C(0x08000100), GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED,
+          "a ROM-tail handler word stops hle-irq-handler-unmapped before any effect" },
+        { UINT32_C(0x02000001), GBL_CPU_STOP_NONE,
+          "a bit-0 handler word is accepted and forced to ARM" },
+        { UINT32_C(0x02000000), GBL_CPU_STOP_NONE,
+          "an EWRAM handler word is accepted" },
+        { UINT32_C(0x03000000), GBL_CPU_STOP_NONE,
+          "an IWRAM handler word is accepted" }
+    };
+    const uint32_t frame_base = GBL_HLE_BOOT_SP_IRQ - UINT32_C(24);
+    const size_t frame = (size_t)(frame_base - UINT32_C(0x03000000));
+    uint8_t image[TEST_IMAGE_SIZE];
+    size_t index;
+
+    for (index = 0u; index < sizeof cases / sizeof cases[0]; ++index) {
+        gbl_machine machine = { 0 };
+        gbl_run_result result = { 0 };
+        uint32_t frame_before[6] = { 0 };
+        uint32_t sp_before = 0;
+        uint32_t spsr_before = 0;
+        uint32_t lr_before = 0;
+        bool prepared = prepare_hle_irq_machine(&machine, image);
+        bool ran = false;
+        bool okay = false;
+        size_t word_index;
+
+        if (prepared) {
+            write_word(machine.iwram, 0x7FFCu, cases[index].handler_word);
+            sp_before = machine.cpu.irq_r13_14[0];
+            spsr_before = machine.cpu.spsr[1];
+            lr_before = machine.cpu.irq_r13_14[1];
+            for (word_index = 0u; word_index < 6u; ++word_index) {
+                frame_before[word_index] =
+                    read_test_word(machine.iwram,
+                                   frame + (size_t)word_index * 4u);
+            }
+            ran = run_units(&machine, UINT64_C(64), 1u, &result);
+        }
+        if (cases[index].reason == GBL_CPU_STOP_NONE) {
+            const uint32_t handler = cases[index].handler_word & ~UINT32_C(1);
+
+            okay = prepared && ran &&
+                   result.termination == GBL_RUN_PROGRESS &&
+                   result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                   result.instructions == 0u && !machine.cpu.stopped &&
+                   machine.cpu.irq_trampoline_active &&
+                   machine.cpu.execution_address == handler;
+        } else {
+            bool frame_unchanged = true;
+
+            for (word_index = 0u; word_index < 6u; ++word_index) {
+                if (read_test_word(machine.iwram,
+                                   frame + (size_t)word_index * 4u) !=
+                    frame_before[word_index]) {
+                    frame_unchanged = false;
+                    break;
+                }
+            }
+            okay = prepared && ran &&
+                   result.termination == GBL_RUN_STOPPED &&
+                   result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                   result.cycles == 0u && result.bus_cycles == 0u &&
+                   result.internal_cycles == 0u &&
+                   result.instructions == 0u && machine.cpu.stopped &&
+                   machine.cpu.stop_reason == cases[index].reason &&
+                   !machine.cpu.irq_trampoline_active &&
+                   machine.cpu.irq_r13_14[0] == sp_before &&
+                   machine.cpu.irq_r13_14[1] == lr_before &&
+                   machine.cpu.spsr[1] == spsr_before && frame_unchanged;
+        }
+        test_case(okay, cases[index].description);
+        gbl_machine_dispose(&machine);
+    }
+}
+
+/* A second accepted boundary IRQ while the trampoline is active is refused
+ * before the pointer read or the stack touch, leaving SPSR_irq, LR_irq, and the
+ * saved frame intact. */
+static void test_hle_irq_nested_refusal(void)
+{
+    const uint32_t frame_base = GBL_HLE_BOOT_SP_IRQ - UINT32_C(24);
+    const size_t frame = (size_t)(frame_base - UINT32_C(0x03000000));
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    uint32_t frame_before[6] = { 0 };
+    uint32_t sp_before = 0;
+    uint32_t spsr_before = 0;
+    uint32_t lr_before = 0;
+    bool frame_unchanged = true;
+    bool prepared = prepare_hle_irq_machine(&machine, image);
+    bool ran = false;
+    size_t word_index;
+
+    test_case(prepared,
+              "the nested refusal fixture prepares an accepted boundary IRQ");
+    if (prepared) {
+        machine.cpu.irq_trampoline_active = true;
+        sp_before = machine.cpu.irq_r13_14[0];
+        spsr_before = machine.cpu.spsr[1];
+        lr_before = machine.cpu.irq_r13_14[1];
+        for (word_index = 0u; word_index < 6u; ++word_index) {
+            frame_before[word_index] =
+                read_test_word(machine.iwram,
+                               frame + (size_t)word_index * 4u);
+        }
+        ran = run_units(&machine, UINT64_C(64), 1u, &result);
+        for (word_index = 0u; word_index < 6u; ++word_index) {
+            if (read_test_word(machine.iwram,
+                               frame + (size_t)word_index * 4u) !=
+                frame_before[word_index]) {
+                frame_unchanged = false;
+            }
+        }
+    }
+    test_case(prepared && ran && result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 0u && result.instructions == 0u &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_HLE_IRQ_NESTED,
+              "an active trampoline refuses a second entry with hle-irq-nested at zero cycles");
+    test_case(prepared && machine.cpu.spsr[1] == spsr_before &&
+                  machine.cpu.irq_r13_14[0] == sp_before &&
+                  machine.cpu.irq_r13_14[1] == lr_before,
+              "the nested refusal leaves SPSR_irq, SP_irq, and LR_irq untouched");
+    test_case(prepared && frame_unchanged,
+              "the nested refusal leaves the frame bytes untouched");
+    gbl_machine_dispose(&machine);
+}
+
+/* The boot state supplies SP_irq; when it is absent the stack guard must stop
+ * with hle-irq-stack-invalid before scheduling a frame write at 0xFFFFFFxx. */
+static bool prepare_hle_irq_without_boot_state(gbl_machine *machine,
+                                               uint8_t image[TEST_IMAGE_SIZE])
+{
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xE1A00000));
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    if (!machine_load(machine, image)) {
+        return false;
+    }
+    if (gbl_machine_set_hle_services(machine, GBL_HLE_SERVICE_IRQ) !=
+        GBL_TIME_STATUS_OK) {
+        return false;
+    }
+    write_word(machine->ewram, 0x00u, UINT32_C(0xE12FFF1E));
+    write_word(machine->iwram, 0x7FFCu, UINT32_C(0x02000000));
+    machine->cpu.execution_address = UINT32_C(0x08000000);
+    machine->cpu.cpsr = TEST_CPSR_SYSTEM;
+    machine->cpu.pipeline[0] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x08000000), UINT32_C(0xE1A00000), 4u, true
+    };
+    machine->cpu.pipeline[1] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x08000004), UINT32_C(0xE1A00000), 4u, true
+    };
+    machine->cpu.next_fetch_sequential = true;
+    machine->interrupt_flags = UINT16_C(0x0008);
+    machine->interrupt_enable = UINT16_C(0x0008);
+    machine->interrupt_master_enable = 1u;
+    return true;
+}
+
+static void test_hle_irq_stack_invalid(void)
+{
+    const uint64_t digest_seed = UINT64_C(14695981039346656037);
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    uint64_t iwram_before = 0;
+    bool prepared = prepare_hle_irq_without_boot_state(&machine, image);
+    bool ran = false;
+    bool iwram_unchanged = false;
+
+    test_case(prepared,
+              "the stack-invalid fixture skips the boot state so SP_irq is zero");
+    if (prepared) {
+        iwram_before = gbl_test_digest_bytes(digest_seed, machine.iwram,
+                                             GBL_IWRAM_SIZE);
+        ran = run_units(&machine, UINT64_C(64), 1u, &result);
+        iwram_unchanged =
+            gbl_test_digest_bytes(digest_seed, machine.iwram,
+                                  GBL_IWRAM_SIZE) == iwram_before;
+    }
+    test_case(prepared && ran && result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 0u && result.bus_cycles == 0u &&
+                  result.instructions == 0u && machine.cpu.stopped &&
+                  machine.cpu.stop_reason ==
+                      GBL_CPU_STOP_HLE_IRQ_STACK_INVALID,
+              "a zero SP_irq stops hle-irq-stack-invalid with zero cycles and no bus work");
+    test_case(prepared && machine.cpu.irq_r13_14[0] == 0u &&
+                  !machine.cpu.irq_trampoline_active,
+              "the stack-invalid refusal leaves SP_irq zero and the trampoline inactive");
+    test_case(prepared && iwram_unchanged,
+              "the stack-invalid refusal writes no IWRAM bytes");
+    gbl_machine_dispose(&machine);
+}
+
 /* Build the fixed CpuSet determinism fixture. The optional mutation flips one
  * source byte so the printed destination digest must differ; the trace,
  * cycle, instruction, and mailbox fields stay identical. */
@@ -19571,7 +19789,10 @@ static const cpu_test_function hle_functions[] = {
 static const cpu_test_function hle_irq_functions[] = {
     test_hle_irq_round_trip,
     test_hle_irq_mask_zero_control,
-    test_hle_irq_state_helpers
+    test_hle_irq_state_helpers,
+    test_hle_irq_pointer_classes,
+    test_hle_irq_nested_refusal,
+    test_hle_irq_stack_invalid
 };
 static const cpu_test_function hle_determinism_functions[] = {
     test_hle_determinism
@@ -19639,7 +19860,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
     CPU_TEST_GROUP("hle", 95u, hle_functions),
-    CPU_TEST_GROUP("hle.irq", 12u, hle_irq_functions),
+    CPU_TEST_GROUP("hle.irq", 29u, hle_irq_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
