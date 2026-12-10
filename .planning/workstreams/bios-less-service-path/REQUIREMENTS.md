@@ -67,7 +67,7 @@ where every result says exactly what it proves and what it does not.
 - [ ] **HLE-23**: The Libretro adapter exposes a `gamebloke_hle` core option
   (`none` default, `agb-hle`), installs the mask after load, and re-applies the
   mask and boot state after every reset; the default `none` path stays unchanged.
-- [ ] **HLE-24**: A per-run frame epoch and capture-completeness observation
+- [x] **HLE-24**: A per-run frame epoch and capture-completeness observation
   distinguishes a fresh valid 160-row frame from stale pixels; a no-input control
   and a held-input session prove a guest-visible input response.
 - [ ] **HLE-25**: An owner-run RetroArch session on a permitted host records a
@@ -136,7 +136,7 @@ Deferred; not in the current roadmap.
 | HLE-21 | Phase 53 | Complete |
 | HLE-22 | Phase 53 | Complete |
 | HLE-23 | Phase 54 | Pending |
-| HLE-24 | Phase 54 | Pending |
+| HLE-24 | Phase 54 | Complete |
 | HLE-25 | Phase 54 | Pending |
 | HLE-26 | Phase 54 | Pending |
 | HLE-27 | Phase 55 | Pending |

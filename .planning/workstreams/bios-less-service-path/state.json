@@ -26,7 +26,7 @@
     {
       "number": "54",
       "name": "Visible RetroArch Session and Golden Sun Replay",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "55",
@@ -36,8 +36,8 @@
   ],
   "next": {
     "command": "/gsd-progress --next",
-    "label": "Advance to the next step (plan phase 54)",
-    "reason": "Phase 5 of 6 — needs a plan"
+    "label": "Advance to the next step",
+    "reason": "Phase 5 of 6 · executing"
   },
-  "updated_at": "2026-12-10T15:24:59.959Z"
+  "updated_at": "2026-12-10T17:21:18.210Z"
 }
