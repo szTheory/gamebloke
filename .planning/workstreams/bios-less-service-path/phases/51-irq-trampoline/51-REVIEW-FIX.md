@@ -1,7 +1,7 @@
 ---
 phase: 51-irq-trampoline
 fixed_at: 2026-12-10T10:51:41Z
-review_path: /Users/jon/projects/gamebloke/.planning/workstreams/bios-less-service-path/phases/51-irq-trampoline/51-REVIEW.md
+review_path: .planning/workstreams/bios-less-service-path/phases/51-irq-trampoline/51-REVIEW.md
 iteration: 1
 findings_in_scope: 5
 fixed: 5
@@ -12,7 +12,7 @@ status: all_fixed
 # Phase 51: Code Review Fix Report
 
 **Fixed at:** 2026-12-10T10:51:41Z
-**Source review:** `/Users/jon/projects/gamebloke/.planning/workstreams/bios-less-service-path/phases/51-irq-trampoline/51-REVIEW.md`
+**Source review:** `.planning/workstreams/bios-less-service-path/phases/51-irq-trampoline/51-REVIEW.md`
 **Iteration:** 1
 
 **Summary:**
