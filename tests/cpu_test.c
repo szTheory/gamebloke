@@ -19307,6 +19307,80 @@ static void test_hle_irq_stack_invalid(void)
     gbl_machine_dispose(&machine);
 }
 
+/* HLE-15/HLE-16 return contract. Every documented handler return form reaches
+ * the sentinel (or sentinel - 4) and the epilogue restores the frame, banks, and
+ * CPSR and resumes at the interrupted instruction. Each handler uses real ARM
+ * encodings and keeps its own stack words below frame_base so the 24-byte entry
+ * frame survives. */
+static void test_hle_irq_return_forms(void)
+{
+    static const struct {
+        uint32_t word0;
+        uint32_t word1;
+        uint64_t units;
+        const char *description;
+    } cases[] = {
+        { UINT32_C(0xE12FFF1E), UINT32_C(0xE1A00000), 3u,
+          "BX LR reaches the sentinel and resumes the interrupted instruction" },
+        { UINT32_C(0xE25EF004), UINT32_C(0xE1A00000), 3u,
+          "SUBS PC, LR, #4 reaches sentinel - 4 and resumes the interrupted instruction" },
+        { UINT32_C(0xE52DE004), UINT32_C(0xE8BD8000), 4u,
+          "POP {pc} reaches the sentinel and balances SP_irq" },
+        { UINT32_C(0xE92D500F), UINT32_C(0xE8BD900F), 4u,
+          "LDMFD sp!, {r0-r3,r12,pc} reaches the sentinel and balances SP_irq" }
+    };
+    const uint32_t frame_base = GBL_HLE_BOOT_SP_IRQ - UINT32_C(24);
+    const size_t frame = (size_t)(frame_base - UINT32_C(0x03000000));
+    uint8_t image[TEST_IMAGE_SIZE];
+    size_t index;
+
+    for (index = 0u; index < sizeof cases / sizeof cases[0]; ++index) {
+        gbl_machine machine = { 0 };
+        gbl_run_result result = { 0 };
+        bool prepared = prepare_hle_irq_machine(&machine, image);
+        bool ran = false;
+        bool frame_ok = true;
+        size_t word_index;
+
+        if (prepared) {
+            write_word(machine.ewram, 0x00u, cases[index].word0);
+            write_word(machine.ewram, 0x04u, cases[index].word1);
+            ran = run_units(&machine, UINT64_C(64), cases[index].units,
+                            &result);
+        }
+        for (word_index = 0u; word_index < 6u; ++word_index) {
+            const uint32_t expected =
+                word_index < 4u
+                    ? UINT32_C(0x11111111) * (uint32_t)(word_index + 1u)
+                    : word_index == 4u ? UINT32_C(0x55555555)
+                                       : UINT32_C(0x08000004);
+
+            if (read_test_word(machine.iwram,
+                               frame + (size_t)word_index * 4u) != expected) {
+                frame_ok = false;
+            }
+        }
+        test_case(prepared && ran &&
+                      result.termination == GBL_RUN_PROGRESS &&
+                      result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                      !machine.cpu.stopped &&
+                      machine.cpu.execution_address == UINT32_C(0x08000000) &&
+                      !machine.cpu.irq_trampoline_active &&
+                      machine.cpu.cpsr == TEST_CPSR_SYSTEM &&
+                      machine.cpu.spsr[1] == TEST_CPSR_SYSTEM &&
+                      machine.cpu.irq_r13_14[0] == GBL_HLE_BOOT_SP_IRQ &&
+                      machine.cpu.irq_r13_14[1] == UINT32_C(0x08000004) &&
+                      machine.cpu.r0_7[0] == UINT32_C(0x11111111) &&
+                      machine.cpu.r0_7[1] == UINT32_C(0x22222222) &&
+                      machine.cpu.r0_7[2] == UINT32_C(0x33333333) &&
+                      machine.cpu.r0_7[3] == UINT32_C(0x44444444) &&
+                      machine.cpu.usr_r8_14[4] == UINT32_C(0x55555555) &&
+                      frame_ok,
+                  cases[index].description);
+        gbl_machine_dispose(&machine);
+    }
+}
+
 /* Build the fixed CpuSet determinism fixture. The optional mutation flips one
  * source byte so the printed destination digest must differ; the trace,
  * cycle, instruction, and mailbox fields stay identical. */
@@ -19792,7 +19866,8 @@ static const cpu_test_function hle_irq_functions[] = {
     test_hle_irq_state_helpers,
     test_hle_irq_pointer_classes,
     test_hle_irq_nested_refusal,
-    test_hle_irq_stack_invalid
+    test_hle_irq_stack_invalid,
+    test_hle_irq_return_forms
 };
 static const cpu_test_function hle_determinism_functions[] = {
     test_hle_determinism
@@ -19860,7 +19935,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
     CPU_TEST_GROUP("hle", 95u, hle_functions),
-    CPU_TEST_GROUP("hle.irq", 29u, hle_irq_functions),
+    CPU_TEST_GROUP("hle.irq", 33u, hle_irq_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
