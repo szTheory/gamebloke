@@ -16,7 +16,7 @@ executor scope boundary, these were not fixed here.
   contract and profile text changed by this plan. The focused gates
   (`hle.lint`, `profile.lint.agb-hle`, `gates.hle.parity.unit`,
   `gates.hle.evidence.unit`) pass.
-- **Suggested owner/next action:** replace the absolute `/Users/jon/...` paths with
+- **Suggested owner/next action:** replace the absolute home-directory paths with
   repo-relative paths in the two planning artifacts, then re-run the canonical lane.
   `51-VERIFICATION.md` is a historical verification record, so its edit should be
   made deliberately by whoever owns that record.
