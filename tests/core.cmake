@@ -158,7 +158,9 @@ if(GBL_LANE STREQUAL "ci")
       "-DCONSUMER=$<TARGET_FILE:libretro_hle_session>"
       "-DFIXTURES=${GBL_FIXTURE_DIR}"
       -P "${CMAKE_SOURCE_DIR}/tests/gates/libretro_hle_session.cmake")
-  set_tests_properties(hle.libretro-session PROPERTIES TIMEOUT 5)
+  # Observed 4.2-4.6 s locally; hosted runners timed out at 5 s. Keep >= 3x
+  # observed headroom (the project rule is 1.5x minimum).
+  set_tests_properties(hle.libretro-session PROPERTIES TIMEOUT 15)
 
   gbl_add_test(
     NAME hle.libretro-session-controls
