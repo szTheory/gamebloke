@@ -643,6 +643,29 @@ against 16777216 cycles per second, context only). This table is the only place
 measured numbers are written into tracked documentation or code; the receipt
 holds them in the ignored tree.
 
+#### Post-fix re-profile, 2026-12-10 (Phase 55)
+
+Dated 2026-12-10, Darwin arm64, Release build (`-O3 -DNDEBUG`), one host, one
+run (`run-20261210T205014Z-a464974d`, receipt
+`private/phase41-measurement/evidence/run-20261210T205014Z-a464974d/measurement.json`,
+accepted by `validate --kind measurement --require-files`): a characterization
+of this workload on this host after the two v13 fixes, not a performance claim.
+The window is 3006347 guest cycles (about 10.7 frames), 335358 retired
+instructions; the guest-work counters are recorded in `55-REPROFILE.md`. Guest
+FPS is frames of 280896 cycles per wall second.
+
+| Series and variant | Guest FPS median | Guest FPS min to max | Real-time ratio median | Real-time ratio min to max |
+| --- | --- | --- | --- | --- |
+| core-pcm, core | 23.68 | 23.58 to 23.85 | 0.3964 | 0.3948 to 0.3993 |
+| core-pcm, core-pcm | 20.48 | 20.37 to 20.64 | 0.3429 | 0.3411 to 0.3455 |
+| core-video-hash, core | 23.64 | 23.29 to 23.85 | 0.3958 | 0.3899 to 0.3993 |
+| core-video-hash, core-video-hash | 23.49 | 23.33 to 23.86 | 0.3933 | 0.3906 to 0.3994 |
+
+The exact derived cadence is 59.7275 Hz (16,777,216 / 280,896); 59.737 Hz is the
+nominal GBATEK value. This is a characterization with no speed threshold, no
+pass/fail, and no delta across workloads. It reports no new speedup; the Phase
+43 `compare` result (`improvement-verified`) is prior same-workload evidence.
+
 ### Follow-on, not started
 
 These are recorded only. None is started, and each is promoted only when the
@@ -802,6 +825,34 @@ sets no threshold from them.
 CI runs only `gates.phase43.profile.unit`. It is hermetic, uses no private
 evidence, sets no speed threshold, and checks the tracked decision record and
 this section. The real captures and the matched-pair series are local-only.
+
+### Dated capture (Phase 55)
+
+Dated 2026-12-10, Darwin arm64, Release build (`-O3 -DNDEBUG`), one host, one
+capture run (`run-20261210T205033Z-517276ed`, receipt
+`private/phase43-profile/evidence/run-20261210T205033Z-517276ed/capture.json`,
+accepted by `validate-receipt --require-files`). Three captures at epoch 190
+(final cycles 53,567,627 and retired instructions 5,963,298, the same window as
+the Phase 43 profile). Top exclusive leaves, count and percent of sampled time
+per capture (captures 01, 02, 03):
+
+| leaf | image | capture 01 | capture 02 | capture 03 |
+| --- | --- | --- | --- | --- |
+| `gbl_machine_time_preview_assign` | rkanoid_measure | 1790 (25.9%) | 1761 (24.8%) | 1782 (25.5%) |
+| `_platform_memset` | libsystem_platform.dylib | 1603 (23.2%) | 1588 (22.4%) | 1504 (21.5%) |
+| `gbl_machine_commit_time_checked` | rkanoid_measure | 726 (10.5%) | 737 (10.4%) | 784 (11.2%) |
+| `gbl_machine_time_load_preview` | rkanoid_measure | 425 (6.1%) | 462 (6.5%) | 455 (6.5%) |
+| `gbl_audio_state_equal` | rkanoid_measure | 267 (3.9%) | 313 (4.4%) | 316 (4.5%) |
+| `gbl_machine_prepare_operations_audio_internal` | rkanoid_measure | 233 (3.4%) | 267 (3.8%) | 247 (3.5%) |
+| `gbl_cpu_time_preview_matches_machine` | rkanoid_measure | 230 (3.3%) | 280 (3.9%) | 234 (3.3%) |
+| `gbl_ppu_prepared_registers_valid` | rkanoid_measure | 131 (1.9%) | 141 (2.0%) | 185 (2.6%) |
+| `gbl_ppu_project_composed_row` | rkanoid_measure | 182 (2.6%) | 137 (1.9%) | 155 (2.2%) |
+
+Total samples per capture: 6,916, 7,105 and 7,001.
+
+These leaves are a characterization of this window, not a promotion decision and
+not a speed threshold. The profile claim ceiling above still applies; raw
+captures stay in ignored `private/`.
 
 ## Libretro session report
 
