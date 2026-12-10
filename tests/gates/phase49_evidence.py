@@ -233,15 +233,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--profile", help="path to %s" % PROFILE_NAME)
     parser.add_argument(
         "--docs", nargs="+", action="append", metavar="PATH",
-        help="documentation file(s) to audit for assertive overclaims")
+        help="extra documentation file(s) to audit for assertive overclaims, "
+             "in addition to the default docs set")
     args = parser.parse_args(argv)
 
     record = Path(args.record) if args.record else DEFAULT_RECORD_PATH
     profile = Path(args.profile) if args.profile else DEFAULT_PROFILE_PATH
+    docs = list(DEFAULT_DOCS_PATHS)
     if args.docs:
-        docs = [Path(item) for group in args.docs for item in group]
-    else:
-        docs = list(DEFAULT_DOCS_PATHS)
+        docs.extend(Path(item) for group in args.docs for item in group)
 
     findings = validate(record, profile, docs)
     if findings:

@@ -259,6 +259,23 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(gate.main(["--docs", str(docs)]), 2)
             self.assertIn("assertive overclaim", err.getvalue())
 
+    def test_docs_flag_adds_to_the_default_docs_set(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="gamebloke-p49-evidence-") as tmp:
+            default_docs = Path(tmp) / "default.md"
+            default_docs.write_text(
+                "This emulator is fully playable.", encoding="utf-8")
+            explicit = Path(tmp) / "explicit.md"
+            explicit.write_text("Clean prose with no claim.", encoding="utf-8")
+            original = gate.DEFAULT_DOCS_PATHS
+            gate.DEFAULT_DOCS_PATHS = (default_docs,)
+            try:
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(gate.main(["--docs", str(explicit)]), 2)
+                self.assertIn("assertive overclaim", err.getvalue())
+            finally:
+                gate.DEFAULT_DOCS_PATHS = original
+
 
 if __name__ == "__main__":
     unittest.main()
