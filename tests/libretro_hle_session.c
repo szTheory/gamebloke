@@ -417,7 +417,8 @@ static void RETRO_CALLCONV hle_log(enum retro_log_level level,
     (void)vsnprintf(message, sizeof(message), format, arguments);
     va_end(arguments);
     if (level == RETRO_LOG_ERROR) {
-        snprintf(g_state.last_error, sizeof(g_state.last_error), "%s", message);
+        snprintf(g_state.last_error, sizeof(g_state.last_error), "%.*s",
+                 (int)(sizeof(g_state.last_error) - 1u), message);
     }
     hle_parse_marker(message);
 }
