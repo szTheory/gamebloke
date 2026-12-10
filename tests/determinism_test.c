@@ -4657,6 +4657,7 @@ static bool gbl_phase10_frame_semantics(const gbl_machine *machine,
 
     if (machine == NULL || machine->master_cycles != frame_end ||
         machine->ppu.frame_epoch != 0u ||
+        machine->ppu.capture_epoch != 1u ||
         machine->ppu.line != GBL_PPU_VISIBLE_LINES ||
         machine->ppu.captured_rows != GBL_PPU_VISIBLE_LINES ||
         machine->ppu.capture_state != GBL_VIDEO_CAPTURE_VALID ||
@@ -4889,6 +4890,8 @@ static bool gbl_phase10_preview_controls(const char **failure)
     } while (0)
     GBL_PHASE10_PREVIEW_MUTATION("phase10-preview-frame-epoch-accepted",
                                  mutant->ppu.frame_epoch++);
+    GBL_PHASE10_PREVIEW_MUTATION("phase10-preview-publish-epoch-accepted",
+                                 mutant->ppu.capture_epoch++);
     GBL_PHASE10_PREVIEW_MUTATION("phase10-preview-coverage-accepted",
                                  mutant->ppu.row_coverage[0] ^= UINT8_C(1));
     GBL_PHASE10_PREVIEW_MUTATION("phase10-preview-status-accepted",
@@ -5087,6 +5090,10 @@ static int gbl_test_phase10_main(void)
     }
 
     gbl_machine_reset(reset);
+    if (reset->ppu.capture_epoch != 0u) {
+        failure = "phase10-reset-capture-epoch-not-zero";
+        goto done;
+    }
     if (!gbl_phase10_seed(reset, false, &failure) ||
         !gbl_phase10_advance(reset, frame_end, &failure) ||
         !gbl_phase10_frame_semantics(reset, false) ||
@@ -5517,6 +5524,7 @@ static bool gbl_phase13_frame_semantics(const gbl_machine *machine,
 
     if (machine == NULL || machine->master_cycles != frame_end ||
         machine->ppu.frame_epoch != 0u ||
+        machine->ppu.capture_epoch != 1u ||
         machine->ppu.line != GBL_PPU_VISIBLE_LINES ||
         machine->ppu.captured_rows != GBL_PPU_VISIBLE_LINES ||
         machine->ppu.capture_state != GBL_VIDEO_CAPTURE_VALID ||
