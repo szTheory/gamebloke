@@ -38,6 +38,67 @@
       ],
       "return": "registered in Phase 50 but not implemented; the dispatcher stops with hle-service-not-implemented and claims no register effects",
       "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "halt",
+      "kind": "swi",
+      "swi": 2,
+      "encodings": {
+        "thumb": "DF02",
+        "arm": "EF020000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x02 Halt"
+      ],
+      "return": "registered in Phase 50 but not implemented; the dispatcher stops with hle-service-not-implemented and claims no register effects",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "intrwait",
+      "kind": "swi",
+      "swi": 4,
+      "encodings": {
+        "thumb": "DF04",
+        "arm": "EF040000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x04 IntrWait"
+      ],
+      "return": "registered in Phase 50 but not implemented; the dispatcher stops with hle-service-not-implemented and claims no register effects",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "vblankintrwait",
+      "kind": "swi",
+      "swi": 5,
+      "encodings": {
+        "thumb": "DF05",
+        "arm": "EF050000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x05 VBlankIntrWait"
+      ],
+      "return": "registered in Phase 50 but not implemented; the dispatcher stops with hle-service-not-implemented and claims no register effects",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "irq",
+      "kind": "irq",
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK GBA Interrupt Control",
+        "GBA BIOS Reference, IRQ Dispatcher"
+      ],
+      "handler_pointer": "0x03007FFC",
+      "zero_handler_policy": "no-handler-installed-named-stop; never jump to 0x0",
+      "return": "registered in Phase 50 but not implemented; a zero handler pointer is a named stop and the trampoline never jumps to 0x0",
+      "evidence_ceiling": "project-selected trampoline contract; secondary-source-qualified dispatcher identity; no Nintendo BIOS equivalence"
     }
   ]
 }

@@ -39,7 +39,14 @@ R3_EFFECT_RE = re.compile(
 
 # The mask bit every service is pinned to. Phase 50 pins the tracer pair; a new
 # service must add its bit here in the same change that adds the C macro.
-MASK_BITS = {"cpuset": 0, "cpufastset": 1}
+MASK_BITS = {
+    "cpuset": 0,
+    "cpufastset": 1,
+    "halt": 2,
+    "intrwait": 3,
+    "vblankintrwait": 4,
+    "irq": 5,
+}
 # Only `cpuset` has an implemented planner in Phase 50; every other registered
 # service is `none` and takes the named not-implemented stop.
 CPUSET_PLANNER = "cpuset"

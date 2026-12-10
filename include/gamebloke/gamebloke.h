@@ -618,14 +618,21 @@ typedef enum gbl_cpu_stop_reason {
     GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED = 19
 } gbl_cpu_stop_reason;
 
-/* HLE activation mask. One bit per registered service; bit 0 is `cpuset` and
- * bit 1 is `cpufastset`. The mask is host configuration, never guest state: a
- * zero mask selects the unchanged no-BIOS exception path. Unknown bits are
- * refused by the setter. */
+/* HLE activation mask. One bit per registered service, in registry order:
+ * bit 0 `cpuset`, bit 1 `cpufastset`, bit 2 `halt`, bit 3 `intrwait`, bit 4
+ * `vblankintrwait`, bit 5 `irq`. The mask is host configuration, never guest
+ * state: a zero mask selects the unchanged no-BIOS exception path. Unknown
+ * bits are refused by the setter. */
 #define GBL_HLE_SERVICE_CPUSET UINT32_C(1u << 0)
 #define GBL_HLE_SERVICE_CPUFASTSET UINT32_C(1u << 1)
+#define GBL_HLE_SERVICE_HALT UINT32_C(1u << 2)
+#define GBL_HLE_SERVICE_INTRWAIT UINT32_C(1u << 3)
+#define GBL_HLE_SERVICE_VBLANKINTRWAIT UINT32_C(1u << 4)
+#define GBL_HLE_SERVICE_IRQ UINT32_C(1u << 5)
 #define GBL_HLE_SERVICE_MASK_ALL \
-    (GBL_HLE_SERVICE_CPUSET | GBL_HLE_SERVICE_CPUFASTSET)
+    (GBL_HLE_SERVICE_CPUSET | GBL_HLE_SERVICE_CPUFASTSET | \
+     GBL_HLE_SERVICE_HALT | GBL_HLE_SERVICE_INTRWAIT | \
+     GBL_HLE_SERVICE_VBLANKINTRWAIT | GBL_HLE_SERVICE_IRQ)
 
 /* Sentinel for a registry row with no SWI number (`irq` kind). */
 #define GBL_HLE_NO_SWI UINT32_MAX

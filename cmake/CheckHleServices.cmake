@@ -45,7 +45,8 @@ include("${CMAKE_CURRENT_LIST_DIR}/GblJson.cmake")
 
 # The closed set. Pinning it here means deleting or renaming a service fails the
 # gate instead of passing as a smaller registry.
-set(GBL_PIN_HLE_SERVICES cpuset cpufastset)
+set(GBL_PIN_HLE_SERVICES
+  cpuset cpufastset halt intrwait vblankintrwait irq)
 
 # Pinned rows, keyed by service name: name|kind|swi|thumb|arm|identity sources.
 # The identity-source field uses `^` between labels so the row stays one CMake
@@ -53,7 +54,11 @@ set(GBL_PIN_HLE_SERVICES cpuset cpufastset)
 # field so every row keeps six columns.
 set(GBL_PIN_HLE_ROWS
   "cpuset|swi|11|DF0B|EF0B0000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x0B CpuSet"
-  "cpufastset|swi|12|DF0C|EF0C0000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x0C CpuFastSet")
+  "cpufastset|swi|12|DF0C|EF0C0000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x0C CpuFastSet"
+  "halt|swi|2|DF02|EF020000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x02 Halt"
+  "intrwait|swi|4|DF04|EF040000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x04 IntrWait"
+  "vblankintrwait|swi|5|DF05|EF050000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x05 VBlankIntrWait"
+  "irq|irq|-|-|-|GBATEK GBA Interrupt Control^GBA BIOS Reference, IRQ Dispatcher")
 
 # gbl__hle_pin_row(<name> <found-out> <kind-out> <swi-out> <thumb-out>
 #                  <arm-out> <sources-out>): the pinned row for one service.

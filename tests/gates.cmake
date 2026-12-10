@@ -252,6 +252,7 @@ gbl_add_test(
 
 foreach(case IN ITEMS
     bad_schema missing_services empty_name duplicate_name unknown_name bad_swi
+    bad_kind irq_with_swi swi_missing_swi
     bad_encoding bad_identity_basis bad_identity_sources bad_evidence_ceiling usage)
   gbl_add_test(
     NAME hle.nc.${case}

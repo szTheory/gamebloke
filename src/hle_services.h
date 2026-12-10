@@ -16,6 +16,10 @@
  * stop, never the CpuSet planner. `irq` rows carry GBL_HLE_NO_SWI. */
 #define GBL_HLE_SERVICE_TABLE(X) \
     X(cpuset, swi, 11u, GBL_HLE_SERVICE_CPUSET, cpuset) \
-    X(cpufastset, swi, 12u, GBL_HLE_SERVICE_CPUFASTSET, none)
+    X(cpufastset, swi, 12u, GBL_HLE_SERVICE_CPUFASTSET, none) \
+    X(halt, swi, 2u, GBL_HLE_SERVICE_HALT, none) \
+    X(intrwait, swi, 4u, GBL_HLE_SERVICE_INTRWAIT, none) \
+    X(vblankintrwait, swi, 5u, GBL_HLE_SERVICE_VBLANKINTRWAIT, none) \
+    X(irq, irq, GBL_HLE_NO_SWI, GBL_HLE_SERVICE_IRQ, none)
 
 #endif
