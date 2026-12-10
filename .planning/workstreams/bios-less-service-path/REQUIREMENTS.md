@@ -44,7 +44,7 @@ where every result says exactly what it proves and what it does not.
 - [x] **HLE-09**: A local, fresh-state, timed-input Golden Sun replay under
   `agb-hle` records loader admission, guest stop reason, valid-frame status,
   save access, and presentation separately, and names the next stop.
-- [ ] **HLE-10**: Docs and the milestone record state the exact evidence ceiling,
+- [x] **HLE-10**: Docs and the milestone record state the exact evidence ceiling,
   keep the `agb` v16 evidence, and claim no Nintendo BIOS equivalence,
   compatibility, accuracy, playability, real-time behavior, or presentation.
 
@@ -88,7 +88,7 @@ Deferred; not in the current roadmap.
 | HLE-07 | Phase 46 | Complete |
 | HLE-08 | Phase 47 | Complete |
 | HLE-09 | Phase 48 | Complete |
-| HLE-10 | Phase 49 | Pending |
+| HLE-10 | Phase 49 | Complete |
 
 **Coverage:**
 - v1 requirements: 10 total

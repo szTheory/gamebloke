@@ -6,16 +6,16 @@ current_phase: 49
 current_phase_name: Evidence, CI, and Close-out
 current_plan: Not started
 status: executing
-stopped_at: Phase 48 complete, ready to plan Phase 49
-last_updated: "2026-12-10T01:18:17.921Z"
+stopped_at: Completed 49-01-PLAN.md
+last_updated: "2026-12-10T01:23:11.384Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 48 complete, transitioned to Phase 49
-state_head: 6c6a3b475997918c7921df418ad9edd0afe8f49f
+state_head: db731761a60e8e24a89c9e556fbbbe53f39f7f14
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 15
-  completed_plans: 12
+  completed_plans: 13
   percent: 80
 ---
 
@@ -58,6 +58,7 @@ Progress: [████████░░] 80%
 | Phase 47 P01 | 15m | 2 tasks | 9 files |
 | Phase 47 P02 | ~10m | 2 tasks | 3 files |
 | Phase 48 P01 | 3 | 2 tasks | 5 files |
+| Phase 49 P01 | 4m | 3 tasks | 8 files |
 
 ## Blockers/Concerns
 
@@ -102,6 +103,8 @@ Progress: [████████░░] 80%
 - [Phase 48]: Next stop is no-bios-irq at PC 0x08006866 after 198,573 cycles; it is outside the implemented cpuset HLE subset, so the record stops there without inference.
 - [Phase 48]: The tracked 48-REPLAY.md omits the ROM SHA-256 and input digest; they stay only in ignored private evidence.
 - [Phase 48]: gates.phase48.replay.unit is ci-lane only and hermetic; it refuses 64-hex digests, private/home paths, BIOS/save filenames, binary content, non-advancing cycles and a prior-stop PC.
+- [Phase 49]: Overclaim regexes match assertive verb forms only; bare nouns, negated non-claims and unrelated uses pass.
+- [Phase 49]: The phase49 evidence gate is registered in the shared ci+hygiene block with the records label.
 
 ### Pending Todos
 
@@ -109,6 +112,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T00:25:07.368Z
-Stopped at: Phase 48 complete, ready to plan Phase 49
+Last session: 2026-12-10T01:23:11.241Z
+Stopped at: Completed 49-01-PLAN.md
 Resume file: None

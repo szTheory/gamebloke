@@ -110,11 +110,11 @@ Plans:
   2. The `agb` v16 evidence is preserved, and the record claims no Nintendo BIOS equivalence, compatibility, accuracy, playability, real-time behavior, or presentation.
   3. Gate, hygiene, and diagnostic checks pass, and the `gates.phase44.trace.unit` timeout recalibration lands in a separate PR rather than mixed with HLE behavior.
   4. The milestone close-out produces no tag and no release, and the audit records the ceiling and the open owner gates (presentation/playability/real-time remain `blocking-human`).
-**Plans**: 3 plans
+**Plans**: 1/3 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 49-01-PLAN.md — Evidence ceiling record, hermetic gate, and targeted docs corrections (HLE-10)
+- [x] 49-01-PLAN.md — Evidence ceiling record, hermetic gate, and targeted docs corrections (HLE-10)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 49-02-PLAN.md — Close-out workflows, no tag/release, and the tracked close-out record (HLE-10)
@@ -128,7 +128,7 @@ Plans:
 | 46. HLE Dispatch and CpuSet | 4/4 | Complete    | 2026-12-09 |
 | 47. Profile/Runner/Consumer Integration | 3/3 | Complete    | 2026-12-09 |
 | 48. Golden Sun Route Replay (local/private) | 1/1 | Complete    | 2026-12-09 |
-| 49. Evidence, CI, and Close-out | 0/TBD | Not started | - |
+| 49. Evidence, CI, and Close-out | 1/3 | In Progress | - |
 
 ## Rolling Horizon
 
