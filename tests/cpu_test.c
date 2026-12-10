@@ -18253,6 +18253,173 @@ static void test_hle_cpufastset_count_zero_guard(void)
     gbl_machine_dispose(&machine);
 }
 
+static void test_hle_cpufastset_guard_start(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_cpufastset(
+        &machine, image, UINT32_C(0x01000000), UINT32_C(0x03000020),
+        UINT32_C(1), TEST_CPSR_SYSTEM);
+    test_case(prepared, "guard-start cpufastset image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.iwram[0x20u] = 0xA5u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 0u && result.instructions == 0u &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason ==
+                      GBL_CPU_STOP_HLE_CPUFASTSET_GUARD &&
+                  machine.cpu.execution_address == UINT32_C(0x08000000),
+              "source start below 0x02000000 stops hle-cpufastset-guard at the SWI PC");
+    test_case(machine.iwram[0x20u] == 0xA5u,
+              "cpufastset guard on source start writes no memory");
+    test_case((machine.cpu.cpsr & TEST_CPSR_Z) != 0u,
+              "cpufastset guard sets Z before the terminal stop");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpufastset_guard_wrapped_end(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    /* Source start is high, but the rounded eight-word span wraps its end
+     * below 0x02000000. */
+    prepared = hle_prepare_arm_cpufastset(
+        &machine, image, UINT32_C(0xFFFFFFF0), UINT32_C(0x03000020),
+        UINT32_C(1), TEST_CPSR_SYSTEM);
+    test_case(prepared, "guard-wrapped-end cpufastset image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.iwram[0x20u] = 0xA5u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 0u && result.instructions == 0u &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason ==
+                      GBL_CPU_STOP_HLE_CPUFASTSET_GUARD,
+              "wrapped rounded source end below 0x02000000 stops hle-cpufastset-guard");
+    test_case(machine.iwram[0x20u] == 0xA5u &&
+                  (machine.cpu.cpsr & TEST_CPSR_Z) != 0u,
+              "cpufastset guard on wrapped end writes nothing and sets Z");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpufastset_register_policy(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+    const uint32_t control = UINT32_C(1);
+
+    prepared = hle_prepare_arm_cpufastset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        control, TEST_CPSR_SYSTEM | TEST_CPSR_N | TEST_CPSR_C);
+    test_case(prepared, "cpufastset register-policy image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.cpu.r0_7[3] = UINT32_C(0xDEADBEEF);
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(20) &&
+                  !machine.cpu.stopped &&
+                  machine.cpu.r0_7[0] == UINT32_C(0x02000030) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000040) &&
+                  machine.cpu.r0_7[2] == control &&
+                  machine.cpu.r0_7[3] == UINT32_C(0xDEADBEEF),
+              "CpuFastSet advances r0/r1, preserves r2, and leaves r3 unchanged");
+    test_case((machine.cpu.cpsr & (TEST_CPSR_N | TEST_CPSR_C)) ==
+                  (TEST_CPSR_N | TEST_CPSR_C),
+              "CpuFastSet preserves the caller flags");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpufastset_thumb_dispatch(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    uint8_t expected[32];
+    uint32_t index;
+    bool prepared;
+    const uint16_t program[2] = { UINT16_C(0xDF0C), UINT16_C(0x46C0) };
+
+    prepared = prepare_thumb_stream(&machine, image, UINT32_C(0x08000000),
+                                    TEST_CPSR_SYSTEM | TEST_CPSR_T,
+                                    program, 2u);
+    test_case(prepared, "Thumb cpufastset dispatch image prepares");
+    if (!prepared) {
+        return;
+    }
+    for (index = 0u; index < 32u; ++index) {
+        expected[index] = (uint8_t)(0x41u + index);
+        machine.ewram[0x10u + index] = expected[index];
+    }
+    machine.cpu.r0_7[0] = UINT32_C(0x02000010);
+    machine.cpu.r0_7[1] = UINT32_C(0x03000020);
+    machine.cpu.r0_7[2] = UINT32_C(1);
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_CPUFASTSET) ==
+                  GBL_TIME_STATUS_OK,
+              "HLE mask enables cpufastset before the Thumb SWI");
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(20) &&
+                  !machine.cpu.stopped,
+              "Thumb DF0C dispatches the CpuFastSet planner and charges eight rounded words");
+    test_case(gbl_test_bytes_equal(&machine.iwram[0x20], expected, 32u),
+              "Thumb DF0C performs the same rounded 32-bit copy");
+    test_case(machine.cpu.r0_7[0] == UINT32_C(0x02000030) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000040),
+              "Thumb DF0C advances r0/r1 to the rounded end");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpufastset_mask_zero_control(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool loaded;
+
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xEF0C0000));
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "mask-zero cpufastset control image loads");
+    if (!loaded) {
+        return;
+    }
+    prepare_arm_instruction(&machine, UINT32_C(0xEF0C0000),
+                            TEST_CPSR_SYSTEM);
+    test_case(machine.hle_service_mask == 0u,
+              "mask-zero cpufastset control leaves HLE disabled");
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 1u && result.instructions == 1u &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_SWI_NO_BIOS &&
+                  machine.cpu.execution_address == UINT32_C(0x00000008) &&
+                  machine.cpu.last_exception.kind == GBL_EXCEPTION_SWI,
+              "mask-zero EF0C0000 keeps the no-BIOS SWI stop at vector 8");
+    gbl_machine_dispose(&machine);
+}
+
 static void test_hle_arm_condition_false_noop(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
@@ -20782,7 +20949,12 @@ static const cpu_test_function hle_functions[] = {
 };
 static const cpu_test_function hle_cpufastset_functions[] = {
     test_hle_cpufastset_arm_copy_rounds,
-    test_hle_cpufastset_count_zero_guard
+    test_hle_cpufastset_count_zero_guard,
+    test_hle_cpufastset_guard_start,
+    test_hle_cpufastset_guard_wrapped_end,
+    test_hle_cpufastset_register_policy,
+    test_hle_cpufastset_thumb_dispatch,
+    test_hle_cpufastset_mask_zero_control
 };
 static const cpu_test_function hle_irq_functions[] = {
     test_hle_irq_round_trip,
@@ -20877,7 +21049,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
     CPU_TEST_GROUP("hle", 86u, hle_functions),
-    CPU_TEST_GROUP("hle.cpufastset", 8u, hle_cpufastset_functions),
+    CPU_TEST_GROUP("hle.cpufastset", 26u, hle_cpufastset_functions),
     CPU_TEST_GROUP("hle.irq", 52u, hle_irq_functions),
     CPU_TEST_GROUP("hle.wait", 30u, hle_wait_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
