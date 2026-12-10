@@ -99,7 +99,6 @@ Plans:
 **Plans:** 1 plan
 
 Plans:
-**Wave 1**
 - [ ] 48-01-PLAN.md — Local/private `agb-hle` Golden Sun replay past SWI 0x0B + tracked `48-REPLAY.md` + hermetic gate (HLE-09)
 
 ### Phase 49: Evidence, CI, and Close-out
