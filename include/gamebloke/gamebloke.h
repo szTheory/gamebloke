@@ -615,7 +615,9 @@ typedef enum gbl_cpu_stop_reason {
     GBL_CPU_STOP_HALT_DEADLOCK = 16,
     GBL_CPU_STOP_UNSUPPORTED_HLE_SWI = 17,
     GBL_CPU_STOP_HLE_CPUSET_GUARD = 18,
-    GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED = 19
+    GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED = 19,
+    GBL_CPU_STOP_HLE_IRQ_HANDLER_ZERO = 20,
+    GBL_CPU_STOP_HLE_IRQ_STACK_INVALID = 21
 } gbl_cpu_stop_reason;
 
 /* HLE activation mask. One bit per registered service, in registry order:
@@ -646,6 +648,12 @@ typedef enum gbl_cpu_stop_reason {
 #define GBL_HLE_BOOT_SP_USR UINT32_C(0x03007F00)
 #define GBL_HLE_BOOT_FLAG_WORD_ADDRESS UINT32_C(0x03007FF8)
 #define GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS UINT32_C(0x03007FFC)
+
+/* Readable, word-aligned trap address in the BIOS-reserved IWRAM tail. The
+ * IRQ trampoline sets LR_irq here; a handler return to this word (or the word
+ * below it) is intercepted before decode. The sentinel and sentinel - 4 are
+ * readable IWRAM words, so the handler's return-branch refill succeeds. */
+#define GBL_HLE_IRQ_RETURN_SENTINEL UINT32_C(0x03007FF4)
 
 typedef enum gbl_cpu_power_cause {
     GBL_CPU_POWER_CAUSE_NONE = 0,
@@ -748,6 +756,9 @@ typedef struct gbl_cpu_state {
     gbl_cpu_stop_reason stop_reason;
     gbl_cpu_last_exception last_exception;
     gbl_cpu_irq_observation irq_observation;
+    /* True between the HLE IRQ entry unit and the sentinel epilogue. Gates the
+     * sentinel interception and the nested-entry refusal. */
+    bool irq_trampoline_active;
 } gbl_cpu_state;
 
 typedef enum gbl_run_status {

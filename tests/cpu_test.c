@@ -18908,6 +18908,163 @@ static void test_hle_no_bios_control_image(void)
     gbl_machine_dispose(&machine);
 }
 
+/* Load a synthetic ARM image, apply the project-selected HLE boot state, and
+ * stage an EWRAM `BX LR` handler with its pointer word at 0x03007FFC. The
+ * boundary pipeline is primed at 0x08000000 with IF/IE/IME set and CPSR.I
+ * clear so the first boundary accepts an IRQ. */
+static bool prepare_hle_irq_machine(gbl_machine *machine,
+                                    uint8_t image[TEST_IMAGE_SIZE])
+{
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xE1A00000));
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    if (!machine_load(machine, image)) {
+        return false;
+    }
+    if (gbl_machine_apply_hle_boot_state(machine) != GBL_TIME_STATUS_OK ||
+        gbl_machine_set_hle_services(machine, GBL_HLE_SERVICE_IRQ) !=
+            GBL_TIME_STATUS_OK) {
+        return false;
+    }
+    write_word(machine->ewram, 0x00u, UINT32_C(0xE12FFF1E));
+    write_word(machine->iwram, 0x7FFCu, UINT32_C(0x02000000));
+    machine->cpu.execution_address = UINT32_C(0x08000000);
+    machine->cpu.cpsr = TEST_CPSR_SYSTEM;
+    machine->cpu.pipeline[0] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x08000000), UINT32_C(0xE1A00000), 4u, true
+    };
+    machine->cpu.pipeline[1] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x08000004), UINT32_C(0xE1A00000), 4u, true
+    };
+    machine->cpu.next_fetch_sequential = true;
+    machine->cpu.r0_7[0] = UINT32_C(0x11111111);
+    machine->cpu.r0_7[1] = UINT32_C(0x22222222);
+    machine->cpu.r0_7[2] = UINT32_C(0x33333333);
+    machine->cpu.r0_7[3] = UINT32_C(0x44444444);
+    machine->cpu.usr_r8_14[4] = UINT32_C(0x55555555); /* r12 */
+    machine->interrupt_flags = UINT16_C(0x0008);
+    machine->interrupt_enable = UINT16_C(0x0008);
+    machine->interrupt_master_enable = 1u;
+    return true;
+}
+
+static void test_hle_irq_round_trip(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    gbl_run_result resumed = { 0 };
+    const uint32_t frame_base = GBL_HLE_BOOT_SP_IRQ - UINT32_C(24);
+    const size_t frame = (size_t)(frame_base - UINT32_C(0x03000000));
+    bool prepared = prepare_hle_irq_machine(&machine, image);
+
+    test_case(prepared,
+              "HLE IRQ fixture loads, applies the boot state, and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    test_case(run_units(&machine, UINT64_C(64), 3u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == 1u &&
+                  !machine.cpu.stopped,
+              "IRQ entry, guest handler, and sentinel epilogue complete without retiring a second instruction");
+    test_case(machine.cpu.spsr[1] == TEST_CPSR_SYSTEM &&
+                  machine.cpu.cpsr == TEST_CPSR_SYSTEM,
+              "the epilogue restores CPSR from SPSR_irq");
+    test_case(read_test_word(machine.iwram, frame) == UINT32_C(0x11111111) &&
+                  read_test_word(machine.iwram, frame + 4u) ==
+                      UINT32_C(0x22222222) &&
+                  read_test_word(machine.iwram, frame + 8u) ==
+                      UINT32_C(0x33333333) &&
+                  read_test_word(machine.iwram, frame + 12u) ==
+                      UINT32_C(0x44444444) &&
+                  read_test_word(machine.iwram, frame + 16u) ==
+                      UINT32_C(0x55555555) &&
+                  read_test_word(machine.iwram, frame + 20u) ==
+                      UINT32_C(0x08000004),
+              "the entry pushes the six-word r0-r3/r12/return frame to the IRQ stack");
+    test_case(machine.cpu.irq_r13_14[0] == GBL_HLE_BOOT_SP_IRQ &&
+                  machine.cpu.irq_r13_14[1] == UINT32_C(0x08000004),
+              "the epilogue restores SP_irq and LR_irq");
+    test_case(machine.cpu.execution_address == UINT32_C(0x08000000) &&
+                  !machine.cpu.irq_trampoline_active &&
+                  !machine.cpu.pipeline[0].valid &&
+                  !machine.cpu.pipeline[1].valid,
+              "the epilogue resumes at the interrupted instruction and clears the active flag");
+    /* The trampoline never acknowledges IF; the guest handler owns that. Clear
+     * the pending flag here so the resume path is not immediately re-entered. */
+    machine.interrupt_flags = 0u;
+    test_case(run_units(&machine, UINT64_C(64), 2u, &resumed) &&
+                  resumed.termination == GBL_RUN_PROGRESS &&
+                  resumed.instructions == 1u &&
+                  machine.cpu.execution_address == UINT32_C(0x08000004),
+              "the interrupted instruction resumes and retires exactly once");
+    gbl_machine_dispose(&machine);
+}
+
+static bool run_hle_irq_mask_control(gbl_machine *machine, uint32_t mask)
+{
+    gbl_run_result result = { 0 };
+    bool ready = prepare_irq_boundary_machine(machine, false);
+
+    if (ready && mask != 0u) {
+        ready = gbl_machine_set_hle_services(machine, mask) ==
+                GBL_TIME_STATUS_OK;
+    }
+    if (ready) {
+        machine->interrupt_flags = UINT16_C(0x0008);
+        machine->interrupt_enable = UINT16_C(0x0008);
+        machine->interrupt_master_enable = 1u;
+        ready = run_units(machine, 8u, 0u, &result) &&
+                result.termination == GBL_RUN_STOPPED &&
+                result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                result.cycles == 1u &&
+                result.instructions == 0u &&
+                result.internal_cycles == 1u &&
+                machine->cpu.last_exception.kind == GBL_EXCEPTION_IRQ &&
+                machine->cpu.stop_reason == GBL_CPU_STOP_IRQ_NO_BIOS &&
+                machine->cpu.irq_observation.sampled &&
+                machine->cpu.irq_observation.accepted &&
+                machine->cpu.irq_observation.entered;
+    }
+    return ready;
+}
+
+static void test_hle_irq_mask_zero_control(void)
+{
+    gbl_machine mask_zero = { 0 };
+    gbl_machine mask_cpuset = { 0 };
+    bool zero_ok = run_hle_irq_mask_control(&mask_zero, 0u);
+    bool cpuset_ok = run_hle_irq_mask_control(&mask_cpuset,
+                                              GBL_HLE_SERVICE_CPUSET);
+
+    test_case(zero_ok,
+              "mask 0 keeps the exact no-bios-irq stop for an accepted boundary IRQ");
+    test_case(cpuset_ok,
+              "a mask without the IRQ bit keeps the exact no-bios-irq stop");
+    test_case(zero_ok && cpuset_ok &&
+                  mask_zero.cpu.irq_observation.sample_cycle ==
+                      mask_cpuset.cpu.irq_observation.sample_cycle &&
+                  mask_zero.cpu.irq_observation.entry_cycle ==
+                      mask_cpuset.cpu.irq_observation.entry_cycle &&
+                  mask_zero.cpu.irq_observation.entry_internal_cycles ==
+                      mask_cpuset.cpu.irq_observation.entry_internal_cycles &&
+                  mask_zero.cpu.irq_observation.next_instruction_address ==
+                      mask_cpuset.cpu.irq_observation
+                          .next_instruction_address &&
+                  mask_zero.cpu.irq_observation.following_instruction_address ==
+                      mask_cpuset.cpu.irq_observation
+                          .following_instruction_address &&
+                  mask_zero.cpu.irq_r13_14[0] ==
+                      mask_cpuset.cpu.irq_r13_14[0] &&
+                  !mask_zero.cpu.irq_trampoline_active &&
+                  !mask_cpuset.cpu.irq_trampoline_active,
+              "mask 0 and IRQ-bit-clear controls match field for field");
+    gbl_machine_dispose(&mask_zero);
+    gbl_machine_dispose(&mask_cpuset);
+}
+
 /* Build the fixed CpuSet determinism fixture. The optional mutation flips one
  * source byte so the printed destination digest must differ; the trace,
  * cycle, instruction, and mailbox fields stay identical. */
@@ -19387,10 +19544,13 @@ static const cpu_test_function hle_functions[] = {
     test_hle_cpuset_mode_effects,
     test_hle_no_bios_control_image
 };
+static const cpu_test_function hle_irq_functions[] = {
+    test_hle_irq_round_trip,
+    test_hle_irq_mask_zero_control
+};
 static const cpu_test_function hle_determinism_functions[] = {
     test_hle_determinism
-};
-static const cpu_test_function hle_determinism_mutated_functions[] = {
+};static const cpu_test_function hle_determinism_mutated_functions[] = {
     test_hle_determinism_mutated
 };
 
@@ -19454,6 +19614,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
     CPU_TEST_GROUP("hle", 95u, hle_functions),
+    CPU_TEST_GROUP("hle.irq", 10u, hle_irq_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
