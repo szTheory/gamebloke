@@ -597,6 +597,63 @@ if(DEFINED CASE AND CASE STREQUAL "profile")
       claim bios_provider)
   endforeach()
 
+  # Mask-0 differential: the same fixture with no profile and with a
+  # bios_provider of none must produce identical status, reason, cycles,
+  # instructions, and trace bytes. Distinct trace paths keep both files.
+  file(WRITE "${profile_dir}/differential-none.json"
+    "{\"bios_provider\":\"none\"}")
+  set(differential_trace_default "${profile_dir}/differential-default.jsonl")
+  set(differential_trace_none "${profile_dir}/differential-none.jsonl")
+  file(REMOVE "${differential_trace_default}" "${differential_trace_none}")
+  run_json(differential_default_json differential-default "${profile_runner}"
+    0 PASS guest-mailbox-pass --rom "${profile_rom}"
+    --fixture "${profile_fixture_id}" --cycles 1000
+    --trace-mask 7 --trace-capacity 4096
+    --trace-output "${differential_trace_default}")
+  run_json(differential_none_json differential-none "${profile_runner}"
+    0 PASS guest-mailbox-pass --rom "${profile_rom}"
+    --fixture "${profile_fixture_id}" --cycles 1000
+    --profile "${profile_dir}/differential-none.json"
+    --trace-mask 7 --trace-capacity 4096
+    --trace-output "${differential_trace_none}")
+  foreach(field IN ITEMS status reason)
+    string(JSON differential_default_value GET "${differential_default_json}"
+      ${field})
+    string(JSON differential_none_value GET "${differential_none_json}"
+      ${field})
+    if(NOT "${differential_default_value}" STREQUAL
+        "${differential_none_value}")
+      message(FATAL_ERROR
+        "runner-case: mask-0 differential ${field} differs: ${differential_default_value} vs ${differential_none_value}")
+    endif()
+  endforeach()
+  foreach(path IN ITEMS time/cycles time/instructions)
+    string(REPLACE "/" ";" keys "${path}")
+    string(JSON differential_default_value GET "${differential_default_json}"
+      ${keys})
+    string(JSON differential_none_value GET "${differential_none_json}"
+      ${keys})
+    if(NOT "${differential_default_value}" STREQUAL
+        "${differential_none_value}")
+      message(FATAL_ERROR
+        "runner-case: mask-0 differential ${path} differs: ${differential_default_value} vs ${differential_none_value}")
+    endif()
+  endforeach()
+  if(NOT EXISTS "${differential_trace_default}" OR
+      NOT EXISTS "${differential_trace_none}")
+    message(FATAL_ERROR "runner-case: mask-0 differential trace output missing")
+  endif()
+  file(SIZE "${differential_trace_default}" differential_default_size)
+  file(SIZE "${differential_trace_none}" differential_none_size)
+  file(SHA256 "${differential_trace_default}" differential_default_digest)
+  file(SHA256 "${differential_trace_none}" differential_none_digest)
+  if(differential_default_size EQUAL 0 OR differential_none_size EQUAL 0 OR
+      NOT "${differential_default_digest}" STREQUAL
+        "${differential_none_digest}")
+    message(FATAL_ERROR
+      "runner-case: mask-0 differential trace bytes differ or are empty")
+  endif()
+
   message(STATUS
     "runner-case: ${profile_runner_label} profile CLI positives passed")
   return()
