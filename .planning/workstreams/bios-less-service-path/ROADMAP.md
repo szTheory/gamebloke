@@ -9,7 +9,7 @@
 
 - [x] **Phase 50: Contract, Registry, Profile, and HLE Boot State** - Extend the closed HLE registry with an explicit `kind`, the new services, a bounded provider-list parser, `agb-hle` v2, and the project-selected BIOS boot state (completed 2026-12-10)
 - [x] **Phase 51: IRQ Trampoline** - Enter IRQ mode, push `{r0-r3,r12,lr}`, dispatch to the guest handler at `0x03007FFC`, and return through a sentinel, with mask 0 byte-identical (completed 2026-12-10)
-- [ ] **Phase 52: Halt and IntrWait/VBlankIntrWait** - Map `Halt` to the existing HALTED state, implement the flag-word wait that lets the guest handler run, and give each SWI its own planner
+- [x] **Phase 52: Halt and IntrWait/VBlankIntrWait** - Map `Halt` to the existing HALTED state, implement the flag-word wait that lets the guest handler run, and give each SWI its own planner (completed 2026-12-10)
 - [ ] **Phase 53: CpuFastSet and Runner/Result/Evidence Integration** - Dedicated `CpuFastSet` decode plus owned synthetic service ROMs, evidence rows, and the installed-consumer check
 - [ ] **Phase 54: Visible RetroArch Session and Golden Sun Replay** - `gamebloke_hle` core option, fresh-frame and input-response proof, an owner RetroArch session, and the local Golden Sun replay
 - [ ] **Phase 55: Re-profile, jsmolka, libfuturo, and Close-out** - Characterization re-profile, jsmolka pass counts, the libfuturo adapter prototype, and the v15.0 evidence ceiling
@@ -70,7 +70,7 @@ Plans:
   1. `Halt` maps to the existing HALTED state, wakes on `(IE & IF) != 0` independent of `IME` and `CPSR.I`, returns immediately when an interrupt is already pending, and does not clear `IF`.
   2. `IntrWait` preserves the caller's `CPSR.I`, does not set `IE`, forces `IME=1`, waits on the 16-bit flag word at `0x03007FF8` while the guest handler runs, clears matched bits on return, and completes the `r0=0` immediate case; `VBlankIntrWait` is `IntrWait(1, 1)`.
   3. Each service gets its own SWI plan and executor, the wait-completion check runs after handler return and before decode, and `cpuset` stays byte-identical.
-**Plans:** 4/4 plans executed
+**Plans:** 4/4 plans complete
 Plans:
 - [x] 52-01-PLAN.md — Halt end to end through per-service planner dispatch (wave 1)
 - [x] 52-02-PLAN.md — IntrWait/VBlankIntrWait flag-word wait and bounded timeout (wave 2)
@@ -143,7 +143,7 @@ Phases execute in numeric order: 50 → 51 → 52 → 53 → 54 → 55
 |-------|----------------|--------|-----------|
 | 50. Contract, Registry, Profile, and HLE Boot State | 6/6 | Complete    | 2026-12-10 |
 | 51. IRQ Trampoline | 4/4 | Complete    | 2026-12-10 |
-| 52. Halt and IntrWait/VBlankIntrWait | 4/4 | In Progress | - |
+| 52. Halt and IntrWait/VBlankIntrWait | 4/4 | Complete    | 2026-12-10 |
 | 53. CpuFastSet and Runner/Result/Evidence Integration | 0/TBD | Not started | - |
 | 54. Visible RetroArch Session and Golden Sun Replay | 0/TBD | Not started | - |
 | 55. Re-profile, jsmolka, libfuturo, and Close-out | 0/TBD | Not started | - |
