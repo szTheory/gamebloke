@@ -67,7 +67,17 @@ Plans:
   2. The trampoline does not acknowledge `IF`, does not write `0x03007FF8`, does not set `IME` or `IE`, and does not install a default handler.
   3. Handler pointers that are zero, in BIOS/unused or I/O space, unaligned, or unmapped produce a distinct named terminal HLE stop; all four documented return forms are intercepted; a nested entry is refused or bounded with a named stop.
   4. The trampoline matrix (four return forms, pointer classes, Thumb bit, nested policy) and a mask-0 negative control pass, with trace and instruction counts stable; with the IRQ bit clear the `no-bios-irq` stop remains byte-identical.
-**Plans**: TBD
+**Plans**: 4 plans
+Plans:
+**Wave 1**
+- [ ] 51-01-PLAN.md — Tracer: IRQ entry, 24-byte frame, handler dispatch, BX LR sentinel return, and mask controls
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 51-02-PLAN.md — Handler-pointer classes, stack guard, nested refusal, and named stops
+- [ ] 51-04-PLAN.md — Registry irq planner tag, parity negative control, contract text, and profile narrative
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 51-03-PLAN.md — Four return forms, must-not effect controls, trace/count stability, and IRQ-bit-clear trace parity
 
 ### Phase 52: Halt and IntrWait/VBlankIntrWait
 **Goal**: The wait services behave per the recorded specification: `Halt` reuses the existing HALTED power state, and `IntrWait`/`VBlankIntrWait` wait on the guest-owned flag word while the IRQ trampoline runs the guest handler — with per-service planner dispatch replacing the hardcoded CpuSet planner.
