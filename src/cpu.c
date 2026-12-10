@@ -5403,6 +5403,17 @@ static bool gbl_cpu_wait_halted(gbl_machine *machine, uint64_t remaining,
     const uint16_t pending = (uint16_t)(machine->interrupt_flags &
                                         machine->interrupt_enable &
                                         UINT16_C(0x3FFF));
+    /* An active IntrWait is only serviceable when the boundary sampler can
+     * accept the pending IRQ: CPSR.I clear, IME=1, and a full pipeline (the
+     * sampler requires both entries). When it is not, a zero-cycle pending
+     * wake would spin without charging time, so fall through to the bounded
+     * event/horizon advance instead. A Halt wait is never blocked. */
+    const bool intrwait_blocked =
+        machine->cpu.intrwait_active &&
+        (((machine->cpu.cpsr & GBL_CPU_CPSR_I) != 0u) ||
+         machine->interrupt_master_enable == 0u ||
+         !machine->cpu.pipeline[0].valid ||
+         !machine->cpu.pipeline[1].valid);
     uint64_t next_cycle = 0u;
     uint64_t horizon;
     uint64_t target;
@@ -5420,11 +5431,15 @@ static bool gbl_cpu_wait_halted(gbl_machine *machine, uint64_t remaining,
         return false;
     }
     if (pending != 0u) {
-        machine->power_state = GBL_MACHINE_POWER_RUNNING;
-        run_result->wake_cycle = machine->master_cycles;
-        run_result->wake_source_mask = pending;
-        run_result->power_cause = GBL_CPU_POWER_CAUSE_WAKE_PENDING;
-        return true;
+        if (!intrwait_blocked) {
+            machine->power_state = GBL_MACHINE_POWER_RUNNING;
+            run_result->wake_cycle = machine->master_cycles;
+            run_result->wake_source_mask = pending;
+            run_result->power_cause = GBL_CPU_POWER_CAUSE_WAKE_PENDING;
+            return true;
+        }
+        /* A pending but unserviceable interrupt must not preempt the bounded
+         * timeout or resume the guest instruction. */
     }
     if (!gbl_cpu_next_live_event(machine, &next_cycle)) {
         machine->cpu.stopped = true;
@@ -5482,7 +5497,7 @@ static bool gbl_cpu_wait_halted(gbl_machine *machine, uint64_t remaining,
             machine->interrupt_flags & machine->interrupt_enable &
             UINT16_C(0x3FFF));
 
-        if (wake_sources != 0u) {
+        if (wake_sources != 0u && !intrwait_blocked) {
             machine->power_state = GBL_MACHINE_POWER_RUNNING;
             run_result->wake_cycle = machine->master_cycles;
             run_result->wake_source_mask = wake_sources;
@@ -6011,6 +6026,29 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                 unit.thumb_state =
                     (machine->cpu.cpsr & GBL_CPU_CPSR_T) != 0u;
                 asynchronous_irq = true;
+            }
+        }
+        /* IntrWait/VBlankIntrWait completion: run only after the boundary
+         * sampler (so the handler can run) and before decode (so a matched
+         * flag word resumes the guest), and never while an async IRQ unit is
+         * planned or the trampoline is active (it would halt mid-handler).
+         * Charges no cycles and emits no trace record; the wait cycles were
+         * already charged by gbl_cpu_wait_halted. */
+        if (!asynchronous_irq && !machine->cpu.irq_trampoline_active &&
+            machine->cpu.intrwait_active) {
+            const uint16_t flag_word = gbl_cpu_hle_flag_word(machine);
+            const uint16_t matched =
+                (uint16_t)(flag_word & machine->cpu.intrwait_flags);
+
+            if (matched != 0u) {
+                gbl_cpu_hle_write_flag_word(
+                    machine, (uint16_t)(flag_word & (uint16_t)~matched));
+                machine->cpu.intrwait_active = false;
+                machine->cpu.intrwait_flags = 0u;
+                /* fall through to decode */
+            } else {
+                machine->power_state = GBL_MACHINE_POWER_HALTED;
+                continue;
             }
         }
         if (!asynchronous_irq && !gbl_cpu_decode(machine, &unit)) {

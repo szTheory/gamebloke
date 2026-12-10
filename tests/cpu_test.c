@@ -19008,32 +19008,43 @@ static void test_hle_irq_round_trip(void)
 
 /* Load a synthetic ARM image, apply the project-selected HLE boot state, install
  * `service_mask`, and stage an EWRAM wait handler with its pointer word at
- * 0x03007FFC. The handler increments the counter at r12 (0x02000100), stores the
- * serviced halfword into the guest flag word at 0x03007FF8, acknowledges IF at
- * 0x04000202, and returns through BX LR. IF/IE/IME are cleared so a test can
- * control exactly when an interrupt becomes pending; the pipeline is primed at
- * 0x08000000 with `swi_word` followed by a no-op. */
+ * 0x03007FFC. The handler always increments the counter at r12 (0x02000100) and
+ * returns through BX LR. With `write_flag_word` it stores the serviced halfword
+ * (1) into the guest flag word at 0x03007FF8; with `ack_if` it acknowledges IF
+ * at 0x04000202. The full handler is 13 instructions. IF/IE/IME are cleared so a
+ * test can control exactly when an interrupt becomes pending; the pipeline is
+ * primed at 0x08000000 with `swi_word` followed by a no-op. */
 static bool prepare_hle_wait_machine(gbl_machine *machine,
                                      uint8_t image[TEST_IMAGE_SIZE],
                                      uint32_t service_mask,
-                                     uint32_t swi_word)
+                                     uint32_t swi_word, bool ack_if,
+                                     bool write_flag_word)
 {
-    const uint32_t handler_words[] = {
-        UINT32_C(0xE59C0000), /* LDR  r0, [r12] */
-        UINT32_C(0xE2800001), /* ADD  r0, r0, #1 */
-        UINT32_C(0xE58C0000), /* STR  r0, [r12] */
-        UINT32_C(0xE3A01403), /* MOV  r1, #0x03000000 */
-        UINT32_C(0xE2811C7F), /* ADD  r1, r1, #0x7F00 */
-        UINT32_C(0xE28110F8), /* ADD  r1, r1, #0xF8 */
-        UINT32_C(0xE3A02001), /* MOV  r2, #1 */
-        UINT32_C(0xE1C120B0), /* STRH r2, [r1] */
-        UINT32_C(0xE3A03301), /* MOV  r3, #0x04000000 */
-        UINT32_C(0xE2833C02), /* ADD  r3, r3, #0x200 */
-        UINT32_C(0xE2833002), /* ADD  r3, r3, #0x02 */
-        UINT32_C(0xE1C320B0), /* STRH r2, [r3] */
-        UINT32_C(0xE12FFF1E)  /* BX   LR */
-    };
+    uint32_t handler_words[16];
+    size_t handler_count = 0u;
     size_t index;
+
+    handler_words[handler_count++] = UINT32_C(0xE59C0000); /* LDR  r0, [r12] */
+    handler_words[handler_count++] = UINT32_C(0xE2800001); /* ADD  r0, r0, #1 */
+    handler_words[handler_count++] = UINT32_C(0xE58C0000); /* STR  r0, [r12] */
+    if (write_flag_word) {
+        handler_words[handler_count++] = UINT32_C(0xE3A01403); /* MOV r1,#0x03000000 */
+        handler_words[handler_count++] = UINT32_C(0xE2811C7F); /* ADD r1,#0x7F00 */
+        handler_words[handler_count++] = UINT32_C(0xE28110F8); /* ADD r1,#0xF8 */
+    }
+    if (write_flag_word || ack_if) {
+        handler_words[handler_count++] = UINT32_C(0xE3A02001); /* MOV r2, #1 */
+    }
+    if (write_flag_word) {
+        handler_words[handler_count++] = UINT32_C(0xE1C120B0); /* STRH r2,[r1] */
+    }
+    if (ack_if) {
+        handler_words[handler_count++] = UINT32_C(0xE3A03301); /* MOV r3,#0x04000000 */
+        handler_words[handler_count++] = UINT32_C(0xE2833C02); /* ADD r3,#0x200 */
+        handler_words[handler_count++] = UINT32_C(0xE2833002); /* ADD r3,#0x02 */
+        handler_words[handler_count++] = UINT32_C(0xE1C320B0); /* STRH r2,[r3] */
+    }
+    handler_words[handler_count++] = UINT32_C(0xE12FFF1E); /* BX   LR */
 
     make_empty_image(image);
     write_word(image, 0x00u, swi_word);
@@ -19046,8 +19057,7 @@ static bool prepare_hle_wait_machine(gbl_machine *machine,
             GBL_TIME_STATUS_OK) {
         return false;
     }
-    for (index = 0u; index < sizeof(handler_words) / sizeof(handler_words[0]);
-         ++index) {
+    for (index = 0u; index < handler_count; ++index) {
         write_word(machine->ewram, index * 4u, handler_words[index]);
     }
     write_word(machine->iwram, 0x7FFCu, UINT32_C(0x02000000));
@@ -19074,7 +19084,8 @@ static void test_hle_halt_round_trip(void)
     gbl_run_result result = { 0 };
     gbl_run_result resumed = { 0 };
     bool prepared = prepare_hle_wait_machine(
-        &machine, image, GBL_HLE_SERVICE_HALT, UINT32_C(0xEF020000));
+        &machine, image, GBL_HLE_SERVICE_HALT, UINT32_C(0xEF020000), true,
+        true);
 
     test_case(prepared,
               "HLE halt fixture loads, applies the boot state, and installs the handler");
@@ -19106,7 +19117,8 @@ static void test_hle_halt_immediate_pending(void)
     gbl_machine machine = { 0 };
     gbl_run_result result = { 0 };
     bool prepared = prepare_hle_wait_machine(
-        &machine, image, GBL_HLE_SERVICE_HALT, UINT32_C(0xEF020000));
+        &machine, image, GBL_HLE_SERVICE_HALT, UINT32_C(0xEF020000), true,
+        true);
 
     test_case(prepared,
               "HLE halt immediate-pending fixture loads and installs the handler");
@@ -19154,6 +19166,225 @@ static void test_hle_halt_mask_zero_control(void)
     test_case(machine.cpu.cpsr == UINT32_C(0xA0000093) &&
                   machine.cpu.last_exception.kind == GBL_EXCEPTION_SWI,
               "SWI 0x02 with mask 0 enters SVC and records the SWI exception");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_intrwait_discards_and_waits(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    gbl_run_result resumed = { 0 };
+    bool prepared = prepare_hle_wait_machine(
+        &machine, image,
+        GBL_HLE_SERVICE_INTRWAIT | GBL_HLE_SERVICE_VBLANKINTRWAIT |
+            GBL_HLE_SERVICE_IRQ,
+        UINT32_C(0xEF040000), true, true);
+
+    test_case(prepared,
+              "HLE IntrWait fixture loads, applies the boot state, and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    write_halfword(machine.iwram, 0x7FF8u, UINT16_C(0x0003));
+    machine.iwram[0x7FFAu] = UINT8_C(0xAB);
+    machine.iwram[0x7FFBu] = UINT8_C(0xCD);
+    machine.cpu.r0_7[0] = 1u;
+    machine.cpu.r0_7[1] = 1u;
+    machine.interrupt_master_enable = 0u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.cpu.intrwait_active &&
+                  machine.power_state == GBL_MACHINE_POWER_HALTED &&
+                  machine.interrupt_master_enable == 1u &&
+                  (machine.cpu.cpsr & UINT32_C(0x00000080)) == 0u &&
+                  machine.interrupt_enable == 0u &&
+                  (read_test_word(machine.iwram, 0x7FF8u) &
+                   UINT32_C(0xFFFF)) == UINT32_C(0x0002) &&
+                  machine.iwram[0x7FFAu] == UINT8_C(0xAB) &&
+                  machine.iwram[0x7FFBu] == UINT8_C(0xCD),
+              "IntrWait clears flag_word & r1 before waiting, preserves CPSR.I and IE, and forces IME=1 through the data slot");
+    machine.interrupt_flags = UINT16_C(0x0001);
+    machine.interrupt_enable = UINT16_C(0x0001);
+    test_case(run_units(&machine, UINT64_C(256), 16u, &resumed) &&
+                  read_test_word(machine.ewram, 0x100u) == 1u &&
+                  (read_test_word(machine.iwram, 0x7FF8u) &
+                   UINT32_C(0xFFFF)) == 0u &&
+                  !machine.cpu.intrwait_active &&
+                  (machine.cpu.cpsr & UINT32_C(0x00000080)) == 0u &&
+                  machine.interrupt_enable == UINT16_C(0x0001) &&
+                  !machine.cpu.stopped &&
+                  machine.iwram[0x7FFAu] == UINT8_C(0xAB) &&
+                  machine.iwram[0x7FFBu] == UINT8_C(0xCD),
+              "the handler runs during the wait and the flag-word completion clears the matched bit without touching the upper halfword");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_intrwait_immediate_r0_zero(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    bool prepared = prepare_hle_wait_machine(
+        &machine, image, GBL_HLE_SERVICE_INTRWAIT, UINT32_C(0xEF040000),
+        true, true);
+
+    test_case(prepared,
+              "HLE IntrWait immediate fixture loads and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    write_halfword(machine.iwram, 0x7FF8u, UINT16_C(0x0001));
+    machine.cpu.r0_7[0] = 0u;
+    machine.cpu.r0_7[1] = 1u;
+    test_case(run_units(&machine, UINT64_C(64), 2u, &result) &&
+                  (read_test_word(machine.iwram, 0x7FF8u) &
+                   UINT32_C(0xFFFF)) == 0u &&
+                  !machine.cpu.intrwait_active &&
+                  machine.power_state == GBL_MACHINE_POWER_RUNNING &&
+                  result.wait_cycles == 0u,
+              "r0=0 with an already-matched flag clears the matched bits and returns without entering HALTED or charging wait cycles");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_vblankintrwait_is_intrwait_1_1(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    gbl_run_result resumed = { 0 };
+    bool prepared = prepare_hle_wait_machine(
+        &machine, image,
+        GBL_HLE_SERVICE_VBLANKINTRWAIT | GBL_HLE_SERVICE_IRQ,
+        UINT32_C(0xEF050000), true, true);
+
+    test_case(prepared,
+              "HLE VBlankIntrWait fixture loads and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    write_halfword(machine.iwram, 0x7FF8u, UINT16_C(0x0003));
+    machine.iwram[0x7FFAu] = UINT8_C(0xAB);
+    machine.iwram[0x7FFBu] = UINT8_C(0xCD);
+    machine.cpu.r0_7[0] = 0u;
+    machine.cpu.r0_7[1] = 0u;
+    machine.interrupt_master_enable = 0u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.cpu.intrwait_active &&
+                  machine.cpu.intrwait_flags == 1u &&
+                  machine.power_state == GBL_MACHINE_POWER_HALTED &&
+                  machine.interrupt_master_enable == 1u &&
+                  (read_test_word(machine.iwram, 0x7FF8u) &
+                   UINT32_C(0xFFFF)) == UINT32_C(0x0002) &&
+                  machine.iwram[0x7FFAu] == UINT8_C(0xAB) &&
+                  machine.iwram[0x7FFBu] == UINT8_C(0xCD),
+              "VBlankIntrWait ignores r0/r1, clears the VBlank bit, and waits");
+    machine.interrupt_flags = UINT16_C(0x0001);
+    machine.interrupt_enable = UINT16_C(0x0001);
+    test_case(run_units(&machine, UINT64_C(256), 16u, &resumed) &&
+                  read_test_word(machine.ewram, 0x100u) == 1u &&
+                  (read_test_word(machine.iwram, 0x7FF8u) &
+                   UINT32_C(0xFFFF)) == 0u &&
+                  !machine.cpu.intrwait_active &&
+                  machine.iwram[0x7FFAu] == UINT8_C(0xAB) &&
+                  machine.iwram[0x7FFBu] == UINT8_C(0xCD),
+              "VBlankIntrWait completes on the handler's flag-word write and preserves the upper halfword");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_intrwait_cpsr_i_times_out(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    bool prepared = prepare_hle_wait_machine(
+        &machine, image, GBL_HLE_SERVICE_INTRWAIT, UINT32_C(0xEF040000),
+        true, true);
+
+    test_case(prepared,
+              "HLE IntrWait CPSR.I fixture loads and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    machine.cpu.r0_7[0] = 1u;
+    machine.cpu.r0_7[1] = 1u;
+    machine.cpu.cpsr = TEST_CPSR_SYSTEM | UINT32_C(0x00000080);
+    machine.interrupt_master_enable = 0u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.cpu.intrwait_active &&
+                  machine.power_state == GBL_MACHINE_POWER_HALTED,
+              "IntrWait enters the wait with CPSR.I set");
+    machine.interrupt_flags = UINT16_C(0x0001);
+    machine.interrupt_enable = UINT16_C(0x0001);
+    test_case(run_units(&machine, UINT64_C(256), 0u, &result) &&
+                  result.termination == GBL_RUN_TIMEOUT &&
+                  result.reason == GBL_RUN_REASON_CYCLE_BUDGET &&
+                  result.power_cause == GBL_CPU_POWER_CAUSE_WAIT_TIMEOUT,
+              "a CPSR.I=1 wait cannot take the IRQ and ends in the bounded CYCLE_BUDGET/WAIT_TIMEOUT stop");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_intrwait_ack_without_flag_times_out(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    bool prepared = prepare_hle_wait_machine(
+        &machine, image, GBL_HLE_SERVICE_INTRWAIT | GBL_HLE_SERVICE_IRQ,
+        UINT32_C(0xEF040000), true, false);
+
+    test_case(prepared,
+              "HLE IntrWait ack-only fixture loads and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    machine.cpu.r0_7[0] = 1u;
+    machine.cpu.r0_7[1] = 1u;
+    machine.interrupt_master_enable = 0u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.cpu.intrwait_active &&
+                  machine.power_state == GBL_MACHINE_POWER_HALTED,
+              "IntrWait enters the wait before the ack-only handler runs");
+    machine.interrupt_flags = UINT16_C(0x0001);
+    machine.interrupt_enable = UINT16_C(0x0001);
+    test_case(run_units(&machine, UINT64_C(256), 0u, &result) &&
+                  read_test_word(machine.ewram, 0x100u) == 1u &&
+                  result.termination == GBL_RUN_TIMEOUT &&
+                  result.reason == GBL_RUN_REASON_CYCLE_BUDGET &&
+                  result.power_cause == GBL_CPU_POWER_CAUSE_WAIT_TIMEOUT,
+              "a handler that acks IF without writing the flag word still times out, so completion is the flag word not IF");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_intrwait_no_progress_times_out(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    bool prepared = prepare_hle_wait_machine(
+        &machine, image, GBL_HLE_SERVICE_INTRWAIT | GBL_HLE_SERVICE_IRQ,
+        UINT32_C(0xEF040000), false, false);
+
+    test_case(prepared,
+              "HLE IntrWait no-progress fixture loads and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    machine.cpu.r0_7[0] = 1u;
+    machine.cpu.r0_7[1] = 1u;
+    machine.interrupt_master_enable = 0u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.cpu.intrwait_active &&
+                  machine.power_state == GBL_MACHINE_POWER_HALTED,
+              "IntrWait enters the wait before the no-progress handler runs");
+    machine.interrupt_flags = UINT16_C(0x0001);
+    machine.interrupt_enable = UINT16_C(0x0001);
+    test_case(run_units(&machine, UINT64_C(256), 0u, &result) &&
+                  read_test_word(machine.ewram, 0x100u) == 1u &&
+                  machine.interrupt_flags == UINT16_C(0x0001) &&
+                  result.termination == GBL_RUN_TIMEOUT &&
+                  result.reason == GBL_RUN_REASON_CYCLE_BUDGET &&
+                  result.power_cause == GBL_CPU_POWER_CAUSE_WAIT_TIMEOUT,
+              "an empty-pipeline wait that never acks IF charges time and ends in the bounded wait timeout instead of spinning");
     gbl_machine_dispose(&machine);
 }
 
@@ -20478,7 +20709,13 @@ static const cpu_test_function hle_determinism_functions[] = {
 static const cpu_test_function hle_wait_functions[] = {
     test_hle_halt_round_trip,
     test_hle_halt_immediate_pending,
-    test_hle_halt_mask_zero_control
+    test_hle_halt_mask_zero_control,
+    test_hle_intrwait_discards_and_waits,
+    test_hle_intrwait_immediate_r0_zero,
+    test_hle_vblankintrwait_is_intrwait_1_1,
+    test_hle_intrwait_cpsr_i_times_out,
+    test_hle_intrwait_ack_without_flag_times_out,
+    test_hle_intrwait_no_progress_times_out
 };
 
 static const cpu_test_group cpu_test_groups[] = {
@@ -20542,7 +20779,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
     CPU_TEST_GROUP("hle", 95u, hle_functions),
     CPU_TEST_GROUP("hle.irq", 52u, hle_irq_functions),
-    CPU_TEST_GROUP("hle.wait", 8u, hle_wait_functions),
+    CPU_TEST_GROUP("hle.wait", 25u, hle_wait_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
