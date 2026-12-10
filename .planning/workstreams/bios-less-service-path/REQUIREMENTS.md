@@ -28,7 +28,7 @@ where every result says exactly what it proves and what it does not.
   machine enters IRQ mode, pushes `{r0-r3,r12,lr}` to the IRQ stack, loads the
   ARM handler at `0x03007FFC`, and returns through a sentinel; with the bit
   clear, the `no-bios-irq` stop remains byte-identical.
-- [ ] **HLE-15**: The trampoline does not acknowledge `IF`, does not write
+- [x] **HLE-15**: The trampoline does not acknowledge `IF`, does not write
   `0x03007FF8`, does not set `IME` or `IE`, and does not install a default
   handler; the guest handler owns those effects.
 - [ ] **HLE-16**: Handler pointers that are zero, in BIOS/unused/I-O space,
@@ -127,7 +127,7 @@ Deferred; not in the current roadmap.
 | HLE-12 | Phase 50 | Complete |
 | HLE-13 | Phase 50 | Complete |
 | HLE-14 | Phase 51 | Pending |
-| HLE-15 | Phase 51 | Pending |
+| HLE-15 | Phase 51 | Complete |
 | HLE-16 | Phase 51 | Pending |
 | HLE-17 | Phase 51 | Pending |
 | HLE-18 | Phase 52 | Pending |
