@@ -104,11 +104,20 @@ Plans:
   4. A local/private Golden Sun replay under `agb-hle` records loader admission, the next stop, frame validity, save access, and presentation separately, making no compatibility, accuracy, or playability claim.
 **Plans**: 6 plans
 Plans:
+**Wave 1**
 - [ ] 54-01-PLAN.md — Published-capture epoch: `capture_epoch` field, publish transition, equality/digest, mutation test
-- [ ] 54-02-PLAN.md — Adapter `gamebloke_hle` option, mask/boot install and reset re-apply, frame-observation marker, `.info`
-- [ ] 54-03-PLAN.md — Owned input fixtures, `libretro_hle_session` consumer, `hle.libretro-session` gate and controls
-- [ ] 54-04-PLAN.md — Owner runbook/launcher/record, `gates.phase54.owner-session.unit`, blocking-human session
 - [ ] 54-05-PLAN.md — Local/private Golden Sun replay record and `gates.phase54.replay.unit`
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 54-02-PLAN.md — Adapter `gamebloke_hle` option, mask/boot install and reset re-apply, frame-observation marker, `.info`
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 54-03-PLAN.md — Owned input fixtures, `libretro_hle_session` consumer, `hle.libretro-session` gate and controls
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 54-04-PLAN.md — Owner runbook/launcher/record, `gates.phase54.owner-session.unit`, blocking-human session
+
+**Wave 5** *(blocked on Wave 4 completion)*
 - [ ] 54-06-PLAN.md — HLE session report/gates docs and machine-checked evidence ceiling
 
 ### Phase 55: Re-profile, jsmolka, libfuturo, and Close-out
