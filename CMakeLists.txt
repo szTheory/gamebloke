@@ -414,6 +414,7 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
       owned-arm-loop.gba
       owned-arm-swi.gba
       owned-hle-cpuset.gba
+      owned-hle-cpufastset.gba
       owned-arm-undefined.gba
       owned-arm-coprocessor.gba
       owned-register-arm-zero.gba
@@ -575,6 +576,7 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
         "-DGBL_ARTIFACT_ROOT=${CMAKE_BINARY_DIR}"
         "-DGBL_CONTROL_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-pass.gba"
         "-DGBL_CONTROL_HLE_CPUSET_IMAGE=${GBL_FIXTURE_DIR}/owned-hle-cpuset.gba"
+        "-DGBL_CONTROL_HLE_CPUFASTSET_IMAGE=${GBL_FIXTURE_DIR}/owned-hle-cpufastset.gba"
         "-DGBL_CONTROL_FAIL_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-fail.gba"
         "-DGBL_CONTROL_SKIP_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-pass.gba"
         "-DGBL_CONTROL_ZERO_CASE_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-pass-zero-case.gba"
