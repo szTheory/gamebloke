@@ -352,5 +352,44 @@ doc_claim_check(r "${doc_verification}" "## HLE Libretro session report"
   "hle.libretro-session" "input-disabled" "stale")
 expect_pass(doc-claim-verification-hle "${r}")
 
+# Real docs: the gate-wiring section names every gate, its lane, and its ceiling.
+file(READ "${SRC}/docs/verify.md" doc_verify)
+doc_claim_check(r "${doc_verify}" "### HLE Libretro session gates"
+  "hle.libretro-session" "hle.libretro-session-controls"
+  "gates.phase54.owner-session.unit" "gates.phase54.replay.unit"
+  "hygiene" "blocking-human")
+expect_pass(doc-claim-verify-hle-gates "${r}")
+
+# Registration parity: the documented gate names must exist in the real
+# registrations, not only in the docs. The synthetic negative control removes one
+# name from a copy of the real file and requires registration-missing.
+function(doc_registration_check out core_text ci_text)
+  foreach(name IN ITEMS hle.libretro-session hle.libretro-session-controls)
+    string(FIND "${core_text}" "NAME ${name}" at)
+    if(at EQUAL -1)
+      set(${out} "FAIL registration-missing" PARENT_SCOPE)
+      return()
+    endif()
+  endforeach()
+  foreach(name IN ITEMS gates.phase54.owner-session.unit
+      gates.phase54.replay.unit)
+    string(FIND "${ci_text}" "NAME ${name}" at)
+    if(at EQUAL -1)
+      set(${out} "FAIL registration-missing" PARENT_SCOPE)
+      return()
+    endif()
+  endforeach()
+  set(${out} PASS PARENT_SCOPE)
+endfunction()
+
+file(READ "${SRC}/tests/core.cmake" doc_core)
+file(READ "${SRC}/tests/ci_gates.cmake" doc_ci)
+doc_registration_check(r "${doc_core}" "${doc_ci}")
+expect_pass(registration-parity "${r}")
+string(REPLACE "NAME hle.libretro-session-controls" "NAME removed-controls"
+  gutted_core "${doc_core}")
+doc_registration_check(r "${gutted_core}" "${doc_ci}")
+expect_fail(registration-missing "${r}" "registration-missing")
+
 get_property(total GLOBAL PROPERTY CTL_CASES)
 message(STATUS "libretro-hle-session-controls: cases=${total} all-ok")

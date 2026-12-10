@@ -666,6 +666,36 @@ summary of Phase 42).
 
 This is not a playability, audible-output, or RetroArch frontend-qualification claim.
 
+### HLE Libretro session gates
+
+The HLE lane covers the HLE Libretro session report (see the HLE Libretro
+session report section of `docs/verification.md`). Two ci-lane tests cover it:
+
+- `hle.libretro-session` builds the module and drives the
+  `libretro_hle_session` consumer against the owned synthetic fixtures. It runs
+  the scenarios `hle-pass`, `hle-reset`, `mask0`, `invalid-option`,
+  `fallback-v0`, `input-none`, `input-held`, `input-disabled-none`,
+  `input-disabled-held`, `boot-sp`, and `stale`, then mutates one report field
+  per judge rule. It carries the labels `gate hle integration libretro` and a
+  timeout of 5 seconds.
+- `hle.libretro-session-controls` is the offline twin: it needs only `-DSRC`,
+  mutates one field per judge rule, and proves every rule can fail on synthetic
+  input. It carries the labels `control hle libretro` and a timeout of 60
+  seconds.
+
+The phase record gates read tracked Markdown and need no build tree, so they
+run in both the ci and hygiene lanes:
+
+- `gates.phase54.owner-session.unit` checks the `54-OWNER-SESSION.md` record
+  template. It accepts the unfilled `blocking-human` template and rejects any
+  presentation, playability, or real-time overclaim.
+- `gates.phase54.replay.unit` checks the `54-REPLAY.md` replay record.
+
+Both carry the labels `gate records unit` and a timeout of 60 seconds. Their
+rows stay sorted in `tests/inventory/ci.txt` and `tests/inventory/hygiene.txt`.
+
+Presentation and playability remain `blocking-human`. This is not a playability, audible-output, or RetroArch frontend-qualification claim.
+
 ## Slow-lane checks
 
 - `sh scripts/linux-lane.sh asan`: runs the sanitizer workflow in the project's
