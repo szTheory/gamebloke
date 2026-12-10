@@ -504,27 +504,31 @@ case GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED:
 | A5 | The `phase8.irq.sample.entered` observation can be recorded for an HLE IRQ without setting `last_exception = irq` (or the validator must be extended). | Open Questions | If `last_exception = irq` is set, `cmake/CheckResult.cmake:2379-2383` demands a `no-bios-irq` stop and the result is rejected. |
 | A6 | The handler pointer word is read directly from IWRAM at plan time rather than as a timed bus read; the entry cost covers it. | Summary | A timed pointer read would add a cycle and change the observation; the contract only requires the pointer be read. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Runner-level HLE IRQ observation vs. unit-level tests**
    - What we know: HLE-17 requires unit tests and a mask-0 control; the existing `phase8` validator rejects an `entered` IRQ that does not stop with `no-bios-irq` when `last_exception == irq` (`cmake/CheckResult.cmake:2379-2383`).
    - What's unclear: whether Phase 51 should add a runner-level synthetic IRQ ROM and a new additive `hle.irq` observation, or keep the phase unit-level and defer runner integration to Phase 53/54.
    - Recommendation: keep Phase 51 unit-level (satisfies HLE-14..17); if a runner result is added, do not set `last_exception = irq` for the HLE path or extend the validator with an additive model. Record the decision.
+   - **Resolved:** Phase 51 stays unit-level (plans 01-03); no runner synthetic IRQ ROM is added, and the HLE entry path does not set `last_exception`. Runner integration is deferred to Phases 53/54.
 
 2. **ROM-extent validation for the handler pointer**
    - What we know: `gbl_bus_region_for_address` classifies `0x08000000-0x0DFFFFFF` as ROM; a fetch beyond `machine->rom_length` returns `GBL_BUS_OUTCOME_ROM_TAIL` with status OK and open-bus bytes.
    - What's unclear: whether a handler pointer in ROM but beyond the loaded image is "unmapped" for the guard.
    - Recommendation: treat a ROM handler whose 8-byte refill span exceeds `machine->rom_length` as `hle-irq-handler-unmapped` (or a distinct not-fetchable stop), so the trampoline never executes open-bus bytes.
+   - **Resolved:** Plan 02 treats a ROM handler whose handler-plus-8 span exceeds `0x08000000 + machine->rom_length` as `GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED`; no separate ROM-tail stop reason is added.
 
 3. **Nested policy: stop vs. bounded stack**
    - What we know: CONTEXT.md locks "refuse a second entry with a named terminal stop".
    - What's unclear: none for this phase; the bounded stack is deferred.
    - Recommendation: implement the named stop; test a handler that clears `CPSR.I` with a pending source.
+   - **Resolved:** Plan 02 checks `irq_trampoline_active` first and stops with `GBL_CPU_STOP_HLE_IRQ_NESTED` before reading the pointer or touching the stack; the bounded stack stays deferred.
 
 4. **`contracts/hle-services.json` and `docs/profile-agb-hle.md` update scope**
    - What we know: the `irq` row exists but says "not implemented"; the parity gate expects the `irq` planner tag `none` (`tests/gates/test_hle_parity.py:209-210`).
    - What's unclear: whether the profile narrative's "remaining names are registered" prose must change.
    - Recommendation: update the `irq.return` text, the planner tag to `irq`, the parity gate's expected planner + a wrong-tag negative control, and the narrative prose together.
+   - **Resolved:** Plan 04 updates the `irq.return` contract text, changes the planner tag to `irq`, adds the explicit parity mapping and `test_irq_planner_tag_fails`, and updates the profile narrative to name the implemented trampoline and its must-nots.
 
 ## Environment Availability
 
