@@ -5,16 +5,16 @@ milestone_name: First Visible Session
 current_phase: 55
 current_phase_name: Re-profile, jsmolka, libfuturo, and Close-out
 status: executing
-stopped_at: Completed 55-02-PLAN.md
-last_updated: "2026-12-10T21:02:40.590Z"
+stopped_at: Completed 55-03-PLAN.md
+last_updated: "2026-12-10T21:06:57.142Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 55 execution started
-state_head: be3289714727cfe3a2e7b47c675a9968f4d5ae49
+state_head: 3447b05fde96690c9b9b4ce0202cb100cbf7714f
 progress:
   total_phases: 6
   completed_phases: 4
   total_plans: 30
-  completed_plans: 26
+  completed_plans: 27
 ---
 
 # Project State
@@ -31,7 +31,7 @@ behavior — and every result says exactly what it proves and what it does not.
 ## Current Position
 
 Phase: 55 (Re-profile, jsmolka, libfuturo, and Close-out) — EXECUTING
-Plan: 3 of 6
+Plan: 4 of 6
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 55 execution started
 
@@ -79,6 +79,7 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 | Phase 54 P06 | 2min | 2 tasks | 3 files |
 | Phase 55 P01 | 7min | 2 tasks | 5 files |
 | Phase 55 P02 | 6min | 2 tasks | 4 files |
+| Phase 55 P03 | 2min | 2 tasks | 6 files |
 
 ## Blockers/Concerns
 
@@ -190,6 +191,8 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 - [Phase 55]: Added the missing diagnostics.native.boot_state row to all three diagnostics inventories as a Rule 3 blocking fix
 - [Phase 55]: jsmolka: reported ARM 91 / Thumb 102 / Memory 13 as passed before a named profile stop at revision a7113b67e63f83a9b321696ddd7042ccfad6c881; not a full-suite pass, not a CI gate
 - [Phase 55]: jsmolka: raised the local-only startup probe budget from 50 to 100 cycles because the bootstrap stack push completes at guest cycle 57 (Rule 3 blocking fix; no suite test, stop, or count changed)
+- [Phase 55]: 55-03: the libfuturo conversion shares the Libretro adapter's expand5 and BGR555 extraction, writes R/G/B at stride 720/extent 115,200, and preserves the caller tail past 115,200
+- [Phase 55]: 55-03: short source or capacity refuses by writing nothing and setting extent 0; libfuturo.rgb24 is registered for the ci and asan lanes with sorted gate,unit inventory rows
 
 ### Pending Todos
 
@@ -197,8 +200,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T21:02:40.304Z
-Stopped at: Completed 55-02-PLAN.md
+Last session: 2026-12-10T21:06:56.854Z
+Stopped at: Completed 55-03-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

@@ -85,7 +85,7 @@ where every result says exactly what it proves and what it does not.
 - [x] **HLE-28**: A jsmolka local lane reports pass counts derived from a
   source-bound table ("passed before a named profile stop"), not a full-suite
   pass, and is not a CI gate.
-- [ ] **HLE-29**: A thin libfuturo adapter prototype converts BGR555LE to RGB24
+- [x] **HLE-29**: A thin libfuturo adapter prototype converts BGR555LE to RGB24
   (stride 720, extent 115,200) and validates against the archived Phase 21
   literals after restoring the archive; no link, vendored header, GBA profile, or
   extension-request filing.
@@ -141,7 +141,7 @@ Deferred; not in the current roadmap.
 | HLE-26 | Phase 54 | Complete |
 | HLE-27 | Phase 55 | Complete |
 | HLE-28 | Phase 55 | Complete |
-| HLE-29 | Phase 55 | Pending |
+| HLE-29 | Phase 55 | Complete |
 | HLE-30 | Phase 55 | Pending |
 
 **Coverage:**
