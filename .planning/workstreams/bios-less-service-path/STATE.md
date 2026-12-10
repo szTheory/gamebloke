@@ -6,10 +6,10 @@ current_phase: 55
 current_phase_name: Re-profile, jsmolka, libfuturo, and Close-out
 status: verifying
 stopped_at: Completed 55-06-PLAN.md
-last_updated: "2026-12-10T21:40:00.000Z"
+last_updated: "2026-12-10T21:44:24.899Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 55 close-out recorded; milestone awaits HLE-25 and audit
-state_head: 3a3c4d74899add3cca43c1f577d780b576220c8f
+state_head: 18d3f487f8d9e0ee4aa0ff603741366bd056a939
 progress:
   total_phases: 6
   completed_phases: 5
@@ -82,7 +82,7 @@ Progress: [████████░░] 83% (5/6 phases, 30/30 plans)
 | Phase 55 P03 | 2min | 2 tasks | 6 files |
 | Phase 55 P04 | 2min | 2 tasks | 23 files |
 | Phase 55 P05 | 8min | 2 tasks | 7 files |
-| Phase 55 P06 | 15min | 2 tasks | 4 files |
+| Phase 55 P06 | 21min | 2 tasks | 8 files |
 
 ## Blockers/Concerns
 
@@ -206,6 +206,7 @@ Progress: [████████░░] 83% (5/6 phases, 30/30 plans)
 - [Phase 55]: 55-05: the gate imports phase49_evidence for the overclaim engine and copies phase54_replay for frontmatter/redaction; neither prior module is edited
 - [Phase 55]: 55-05: the re-profile check requires guest-work counters only for status: measured, so a skipped-arm-toolchain-absent record is accepted without a counter table
 - [Phase 55]: 55-05: registered gates.phase55.evidence.unit in the ci+hygiene block with the records label and sorted rows in both inventories; added __pycache__/*.pyc to .gitignore so the signature tree scan stays clean (Rule 3)
+- [Phase 55]: Phase 55 close-out states the exact v15.0 evidence ceiling, keeps the agb v16 evidence, and makes no milestone-complete claim while HLE-25 remains blocking-human
 
 ### Pending Todos
 
@@ -213,7 +214,7 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T21:40:00.000Z
+Last session: 2026-12-10T21:44:24.621Z
 Stopped at: Completed 55-06-PLAN.md
 Resume file: None
 
