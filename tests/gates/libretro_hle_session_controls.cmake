@@ -95,6 +95,26 @@ function(ctl_report out)
   set(${out} "${report}" PARENT_SCOPE)
 endfunction()
 
+# Synthetic epoch-advance report: two publishing runs whose capture epoch
+# advances, then two stopped runs that retain the last complete 160-row capture
+# with an unchanged epoch. It has the shape the real `epoch` scenario produces;
+# only the fields session_epoch_verdict reads are present.
+function(ctl_epoch_report out)
+  string(CONCAT samples
+    "{\"run\":1,\"epoch_start\":0,\"epoch_end\":1,\"capture_state\":2,"
+    "\"captured_rows\":160,\"fresh\":true}"
+    ",{\"run\":2,\"epoch_start\":1,\"epoch_end\":2,\"capture_state\":2,"
+    "\"captured_rows\":160,\"fresh\":true}"
+    ",{\"run\":3,\"epoch_start\":2,\"epoch_end\":2,\"capture_state\":2,"
+    "\"captured_rows\":160,\"fresh\":false}"
+    ",{\"run\":4,\"epoch_start\":2,\"epoch_end\":2,\"capture_state\":2,"
+    "\"captured_rows\":160,\"fresh\":false}")
+  string(CONCAT report
+    "{\"schema_version\":\"gamebloke.libretro-hle-session/1\","
+    "\"runs\":[${samples}]}")
+  set(${out} "${report}" PARENT_SCOPE)
+endfunction()
+
 function(ctl_expectations out)
   string(SHA256 image_sha "synthetic-hle-image")
   set(expect "{}")
@@ -190,6 +210,43 @@ ctl_set(expect_stale "${expect}" 2 stale_from)
 ctl_set(rep "${base}" true runs 1 fresh)
 ctl_judge(r "${rep}" "${expect_stale}")
 expect_fail(stale-run-fresh "${r}" "stale-run-fresh")
+
+# --- epoch advance -----------------------------------------------------------
+# Every committed test of the retained-capture rule runs through
+# session_epoch_verdict. One mutation per branch proves each reason is reachable,
+# including the one the real scenario relies on: a retained run that stayed fresh
+# would otherwise be indistinguishable from a new publish.
+ctl_epoch_report(epoch_base)
+session_epoch_verdict(r "${epoch_base}")
+expect_pass(epoch-advance "${r}")
+
+ctl_set(rep "${epoch_base}" true runs 2 fresh)
+session_epoch_verdict(r "${rep}")
+expect_fail(epoch-retained-run-fresh "${r}" "epoch-fresh-without-publish")
+
+ctl_set(rep "${epoch_base}" 0 runs 0 epoch_end)
+session_epoch_verdict(r "${rep}")
+expect_fail(epoch-publish-not-advanced "${r}" "epoch-fresh-without-publish")
+
+ctl_set(rep "${epoch_base}" false runs 0 fresh)
+ctl_set(rep "${rep}" false runs 1 fresh)
+session_epoch_verdict(r "${rep}")
+expect_fail(epoch-publish-missing "${r}" "epoch-publish-missing")
+
+ctl_set(rep "${epoch_base}" 1 runs 1 capture_state)
+session_epoch_verdict(r "${rep}")
+expect_fail(epoch-publish-incomplete "${r}" "epoch-publish-incomplete")
+
+ctl_set(rep "${epoch_base}" 3 runs 2 epoch_end)
+session_epoch_verdict(r "${rep}")
+expect_fail(epoch-retained-epoch-moved "${r}" "epoch-retained-stale-wrong")
+
+ctl_set(rep "${epoch_base}" 3 runs 2 epoch_end)
+ctl_set(rep "${rep}" true runs 2 fresh)
+ctl_set(rep "${rep}" 4 runs 3 epoch_end)
+ctl_set(rep "${rep}" true runs 3 fresh)
+session_epoch_verdict(r "${rep}")
+expect_fail(epoch-stop-missing "${r}" "epoch-stop-missing")
 
 # --- frame hashes ------------------------------------------------------------
 ctl_set(rep "${base}" "\"\"" runs 0 frame_sha256)

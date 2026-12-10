@@ -418,3 +418,62 @@ function(session_judge out report expectations)
 
   set(${out} PASS PARENT_SCOPE)
 endfunction()
+
+# Judge the epoch-advance scenario (schema 1). Every fresh run must have
+# advanced the capture epoch, the last fresh run must hold a complete 160-row
+# capture, and every run after it must be stale while retaining that capture
+# and an unchanged epoch. This is the proof that the adapter's
+# `capture_epoch > run_start_epoch` clause is load-bearing: a report whose
+# retained runs stayed fresh would fail here. The out variable receives PASS or
+# "FAIL <reason>" with exactly one of epoch-fresh-without-publish,
+# epoch-publish-missing, epoch-stop-missing, epoch-publish-incomplete,
+# epoch-retained-stale-wrong. The controls twin mutates a synthetic report into
+# each reason, so every branch is exercised by a committed test.
+function(session_epoch_verdict out report)
+  string(JSON run_count LENGTH "${report}" runs)
+  set(last_fresh -1)
+  set(last_fresh_end "")
+  if(run_count GREATER 0)
+    math(EXPR last_index "${run_count} - 1")
+    foreach(index RANGE 0 ${last_index})
+      string(JSON fresh GET "${report}" runs ${index} fresh)
+      if(fresh STREQUAL "ON")
+        string(JSON epoch_start GET "${report}" runs ${index} epoch_start)
+        string(JSON epoch_end GET "${report}" runs ${index} epoch_end)
+        if(NOT epoch_end GREATER epoch_start)
+          set(${out} "FAIL epoch-fresh-without-publish" PARENT_SCOPE)
+          return()
+        endif()
+        set(last_fresh ${index})
+        set(last_fresh_end "${epoch_end}")
+      endif()
+    endforeach()
+  endif()
+  if(last_fresh LESS 0)
+    set(${out} "FAIL epoch-publish-missing" PARENT_SCOPE)
+    return()
+  endif()
+  math(EXPR first_stale "${last_fresh} + 1")
+  if(first_stale GREATER_EQUAL run_count)
+    set(${out} "FAIL epoch-stop-missing" PARENT_SCOPE)
+    return()
+  endif()
+  string(JSON publish_state GET "${report}" runs ${last_fresh} capture_state)
+  string(JSON publish_rows GET "${report}" runs ${last_fresh} captured_rows)
+  if(NOT publish_state EQUAL 2 OR NOT publish_rows EQUAL 160)
+    set(${out} "FAIL epoch-publish-incomplete" PARENT_SCOPE)
+    return()
+  endif()
+  foreach(index RANGE ${first_stale} ${last_index})
+    string(JSON fresh GET "${report}" runs ${index} fresh)
+    string(JSON state GET "${report}" runs ${index} capture_state)
+    string(JSON rows GET "${report}" runs ${index} captured_rows)
+    string(JSON end GET "${report}" runs ${index} epoch_end)
+    if(NOT fresh STREQUAL "OFF" OR NOT state EQUAL 2 OR
+       NOT rows EQUAL 160 OR NOT end EQUAL last_fresh_end)
+      set(${out} "FAIL epoch-retained-stale-wrong" PARENT_SCOPE)
+      return()
+    endif()
+  endforeach()
+  set(${out} PASS PARENT_SCOPE)
+endfunction()
