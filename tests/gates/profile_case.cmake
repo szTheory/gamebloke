@@ -2367,8 +2367,8 @@ elseif(CASE STREQUAL "bad_hle_service")
   profile_copy_hle(p hle_extra_name)
   doc_copy_hle(d hle_extra_name)
   gbl_text_mutate("${d}"
-    "list names `cpuset`, whose"
-    "list names `cpuset`, `other`, whose")
+    "list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`."
+    "list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `other`.")
   check_command(hle_extra_name_cmd "${p}" "${d}")
   gbl_expect_fail(COMMAND ${hle_extra_name_cmd}
     REGEX "profile: doc-hle-mismatch")
