@@ -59,21 +59,50 @@ REQUIRED_PHRASES = (
 
 # Assertive forms only. A bare noun ("compatibility"), a negated non-claim
 # ("no compatibility claim") and an unrelated adjective use ("remain
-# compatible") must all pass; each pattern below requires the assertion verb.
+# compatible") must all pass. Each pattern requires an assertion verb, so the
+# noun-form "claims full compatibility" is caught even though the bare noun is
+# required elsewhere in the record (WR-01). The adjective patterns accept
+# stacked modifiers ("is now fully compatible") and hyphenated accuracy forms
+# ("is hardware-accurate"). A match preceded by a negation cue in the same
+# clause is skipped, so "not a Nintendo BIOS equivalent" passes (WR-02).
+_CLAIM_VERB = r"\bclaims?\s+(?:(?:full|broad|hardware|interactive|complete|exact)\s+)?"
+_STACKED_MODIFIERS = r"(?:(?:fully|broadly|now|highly|completely)\s+)*"
+
 FORBIDDEN_OVERCLAIMS = (
-    (re.compile(r"\b(?:is|are) (?:fully |broadly |now )?compatible\b", re.IGNORECASE),
+    (re.compile(_CLAIM_VERB + r"compatibility\b", re.IGNORECASE),
      "compatibility"),
-    (re.compile(r"\b(?:is|are) (?:fully |now )?playable\b", re.IGNORECASE),
-     "playability"),
-    (re.compile(r"\b(?:is|are) (?:highly |bit-|cycle-)?accurate\b", re.IGNORECASE),
+    (re.compile(_CLAIM_VERB + r"accuracy\b", re.IGNORECASE),
      "accuracy"),
-    (re.compile(r"\b(?:runs?|executes?|operates?) in real[- ]time\b", re.IGNORECASE),
+    (re.compile(_CLAIM_VERB + r"playability\b", re.IGNORECASE),
+     "playability"),
+    (re.compile(_CLAIM_VERB + r"real[- ]time behavior\b", re.IGNORECASE),
+     "real-time behavior"),
+    (re.compile(_CLAIM_VERB + r"presentation\b", re.IGNORECASE),
+     "presentation"),
+    (re.compile(r"\b(?:is|are)\s+" + _STACKED_MODIFIERS + r"compatible\b",
+                re.IGNORECASE),
+     "compatibility"),
+    (re.compile(r"\b(?:is|are)\s+" + _STACKED_MODIFIERS + r"playable\b",
+                re.IGNORECASE),
+     "playability"),
+    (re.compile(r"\b(?:is|are)\s+" + _STACKED_MODIFIERS
+                + r"(?:hardware-|bit-|cycle-|pixel-)?accurate\b",
+                re.IGNORECASE),
+     "accuracy"),
+    (re.compile(r"\b(?:runs?|executes?|operates?|plays?)\s+(?:in|at)\s+"
+                r"(?:full\s+)?real[- ]time\b", re.IGNORECASE),
      "real-time execution"),
-    (re.compile(r"\b(?:a |the )?(?:Nintendo )?BIOS equivalent\b", re.IGNORECASE),
+    (re.compile(r"\b(?:is|are|becomes?|serves? as)\s+(?:a |the )?"
+                r"(?:Nintendo )?BIOS equivalent\b", re.IGNORECASE),
      "BIOS equivalence"),
-    (re.compile(r"\bequivalent to (?:the )?Nintendo BIOS\b", re.IGNORECASE),
+    (re.compile(r"\b(?:is|are|becomes?)\s+equivalent to (?:the )?Nintendo BIOS\b",
+                re.IGNORECASE),
      "BIOS equivalence"),
 )
+
+_NEGATION_RE = re.compile(
+    r"\b(?:not|no|never|without|cannot|neither|nor)\b|n't\b", re.IGNORECASE)
+_CLAUSE_BREAK_RE = re.compile(r"[,;:—–]|--")
 
 SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
 
@@ -81,6 +110,23 @@ SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
 def normalize(text: str) -> str:
     """Collapse every run of whitespace so wrapped prose matches a pinned phrase."""
     return " ".join(text.split())
+
+
+def _is_negated(sentence: str, match_start: int) -> bool:
+    """True when a negation cue precedes the match inside the same clause."""
+    clause = _CLAUSE_BREAK_RE.split(sentence[:match_start])[-1]
+    return bool(_NEGATION_RE.search(clause))
+
+
+def _sentence_overclaims(sentence: str) -> List[str]:
+    """Labels for every non-negated overclaim match in one sentence."""
+    labels: List[str] = []
+    for pattern, label in FORBIDDEN_OVERCLAIMS:
+        for match in pattern.finditer(sentence):
+            if not _is_negated(sentence, match.start()):
+                labels.append(label)
+                break
+    return labels
 
 
 def check_record(text: str) -> List[str]:
@@ -91,10 +137,9 @@ def check_record(text: str) -> List[str]:
         if phrase not in flat:
             findings.append("%s: missing phrase %r" % (RECORD_NAME, phrase))
     for sentence in SENTENCE_RE.split(flat):
-        for pattern, label in FORBIDDEN_OVERCLAIMS:
-            if pattern.search(sentence):
-                findings.append(
-                    "%s: assertive overclaim: %s" % (RECORD_NAME, label))
+        for label in _sentence_overclaims(sentence):
+            findings.append(
+                "%s: assertive overclaim: %s" % (RECORD_NAME, label))
     return findings
 
 
@@ -103,9 +148,8 @@ def check_docs(text: str) -> List[str]:
     findings: List[str] = []
     flat = normalize(text)
     for sentence in SENTENCE_RE.split(flat):
-        for pattern, label in FORBIDDEN_OVERCLAIMS:
-            if pattern.search(sentence):
-                findings.append("assertive overclaim: %s" % label)
+        for label in _sentence_overclaims(sentence):
+            findings.append("assertive overclaim: %s" % label)
     return findings
 
 

@@ -85,6 +85,55 @@ class RecordTests(unittest.TestCase):
         self.assertTrue(any("assertive overclaim: BIOS equivalence" in finding
                             for finding in findings))
 
+    def test_noun_form_compatibility_claim_is_reported(self) -> None:
+        findings = gate.check_record(
+            overclaim("This milestone claims full compatibility with "
+                      "commercial games."))
+        self.assertTrue(any("assertive overclaim: compatibility" in finding
+                            for finding in findings))
+
+    def test_noun_form_accuracy_claim_is_reported(self) -> None:
+        findings = gate.check_record(
+            overclaim("The record claims hardware accuracy."))
+        self.assertTrue(any("assertive overclaim: accuracy" in finding
+                            for finding in findings))
+
+    def test_stacked_modifier_compatibility_claim_is_reported(self) -> None:
+        findings = gate.check_record(
+            overclaim("The core is now fully compatible with commercial games."))
+        self.assertTrue(any("assertive overclaim: compatibility" in finding
+                            for finding in findings))
+
+    def test_stacked_modifier_playability_claim_is_reported(self) -> None:
+        findings = gate.check_record(
+            overclaim("The game is now fully playable."))
+        self.assertTrue(any("assertive overclaim: playability" in finding
+                            for finding in findings))
+
+    def test_hyphenated_hardware_accuracy_claim_is_reported(self) -> None:
+        findings = gate.check_record(
+            overclaim("The emulator is hardware-accurate."))
+        self.assertTrue(any("assertive overclaim: accuracy" in finding
+                            for finding in findings))
+
+    def test_real_time_speed_claim_is_reported(self) -> None:
+        findings = gate.check_record(
+            overclaim("The core runs at real-time speed."))
+        self.assertTrue(any("assertive overclaim: real-time execution" in finding
+                            for finding in findings))
+
+    def test_negated_bios_equivalence_is_not_reported(self) -> None:
+        self.assertEqual(
+            gate.check_record(
+                overclaim("This is not a Nintendo BIOS equivalent.")),
+            [])
+
+    def test_negated_claim_verb_is_not_reported(self) -> None:
+        self.assertEqual(
+            gate.check_record(
+                overclaim("The core does not claim full compatibility.")),
+            [])
+
     def test_negated_non_claim_is_not_reported(self) -> None:
         self.assertEqual(
             gate.check_record(
@@ -133,6 +182,16 @@ class DocsTests(unittest.TestCase):
                 "There is no compatibility, accuracy, playability, real-time "
                 "behavior, or presentation claim."),
             [])
+
+    def test_docs_noun_form_claim_is_reported(self) -> None:
+        findings = gate.check_docs(
+            "This milestone claims full compatibility with commercial games.")
+        self.assertTrue(any("assertive overclaim: compatibility" in finding
+                            for finding in findings))
+
+    def test_docs_negated_bios_equivalence_is_not_reported(self) -> None:
+        self.assertEqual(
+            gate.check_docs("This is not a Nintendo BIOS equivalent."), [])
 
     def test_real_docs_pass(self) -> None:
         for path in gate.DEFAULT_DOCS_PATHS:
