@@ -152,7 +152,7 @@ status: complete
 
 ## Issues Encountered
 
-- **Pre-existing `hygiene.tree` failure.** `cmake --workflow --preset ci` stops at `hygiene.tree` because `.planning/research/v15.0-first-visible-session/PITFALLS.md:666` contains a literal `/Users/...` example (committed in `09261e7b`, untouched by this plan). Logged in `deferred-items.md` per the executor scope boundary. Excluding that one test, `ctest --preset ci -E '^hygiene\.tree$'` passes 1322/1322.
+- **Pre-existing `hygiene.tree` failure.** `cmake --workflow --preset ci` stops at `hygiene.tree` because `.planning/research/v15.0-first-visible-session/PITFALLS.md:666` contained an absolute home-directory path example (committed in `09261e7b`, untouched by this plan; since fixed in `d78ea00b`). Logged in `deferred-items.md` per the executor scope boundary. Excluding that one test, `ctest --preset ci -E '^hygiene\.tree$'` passes 1322/1322.
 - **Symlinked REQUIREMENTS.md.** `gsd_run query requirements mark-complete` replaced the `.planning/REQUIREMENTS.md` symlink with a regular file. The update was moved to its target, `.planning/workstreams/bios-less-service-path/REQUIREMENTS.md`, and the symlink restored; only the target file is modified in git.
 
 ## Verification
