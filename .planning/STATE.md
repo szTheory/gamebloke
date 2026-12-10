@@ -5,16 +5,16 @@ milestone_name: First Visible Session
 current_phase: 50
 current_phase_name: Contract, Registry, Profile, and HLE Boot State
 status: executing
-stopped_at: Completed 50-01-PLAN.md
-last_updated: "2026-12-10T06:19:39.934Z"
+stopped_at: Completed 50-02-PLAN.md
+last_updated: "2026-12-10T06:28:59.231Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 50 execution started
-state_head: 8b7d9c93580573e71291fb90df5b614e67133220
+state_head: b396851858eea3723a080f79d8f66a00f96938de
 progress:
   total_phases: 6
   completed_phases: 0
   total_plans: 6
-  completed_plans: 1
+  completed_plans: 2
 ---
 
 # Project State
@@ -31,7 +31,7 @@ behavior — and every result says exactly what it proves and what it does not.
 ## Current Position
 
 Phase: 50 (Contract, Registry, Profile, and HLE Boot State) — EXECUTING
-Plan: 2 of 6
+Plan: 3 of 6
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 50 execution started
 
@@ -60,6 +60,7 @@ Progress: [░░░░░░░░░░] 0% (0/6 phases, 0 plans)
 | Phase 49 P02 | 11m25s | 2 tasks | 4 files |
 | Phase 49 P03 | 2m46s | 1 tasks | 2 files |
 | Phase 50 P01 | 14min | 1 tasks | 11 files |
+| Phase 50 P02 | 9min | 2 tasks | 9 files |
 
 ## Blockers/Concerns
 
@@ -125,6 +126,9 @@ Progress: [░░░░░░░░░░] 0% (0/6 phases, 0 plans)
 - [Phase 50]: Registry schema is gamebloke.hle-services/2 with an explicit kind per service; cpufastset is the tracer entry
 - [Phase 50]: GBL_HLE_SERVICE_TABLE is five fields (name, kind, swi, mask_bit, planner); planner none takes a named stop, never the CpuSet planner
 - [Phase 50]: GBL_HLE_NO_SWI is UINT32_MAX and skips irq rows in the SWI lookup
+- [Phase 50]: The closed set is six services; irq is kind irq with no SWI and no encodings, and GBL_HLE_NO_SWI keeps it out of the SWI lookup.
+- [Phase 50]: Mask bits 2-5 are halt, intrwait, vblankintrwait, and irq; GBL_HLE_SERVICE_MASK_ALL is six bits.
+- [Phase 50]: The parity gate pins the full mask-bit order and adds irq-with-SWI and irq kind-drift controls.
 
 ### Pending Todos
 
@@ -132,8 +136,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T06:19:39.918Z
-Stopped at: Completed 50-01-PLAN.md
+Last session: 2026-12-10T06:28:59.212Z
+Stopped at: Completed 50-02-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
