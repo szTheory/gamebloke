@@ -44,6 +44,22 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
   set_tests_properties(gates.phase45.records.unit PROPERTIES TIMEOUT 60)
 endif()
 
+# hygiene-safe: the Phase 48 local/private replay record gate reads one tracked
+# .planning/ record and needs no build tree. A pull request whose every changed
+# path is under .planning/ skips the heavy ci/asan jobs, so the always-on
+# hygiene job is the only place this gate can run on exactly the change class it
+# guards (CR-01, same gap Phase 45 closed). The `records` label keeps the gate
+# selected by the hygiene test preset's label filter.
+if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
+  find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+  gbl_add_test(
+    NAME gates.phase48.replay.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase48_replay
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase48.replay.unit PROPERTIES TIMEOUT 60)
+endif()
+
 # hygiene-safe: the Phase 46 HLE registry parity gate compares the hand-maintained
 # C table in src/hle_services.h to contracts/hle-services.json (the authority) and
 # needs no build tree, so it runs in both lanes. The `records` label keeps the
@@ -250,13 +266,8 @@ if(GBL_LANE STREQUAL "ci")
   set_tests_properties(gates.phase44.trace.unit PROPERTIES TIMEOUT 60)
 
   # Phase 48 local/private replay record gate: hermetic over the tracked
-  # 48-REPLAY.md (no private evidence, Docker, host runner or network).
-  gbl_add_test(
-    NAME gates.phase48.replay.unit
-    LABELS gate records unit
-    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase48_replay
-    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
-  set_tests_properties(gates.phase48.replay.unit PROPERTIES TIMEOUT 60)
+  # 48-REPLAY.md (no private evidence, Docker, host runner or network). It runs
+  # in the ci OR hygiene block above so a .planning/-only pull request runs it.
 
   # Deliberately-broken-gate controls: a mutated copy of the arm or compare gate must
   # fail its own unit tests for the named reason (driver never touches tracked files).
