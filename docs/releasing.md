@@ -45,3 +45,18 @@ GSD milestone numbers (v15.0) are separate from software versions (0.2.0).
 Prereleases use a semver tag with a hyphen, such as `v0.2.0-alpha.1`; GitHub
 marks them as prereleases. Fixes can be released frequently by tagging the
 next prerelease.
+
+## Cadence
+
+Release at natural boundaries, always from a clean tree:
+
+- **Every phase:** the canonical `cmake --workflow --preset ci` lane is green
+  before the phase PR.
+- **Every milestone close:** audit → close out (verified or recorded override)
+  → bump the minor version → tag `v<minor>.0-alpha.1` → let the workflow
+  publish.
+- **Between milestones:** each fix that lands gets the next `alpha.N` tag, so
+  the Steam Deck install can be refreshed without waiting for a milestone.
+
+Never tag from a red lane. Never reuse a published tag; delete and re-tag only
+before the workflow has published.
