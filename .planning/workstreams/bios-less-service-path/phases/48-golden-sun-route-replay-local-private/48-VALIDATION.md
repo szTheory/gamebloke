@@ -1,9 +1,9 @@
 ---
 phase: "48"
 slug: "golden-sun-route-replay-local-private"
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: validated
+nyquist_compliant: true
+wave_0_complete: true
 created: "2026-12-09"
 ---
 
@@ -38,8 +38,8 @@ created: "2026-12-09"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 48-01-01 | 01 | 1 | HLE-09 | — | Fresh-state `agb-hle` replay advances past SWI 0x0B; private result/trace retained | local run | manual/local command recorded in the plan | — | ⬜ pending |
-| 48-01-02 | 01 | 1 | HLE-09 | Information disclosure | `48-REPLAY.md` records the required fields and omits ROM/BIOS digests, private paths, and bytes | gate | `ctest --test-dir build/ci -R '^gates\.phase48\.replay\.unit$'` | ❌ W0 | ⬜ pending |
+| 48-01-01 | 01 | 1 | HLE-09 | — | Fresh-state `agb-hle` replay advances past SWI 0x0B; private result/trace retained | local run | manual/local command recorded in the plan | — | ✅ (manual/local by design) |
+| 48-01-02 | 01 | 1 | HLE-09 | Information disclosure | `48-REPLAY.md` records the required fields and omits ROM/BIOS digests, private paths, and bytes | gate | `ctest --test-dir build/ci -R '^gates\.phase48\.replay\.unit$'` | ✅ | ✅ green |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -47,9 +47,9 @@ created: "2026-12-09"
 
 ## Wave 0 Requirements
 
-- [ ] `private/phase48-golden-sun/` — ignored replay result and trace.
-- [ ] `48-REPLAY.md` — tracked record.
-- [ ] `tests/gates/test_phase48_replay.py` + registration — hermetic record gate.
+- [x] `private/phase48-golden-sun/` — ignored replay result and trace.
+- [x] `48-REPLAY.md` — tracked record.
+- [x] `tests/gates/test_phase48_replay.py` + registration — hermetic record gate.
 
 *No public-CI private content.*
 
@@ -67,11 +67,11 @@ created: "2026-12-09"
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 120s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references
+- [x] No watch-mode flags
+- [x] Feedback latency < 120s
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending
+**Approval:** 2026-12-09 — gate green in ci+hygiene; local replay recorded
