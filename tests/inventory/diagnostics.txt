@@ -760,6 +760,7 @@ diagnostics.native.arm_shifts_conditions cpu,diagnostics,unit
 diagnostics.native.arm_subword cpu,diagnostics,unit
 diagnostics.native.arm_subword_alignment cpu,diagnostics,unit
 diagnostics.native.arm_transfer cpu,diagnostics,unit
+diagnostics.native.boot_state cpu,diagnostics,unit
 diagnostics.native.budget cpu,diagnostics,unit
 diagnostics.native.decode cpu,diagnostics,unit
 diagnostics.native.exceptions cpu,diagnostics,unit
