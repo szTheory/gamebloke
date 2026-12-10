@@ -44,14 +44,25 @@ running. No result may claim boot-ROM behavior.
 
 This profile declares `hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq`
 as its BIOS provider, so the claim names the authored HLE services instead of a
-BIOS. ARM and Thumb SWI dispatch, the `hle:cpuset` copy/fill, the `hle:irq`
-trampoline, and the Halt, IntrWait, and VBlankIntrWait wait services are
-implemented under the opt-in `agb-hle` profile. The core dispatches only a
-registered service that is implemented:
-cpufastset is the remaining registered-but-unimplemented service, which takes
-the named `hle-service-not-implemented` stop, never the CpuSet planner, and the
-source guard stops as before, without fetching a BIOS vector or entering SVC
-mode.
+BIOS. ARM and Thumb SWI dispatch, the `hle:cpuset` copy/fill, the
+`hle:cpufastset` copy/fill, the `hle:irq` trampoline, and the Halt, IntrWait,
+and VBlankIntrWait wait services are implemented under the opt-in `agb-hle`
+profile. The core dispatches only a registered service that is implemented,
+without fetching a BIOS vector or entering SVC mode.
+
+CpuFastSet uses its own planner rather than the CpuSet decode. It always
+transfers 32-bit units: `r2` bits 0-20 are the word count, bit 24 selects
+fixed-source fill, bit 26 is ignored and is not a datasize bit, and all other
+bits are ignored. The count rounds up to eight-word blocks, so a count of 12
+writes 16 words and may overshoot the requested destination by up to seven
+words; the overshoot is the documented GBA behavior. The guard evaluates the
+rounded, 32-bit-wrapped source span and refuses a source start or end below
+0x02000000; count 0 also aborts. Both refusals are the named
+`hle-cpufastset-guard` terminal stop, set `Z`, and write nothing. On success
+`r0`/`r1` advance to the rounded end (fill advances `r0` by 4), `r2` is
+preserved, `r3` is unspecified and not pinned, and caller flags are preserved.
+These rules describe the authored HLE behavior and claim no Nintendo BIOS
+equivalence.
 
 The wait services are project-selected, specification-based behavior. Halt maps
 to the existing HALTED power state, wakes on `(IE AND IF) != 0` independent of

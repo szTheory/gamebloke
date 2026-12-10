@@ -36,7 +36,13 @@
         "GBATEK BIOS Functions",
         "GBA BIOS Reference, SWI 0x0C CpuFastSet"
       ],
-      "return": "registered in Phase 50 but not implemented; the dispatcher stops with hle-service-not-implemented and claims no register effects",
+      "parameters": {
+        "r0": "source address; the fixed word when bit 24 is set",
+        "r1": "destination address",
+        "r2": "control: bits 0-20 word count; bit 24 fixed-source fill; bit 26 ignored (not a datasize bit); all other bits ignored"
+      },
+      "guard": "source start and the rounded 32-bit-wrapped source end must not lie in 0x00000000-0x01FFFFFF; count 0 aborts; a refused transfer sets Z and writes nothing",
+      "return": "successful transfers use rounded = (count + 7) & ~7 32-bit words (8-word blocks) with up to seven words of documented destination overshoot; r0/r1 advance to the rounded end (fill advances r0 by 4); r2 is preserved; r3 is unspecified and not pinned; caller flags are preserved on success",
       "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
     },
     {
