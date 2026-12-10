@@ -4,6 +4,9 @@ phase: 49
 date: 2026-12-10
 branch: gsd/phase-46-hle-dispatch-and-cpuset
 commit: 26820c03
+ci_commit: 26820c03
+hygiene_commit: 26820c03
+diagnostics_commit: a4395eb7
 ci: pass
 hygiene: pass
 diagnostics: pass
@@ -52,6 +55,10 @@ It is a record of commands run locally; it creates no tag and no release.
   persistent-project check could regenerate.
 - Command: `cmake --workflow --preset diagnostics`
 - Result: **pass** (exit 0), not a skip.
+- Commit: the passing run used a tree that includes the inventory fix committed
+  as `a4395eb7`, a child of `26820c03`. The `ci` and `hygiene` runs above predate
+  that fix and ran at `26820c03` (the diagnostics inventory rows are not part of
+  those lanes).
 - Details: configure + build + `diagnostics` test preset + `diagnostics-post`
   inventory all passed. The `diagnostics` test preset ran 796/796 tests with 0
   skipped; the `diagnostics-post` inventory check passed (1/1, expected 796, ran
