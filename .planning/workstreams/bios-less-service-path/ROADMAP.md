@@ -15,7 +15,7 @@
 - [x] **Phase 45: Authority, Service Identity, and Profile Contract** - Record the G4 decision, confirm SWI 0x0B semantics, define `agb-hle` and the closed registry, make `bios_provider` profile-driven (completed 2026-12-09)
 - [x] **Phase 46: HLE Dispatch and CpuSet** - ARM/Thumb SWI dispatch and the `hle:cpuset` handler with guard/register/mode behavior, unit matrix, and determinism (completed 2026-12-09)
 - [x] **Phase 47: Profile/Runner/Consumer Integration** - Owned synthetic HLE-SWI ROM, installed-consumer/relocation gate, and public-CI inventory over the result contract (completed 2026-12-09)
-- [ ] **Phase 48: Golden Sun Route Replay (local/private)** - Fresh-state timed-input replay under `agb-hle` that advances past SWI 0x0B to the next named stop
+- [x] **Phase 48: Golden Sun Route Replay (local/private)** - Fresh-state timed-input replay under `agb-hle` that advances past SWI 0x0B to the next named stop (completed 2026-12-09)
 - [ ] **Phase 49: Evidence, CI, and Close-out** - Docs, ceiling, hygiene, diagnostics, audit, and the separate timeout-recalibration PR
 
 ## Phase Details
@@ -96,7 +96,7 @@ Plans:
   2. The result records loader admission, guest stop reason (the next named stop), valid-frame status, save access (none observed), and presentation (headless, not observed) as separate fields.
   3. The next stop is named and recorded; when it falls outside the implemented HLE subset, the record stops there without inference or a playability claim.
   4. The replay stays local and private — no Golden Sun content, BIOS bytes, or private artifacts enter the repository's tracked content or public CI.
-**Plans:** 1/1 plans executed
+**Plans:** 1/1 plans complete
 
 Plans:
 - [x] 48-01-PLAN.md — Local/private `agb-hle` Golden Sun replay past SWI 0x0B + tracked `48-REPLAY.md` + hermetic gate (HLE-09)
@@ -119,7 +119,7 @@ Plans:
 | 45. Authority, Service Identity, and Profile Contract | 4/4 | Complete    | 2026-12-09 |
 | 46. HLE Dispatch and CpuSet | 4/4 | Complete    | 2026-12-09 |
 | 47. Profile/Runner/Consumer Integration | 3/3 | Complete    | 2026-12-09 |
-| 48. Golden Sun Route Replay (local/private) | 1/1 | In Progress | - |
+| 48. Golden Sun Route Replay (local/private) | 1/1 | Complete    | 2026-12-09 |
 | 49. Evidence, CI, and Close-out | 0/TBD | Not started | - |
 
 ## Rolling Horizon
