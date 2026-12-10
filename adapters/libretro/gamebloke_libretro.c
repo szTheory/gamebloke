@@ -529,6 +529,7 @@ RETRO_API void retro_run(void)
         }
         return;
     }
+    const uint64_t run_start_epoch = gbl_retro_machine->ppu.capture_epoch;
     if (gbl_retro_audio_sample == NULL && gbl_retro_audio_batch == NULL) {
         gbl_retro_audio_queue_read = 0u;
         gbl_retro_audio_queue_count = 0u;
@@ -624,6 +625,23 @@ RETRO_API void retro_run(void)
     copied_complete_frame = gbl_retro_copy_completed_frame();
 
 deliver:
+    {
+        const gbl_ppu_timing_state *ppu = &gbl_retro_machine->ppu;
+        const bool fresh = ppu->capture_epoch > run_start_epoch &&
+                           ppu->capture_state == GBL_VIDEO_CAPTURE_VALID &&
+                           ppu->captured_rows == GBL_PPU_VISIBLE_LINES;
+
+        ++gbl_retro_run_index;
+        if (gbl_retro_log != NULL) {
+            gbl_retro_message(RETRO_LOG_DEBUG,
+                "Gamebloke marker frame-observation run=%u"
+                " start_epoch=%" PRIu64 " end_epoch=%" PRIu64
+                " capture_state=%u captured_rows=%u fresh=%u",
+                (unsigned)gbl_retro_run_index, run_start_epoch,
+                ppu->capture_epoch, (unsigned)ppu->capture_state,
+                (unsigned)ppu->captured_rows, fresh ? 1u : 0u);
+        }
+    }
     if (gbl_retro_audio_sample == NULL && gbl_retro_audio_batch == NULL) {
         gbl_retro_audio_queue_read = 0u;
         gbl_retro_audio_queue_count = 0u;
