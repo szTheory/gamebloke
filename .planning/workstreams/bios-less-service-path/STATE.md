@@ -5,16 +5,16 @@ milestone_name: First Visible Session
 current_phase: 55
 current_phase_name: Re-profile, jsmolka, libfuturo, and Close-out
 status: executing
-stopped_at: Completed 55-04-PLAN.md
-last_updated: "2026-12-10T21:11:57.114Z"
+stopped_at: Completed 55-05-PLAN.md
+last_updated: "2026-12-10T21:20:28.127Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 55 execution started
-state_head: d61444c637f300910aa347fa307d724a6338174d
+state_head: 829a4a2912068a7965073706427654ea36ca5117
 progress:
   total_phases: 6
   completed_phases: 4
   total_plans: 30
-  completed_plans: 28
+  completed_plans: 29
 ---
 
 # Project State
@@ -31,7 +31,7 @@ behavior — and every result says exactly what it proves and what it does not.
 ## Current Position
 
 Phase: 55 (Re-profile, jsmolka, libfuturo, and Close-out) — EXECUTING
-Plan: 5 of 6
+Plan: 6 of 6
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 55 execution started
 
@@ -81,6 +81,7 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 | Phase 55 P02 | 6min | 2 tasks | 4 files |
 | Phase 55 P03 | 2min | 2 tasks | 6 files |
 | Phase 55 P04 | 2min | 2 tasks | 23 files |
+| Phase 55 P05 | 8min | 2 tasks | 7 files |
 
 ## Blockers/Concerns
 
@@ -197,6 +198,10 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 - [Phase 55]: 55-04: restored the Phase 21 archive from the gsd/v4.0-audio tip 614d1c10 (preflight verified), not a72dd49c
 - [Phase 55]: 55-04: the local driver configures against an installed GameblokeCoreApi prefix so gamebloke::api resolves; convert.c stays pure and no libfuturo header or library is linked
 - [Phase 55]: 55-04: recorded the actual libfuturo checkout HEAD 73bc0515 (the research/env 3ff0dae/34b77498 were stale) and re-confirmed LF_VIDEO_RGB24=2
+- [Phase 55]: 55-05: the v15.0 ceiling names the exact six-service batch, the Phase 54 HARNESS_FAIL/cpu-time-refused outcome at 759,909 cycles with no recorded next stop and a valid frame at epoch 2, and the three Phase 55 local lanes
+- [Phase 55]: 55-05: the gate imports phase49_evidence for the overclaim engine and copies phase54_replay for frontmatter/redaction; neither prior module is edited
+- [Phase 55]: 55-05: the re-profile check requires guest-work counters only for status: measured, so a skipped-arm-toolchain-absent record is accepted without a counter table
+- [Phase 55]: 55-05: registered gates.phase55.evidence.unit in the ci+hygiene block with the records label and sorted rows in both inventories; added __pycache__/*.pyc to .gitignore so the signature tree scan stays clean (Rule 3)
 
 ### Pending Todos
 
@@ -204,8 +209,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T21:11:56.793Z
-Stopped at: Completed 55-04-PLAN.md
+Last session: 2026-12-10T21:20:27.850Z
+Stopped at: Completed 55-05-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

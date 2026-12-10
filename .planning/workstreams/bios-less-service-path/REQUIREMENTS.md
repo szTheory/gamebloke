@@ -89,7 +89,7 @@ where every result says exactly what it proves and what it does not.
   (stride 720, extent 115,200) and validates against the archived Phase 21
   literals after restoring the archive; no link, vendored header, GBA profile, or
   extension-request filing.
-- [ ] **HLE-30**: Docs and the milestone record state the exact evidence ceiling,
+- [x] **HLE-30**: Docs and the milestone record state the exact evidence ceiling,
   keep the `agb` v16 evidence, and claim no Nintendo BIOS equivalence,
   compatibility, accuracy, playability, real-time behavior, or presentation.
 
@@ -142,7 +142,7 @@ Deferred; not in the current roadmap.
 | HLE-27 | Phase 55 | Complete |
 | HLE-28 | Phase 55 | Complete |
 | HLE-29 | Phase 55 | Complete |
-| HLE-30 | Phase 55 | Pending |
+| HLE-30 | Phase 55 | Complete |
 
 **Coverage:**
 - v1 requirements: 20 total
