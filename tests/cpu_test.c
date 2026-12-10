@@ -622,6 +622,8 @@ static void test_lifecycle(void)
         CHECK_CPU_FIELD(changed.cpu.irq_trampoline_active = true);
         CHECK_CPU_FIELD(changed.cpu.irq_frame_base = UINT32_C(0x03007F88));
         CHECK_CPU_FIELD(changed.cpu.irq_return_address = UINT32_C(0x08000004));
+        CHECK_CPU_FIELD(changed.cpu.intrwait_active = true);
+        CHECK_CPU_FIELD(changed.cpu.intrwait_flags = 1u);
 #undef CHECK_CPU_FIELD
 
         int alternate_allocator_identity = 1;
@@ -19388,6 +19390,36 @@ static void test_hle_intrwait_no_progress_times_out(void)
     gbl_machine_dispose(&machine);
 }
 
+static void test_hle_wait_state_helpers(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine fresh = { 0 };
+    gbl_machine machine = { 0 };
+    gbl_machine modified = { 0 };
+    bool loaded = false;
+    bool detected = false;
+
+    make_empty_image(image);
+    loaded = machine_load(&fresh, image);
+    test_case(loaded && gbl_test_cpu_is_direct_start(&fresh.cpu),
+              "the direct-start helper requires zero intrwait wait fields");
+    if (!loaded) {
+        gbl_machine_dispose(&fresh);
+        return;
+    }
+    machine = fresh;
+    modified = fresh;
+    modified.cpu.intrwait_active = true;
+    modified.cpu.intrwait_flags = 1u;
+    detected = !gbl_test_cpu_is_direct_start(&modified.cpu) &&
+               !gbl_test_canonical_equal(&machine, &modified) &&
+               gbl_test_canonical_digest(&machine) !=
+                   gbl_test_canonical_digest(&modified);
+    test_case(detected,
+              "a wait-state change breaks direct-start, canonical equality, and the digest");
+    gbl_machine_dispose(&fresh);
+}
+
 static bool run_hle_irq_mask_control(gbl_machine *machine, uint32_t mask)
 {
     gbl_run_result result = { 0 };
@@ -20715,7 +20747,8 @@ static const cpu_test_function hle_wait_functions[] = {
     test_hle_vblankintrwait_is_intrwait_1_1,
     test_hle_intrwait_cpsr_i_times_out,
     test_hle_intrwait_ack_without_flag_times_out,
-    test_hle_intrwait_no_progress_times_out
+    test_hle_intrwait_no_progress_times_out,
+    test_hle_wait_state_helpers
 };
 
 static const cpu_test_group cpu_test_groups[] = {
@@ -20779,7 +20812,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
     CPU_TEST_GROUP("hle", 95u, hle_functions),
     CPU_TEST_GROUP("hle.irq", 52u, hle_irq_functions),
-    CPU_TEST_GROUP("hle.wait", 25u, hle_wait_functions),
+    CPU_TEST_GROUP("hle.wait", 27u, hle_wait_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
