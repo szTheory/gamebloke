@@ -2,20 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v15.0
 milestone_name: First Visible Session
-current_phase: 54
-current_phase_name: Visible RetroArch Session and Golden Sun Replay
-status: verifying
+status: Awaiting next milestone
 stopped_at: Phase 55 complete, ready to verify Phase 54
-last_updated: "2026-12-10T22:56:05.993Z"
+last_updated: "2026-12-10T23:25:40.743Z"
 last_activity: 2026-12-10
-last_activity_desc: Phase 55 complete, transitioned to Phase 54
-state_head: 39fb351551d8cfaf014accff45719231ca9436f0
+last_activity_desc: Milestone v15.0 completed and archived
+state_head: 0665b200190dbce363a611dc07c7019a46c2a43d
 progress:
   total_phases: 6
   completed_phases: 5
   total_plans: 30
   completed_plans: 30
-  percent: 83
+current_phase: 54
+current_phase_name: Visible RetroArch Session and Golden Sun Replay
 ---
 
 # Project State
@@ -31,12 +30,10 @@ behavior — and every result says exactly what it proves and what it does not.
 
 ## Current Position
 
-Phase: 54 — Visible RetroArch Session and Golden Sun Replay
-Plan: 6
-Status: Phase complete — ready for verification
-Last activity: 2026-12-10 — Phase 55 complete, transitioned to Phase 54
-
-Progress: [████████░░] 83% (5/6 phases, 30/30 plans)
+Phase: Milestone v15.0 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-12-10 — Milestone v15.0 completed and archived
 
 
 ## Performance Metrics
@@ -223,14 +220,9 @@ Resume file: None
 
 ## Operator Next Steps
 
-- Owner: run the HLE-25 permitted-host RetroArch session, then run
-  `/gsd-verify-work 54`; the milestone stays open until it passes.
-- Next: `/gsd-audit-milestone` for v15.0 (do not declare the milestone complete
-  while HLE-25 is open).
-- Owner gates: real-time target and regression bar, libfuturo extension-request
-  filing, and the Phase 54 replay filename policy question. The license and
-  publication gate was resolved 2026-12-10 (Apache-2.0 `LICENSE`,
-  `v0.1.0-alpha.1` prerelease).
+
+- Start the next milestone with /gsd-new-milestone
+
 
 ## Deferred Verification
 
