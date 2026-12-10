@@ -144,6 +144,7 @@ and the inventory check, and a stale `junit.xml` is deleted only at configure.
 | RetroArch first use | [Isolated first-use guide](retroarch-first-use.md) | Builds and installs the Libretro component, generates the local BIOS-free diagnostic, and prepares a command for inspection without launching RetroArch. |
 | `local-timer0` | See [the Timer 0 fixture notice](../tests/fixtures/timer0-NOTICE.md) | Local-only guest generation/indexing and Timer 0 bus-time/determinism checks. Refuses to configure when `CI` is truthy; never use in hosted CI. |
 | `local CPU fixtures` | `sh scripts/run-local-cpu-suites.sh --fetch --build-dir build/ci` | Local-only jsmolka ARM, Thumb, and memory suites; never run in hosted CI. |
+| local libfuturo RGB24 | see [verification](verification.md#libfuturo-rgb24-prototype) | Local-only prototype validation; never run in hosted CI. |
 
 ## CI and release turnaround
 
@@ -201,7 +202,10 @@ This command exits successfully when the bounded probes complete; it does not
 mean the three suites passed. Under the current profile, ARM stops at test 234's
 malformed `CMP` and Thumb stops at test 227's empty `LDM` list. The memory suite
 reaches its zero evaluator. See the [source audit](jsmolka-source-audit.md) for
-the exact pinned source and opcode evidence.
+the exact pinned source and opcode evidence. The pass counts are 91 ARM tests
+before test 234, 102 Thumb tests before test 227, and 13/13 memory tests, all
+passed before a named profile stop, not a full-suite pass; see the [source-bound
+table](jsmolka-source-audit.md#pass-counts-at-the-pinned-revision).
 
 The command writes one result document per suite plus
 `build/ci/jsmolka/inventory.json`. `jsmolka-bios` is invoked through its
