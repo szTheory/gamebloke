@@ -79,7 +79,7 @@ where every result says exactly what it proves and what it does not.
 
 ### Local lanes and evidence
 
-- [ ] **HLE-27**: A post-fix re-profile reuses the existing harnesses and reports
+- [x] **HLE-27**: A post-fix re-profile reuses the existing harnesses and reports
   the measured rate against 59.737 Hz, bound to the exact fixture, build,
   profile, and guest-work counters; there is no speed threshold.
 - [ ] **HLE-28**: A jsmolka local lane reports pass counts derived from a
@@ -139,7 +139,7 @@ Deferred; not in the current roadmap.
 | HLE-24 | Phase 54 | Complete |
 | HLE-25 | Phase 54 | Pending |
 | HLE-26 | Phase 54 | Complete |
-| HLE-27 | Phase 55 | Pending |
+| HLE-27 | Phase 55 | Complete |
 | HLE-28 | Phase 55 | Pending |
 | HLE-29 | Phase 55 | Pending |
 | HLE-30 | Phase 55 | Pending |

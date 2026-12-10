@@ -31,13 +31,13 @@
     {
       "number": "55",
       "name": "Re-profile, jsmolka, libfuturo, and Close-out",
-      "status": "pending"
+      "status": "in_progress"
     }
   ],
   "next": {
     "command": "/gsd-progress --next",
-    "label": "Advance to the next step (verify)",
-    "reason": "Phase 5 of 6 · ready to verify"
+    "label": "Advance to the next step",
+    "reason": "Phase 6 of 6 · executing"
   },
-  "updated_at": "2026-12-10T18:20:23.651Z"
+  "updated_at": "2026-12-10T20:54:57.363Z"
 }

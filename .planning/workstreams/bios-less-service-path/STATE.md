@@ -5,16 +5,16 @@ milestone_name: First Visible Session
 current_phase: 55
 current_phase_name: Re-profile, jsmolka, libfuturo, and Close-out
 status: executing
-stopped_at: Completed 54-06-PLAN.md
-last_updated: "2026-12-10T20:46:36.261Z"
+stopped_at: Completed 55-01-PLAN.md
+last_updated: "2026-12-10T20:55:05.717Z"
 last_activity: 2026-12-10
-last_activity_desc: Phase 54 execution started
-state_head: ac58cd462d711afec404bdae52a49b7d780ae446
+last_activity_desc: Phase 55 execution started
+state_head: cae1416c6d84cfaaf0824c9222fa76c8eaa8a3da
 progress:
   total_phases: 6
   completed_phases: 4
   total_plans: 30
-  completed_plans: 24
+  completed_plans: 25
 ---
 
 # Project State
@@ -26,14 +26,14 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 **Core value:** A fresh Gamebloke instance, given a named GBA profile, content, and
 timed logical input, produces deterministic, observable, evidence-backed machine
 behavior — and every result says exactly what it proves and what it does not.
-**Current focus:** Phase 54 — Visible RetroArch Session and Golden Sun Replay
+**Current focus:** Phase 55 — Re-profile, jsmolka, libfuturo, and Close-out
 
 ## Current Position
 
-Phase: 55 (Re-profile, jsmolka, libfuturo, and Close-out) — READY TO EXECUTE
-Plan: 6 of 6
+Phase: 55 (Re-profile, jsmolka, libfuturo, and Close-out) — EXECUTING
+Plan: 2 of 6
 Status: Ready to execute
-Last activity: 2026-12-10 — Phase 54 execution started
+Last activity: 2026-12-10 — Phase 55 execution started
 
 Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 
@@ -77,6 +77,7 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 | Phase 54 P03 | 17min | 3 tasks | 8 files |
 | Phase 54 P04 | 6min | 2 tasks | 8 files |
 | Phase 54 P06 | 2min | 2 tasks | 3 files |
+| Phase 55 P01 | 7min | 2 tasks | 5 files |
 
 ## Blockers/Concerns
 
@@ -183,6 +184,9 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 - [Phase 54]: Phase 54-04: the owner-run permitted-host session is deferred by owner decision; 54-OWNER-SESSION.md stays status: blocking-human with <owner fills> placeholders, no presentation/playability/real-time claim is made, and HLE-25 remains an open blocking-human gate
 - [Phase 54]: Phase 54-06: the HLE controls twin repeats the Arkanoid doc_claim_check pattern so both lanes scope, fragment-check, ceiling-check, and overclaim-check the same way
 - [Phase 54]: Phase 54-06: registration parity reads tests/core.cmake and tests/ci_gates.cmake and fails a synthetic removed-name copy with registration-missing; HLE-25 stays open blocking-human
+- [Phase 55]: Header rate summary uses the plain core variant of the core-pcm series; the body table reports every measured variant
+- [Phase 55]: Report the exact derived 59.7275 Hz and name 59.737 Hz nominal; keep characterization-only with no threshold or cross-workload delta
+- [Phase 55]: Added the missing diagnostics.native.boot_state row to all three diagnostics inventories as a Rule 3 blocking fix
 
 ### Pending Todos
 
@@ -190,8 +194,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T18:20:30.112Z
-Stopped at: Completed 54-06-PLAN.md
+Last session: 2026-12-10T20:55:05.431Z
+Stopped at: Completed 55-01-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
