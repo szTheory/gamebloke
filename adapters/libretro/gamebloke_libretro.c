@@ -489,6 +489,21 @@ RETRO_API void retro_reset(void)
         gbl_retro_have_frame = false;
         gbl_retro_terminal_reported = false;
         memset(gbl_retro_pixels, 0, sizeof(gbl_retro_pixels));
+        if (gbl_retro_hle_mask != 0u) {
+            if (gbl_machine_set_hle_services(gbl_retro_machine,
+                                             gbl_retro_hle_mask) !=
+                    GBL_TIME_STATUS_OK ||
+                gbl_machine_apply_hle_boot_state(gbl_retro_machine) !=
+                    GBL_TIME_STATUS_OK) {
+                gbl_retro_message(RETRO_LOG_ERROR,
+                    "Gamebloke HLE reset re-apply was refused; session marked terminal.");
+                gbl_retro_terminal_reported = true;
+            } else {
+                gbl_retro_message(RETRO_LOG_DEBUG,
+                    "Gamebloke marker hle-reset mask=0x%08" PRIx32
+                    " boot_state=applied", gbl_retro_hle_mask);
+            }
+        }
     }
 }
 
