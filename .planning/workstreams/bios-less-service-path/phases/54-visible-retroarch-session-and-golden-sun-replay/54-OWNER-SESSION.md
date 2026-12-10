@@ -9,7 +9,7 @@ core_version: <owner fills; Core Information>
 core_option: gamebloke_hle=agb-hle
 fixture: owned-hle-input.gba
 fixture_class: owned-synthetic
-frame_observation: <owner fills; fresh=1 capture_state=2 captured_rows=160>
+frame_observation: <owner fills; capture_state=2 captured_rows=160 fresh=1>
 input_response: <owner fills; held-input frame differs from the no-input frame>
 save_access: none-observed
 save_evidence: <owner fills; saves/ and states/ empty after the run>
@@ -33,7 +33,7 @@ digest, private path, or commercial-content artifact.
 - `host`, `retroarch_version`, and `core_version` identify the one permitted
   host and build that produced the observation.
 - `frame_observation` records the observed `frame-observation` marker
-  (`fresh=1 capture_state=2 captured_rows=160`).
+  (`capture_state=2 captured_rows=160 fresh=1`).
 - `input_response` records that the held-input frame visibly differs from the
   no-input frame.
 - `save_evidence` records that the task-local `saves/` and `states/` directories
