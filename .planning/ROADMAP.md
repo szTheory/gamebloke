@@ -108,7 +108,17 @@ Plans:
   2. Owned synthetic service ROMs and evidence rows cover the batch in public CI, with a mask-0 control.
   3. An installed-consumer/relocation check proves the profile and claim survive install.
   4. Public CI uses only owned synthetic content — no BIOS bytes, save files, or private content.
-**Plans**: TBD
+**Plans**: 4 plans
+Plans:
+**Wave 1**
+- [ ] 53-01-PLAN.md — CpuFastSet core tracer: own decode, planner/executor, guard stop, runner token, and atomic gate updates
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 53-02-PLAN.md — Rounded copy/fill matrix, bit-26 and CpuSet-isolation tests, and implemented contract/docs
+- [ ] 53-03-PLAN.md — Owned CpuFastSet ROM, runner gate, selector registration, inventory, and evidence manifest
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 53-04-PLAN.md — Installed-consumer relocation run for CpuFastSet with a mask-0 control
 
 ### Phase 54: Visible RetroArch Session and Golden Sun Replay
 **Goal**: The Libretro adapter can install the HLE mask at runtime, a fresh valid frame and a guest-visible input response are proven rather than assumed, and an owner-run RetroArch session records the human-visible result — with presentation and playability left as `blocking-human` and the Golden Sun replay kept local/private.
@@ -166,6 +176,6 @@ Phases execute in numeric order: 50 → 51 → 52 → 53 → 54 → 55
 | 50. Contract, Registry, Profile, and HLE Boot State | 6/6 | In Progress | - |
 | 51. IRQ Trampoline | 0/TBD | Not started | - |
 | 52. Halt and IntrWait/VBlankIntrWait | 0/TBD | Not started | - |
-| 53. CpuFastSet and Runner/Result/Evidence Integration | 0/TBD | Not started | - |
+| 53. CpuFastSet and Runner/Result/Evidence Integration | 0/4 | Not started | - |
 | 54. Visible RetroArch Session and Golden Sun Replay | 0/TBD | Not started | - |
 | 55. Re-profile, jsmolka, libfuturo, and Close-out | 0/TBD | Not started | - |
