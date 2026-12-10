@@ -169,6 +169,13 @@ typedef struct gbl_hle_plan {
     uint32_t count;
     uint8_t unit_width;
     bool fill;
+    /* IntrWait/VBlankIntrWait wait plan: the serviced bit mask, the flag-word
+     * value to write at entry (discard/immediate clear), whether to write it,
+     * and whether the already-matched r0=0 case returns without waiting. */
+    uint16_t wait_flags;
+    uint16_t flag_word_after;
+    bool wait_write;
+    bool wait_immediate;
 } gbl_hle_plan;
 
 /* One ephemeral decode is used both to preflight this unit and to execute it. */
@@ -2696,6 +2703,76 @@ static uint32_t gbl_cpu_hle_handler_word(const gbl_machine *machine)
            ((uint32_t)machine->iwram[offset + 3u] << 24u);
 }
 
+/* The guest-owned 16-bit IntrWait flag word at IWRAM 0x03007FF8. It is read and
+ * written directly, not through the bus, because the wait effects are
+ * non-timing and the flag word is plain IWRAM. The offset derives from the
+ * pinned boot constant so the boot-state clear, the planner, and the completion
+ * cannot drift. Only the low two bytes are touched: the upper two bytes of the
+ * 32-bit IWRAM word are preserved (project-selected 16-bit contract). */
+static uint16_t gbl_cpu_hle_flag_word(const gbl_machine *machine)
+{
+    const size_t offset = (size_t)(GBL_HLE_BOOT_FLAG_WORD_ADDRESS -
+                                   UINT32_C(0x03000000));
+
+    return (uint16_t)((uint16_t)machine->iwram[offset] |
+                      ((uint16_t)machine->iwram[offset + 1u] << 8u));
+}
+
+static void gbl_cpu_hle_write_flag_word(gbl_machine *machine, uint16_t value)
+{
+    (void)gbl_bus_project_write_lane(
+        machine, GBL_HLE_BOOT_FLAG_WORD_ADDRESS,
+        (uint8_t)(value & UINT16_C(0x00FF)), (uint8_t)GBL_CPU_HALF_WIDTH);
+    (void)gbl_bus_project_write_lane(
+        machine, GBL_HLE_BOOT_FLAG_WORD_ADDRESS + UINT32_C(1),
+        (uint8_t)(value >> 8u), (uint8_t)GBL_CPU_HALF_WIDTH);
+}
+
+/* Plan the IntrWait service (and VBlankIntrWait as IntrWait(1,1)). Everything
+ * the commit needs is decided here without mutating the machine: the serviced
+ * bit mask, the flag-word value to clear before waiting, whether the r0=0
+ * already-matched case returns immediately, and the 16-bit IME=1 data slot.
+ * VBlankIntrWait ignores r0/r1 and uses discard=1, flags=1. */
+static bool gbl_cpu_hle_plan_intrwait(gbl_machine *machine,
+                                      gbl_cpu_unit *unit, bool vblank)
+{
+    const gbl_cpu_state *cpu = &machine->cpu;
+    gbl_hle_plan *plan = &unit->hle_plan;
+    uint32_t discard;
+    uint16_t flags;
+    uint16_t flag_word;
+    bool immediate;
+
+    if (vblank) {
+        discard = 1u;
+        flags = UINT16_C(1);
+    } else {
+        discard = gbl_cpu_read_register(cpu, (uint8_t)0u,
+                                        unit->instruction_address,
+                                        GBL_CPU_PC_READ_NORMAL);
+        flags = (uint16_t)(gbl_cpu_read_register(
+                               cpu, (uint8_t)1u, unit->instruction_address,
+                               GBL_CPU_PC_READ_NORMAL) &
+                           UINT16_C(0x3FFF));
+    }
+    flag_word = gbl_cpu_hle_flag_word(machine);
+    immediate = discard == 0u && (flag_word & flags) != 0u;
+    plan->planner = vblank ? GBL_HLE_PLANNER_VBLANKINTRWAIT
+                           : GBL_HLE_PLANNER_INTRWAIT;
+    plan->wait_flags = flags;
+    plan->wait_write = discard != 0u || immediate;
+    plan->flag_word_after = (uint16_t)(
+        flag_word & (uint16_t)~(plan->wait_write ? flags : 0u));
+    plan->wait_immediate = immediate;
+    /* IME=1 is a data-slot write, never a direct machine assignment: the time
+     * preview compares interrupt_master_enable. */
+    if (!gbl_cpu_add_data_write_slot(unit, UINT32_C(0x04000208), 2u, 1u)) {
+        return false;
+    }
+    unit->hle_internal_cycles = GBL_HLE_DISPATCH_CYCLES;
+    return true;
+}
+
 /* Validate a 24-byte IRQ frame span starting at `frame_base`. The frame must be
  * 4-aligned and lie entirely in EWRAM or IWRAM. An IWRAM frame is additionally
  * rejected when any physical byte intersects the reserved tail
@@ -3024,6 +3101,34 @@ static bool gbl_cpu_dispatch_swi(gbl_machine *machine, gbl_cpu_unit *unit,
         case GBL_HLE_PLANNER_HALT:
             unit->kind = GBL_CPU_UNIT_HLE_SWI;
             if (!gbl_cpu_hle_plan_halt(machine, unit)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+                return true;
+            }
+            /* A tripped guard is planned as a terminal HLE stop with no
+             * fetch. */
+            if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
+                !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
+                                                   thumb)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+            }
+            return true;
+        case GBL_HLE_PLANNER_INTRWAIT:
+            unit->kind = GBL_CPU_UNIT_HLE_SWI;
+            if (!gbl_cpu_hle_plan_intrwait(machine, unit, false)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+                return true;
+            }
+            /* A tripped guard is planned as a terminal HLE stop with no
+             * fetch. */
+            if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
+                !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
+                                                   thumb)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+            }
+            return true;
+        case GBL_HLE_PLANNER_VBLANKINTRWAIT:
+            unit->kind = GBL_CPU_UNIT_HLE_SWI;
+            if (!gbl_cpu_hle_plan_intrwait(machine, unit, true)) {
                 unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
                 return true;
             }
@@ -5506,6 +5611,29 @@ static bool gbl_cpu_hle_swi_execute_halt(gbl_machine *machine)
     return true;
 }
 
+/* Commit the IntrWait/VBlankIntrWait service. The planner already cleared the
+ * discarded flag bits (or the already-matched bits) into `flag_word_after`;
+ * write that 16-bit word now. The r0=0 immediate case returns without entering
+ * the wait. Otherwise record the wait state and enter HALTED so the boundary
+ * sampler can run the guest handler; the post-sampler completion check clears
+ * the matched bits and the wait state after the handler returns. CPSR.I and IE
+ * are never modified here, and IME=1 was committed by the planner's data slot. */
+static bool gbl_cpu_hle_swi_execute_intrwait(gbl_machine *machine,
+                                             const gbl_cpu_unit *unit)
+{
+    const gbl_hle_plan *plan = &unit->hle_plan;
+
+    if (plan->wait_write) {
+        gbl_cpu_hle_write_flag_word(machine, plan->flag_word_after);
+    }
+    if (!plan->wait_immediate) {
+        machine->cpu.intrwait_active = true;
+        machine->cpu.intrwait_flags = plan->wait_flags;
+        machine->power_state = GBL_MACHINE_POWER_HALTED;
+    }
+    return true;
+}
+
 /* Commit-time HLE SWI dispatcher: route each unit to the executor for the
  * planner tag recorded in its plan. The CpuSet body is unchanged behind this
  * seam; an unplanned or async tag is refused rather than mis-executed. */
@@ -5521,6 +5649,9 @@ static bool gbl_cpu_hle_swi_execute(
         return gbl_cpu_hle_swi_execute_cpuset(machine, unit, time_preview);
     case GBL_HLE_PLANNER_HALT:
         return gbl_cpu_hle_swi_execute_halt(machine);
+    case GBL_HLE_PLANNER_INTRWAIT:
+    case GBL_HLE_PLANNER_VBLANKINTRWAIT:
+        return gbl_cpu_hle_swi_execute_intrwait(machine, unit);
     case GBL_HLE_PLANNER_NONE:
     case GBL_HLE_PLANNER_IRQ:
     default:

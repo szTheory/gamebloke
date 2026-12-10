@@ -12,7 +12,8 @@
  * X(name, kind, swi, mask_bit, planner).
  *
  * The planner tag is `cpuset` for the implemented CpuSet SWI planner, `halt`
- * for the implemented Halt SWI planner, `irq` for the implemented asynchronous
+ * for the implemented Halt SWI planner, `intrwait` and `vblankintrwait` for the
+ * implemented flag-word wait planners, `irq` for the implemented asynchronous
  * boundary trampoline planner, and `none` for a registered-but-unimplemented
  * service; `none` dispatches to a named terminal stop, never a real planner.
  * `irq` rows carry GBL_HLE_NO_SWI. */
@@ -20,8 +21,8 @@
     X(cpuset, swi, 11u, GBL_HLE_SERVICE_CPUSET, cpuset) \
     X(cpufastset, swi, 12u, GBL_HLE_SERVICE_CPUFASTSET, none) \
     X(halt, swi, 2u, GBL_HLE_SERVICE_HALT, halt) \
-    X(intrwait, swi, 4u, GBL_HLE_SERVICE_INTRWAIT, none) \
-    X(vblankintrwait, swi, 5u, GBL_HLE_SERVICE_VBLANKINTRWAIT, none) \
+    X(intrwait, swi, 4u, GBL_HLE_SERVICE_INTRWAIT, intrwait) \
+    X(vblankintrwait, swi, 5u, GBL_HLE_SERVICE_VBLANKINTRWAIT, vblankintrwait) \
     X(irq, irq, GBL_HLE_NO_SWI, GBL_HLE_SERVICE_IRQ, irq)
 
 #endif

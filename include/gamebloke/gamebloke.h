@@ -771,6 +771,12 @@ typedef struct gbl_cpu_state {
      * moves SP_irq cannot redirect the epilogue's reads or resume address. */
     uint32_t irq_frame_base;
     uint32_t irq_return_address;
+    /* Set by an IntrWait or VBlankIntrWait plan that entered the wait state and
+     * cleared by the flag-word completion. `intrwait_flags` is the serviced
+     * bit mask (r1 & 0x3FFF, or 1 for VBlankIntrWait). Reset zeroes both through
+     * machine->cpu = (gbl_cpu_state){ 0 }. */
+    bool intrwait_active;
+    uint16_t intrwait_flags;
 } gbl_cpu_state;
 
 typedef enum gbl_run_status {
