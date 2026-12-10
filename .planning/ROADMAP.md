@@ -74,10 +74,10 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 51-02-PLAN.md — Handler-pointer classes, stack guard, nested refusal, and named stops
-- [ ] 51-04-PLAN.md — Registry irq planner tag, parity negative control, contract text, and profile narrative
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 51-03-PLAN.md — Four return forms, must-not effect controls, trace/count stability, and IRQ-bit-clear trace parity
+- [ ] 51-04-PLAN.md — Registry irq planner tag, parity negative control, contract text, and profile narrative
 
 ### Phase 52: Halt and IntrWait/VBlankIntrWait
 **Goal**: The wait services behave per the recorded specification: `Halt` reuses the existing HALTED power state, and `IntrWait`/`VBlankIntrWait` wait on the guest-owned flag word while the IRQ trampoline runs the guest handler — with per-service planner dispatch replacing the hardcoded CpuSet planner.
