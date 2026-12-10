@@ -5222,6 +5222,7 @@ static bool gbl_cpu_time_preview_matches_machine(
         machine->ppu.compare != preview->ppu.compare ||
         machine->ppu.captured_rows != preview->ppu.captured_rows ||
         machine->ppu.capture_state != preview->ppu.capture_state ||
+        machine->ppu.capture_epoch != preview->ppu.capture_epoch ||
         machine->ppu.next_boundary_hblank !=
             preview->ppu.next_boundary_hblank ||
         machine->ppu.frame_started != preview->ppu.frame_started ||
