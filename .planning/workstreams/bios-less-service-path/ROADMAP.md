@@ -86,11 +86,11 @@ Plans:
   2. Owned synthetic service ROMs and evidence rows cover the batch in public CI, with a mask-0 control.
   3. An installed-consumer/relocation check proves the profile and claim survive install.
   4. Public CI uses only owned synthetic content — no BIOS bytes, save files, or private content.
-**Plans**: 3/4 plans executed
+**Plans**: 4/4 plans executed
 - [x] 53-01-PLAN.md
 - [x] 53-02-PLAN.md
 - [x] 53-03-PLAN.md
-- [ ] 53-04-PLAN.md
+- [x] 53-04-PLAN.md
 
 ### Phase 54: Visible RetroArch Session and Golden Sun Replay
 **Goal**: The Libretro adapter can install the HLE mask at runtime, a fresh valid frame and a guest-visible input response are proven rather than assumed, and an owner-run RetroArch session records the human-visible result — with presentation and playability left as `blocking-human` and the Golden Sun replay kept local/private.
@@ -148,6 +148,6 @@ Phases execute in numeric order: 50 → 51 → 52 → 53 → 54 → 55
 | 50. Contract, Registry, Profile, and HLE Boot State | 6/6 | Complete    | 2026-12-10 |
 | 51. IRQ Trampoline | 4/4 | Complete    | 2026-12-10 |
 | 52. Halt and IntrWait/VBlankIntrWait | 4/4 | Complete    | 2026-12-10 |
-| 53. CpuFastSet and Runner/Result/Evidence Integration | 3/4 | In Progress | - |
+| 53. CpuFastSet and Runner/Result/Evidence Integration | 4/4 | In Progress | - |
 | 54. Visible RetroArch Session and Golden Sun Replay | 0/TBD | Not started | - |
 | 55. Re-profile, jsmolka, libfuturo, and Close-out | 0/TBD | Not started | - |

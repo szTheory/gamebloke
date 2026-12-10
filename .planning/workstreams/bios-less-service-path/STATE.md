@@ -4,17 +4,17 @@ milestone: v15.0
 milestone_name: First Visible Session
 current_phase: 53
 current_phase_name: CpuFastSet and Runner/Result/Evidence Integration
-status: executing
-stopped_at: Completed 53-03-PLAN.md
-last_updated: "2026-12-10T14:34:27.055Z"
+status: verifying
+stopped_at: Completed 53-04-PLAN.md
+last_updated: "2026-12-10T14:38:18.047Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 53 execution started
-state_head: e56c20c2642485cfc110be6a89e84d9db5b80f22
+state_head: eab974b415e549cd1175b997fe3728b678161cd4
 progress:
   total_phases: 6
   completed_phases: 3
   total_plans: 18
-  completed_plans: 17
+  completed_plans: 18
 ---
 
 # Project State
@@ -32,7 +32,7 @@ behavior — and every result says exactly what it proves and what it does not.
 
 Phase: 53 (CpuFastSet and Runner/Result/Evidence Integration) — EXECUTING
 Plan: 4 of 4
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-10 — Phase 53 execution started
 
 Progress: [█████░░░░░] 50% (0/6 phases, 0 plans)
@@ -70,6 +70,7 @@ Progress: [█████░░░░░] 50% (0/6 phases, 0 plans)
 | Phase 53 P01 | 5 min | 2 tasks | 7 files |
 | Phase 53 P02 | 2 min | 2 tasks | 4 files |
 | Phase 53 P03 | 4 min | 2 tasks | 7 files |
+| Phase 53 P04 | 3 min | 1 tasks | 1 files |
 
 ## Blockers/Concerns
 
@@ -163,6 +164,7 @@ Progress: [█████░░░░░] 50% (0/6 phases, 0 plans)
 - [Phase 53]: The owned CpuFastSet ROM uses count 1 so the eight-word rounding is exercised end to end; the guest verifies destination word 0 and rounded word 7 for both copy and fill
 - [Phase 53]: CpuFastSet source data sits at 0x1E0, not CpuSet's 0x1B8, because the smaller budget cannot hold two SWIs, four comparisons, and their literals
 - [Phase 53]: The evidence manifest keeps its single fixture object; only cpu.hle.cpufastset and hle.runner.cpufastset are added
+- [Phase 53]: The installed/moved runner re-runs owned-hle-cpufastset.gba under the installed agb-hle profile, asserting the full provider and case 4802, with a mask-0 control that stops no-bios-swi
 
 ### Pending Todos
 
@@ -170,8 +172,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T14:34:26.920Z
-Stopped at: Completed 53-03-PLAN.md
+Last session: 2026-12-10T14:38:17.908Z
+Stopped at: Completed 53-04-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
