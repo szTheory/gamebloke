@@ -16,7 +16,7 @@ where every result says exactly what it proves and what it does not.
 - [x] **HLE-12**: The runner accepts a bounded comma-separated provider list and
   maps it to the HLE mask; unknown or malformed tokens refuse the run with a
   stable result; the mask-0 no-BIOS path stays byte-identical.
-- [ ] **HLE-13**: The `agb-hle` profile v2 declares the full provider/service
+- [x] **HLE-13**: The `agb-hle` profile v2 declares the full provider/service
   list and an explicit project-selected BIOS boot state (`SP_irq=0x03007FA0`,
   `SP_svc=0x03007FE0`, `SP_usr=0x03007F00`, `0x03007FF8=0`, `0x03007FFC=0`),
   applied once after reset and ROM load and re-applied after every reset; the
@@ -125,7 +125,7 @@ Deferred; not in the current roadmap.
 |-------------|-------|--------|
 | HLE-11 | Phase 50 | Complete |
 | HLE-12 | Phase 50 | Complete |
-| HLE-13 | Phase 50 | Pending |
+| HLE-13 | Phase 50 | Complete |
 | HLE-14 | Phase 51 | Pending |
 | HLE-15 | Phase 51 | Pending |
 | HLE-16 | Phase 51 | Pending |

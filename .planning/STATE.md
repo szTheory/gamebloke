@@ -5,16 +5,16 @@ milestone_name: First Visible Session
 current_phase: 50
 current_phase_name: Contract, Registry, Profile, and HLE Boot State
 status: executing
-stopped_at: Completed 50-03-PLAN.md
-last_updated: "2026-12-10T06:39:22.238Z"
+stopped_at: Completed 50-04-PLAN.md
+last_updated: "2026-12-10T06:50:43.724Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 50 execution started
-state_head: 4a14ee5ef350bf5d37a16888d79a9fd4e17b3972
+state_head: d81db7e56172c52fc32ff0c8bed7cb19965fab2b
 progress:
   total_phases: 6
   completed_phases: 0
   total_plans: 6
-  completed_plans: 3
+  completed_plans: 4
 ---
 
 # Project State
@@ -31,7 +31,7 @@ behavior — and every result says exactly what it proves and what it does not.
 ## Current Position
 
 Phase: 50 (Contract, Registry, Profile, and HLE Boot State) — EXECUTING
-Plan: 4 of 6
+Plan: 5 of 6
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 50 execution started
 
@@ -62,6 +62,7 @@ Progress: [░░░░░░░░░░] 0% (0/6 phases, 0 plans)
 | Phase 50 P01 | 14min | 1 tasks | 11 files |
 | Phase 50 P02 | 9min | 2 tasks | 9 files |
 | Phase 50 P03 | 6min | 3 tasks | 5 files |
+| Phase 50 P04 | 7min | 2 tasks | 8 files |
 
 ## Blockers/Concerns
 
@@ -133,6 +134,9 @@ Progress: [░░░░░░░░░░] 0% (0/6 phases, 0 plans)
 - [Phase 50]: Runner provider parser validates token shape and count first, then resolves names, so an over-six-token list is TOO_MANY even when a name is unknown
 - [Phase 50]: TOO_MANY shares unknown-hle-service with UNKNOWN; MALFORMED uses malformed-hle-provider; duplicates are idempotent
 - [Phase 50]: The mask-0 differential compares no-profile and bios_provider none status, reason, cycles, instructions, and trace bytes exactly
+- [Phase 50]: profile_version becomes 2 while contract_version stays 16, preserving the cloned v16 policy minimum-version checks
+- [Phase 50]: bios_boot_state carries project-selected, UNKNOWN, and not-nintendo-bios-equivalent labels so the profile cannot imply BIOS equivalence
+- [Phase 50]: the provider and hle.services arrays name the same six services in the same order, at the runner's six-token bound
 
 ### Pending Todos
 
@@ -140,8 +144,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T06:39:22.210Z
-Stopped at: Completed 50-03-PLAN.md
+Last session: 2026-12-10T06:50:38.256Z
+Stopped at: Completed 50-04-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
