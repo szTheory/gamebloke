@@ -622,7 +622,8 @@ typedef enum gbl_cpu_stop_reason {
     GBL_CPU_STOP_HLE_IRQ_HANDLER_IO = 23,
     GBL_CPU_STOP_HLE_IRQ_HANDLER_UNALIGNED = 24,
     GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED = 25,
-    GBL_CPU_STOP_HLE_IRQ_NESTED = 26
+    GBL_CPU_STOP_HLE_IRQ_NESTED = 26,
+    GBL_CPU_STOP_HLE_CPUFASTSET_GUARD = 27
 } gbl_cpu_stop_reason;
 
 /* HLE activation mask. One bit per registered service, in registry order:

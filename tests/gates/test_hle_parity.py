@@ -75,12 +75,14 @@ MASK_BITS = {
     "vblankintrwait": 4,
     "irq": 5,
 }
-# Explicit planner-tag mapping: `cpuset`, `irq`, `halt`, `intrwait`, and
-# `vblankintrwait` are implemented planners; every other registered service is
-# `none` and takes the named not-implemented stop. A new implemented planner
-# must add an entry here in the same change that adds its C planner tag.
+# Explicit planner-tag mapping: `cpuset`, `cpufastset`, `irq`, `halt`,
+# `intrwait`, and `vblankintrwait` are implemented planners; every other
+# registered service is `none` and takes the named not-implemented stop. A new
+# implemented planner must add an entry here in the same change that adds its C
+# planner tag.
 PLANNERS = {
     "cpuset": "cpuset",
+    "cpufastset": "cpufastset",
     "irq": "irq",
     "halt": "halt",
     "intrwait": "intrwait",
@@ -514,7 +516,8 @@ class HleParityTests(unittest.TestCase):
                             for finding in findings), findings)
 
     def test_wrong_planner_fails(self) -> None:
-        table = edit(real(HEADER), "GBL_HLE_SERVICE_CPUFASTSET, none)",
+        table = edit(real(HEADER),
+                     "GBL_HLE_SERVICE_CPUFASTSET, cpufastset)",
                      "GBL_HLE_SERVICE_CPUFASTSET, cpuset)")
         findings = check_parity(table, real(CONTRACT), real(MASK_HEADER))
         self.assertTrue(any("cpufastset planner tag" in finding

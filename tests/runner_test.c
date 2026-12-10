@@ -271,12 +271,12 @@ static bool gbl_test_instruction_stop_json(const char *directory)
         { 0xEE000010u, false, "no-bios-coprocessor", 1u, NULL },
         /* ARM EF00000B is service 0, which the cpuset registry does not
          * provide: HLE on yields the terminal unsupported-hle-swi stop before
-         * execution. ARM EF0C0000 is registered cpufastset (planner none), so
-         * it takes the named not-implemented stop before execution. The same
-         * service-0 SWI under a grammar-valid mask-0 provider stays on the
-         * no-BIOS stop. */
+         * execution. ARM EF0C0000 is registered cpufastset; a fresh machine
+         * has r2 == 0, so the CpuFastSet guard aborts it with the named
+         * guard stop before execution. The same service-0 SWI under a
+         * grammar-valid mask-0 provider stays on the no-BIOS stop. */
         { 0xEF00000Bu, false, "unsupported-hle-swi", 0u, "hle:cpuset" },
-        { 0xEF0C0000u, false, "hle-service-not-implemented", 0u,
+        { 0xEF0C0000u, false, "hle-cpufastset-guard", 0u,
           "hle:cpufastset" },
         { 0xEF00000Bu, false, "no-bios-swi", 1u, "none" }
     };

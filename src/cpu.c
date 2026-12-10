@@ -49,6 +49,19 @@
 
 /* Documented register effect: a successful CpuSet leaves r3 at 0x170. */
 #define GBL_HLE_CPUSET_R3_RESULT UINT32_C(0x170)
+
+/* CpuFastSet control word (GBA BIOS Reference, secondary-source-qualified):
+ * bits 0-20 word count, bit 24 fixed-source fill. There is no bit-26 datasize
+ * bit: every unit is 32-bit. GBA rounds the count up to a multiple of eight
+ * words, so a copy/fill may overshoot the destination by up to seven words.
+ * All other bits are ignored. */
+#define GBL_HLE_CPUFASTSET_COUNT_MASK UINT32_C(0x001FFFFF)
+#define GBL_HLE_CPUFASTSET_FILL_BIT UINT32_C(0x01000000)
+
+/* The BIOS/unused region lies below 0x02000000; CpuFastSet refuses a source
+ * range whose start or rounded 32-bit-wrapped end lies there (project-selected
+ * terminal guard). */
+#define GBL_HLE_CPUFASTSET_GUARD_BASE UINT32_C(0x02000000)
 #define GBL_CPU_STATUS_EFFECT_MAX 1u
 #define GBL_CPU_TRACE_UNIT_RECORD_MAX \
     (1u + GBL_CPU_DATA_SLOT_MAX + GBL_CPU_FETCH_SLOT_MAX)
@@ -138,10 +151,10 @@ typedef enum gbl_cpu_pc_read_context {
     GBL_CPU_PC_READ_THUMB_ALIGNED_ADDRESS = 3
 } gbl_cpu_pc_read_context;
 
-/* Registry planner tags. `cpuset` names the implemented CpuSet SWI planner,
- * `irq` names the asynchronous boundary planner, `halt` names the Halt SWI
- * planner, and `none` marks a registered-but-unimplemented service, which
- * takes a named terminal stop instead of a real planner. The lowercase
+/* Registry planner tags. `cpuset` and `cpufastset` name the implemented memory
+ * SWI planners, `irq` names the asynchronous boundary planner, `halt` names the
+ * Halt SWI planner, and `none` marks a registered-but-unimplemented service,
+ * which takes a named terminal stop instead of a real planner. The lowercase
  * aliases let the registry tag token-paste to an enum value. */
 typedef enum gbl_hle_planner {
     GBL_HLE_PLANNER_NONE = 0,
@@ -149,7 +162,8 @@ typedef enum gbl_hle_planner {
     GBL_HLE_PLANNER_IRQ = 2,
     GBL_HLE_PLANNER_HALT = 3,
     GBL_HLE_PLANNER_INTRWAIT = 4,
-    GBL_HLE_PLANNER_VBLANKINTRWAIT = 5
+    GBL_HLE_PLANNER_VBLANKINTRWAIT = 5,
+    GBL_HLE_PLANNER_CPUFASTSET = 6
 } gbl_hle_planner;
 
 #define GBL_HLE_PLANNER_none GBL_HLE_PLANNER_NONE
@@ -158,6 +172,7 @@ typedef enum gbl_hle_planner {
 #define GBL_HLE_PLANNER_halt GBL_HLE_PLANNER_HALT
 #define GBL_HLE_PLANNER_intrwait GBL_HLE_PLANNER_INTRWAIT
 #define GBL_HLE_PLANNER_vblankintrwait GBL_HLE_PLANNER_VBLANKINTRWAIT
+#define GBL_HLE_PLANNER_cpufastset GBL_HLE_PLANNER_CPUFASTSET
 
 /* CpuSet plan: decoded control word plus the source/destination registers.
  * Filled at decode (plan) time so the guard and cycle policy are decided
@@ -2675,6 +2690,73 @@ static bool gbl_cpu_hle_plan_cpuset(gbl_machine *machine,
     return true;
 }
 
+/* Plan the CpuFastSet transfer from the current registers. The decode is
+ * deliberately unlike CpuSet: always 32-bit, a 21-bit word count, bit 24 fill,
+ * no bit-26 datasize bit, and the count rounds up to a multiple of eight words.
+ * The guard and cycle policy are decided here, before any memory effect.
+ * Returns false only on an internal capacity failure. */
+static bool gbl_cpu_hle_plan_cpufastset(gbl_machine *machine,
+                                        gbl_cpu_unit *unit)
+{
+    const gbl_cpu_state *cpu = &machine->cpu;
+    gbl_hle_plan *plan = &unit->hle_plan;
+    plan->planner = GBL_HLE_PLANNER_CPUFASTSET;
+    const uint32_t source = gbl_cpu_read_register(
+        cpu, (uint8_t)0u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    const uint32_t destination = gbl_cpu_read_register(
+        cpu, (uint8_t)1u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    const uint32_t control = gbl_cpu_read_register(
+        cpu, (uint8_t)2u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    const uint32_t count = control & GBL_HLE_CPUFASTSET_COUNT_MASK;
+    const bool fill = (control & GBL_HLE_CPUFASTSET_FILL_BIT) != 0u;
+    const uint32_t rounded = (count + UINT32_C(7)) & ~UINT32_C(7);
+    const uint32_t source_span =
+        fill ? UINT32_C(4) : rounded * UINT32_C(4);
+    const uint32_t source_end = source + source_span;
+
+    plan->source_address = source;
+    plan->destination_address = destination;
+    plan->count = rounded;
+    plan->unit_width = (uint8_t)GBL_CPU_WORD_WIDTH;
+    plan->fill = fill;
+
+    /* Count 0 aborts, and a source start or rounded 32-bit-wrapped end in the
+     * BIOS/unused region is refused. Both are a named terminal stop that sets
+     * Z and writes nothing; no cycles are charged. */
+    if (count == 0u || source < GBL_HLE_CPUFASTSET_GUARD_BASE ||
+        source_end < GBL_HLE_CPUFASTSET_GUARD_BASE) {
+        unit->kind = GBL_CPU_UNIT_HLE_STOP;
+        unit->hle_stop_reason = GBL_CPU_STOP_HLE_CPUFASTSET_GUARD;
+        return gbl_cpu_add_status_effect(unit, GBL_CPU_CPSR_Z,
+                                         GBL_CPU_CPSR_Z);
+    }
+
+    unit->hle_internal_cycles =
+        GBL_HLE_DISPATCH_CYCLES +
+        (uint64_t)rounded * GBL_HLE_CYCLES_PER_WORD;
+
+    /* Register policy: r0/r1 advance to the rounded end (fill advances r0 by
+     * the single fixed word), r2 is preserved, and r3 is unspecified (emit no
+     * effect). Caller flags are preserved. */
+    {
+        const uint32_t source_advance =
+            fill ? UINT32_C(4) : rounded * UINT32_C(4);
+        const uint32_t destination_advance = rounded * UINT32_C(4);
+
+        if (!gbl_cpu_add_literal_register_effect(
+                unit, (uint8_t)0u, cpu->cpsr, source + source_advance) ||
+            !gbl_cpu_add_literal_register_effect(
+                unit, (uint8_t)1u, cpu->cpsr,
+                destination + destination_advance)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Plan the Halt service: tag the unit, charge the fixed dispatch, and let the
  * normal sequential fetch retire the SWI. It reads no guest registers and
  * schedules no memory or register effects; the power-state transition happens
@@ -3087,6 +3169,20 @@ static bool gbl_cpu_dispatch_swi(gbl_machine *machine, gbl_cpu_unit *unit,
         case GBL_HLE_PLANNER_CPUSET:
             unit->kind = GBL_CPU_UNIT_HLE_SWI;
             if (!gbl_cpu_hle_plan_cpuset(machine, unit)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+                return true;
+            }
+            /* A tripped guard is planned as a terminal HLE stop with no
+             * fetch. */
+            if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
+                !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
+                                                   thumb)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+            }
+            return true;
+        case GBL_HLE_PLANNER_CPUFASTSET:
+            unit->kind = GBL_CPU_UNIT_HLE_SWI;
+            if (!gbl_cpu_hle_plan_cpufastset(machine, unit)) {
                 unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
                 return true;
             }
@@ -4759,6 +4855,7 @@ static gbl_run_reason gbl_cpu_stop_result(gbl_cpu_stop_reason reason)
     case GBL_CPU_STOP_HALT_DEADLOCK:
     case GBL_CPU_STOP_UNSUPPORTED_HLE_SWI:
     case GBL_CPU_STOP_HLE_CPUSET_GUARD:
+    case GBL_CPU_STOP_HLE_CPUFASTSET_GUARD:
     case GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED:
     case GBL_CPU_STOP_HLE_IRQ_HANDLER_ZERO:
     case GBL_CPU_STOP_HLE_IRQ_STACK_INVALID:
@@ -5609,6 +5706,96 @@ static bool gbl_cpu_hle_swi_execute_cpuset(
     return true;
 }
 
+/* Execute a planned CpuFastSet transfer through the non-timing region
+ * projectors. Always 32-bit units, and the loop iterates the rounded count, so
+ * a copy/fill may overshoot the requested destination by up to seven words (the
+ * documented GBA behavior). A fill reads its one fixed word once and replicates
+ * it. Destination bytes go through the public byte-lane projector, keeping the
+ * existing I/O and unmapped no-op policy. The CpuSet executor body is left
+ * untouched; this is a deliberate duplicate, not a shared refactor. */
+static bool gbl_cpu_hle_swi_execute_cpufastset(
+    gbl_machine *machine, const gbl_cpu_unit *unit,
+    const gbl_machine_time_preview *time_preview)
+{
+    const gbl_hle_plan *plan;
+    uint32_t align_mask;
+    uint32_t source_base;
+    uint32_t destination_base;
+    uint32_t open_bus;
+    uint32_t fixed_value = 0u;
+    uint32_t index;
+
+    if (machine == NULL || unit == NULL || time_preview == NULL) {
+        return false;
+    }
+    plan = &unit->hle_plan;
+    /* The caller only invokes this for kind == GBL_CPU_UNIT_HLE_SWI; a
+     * count-0 or guarded refusal converts the unit to GBL_CPU_UNIT_HLE_STOP
+     * before the run loop can reach execution. */
+    if (plan->count == 0u) {
+        return true;
+    }
+    align_mask = (uint32_t)plan->unit_width - UINT32_C(1);
+    source_base = plan->source_address & ~align_mask;
+    destination_base = plan->destination_address & ~align_mask;
+    open_bus = machine->open_bus;
+
+    /* A fill reads its one fixed source word once and reuses it. */
+    if (plan->fill) {
+        gbl_bus_result fixed_result;
+        uint32_t next_open_bus;
+
+        if (!gbl_bus_project_read(machine, time_preview, source_base,
+                                  plan->unit_width,
+                                  GBL_BUS_CLASS_NONSEQUENTIAL,
+                                  GBL_BUS_ROLE_DATA, open_bus,
+                                  &fixed_result, &next_open_bus) ||
+            fixed_result.status != GBL_BUS_STATUS_OK) {
+            return false;
+        }
+        fixed_value = fixed_result.value;
+        open_bus = next_open_bus;
+    }
+
+    for (index = 0u; index < plan->count; ++index) {
+        uint32_t value;
+        uint32_t destination;
+        uint32_t lane;
+
+        if (plan->fill) {
+            value = fixed_value;
+        } else {
+            gbl_bus_result source_result;
+            uint32_t next_open_bus;
+
+            if (!gbl_bus_project_read(
+                    machine, time_preview,
+                    source_base + index * (uint32_t)plan->unit_width,
+                    plan->unit_width, GBL_BUS_CLASS_NONSEQUENTIAL,
+                    GBL_BUS_ROLE_DATA, open_bus, &source_result,
+                    &next_open_bus) ||
+                source_result.status != GBL_BUS_STATUS_OK) {
+                return false;
+            }
+            value = source_result.value;
+            open_bus = next_open_bus;
+        }
+        destination =
+            destination_base + index * (uint32_t)plan->unit_width;
+        for (lane = 0u; lane < (uint32_t)plan->unit_width; ++lane) {
+            (void)gbl_bus_project_write_lane(
+                machine, destination + lane,
+                (uint8_t)((value >> (lane * 8u)) & UINT32_C(0xFF)),
+                plan->unit_width);
+        }
+    }
+    /* Match a normal data-access run: reads chain the open-bus latch. The
+     * trailing fetch scheduled by the SWI dispatch owns invalidation of the
+     * sequential DMA stream, so no clear here. */
+    machine->open_bus = open_bus;
+    return true;
+}
+
 /* Commit the Halt service. The wake condition is the existing HALTED power
  * state's `(IF & IE) != 0` pending path, which ignores IME and CPSR.I. When no
  * interrupt is pending, enter HALTED and let the run loop's wait path own the
@@ -5662,6 +5849,9 @@ static bool gbl_cpu_hle_swi_execute(
     switch (unit->hle_plan.planner) {
     case GBL_HLE_PLANNER_CPUSET:
         return gbl_cpu_hle_swi_execute_cpuset(machine, unit, time_preview);
+    case GBL_HLE_PLANNER_CPUFASTSET:
+        return gbl_cpu_hle_swi_execute_cpufastset(machine, unit,
+                                                  time_preview);
     case GBL_HLE_PLANNER_HALT:
         return gbl_cpu_hle_swi_execute_halt(machine);
     case GBL_HLE_PLANNER_INTRWAIT:
@@ -6077,10 +6267,13 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             unit.kind == GBL_CPU_UNIT_UNPREDICTABLE ||
             unit.kind == GBL_CPU_UNIT_LATER_ARCHITECTURE ||
             unit.kind == GBL_CPU_UNIT_HLE_STOP) {
-            /* The CpuSet guard stop sets Z before stopping with no memory or
-             * register writes; the unsupported-service stop touches nothing. */
+            /* The CpuSet and CpuFastSet guard stops set Z before stopping with
+             * no memory or register writes; the unsupported-service stop
+             * touches nothing. */
             if (unit.kind == GBL_CPU_UNIT_HLE_STOP &&
-                unit.hle_stop_reason == GBL_CPU_STOP_HLE_CPUSET_GUARD) {
+                (unit.hle_stop_reason == GBL_CPU_STOP_HLE_CPUSET_GUARD ||
+                 unit.hle_stop_reason ==
+                     GBL_CPU_STOP_HLE_CPUFASTSET_GUARD)) {
                 gbl_cpu_commit_effects(&machine->cpu, &unit);
             }
             machine->cpu.stopped = true;
