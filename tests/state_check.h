@@ -97,6 +97,7 @@ static bool gbl_test_ppu_equal(const gbl_ppu_timing_state *left,
     return left->line_origin == right->line_origin &&
            left->generation == right->generation &&
            left->frame_epoch == right->frame_epoch &&
+           left->capture_epoch == right->capture_epoch &&
            left->line == right->line &&
            left->scheduled_line == right->scheduled_line &&
            left->dispcnt == right->dispcnt &&
@@ -823,6 +824,7 @@ static uint64_t gbl_test_time_state_digest_at(const gbl_machine *machine,
     digest = gbl_test_digest_u64(digest, machine->ppu.line_origin);
     digest = gbl_test_digest_u64(digest, machine->ppu.generation);
     digest = gbl_test_digest_u64(digest, machine->ppu.frame_epoch);
+    digest = gbl_test_digest_u64(digest, machine->ppu.capture_epoch);
     digest = gbl_test_digest_u64(digest, machine->ppu.line);
     digest = gbl_test_digest_u64(digest, machine->ppu.scheduled_line);
     digest = gbl_test_digest_u64(digest, machine->ppu.dispcnt);
@@ -1010,6 +1012,7 @@ static inline uint64_t gbl_test_time_preview_ppu_digest(
     digest = gbl_test_digest_u64(digest, preview->ppu.line_origin);
     digest = gbl_test_digest_u64(digest, preview->ppu.generation);
     digest = gbl_test_digest_u64(digest, preview->ppu.frame_epoch);
+    digest = gbl_test_digest_u64(digest, preview->ppu.capture_epoch);
     digest = gbl_test_digest_u64(digest, preview->ppu.line);
     digest = gbl_test_digest_u64(digest, preview->ppu.scheduled_line);
     digest = gbl_test_digest_u64(digest, preview->ppu.dispcnt);

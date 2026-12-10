@@ -2463,6 +2463,9 @@ static void gbl_ppu_publish_if_complete(
         return;
     }
     if (gbl_ppu_all_rows_captured(&preview->ppu)) {
+        if (preview->ppu.capture_state != GBL_VIDEO_CAPTURE_VALID) {
+            ++preview->ppu.capture_epoch;
+        }
         preview->ppu.capture_state = GBL_VIDEO_CAPTURE_VALID;
         preview->ppu.capture_reason = GBL_VIDEO_INVALID_REASON_NONE;
     } else {

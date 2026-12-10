@@ -181,6 +181,10 @@ typedef struct gbl_ppu_timing_state {
     uint64_t line_origin;
     uint64_t generation;
     uint64_t frame_epoch;
+    /* Count of published complete 160-row captures. This is a publish count,
+     * distinct from the frame_epoch frame index: it advances once per complete
+     * capture that transitions to GBL_VIDEO_CAPTURE_VALID. */
+    uint64_t capture_epoch;
     uint16_t line;
     uint16_t scheduled_line;
     uint16_t dispcnt;
