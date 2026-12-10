@@ -54,7 +54,7 @@ where every result says exactly what it proves and what it does not.
 
 ### CpuFastSet and integration
 
-- [ ] **HLE-21**: `CpuFastSet` uses its own decode: 32-bit units,
+- [x] **HLE-21**: `CpuFastSet` uses its own decode: 32-bit units,
   `count = r2 & 0x1FFFFF`, fill bit 24, no bit-26, count rounded up to 8-word
   blocks with documented overshoot, source guard on the rounded 32-bit-wrapped
   span, and count 0 aborts; register effects follow the recorded policy.
@@ -133,7 +133,7 @@ Deferred; not in the current roadmap.
 | HLE-18 | Phase 52 | Complete |
 | HLE-19 | Phase 52 | Complete |
 | HLE-20 | Phase 52 | Complete |
-| HLE-21 | Phase 53 | Pending |
+| HLE-21 | Phase 53 | Complete |
 | HLE-22 | Phase 53 | Pending |
 | HLE-23 | Phase 54 | Pending |
 | HLE-24 | Phase 54 | Pending |
