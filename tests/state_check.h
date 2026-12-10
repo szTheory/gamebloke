@@ -507,7 +507,9 @@ static bool gbl_test_cpu_equal(const gbl_cpu_state *left,
             right->irq_observation.accepted ||
         left->irq_observation.entered !=
             right->irq_observation.entered ||
-        left->irq_trampoline_active != right->irq_trampoline_active) {
+        left->irq_trampoline_active != right->irq_trampoline_active ||
+        left->irq_frame_base != right->irq_frame_base ||
+        left->irq_return_address != right->irq_return_address) {
         return false;
     }
     for (index = 0u; index < 2u; ++index) {
@@ -552,7 +554,8 @@ static inline bool gbl_test_cpu_is_direct_start(const gbl_cpu_state *cpu)
         cpu->irq_observation.sampled || cpu->irq_observation.eligible ||
         cpu->irq_observation.master_enabled ||
         cpu->irq_observation.cpu_masked || cpu->irq_observation.accepted ||
-        cpu->irq_observation.entered || cpu->irq_trampoline_active) {
+        cpu->irq_observation.entered || cpu->irq_trampoline_active ||
+        cpu->irq_frame_base != 0u || cpu->irq_return_address != 0u) {
         return false;
     }
     for (index = 0u; index < 8u; ++index) {
@@ -783,6 +786,10 @@ static uint64_t gbl_test_digest_cpu(uint64_t digest,
         digest, cpu->irq_observation.accepted ? 1u : 0u);
     digest = gbl_test_digest_byte(
         digest, cpu->irq_observation.entered ? 1u : 0u);
+    digest = gbl_test_digest_byte(
+        digest, cpu->irq_trampoline_active ? 1u : 0u);
+    digest = gbl_test_digest_u64(digest, cpu->irq_frame_base);
+    digest = gbl_test_digest_u64(digest, cpu->irq_return_address);
     return digest;
 }
 

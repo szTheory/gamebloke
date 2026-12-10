@@ -764,6 +764,13 @@ typedef struct gbl_cpu_state {
     /* True between the HLE IRQ entry unit and the sentinel epilogue. Gates the
      * sentinel interception and the nested-entry refusal. */
     bool irq_trampoline_active;
+    /* Entry frame base (SP_irq - 24) and the interrupted return address
+     * (interrupted PC + 4), recorded by the entry unit. The epilogue reads the
+     * frame from the stored base and resumes from the stored address, so a
+     * handler that pops the entry frame directly (advancing SP_irq past it) or
+     * moves SP_irq cannot redirect the epilogue's reads or resume address. */
+    uint32_t irq_frame_base;
+    uint32_t irq_return_address;
 } gbl_cpu_state;
 
 typedef enum gbl_run_status {

@@ -179,6 +179,10 @@ typedef struct gbl_cpu_unit {
     gbl_hle_plan hle_plan;
     gbl_cpu_stop_reason hle_stop_reason;
     uint64_t hle_internal_cycles;
+    /* IRQ trampoline bookkeeping carried from the entry planner to the entry
+     * commit (and from the return planner to the return commit). */
+    uint32_t hle_irq_frame_base;
+    uint32_t hle_irq_return_address;
     uint32_t fetch_address[GBL_CPU_FETCH_SLOT_MAX];
     uint32_t fetch_result_addend[GBL_CPU_FETCH_SLOT_MAX];
     gbl_bus_access_class fetch_class[GBL_CPU_FETCH_SLOT_MAX];
@@ -2669,11 +2673,51 @@ static uint32_t gbl_cpu_hle_handler_word(const gbl_machine *machine)
            ((uint32_t)machine->iwram[offset + 3u] << 24u);
 }
 
-static bool gbl_cpu_hle_irq_frame_region_valid(uint32_t address)
+/* Validate a 24-byte IRQ frame span starting at `frame_base`. The frame must be
+ * 4-aligned and lie entirely in EWRAM or IWRAM. An IWRAM frame is additionally
+ * rejected when any physical byte intersects the reserved tail
+ * [0x7FF4, 0x7FFF] (the readable sentinel 0x7FF4, the flag word 0x7FF8, and
+ * the handler pointer 0x7FFC). The bus mirrors IWRAM every 0x8000, so masking
+ * the address with 0x7FFF covers mirrored stack addresses such as 0x03FFFFFC;
+ * checking only the endpoint regions would let a guest-chosen SP_irq overwrite
+ * the flag word or the next dispatch target. EWRAM has no reserved words. */
+static bool gbl_cpu_hle_irq_frame_span_valid(uint32_t frame_base)
+{
+    const gbl_bus_region base_region =
+        gbl_bus_region_for_address(frame_base);
+    const gbl_bus_region end_region =
+        gbl_bus_region_for_address(frame_base + UINT32_C(20));
+    const uint32_t physical = frame_base & UINT32_C(0x7FFF);
+
+    if ((frame_base & UINT32_C(3)) != 0u) {
+        return false;
+    }
+    if ((base_region != GBL_BUS_REGION_EWRAM &&
+         base_region != GBL_BUS_REGION_IWRAM) ||
+        (end_region != GBL_BUS_REGION_EWRAM &&
+         end_region != GBL_BUS_REGION_IWRAM)) {
+        return false;
+    }
+    if (base_region == GBL_BUS_REGION_IWRAM &&
+        physical + UINT32_C(24) >
+            GBL_HLE_IRQ_RETURN_SENTINEL - UINT32_C(0x03000000)) {
+        return false;
+    }
+    return true;
+}
+
+/* A single handler-visible IRQ stack word must be 4-aligned and in EWRAM or
+ * IWRAM. The epilogue applies this to the live SP_irq so a handler that moves
+ * the IRQ stack onto BIOS, I/O, or unmapped space stops with a named IRQ
+ * reason instead of reading open-bus bytes. The reserved-tail rule belongs to
+ * the frame span (above); a handler may legitimately leave SP_irq on the tail
+ * boundary after popping an allowed frame. */
+static bool gbl_cpu_hle_irq_stack_word_valid(uint32_t address)
 {
     const gbl_bus_region region = gbl_bus_region_for_address(address);
 
-    return region == GBL_BUS_REGION_EWRAM || region == GBL_BUS_REGION_IWRAM;
+    return (address & UINT32_C(3)) == 0u &&
+           (region == GBL_BUS_REGION_EWRAM || region == GBL_BUS_REGION_IWRAM);
 }
 
 static bool gbl_cpu_hle_fetch_region_valid(gbl_bus_region region)
@@ -2745,7 +2789,9 @@ static uint32_t gbl_cpu_hle_validate_handler(const gbl_machine *machine,
  * guard decision, and cycle cost is decided here, before any memory effect: a
  * re-entrant entry, an invalid handler pointer, or an invalid IRQ stack span
  * becomes a named terminal stop that schedules no fetch and no write. The frame
- * is the BIOS-specified {r0-r3, r12, lr} shape; r4-r11 are not saved. */
+ * is the BIOS-specified {r0-r3, r12, lr} shape; r4-r11 are not saved. The LR
+ * slot holds the return sentinel (the interrupted return address is kept in a
+ * machine field) so every documented handler return form lands on the sentinel. */
 static bool gbl_cpu_plan_hle_irq_entry(gbl_machine *machine,
                                        gbl_cpu_unit *unit,
                                        uint32_t next_instruction_address)
@@ -2782,8 +2828,7 @@ static bool gbl_cpu_plan_hle_irq_entry(gbl_machine *machine,
         return true;
     }
     frame_base = sp_irq - UINT32_C(24);
-    if (!gbl_cpu_hle_irq_frame_region_valid(frame_base) ||
-        !gbl_cpu_hle_irq_frame_region_valid(sp_irq - UINT32_C(4)) ||
+    if (!gbl_cpu_hle_irq_frame_span_valid(frame_base) ||
         !gbl_cpu_address_add(next_instruction_address, UINT32_C(4),
                              &return_address)) {
         unit->kind = GBL_CPU_UNIT_HLE_STOP;
@@ -2819,11 +2864,18 @@ static bool gbl_cpu_plan_hle_irq_entry(gbl_machine *machine,
             !gbl_cpu_add_data_write_slot(unit, frame_base + UINT32_C(16), 4u,
                                          r12) ||
             !gbl_cpu_add_data_write_slot(unit, frame_base + UINT32_C(20), 4u,
-                                         return_address)) {
+                                         GBL_HLE_IRQ_RETURN_SENTINEL)) {
             return false;
         }
     }
 
+    /* The sentinel occupies the frame's LR slot so a handler that returns by
+     * popping the entry frame directly (`LDMFD sp!, {...,pc}`) also lands on
+     * the sentinel instead of the interrupted return address. The real return
+     * address and the frame base travel with the unit and are committed as
+     * machine state by the entry unit. */
+    unit->hle_irq_frame_base = frame_base;
+    unit->hle_irq_return_address = return_address;
     unit->kind = GBL_CPU_UNIT_HLE_IRQ;
     unit->asynchronous = true;
     unit->internal_cycles = (uint8_t)1u;
@@ -2846,34 +2898,47 @@ static bool gbl_cpu_hle_irq_execute_entry(gbl_machine *machine,
     const uint32_t saved_cpsr = cpu->cpsr;
     uint32_t next_cpsr;
 
-    (void)unit;
     cpu->spsr[1] = saved_cpsr;
     next_cpsr = saved_cpsr & ~(GBL_CPU_CPSR_T | GBL_CPU_CPSR_MODE_MASK);
     next_cpsr |= GBL_CPU_MODE_IRQ | GBL_CPU_CPSR_I;
     cpu->cpsr = next_cpsr;
     cpu->irq_r13_14[0] = cpu->irq_r13_14[0] - UINT32_C(24);
     cpu->irq_r13_14[1] = GBL_HLE_IRQ_RETURN_SENTINEL;
+    cpu->irq_frame_base = unit->hle_irq_frame_base;
+    cpu->irq_return_address = unit->hle_irq_return_address;
     cpu->irq_trampoline_active = true;
     return true;
 }
 
-/* Plan the sentinel epilogue. The IRQ-bank SP is read directly, never through
- * gbl_cpu_read_register, and every register effect pins the IRQ bank literally:
- * `SUBS PC, LR, #4` restores CPSR from SPSR_irq before the sentinel gate fires,
- * so the machine's CPSR mode is not IRQ at plan time. The single status effect
- * writes the saved SPSR_irq value into CPSR (the helper's UINT8_MAX index). */
+/* Plan the sentinel epilogue. The frame is read from the frame base recorded by
+ * the entry unit, not from the handler-controlled SP_irq, so a handler that
+ * moves SP (or pops the entry frame directly, advancing SP past it) cannot
+ * redirect the reads. The live SP_irq is still validated for alignment and
+ * region first: a handler that leaves it unaligned or outside EWRAM/IWRAM stops
+ * with the named IRQ stack reason instead of resuming with a corrupted stack.
+ * Every register effect pins the IRQ bank literally: `SUBS PC, LR, #4` restores
+ * CPSR from SPSR_irq before the sentinel gate fires, so the machine's CPSR mode
+ * is not IRQ at plan time. The single status effect writes the saved SPSR_irq
+ * value into CPSR (the helper's UINT8_MAX index). */
 static bool gbl_cpu_plan_hle_irq_return(gbl_machine *machine,
                                         gbl_cpu_unit *unit)
 {
     const gbl_cpu_state *cpu = &machine->cpu;
     const uint32_t sp_irq = cpu->irq_r13_14[0];
+    const uint32_t frame_base = cpu->irq_frame_base;
     uint8_t index;
 
+    if (!gbl_cpu_hle_irq_stack_word_valid(sp_irq) ||
+        !gbl_cpu_hle_irq_frame_span_valid(frame_base)) {
+        unit->kind = GBL_CPU_UNIT_HLE_STOP;
+        unit->hle_stop_reason = GBL_CPU_STOP_HLE_IRQ_STACK_INVALID;
+        return true;
+    }
     for (index = 0u; index < 6u; ++index) {
         uint8_t result_index;
 
         if (!gbl_cpu_add_data_read_slot(
-                unit, sp_irq + (uint32_t)index * UINT32_C(4),
+                unit, frame_base + (uint32_t)index * UINT32_C(4),
                 (uint8_t)GBL_CPU_WORD_WIDTH, 0u, false, &result_index)) {
             return false;
         }
@@ -2886,14 +2951,16 @@ static bool gbl_cpu_plan_hle_irq_return(gbl_machine *machine,
     }
     if (!gbl_cpu_add_result_register_effect(unit, (uint8_t)12u,
                                             GBL_CPU_MODE_IRQ, (uint8_t)4u) ||
-        !gbl_cpu_add_result_register_effect(unit, (uint8_t)14u,
-                                            GBL_CPU_MODE_IRQ, (uint8_t)5u) ||
+        !gbl_cpu_add_literal_register_effect(unit, (uint8_t)14u,
+                                             GBL_CPU_MODE_IRQ,
+                                             cpu->irq_return_address) ||
         !gbl_cpu_add_literal_register_effect(unit, (uint8_t)13u,
                                              GBL_CPU_MODE_IRQ,
-                                             sp_irq + UINT32_C(24)) ||
+                                             frame_base + UINT32_C(24)) ||
         !gbl_cpu_add_status_effect(unit, UINT32_MAX, cpu->spsr[1])) {
         return false;
     }
+    unit->hle_irq_return_address = cpu->irq_return_address;
     unit->kind = GBL_CPU_UNIT_HLE_IRQ_RETURN;
     unit->asynchronous = true;
     unit->fetch_count = 0u;
@@ -6102,11 +6169,11 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             machine->cpu.pipeline[1] = fetched[1];
         } else if (unit.kind == GBL_CPU_UNIT_HLE_IRQ_RETURN) {
             /* Asynchronous epilogue: restore the frame and CPSR, resume at the
-             * popped LR minus four, and clear the pipeline so the next decode
-             * refills at the interrupted instruction. */
+             * recorded return address minus four, and clear the pipeline so the
+             * next decode refills at the interrupted instruction. */
             gbl_cpu_commit_effects(&machine->cpu, &unit);
             machine->cpu.execution_address =
-                unit.results[5] - UINT32_C(4);
+                unit.hle_irq_return_address - UINT32_C(4);
             machine->cpu.pipeline[0] = (gbl_cpu_pipeline_entry){ 0 };
             machine->cpu.pipeline[1] = (gbl_cpu_pipeline_entry){ 0 };
             machine->cpu.irq_trampoline_active = false;

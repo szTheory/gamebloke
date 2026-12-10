@@ -619,6 +619,9 @@ static void test_lifecycle(void)
         CHECK_CPU_FIELD(changed.cpu.last_exception.next_address = 1u);
         CHECK_CPU_FIELD(changed.cpu.last_exception.fault_address = 1u);
         CHECK_CPU_FIELD(changed.cpu.last_exception.thumb_state = true);
+        CHECK_CPU_FIELD(changed.cpu.irq_trampoline_active = true);
+        CHECK_CPU_FIELD(changed.cpu.irq_frame_base = UINT32_C(0x03007F88));
+        CHECK_CPU_FIELD(changed.cpu.irq_return_address = UINT32_C(0x08000004));
 #undef CHECK_CPU_FIELD
 
         int alternate_allocator_identity = 1;
@@ -18982,7 +18985,7 @@ static void test_hle_irq_round_trip(void)
                   read_test_word(machine.iwram, frame + 16u) ==
                       UINT32_C(0x55555555) &&
                   read_test_word(machine.iwram, frame + 20u) ==
-                      UINT32_C(0x08000004),
+                      GBL_HLE_IRQ_RETURN_SENTINEL,
               "the entry pushes the six-word r0-r3/r12/return frame to the IRQ stack");
     test_case(machine.cpu.irq_r13_14[0] == GBL_HLE_BOOT_SP_IRQ &&
                   machine.cpu.irq_r13_14[1] == UINT32_C(0x08000004),
@@ -19307,6 +19310,160 @@ static void test_hle_irq_stack_invalid(void)
     gbl_machine_dispose(&machine);
 }
 
+/* CR-01: the entry stack guard must reject a frame whose physical IWRAM
+ * offsets intersect the reserved tail [0x7FF4, 0x7FFF]. SP_irq 0x03007FFC and
+ * 0x03008000 place the frame's last words over the flag word and handler
+ * pointer; 0x03FFFFFC is the same physical span through the IWRAM mirror. The
+ * positive control SP_irq 0x03007FF4 is the highest frame top that still ends
+ * below the sentinel word. */
+static void test_hle_irq_reserved_tail_guard(void)
+{
+    static const struct {
+        uint32_t sp_irq;
+        bool accepted;
+        const char *description;
+    } cases[] = {
+        { UINT32_C(0x03007FFC), false,
+          "SP_irq 0x03007FFC is refused before the frame overwrites the flag word" },
+        { UINT32_C(0x03008000), false,
+          "SP_irq 0x03008000 is refused before the frame overwrites the flag word and handler pointer" },
+        { UINT32_C(0x03FFFFFC), false,
+          "a mirrored SP_irq 0x03FFFFFC is refused by the physical IWRAM offset" },
+        { UINT32_C(0x03007FF4), true,
+          "SP_irq 0x03007FF4 is the highest accepted frame top below the sentinel" }
+    };
+    const size_t flag_offset =
+        (size_t)(GBL_HLE_BOOT_FLAG_WORD_ADDRESS - UINT32_C(0x03000000));
+    const size_t handler_offset =
+        (size_t)(GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS - UINT32_C(0x03000000));
+    const uint32_t flag_word = UINT32_C(0xDEADBEEF);
+    const uint32_t handler_word = UINT32_C(0x02000000);
+    uint8_t image[TEST_IMAGE_SIZE];
+    size_t index;
+
+    for (index = 0u; index < sizeof cases / sizeof cases[0]; ++index) {
+        gbl_machine machine = { 0 };
+        gbl_run_result result = { 0 };
+        bool prepared = prepare_hle_irq_machine(&machine, image);
+        bool ran = false;
+
+        if (prepared) {
+            machine.cpu.irq_r13_14[0] = cases[index].sp_irq;
+            write_word(machine.iwram, flag_offset, flag_word);
+            write_word(machine.iwram, handler_offset, handler_word);
+            ran = run_units(&machine, UINT64_C(64), 1u, &result);
+        }
+        if (cases[index].accepted) {
+            test_case(prepared && ran &&
+                          result.termination == GBL_RUN_PROGRESS &&
+                          result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                          machine.cpu.irq_trampoline_active &&
+                          read_test_word(machine.iwram, flag_offset) ==
+                              flag_word &&
+                          read_test_word(machine.iwram, handler_offset) ==
+                              handler_word,
+                      cases[index].description);
+        } else {
+            test_case(prepared && ran &&
+                          result.termination == GBL_RUN_STOPPED &&
+                          result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                          result.cycles == 0u && result.instructions == 0u &&
+                          machine.cpu.stopped &&
+                          machine.cpu.stop_reason ==
+                              GBL_CPU_STOP_HLE_IRQ_STACK_INVALID &&
+                          !machine.cpu.irq_trampoline_active &&
+                          machine.cpu.irq_r13_14[0] == cases[index].sp_irq &&
+                          read_test_word(machine.iwram, flag_offset) ==
+                              flag_word &&
+                          read_test_word(machine.iwram, handler_offset) ==
+                              handler_word,
+                      cases[index].description);
+        }
+        gbl_machine_dispose(&machine);
+    }
+}
+
+/* WR-01: the sentinel epilogue validates the live SP_irq before reading the
+ * frame. A handler that leaves SP unaligned or outside EWRAM/IWRAM stops with
+ * the named IRQ stack reason instead of resuming with a corrupted stack. The
+ * frame is read from the entry-recorded base, so the reserved words stay
+ * intact even though the handler moved SP. */
+static void test_hle_irq_epilogue_stack_guard(void)
+{
+    static const struct {
+        uint32_t word0;
+        uint32_t expected_sp_irq;
+        const char *description;
+    } cases[] = {
+        { UINT32_C(0xE28DD002), UINT32_C(0x03007F8A),
+          "an unaligned handler SP stops hle-irq-stack-invalid in the epilogue" },
+        { UINT32_C(0xE3A0D301), UINT32_C(0x04000000),
+          "an I/O-region handler SP stops hle-irq-stack-invalid in the epilogue" }
+    };
+    const uint32_t frame_base = GBL_HLE_BOOT_SP_IRQ - UINT32_C(24);
+    const size_t frame = (size_t)(frame_base - UINT32_C(0x03000000));
+    const size_t flag_offset =
+        (size_t)(GBL_HLE_BOOT_FLAG_WORD_ADDRESS - UINT32_C(0x03000000));
+    const size_t handler_offset =
+        (size_t)(GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS - UINT32_C(0x03000000));
+    const uint32_t flag_word = UINT32_C(0xDEADBEEF);
+    uint8_t image[TEST_IMAGE_SIZE];
+    size_t index;
+
+    for (index = 0u; index < sizeof cases / sizeof cases[0]; ++index) {
+        gbl_machine machine = { 0 };
+        gbl_run_result result = { 0 };
+        uint32_t frame_before[6] = { 0 };
+        bool frame_unchanged = true;
+        bool prepared = prepare_hle_irq_machine(&machine, image);
+        bool ran = false;
+        size_t word_index;
+
+        if (prepared) {
+            gbl_run_result entry_result = { 0 };
+
+            write_word(machine.ewram, 0x00u, cases[index].word0);
+            write_word(machine.ewram, 0x04u, UINT32_C(0xE12FFF1E));
+            write_word(machine.iwram, flag_offset, flag_word);
+            /* Enter the trampoline first so the captured frame is the entry
+             * frame, then run the handler and the epilogue refusal. */
+            ran = run_units(&machine, UINT64_C(64), 1u, &entry_result) &&
+                  machine.cpu.irq_trampoline_active;
+            if (ran) {
+                for (word_index = 0u; word_index < 6u; ++word_index) {
+                    frame_before[word_index] =
+                        read_test_word(machine.iwram,
+                                       frame + (size_t)word_index * 4u);
+                }
+                ran = run_units(&machine, UINT64_C(64), 8u, &result);
+            }
+            for (word_index = 0u; word_index < 6u; ++word_index) {
+                if (read_test_word(machine.iwram,
+                                   frame + (size_t)word_index * 4u) !=
+                    frame_before[word_index]) {
+                    frame_unchanged = false;
+                }
+            }
+        }
+        test_case(prepared && ran &&
+                      result.termination == GBL_RUN_STOPPED &&
+                      result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                      machine.cpu.stopped &&
+                      machine.cpu.stop_reason ==
+                          GBL_CPU_STOP_HLE_IRQ_STACK_INVALID &&
+                      machine.cpu.irq_trampoline_active &&
+                      machine.cpu.irq_r13_14[0] ==
+                          cases[index].expected_sp_irq &&
+                      read_test_word(machine.iwram, flag_offset) ==
+                          flag_word &&
+                      read_test_word(machine.iwram, handler_offset) ==
+                          UINT32_C(0x02000000) &&
+                      frame_unchanged,
+                  cases[index].description);
+        gbl_machine_dispose(&machine);
+    }
+}
+
 /* HLE-15/HLE-16 return contract. Every documented handler return form reaches
  * the sentinel (or sentinel - 4) and the epilogue restores the frame, banks, and
  * CPSR and resumes at the interrupted instruction. Each handler uses real ARM
@@ -19327,7 +19484,11 @@ static void test_hle_irq_return_forms(void)
         { UINT32_C(0xE52DE004), UINT32_C(0xE8BD8000), 4u,
           "POP {pc} reaches the sentinel and balances SP_irq" },
         { UINT32_C(0xE92D500F), UINT32_C(0xE8BD900F), 4u,
-          "LDMFD sp!, {r0-r3,r12,pc} reaches the sentinel and balances SP_irq" }
+          "LDMFD sp!, {r0-r3,r12,pc} reaches the sentinel and balances SP_irq" },
+        { UINT32_C(0xE8BD900F), UINT32_C(0xE1A00000), 3u,
+          "a direct LDMFD sp!, {r0-r3,r12,pc} over the entry frame reaches the sentinel" },
+        { UINT32_C(0xE8FD900F), UINT32_C(0xE1A00000), 3u,
+          "a direct LDMFD sp!, {r0-r3,r12,pc}^ over the entry frame reaches the sentinel" }
     };
     const uint32_t frame_base = GBL_HLE_BOOT_SP_IRQ - UINT32_C(24);
     const size_t frame = (size_t)(frame_base - UINT32_C(0x03000000));
@@ -19353,7 +19514,7 @@ static void test_hle_irq_return_forms(void)
                 word_index < 4u
                     ? UINT32_C(0x11111111) * (uint32_t)(word_index + 1u)
                     : word_index == 4u ? UINT32_C(0x55555555)
-                                       : UINT32_C(0x08000004);
+                                       : GBL_HLE_IRQ_RETURN_SENTINEL;
 
             if (read_test_word(machine.iwram,
                                frame + (size_t)word_index * 4u) != expected) {
@@ -20151,6 +20312,8 @@ static const cpu_test_function hle_irq_functions[] = {
     test_hle_irq_pointer_classes,
     test_hle_irq_nested_refusal,
     test_hle_irq_stack_invalid,
+    test_hle_irq_reserved_tail_guard,
+    test_hle_irq_epilogue_stack_guard,
     test_hle_irq_return_forms,
     test_hle_irq_must_not_effects,
     test_hle_irq_trace_count_stability,
@@ -20222,7 +20385,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
     CPU_TEST_GROUP("hle", 95u, hle_functions),
-    CPU_TEST_GROUP("hle.irq", 44u, hle_irq_functions),
+    CPU_TEST_GROUP("hle.irq", 52u, hle_irq_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
