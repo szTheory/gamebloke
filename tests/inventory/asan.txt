@@ -71,6 +71,7 @@ cpu.dma.tracer core,cpu,unit
 cpu.dma.waitcnt core,cpu,unit
 cpu.exceptions core,cpu,unit
 cpu.hle core,cpu,unit
+cpu.hle.cpufastset core,cpu,unit
 cpu.hle.determinism core,cpu,unit
 cpu.hle.irq core,cpu,unit
 cpu.hle.wait core,cpu,unit
@@ -896,6 +897,7 @@ dma.sound_arbitration core,dma,unit
 dma.sound_refill core,dma,unit
 dma.sound_refusal core,dma,unit
 hle.determinism determinism,gate,integration
+hle.runner.cpufastset gate,hle,integration,runner
 hle.runner.cpuset gate,hle,integration,runner
 inventory.junit post
 keypad.condition core,time,timer,unit
