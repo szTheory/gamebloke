@@ -77,7 +77,8 @@ run_json(hle-pass 0 PASS guest-mailbox-pass
   --fixture synthetic-control-hle-cpuset
   --cycles 1000
   --profile "${profile}")
-expect_json_field("${HLE_JSON}" "hle:cpuset" claim bios_provider)
+expect_json_field("${HLE_JSON}"
+  "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq" claim bios_provider)
 expect_json_field("${HLE_JSON}" "pass" semantic state)
 expect_json_field("${HLE_JSON}" "4801" semantic case_id)
 
@@ -116,4 +117,4 @@ run_json(unsupported-hle 1 GUEST_STOP unsupported-hle-swi
   --cycles 1000
   --profile "${profile}")
 
-message("hle-runner: ok (PASS hle:cpuset and multi-token; no-bios-swi; unsupported-hle-swi; unknown-hle-service refusal)")
+message("hle-runner: ok (PASS hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq and multi-token; no-bios-swi; unsupported-hle-swi; unknown-hle-service refusal)")

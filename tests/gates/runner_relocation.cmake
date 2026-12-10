@@ -469,7 +469,7 @@ function(gbl_check_relocation_hle prefix out_ok out_reason out_detail)
   string(JSON case_id GET "${hle_json}" semantic case_id)
   if(NOT status STREQUAL "GUEST_STOP" OR
       NOT reason STREQUAL "unregistered-content" OR
-      NOT provider STREQUAL "hle:cpuset" OR
+      NOT provider STREQUAL "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq" OR
       NOT semantic_state STREQUAL "pass" OR
       NOT case_id STREQUAL "4801")
     set(${out_ok} FALSE PARENT_SCOPE)

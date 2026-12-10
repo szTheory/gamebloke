@@ -5769,7 +5769,8 @@ static bool gbl_test_runner_hle_cpuset(const char *fixture_directory,
            strcmp(result.reason, "guest-mailbox-pass") == 0 &&
            result.semantic.status == GBL_MAILBOX_PASS &&
            result.semantic.case_id == UINT32_C(4801) &&
-           strcmp(result.bios_provider, "hle:cpuset") == 0;
+           strcmp(result.bios_provider,
+                  "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq") == 0;
     gbl_runner_result_dispose(&result);
 
     /* Without the HLE profile the same ROM's SWI 0x0B stays the no-BIOS stop
