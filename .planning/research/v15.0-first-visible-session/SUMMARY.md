@@ -114,7 +114,7 @@ compatibility or playability from local progress.
 ### Architecture Approach
 
 The existing machine already has every seam the batch needs. The IRQ path samples
-`IF/IE/IME/CPSR.I` at an instruction boundary, schedules `GBL_EXCEPTION_IRQ`, and
+IF, IE, IME, and CPSR.I at an instruction boundary, schedules `GBL_EXCEPTION_IRQ`, and
 deliberately stops with `GBL_CPU_STOP_IRQ_NO_BIOS` after exception entry and before
 vector fetch. The HLE path must replace only that stop when the IRQ capability is
 enabled; mask 0 must remain byte-identical.
