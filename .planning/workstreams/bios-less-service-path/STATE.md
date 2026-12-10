@@ -228,7 +228,9 @@ Resume file: None
 - Next: `/gsd-audit-milestone` for v15.0 (do not declare the milestone complete
   while HLE-25 is open).
 - Owner gates: real-time target and regression bar, libfuturo extension-request
-  filing, license/publication, and the Phase 54 replay filename policy question.
+  filing, and the Phase 54 replay filename policy question. The license and
+  publication gate was resolved 2026-12-10 (Apache-2.0 `LICENSE`,
+  `v0.1.0-alpha.1` prerelease).
 
 ## Deferred Verification
 

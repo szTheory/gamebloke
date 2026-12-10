@@ -164,10 +164,10 @@ confirms; labels: [O] owner decision, [R] recommendation, [U] unknown.
 | Mid term | **Bounded retail route (Golden Sun / Drill Dozer)** [U] | Owner-approved host-enforced save denial and a G4 decision; the v15.0 replay records the next stop without guessing. |
 | Mid term | **Save/backup media** [U] | Promote only when evidence shows backup-region access. |
 | Long term | **LibFuturo Player / Playstead reuse** [R] | Only after a real session and when the core and consumer support the same named GBA profile and persistence behavior. The v15.0 adapter is a prototype, not adoption. |
-| Long term | **License/release readiness** [O] | Owner gate. The repo has no root LICENSE; publication and redistribution remain separate. |
+| Long term | **License/release readiness** [O] | Resolved 2026-12-10: Apache-2.0 root `LICENSE` and the `v0.1.0-alpha.1` core prerelease. Redistribution of BIOS or ROM content remains separate. |
 
 Open owner gates: real-time target; libfuturo extension-request filing;
-presentation/playability/real-time; license/publication. See `MILESTONES.md`,
+presentation/playability/real-time. See `MILESTONES.md`,
 `milestones/v14.0-MILESTONE-AUDIT.md`, and `docs/v14.0-evidence-ceiling.md`.
 
 ## Progress
