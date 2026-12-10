@@ -6,7 +6,6 @@ cmake_minimum_required(VERSION 3.25)
 # through explicit report mutations. No ARM toolchain, network, or scratch
 # directory is involved.
 
-get_filename_component(repo "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 include("${CMAKE_CURRENT_LIST_DIR}/libretro_hle_session_oracle.cmake")
 
 set(stage admission)
