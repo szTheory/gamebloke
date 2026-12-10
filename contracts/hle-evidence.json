@@ -18,12 +18,14 @@
   },
   "checks": [
     "cpu.hle",
+    "cpu.hle.cpufastset",
     "cpu.hle.determinism",
     "cpu.hle.irq",
     "cpu.hle.wait",
     "gates.hle.parity.unit",
     "hle.determinism",
     "hle.lint",
+    "hle.runner.cpufastset",
     "hle.runner.cpuset",
     "profile.lint.agb-hle",
     "runner.relocation"

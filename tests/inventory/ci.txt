@@ -124,6 +124,7 @@ cpu.dma.tracer core,cpu,unit
 cpu.dma.waitcnt core,cpu,unit
 cpu.exceptions core,cpu,unit
 cpu.hle core,cpu,unit
+cpu.hle.cpufastset core,cpu,unit
 cpu.hle.determinism core,cpu,unit
 cpu.hle.irq core,cpu,unit
 cpu.hle.wait core,cpu,unit
@@ -1009,6 +1010,7 @@ hle.nc.swi_missing_swi control,hle
 hle.nc.unknown_name control,hle
 hle.nc.usage control,hle
 hle.pos.copy hle,positive
+hle.runner.cpufastset gate,hle,integration,runner
 hle.runner.cpuset gate,hle,integration,runner
 hygiene.hook hygiene,unit
 hygiene.nc.credential control,hygiene
