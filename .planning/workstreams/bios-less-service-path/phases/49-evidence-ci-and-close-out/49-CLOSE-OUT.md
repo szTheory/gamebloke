@@ -27,9 +27,9 @@ It is a record of commands run locally; it creates no tag and no release.
 - Command: `cmake --workflow --preset ci`
 - Result: **pass** (exit 0)
 - Details: configure + build + `ci` test preset + `ci-post` inventory all passed.
-  The `ci` test preset ran 1323/1323 tests, including
-  `gates.phase49.evidence.unit` (Passed). The `ci-post` inventory check passed
-  (1/1), reporting expected/ran/skipped counts as allowed.
+  The `ci` test preset ran 1323 tests (0 failed, 726 skipped, all allowed by
+  `skip-ok`), including `gates.phase49.evidence.unit` (Passed). The `ci-post`
+  inventory check passed (1/1), reporting expected/ran/skipped counts as allowed.
 
 ## Hygiene workflow
 
