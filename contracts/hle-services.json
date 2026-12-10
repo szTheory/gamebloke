@@ -52,7 +52,7 @@
         "GBATEK BIOS Functions",
         "GBA BIOS Reference, SWI 0x02 Halt"
       ],
-      "return": "registered in Phase 50 but not implemented; the dispatcher stops with hle-service-not-implemented and claims no register effects",
+      "return": "Halt enters the existing HALTED power state when no interrupt is pending; it wakes on (IE AND IF) != 0 independent of IME and CPSR.I, returns immediately when an interrupt is already pending, and does not clear IF; it does not model HALTCNT.",
       "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
     },
     {
@@ -68,7 +68,7 @@
         "GBATEK BIOS Functions",
         "GBA BIOS Reference, SWI 0x04 IntrWait"
       ],
-      "return": "registered in Phase 50 but not implemented; the dispatcher stops with hle-service-not-implemented and claims no register effects",
+      "return": "IntrWait preserves the caller's CPSR.I, does not set IE, forces IME=1, waits on the 16-bit flag word at 0x03007FF8 while the guest IRQ handler runs, and clears the matched bits on return; when r0 != 0 it clears flag_word AND r1 before waiting; when r0 == 0 and the flag already matches it clears those bits and returns immediately; a masked CPSR.I wait ends in the bounded cycle-budget wait timeout.",
       "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
     },
     {
@@ -84,7 +84,7 @@
         "GBATEK BIOS Functions",
         "GBA BIOS Reference, SWI 0x05 VBlankIntrWait"
       ],
-      "return": "registered in Phase 50 but not implemented; the dispatcher stops with hle-service-not-implemented and claims no register effects",
+      "return": "VBlankIntrWait is IntrWait(1, 1); it forces IME=1, clears the VBlank bit of the flag word at 0x03007FF8, waits for the guest handler to service it, and clears the matched bit on return.",
       "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
     },
     {
