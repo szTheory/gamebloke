@@ -10,7 +10,7 @@ get_filename_component(repo "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 include("${CMAKE_CURRENT_LIST_DIR}/libretro_hle_session_oracle.cmake")
 
 set(stage admission)
-set(checks_remaining admission hle-pass controls)
+set(checks_remaining admission hle-pass reset mask0 invalid v0 stale boot-sp controls)
 
 function(session_fail reason)
   list(REMOVE_ITEM checks_remaining "${stage}")
@@ -67,6 +67,14 @@ function(session_expect out json key value_json)
   set(${out} "${result}" PARENT_SCOPE)
 endfunction()
 
+function(session_read out report)
+  string(JSON value ERROR_VARIABLE read_error GET "${report}" ${ARGN})
+  if(NOT read_error STREQUAL "NOTFOUND")
+    session_fail("report-malformed: ${ARGN}")
+  endif()
+  set(${out} "${value}" PARENT_SCOPE)
+endfunction()
+
 function(session_require_pass name report expectations)
   session_judge(verdict "${report}" "${expectations}")
   if(NOT verdict STREQUAL "PASS")
@@ -105,10 +113,180 @@ session_expect(pass_expect "${pass_expect}" mailbox_case 4801)
 session_require_pass(hle-pass "${pass_report}" "${pass_expect}")
 list(REMOVE_ITEM checks_remaining hle-pass)
 
-# --- controls ----------------------------------------------------------------
+# --- reset -------------------------------------------------------------------
+set(stage reset)
+session_run(reset_report hle-reset owned-hle-cpuset.gba 4 --option agb-hle
+  --reset-after 2)
+set(reset_expect "${pass_expect}")
+session_expect(reset_expect "${reset_expect}" reset_performed true)
+session_expect(reset_expect "${reset_expect}" reset_post_pass true)
+session_require_pass(hle-reset "${reset_report}" "${reset_expect}")
+list(REMOVE_ITEM checks_remaining reset)
+
+# --- mask0 -------------------------------------------------------------------
+set(stage mask0)
+session_run(mask0_report mask0 owned-hle-cpuset.gba 4 --option none)
+set(mask0_expect "{}")
+session_expect(mask0_expect "${mask0_expect}" fixture_sha "\"${mask0_report_sha}\"")
+session_expect(mask0_expect "${mask0_expect}" registration "\"v2\"")
+session_expect(mask0_expect "${mask0_expect}" load_accepted true)
+session_expect(mask0_expect "${mask0_expect}" mask "\"0x00000000\"")
+session_expect(mask0_expect "${mask0_expect}" boot_state "\"not-applied\"")
+session_expect(mask0_expect "${mask0_expect}" runs 4)
+session_expect(mask0_expect "${mask0_expect}" stale_from 1)
+session_expect(mask0_expect "${mask0_expect}" mailbox_present false)
+session_expect(mask0_expect "${mask0_expect}" frame_equal true)
+session_require_pass(mask0 "${mask0_report}" "${mask0_expect}")
+list(REMOVE_ITEM checks_remaining mask0)
+
+# --- invalid-option ----------------------------------------------------------
+set(stage invalid)
+session_run(invalid_report invalid-option owned-hle-cpuset.gba 4 --option bogus)
+set(invalid_expect "{}")
+session_expect(invalid_expect "${invalid_expect}" fixture_sha
+  "\"${invalid_report_sha}\"")
+session_expect(invalid_expect "${invalid_expect}" registration "\"v2\"")
+session_expect(invalid_expect "${invalid_expect}" load_accepted false)
+session_expect(invalid_expect "${invalid_expect}" runs 0)
+session_expect(invalid_expect "${invalid_expect}" mailbox_present false)
+session_require_pass(invalid-option "${invalid_report}" "${invalid_expect}")
+session_read(invalid_refusal "${invalid_report}" load refusal_reason)
+if(NOT invalid_refusal MATCHES
+   "gamebloke_hle value is not none or agb-hle")
+  session_fail("invalid-option-refusal-text: '${invalid_refusal}'")
+endif()
+list(REMOVE_ITEM checks_remaining invalid)
+
+# --- fallback-v0 -------------------------------------------------------------
+set(stage v0)
+session_run(v0_report fallback-v0 owned-hle-cpuset.gba 4 --option-version 0
+  --option agb-hle)
+set(v0_expect "{}")
+session_expect(v0_expect "${v0_expect}" fixture_sha "\"${v0_report_sha}\"")
+session_expect(v0_expect "${v0_expect}" registration "\"v0\"")
+session_expect(v0_expect "${v0_expect}" default_value "\"none\"")
+session_expect(v0_expect "${v0_expect}" values "[\"none\",\"agb-hle\"]")
+session_expect(v0_expect "${v0_expect}" load_accepted true)
+session_expect(v0_expect "${v0_expect}" mask "\"0x0000003f\"")
+session_expect(v0_expect "${v0_expect}" boot_state "\"applied\"")
+session_expect(v0_expect "${v0_expect}" runs 4)
+session_expect(v0_expect "${v0_expect}" all_fresh true)
+session_expect(v0_expect "${v0_expect}" mailbox_present true)
+session_expect(v0_expect "${v0_expect}" mailbox_state 2)
+session_expect(v0_expect "${v0_expect}" mailbox_case 4801)
+session_require_pass(fallback-v0 "${v0_report}" "${v0_expect}")
+list(REMOVE_ITEM checks_remaining v0)
+
+# --- stale -------------------------------------------------------------------
+set(stage stale)
+session_run(stale_report stale owned-arm-swi.gba 4 --option none)
+set(stale_expect "{}")
+session_expect(stale_expect "${stale_expect}" fixture_sha "\"${stale_report_sha}\"")
+session_expect(stale_expect "${stale_expect}" registration "\"v2\"")
+session_expect(stale_expect "${stale_expect}" load_accepted true)
+session_expect(stale_expect "${stale_expect}" mask "\"0x00000000\"")
+session_expect(stale_expect "${stale_expect}" boot_state "\"not-applied\"")
+session_expect(stale_expect "${stale_expect}" runs 4)
+session_expect(stale_expect "${stale_expect}" stale_from 2)
+session_expect(stale_expect "${stale_expect}" mailbox_present false)
+session_expect(stale_expect "${stale_expect}" frame_equal true)
+session_require_pass(stale "${stale_report}" "${stale_expect}")
+list(REMOVE_ITEM checks_remaining stale)
+
+# --- boot SP -----------------------------------------------------------------
+set(stage boot-sp)
+session_run(bootsp_agb_report boot-sp-agb owned-hle-input.gba 8 --option agb-hle
+  --hold-a)
+session_run(bootsp_none_report boot-sp-none owned-hle-input.gba 8 --option none
+  --hold-a)
+set(bootsp_agb_expect "{}")
+session_expect(bootsp_agb_expect "${bootsp_agb_expect}" fixture_sha
+  "\"${bootsp_agb_report_sha}\"")
+session_expect(bootsp_agb_expect "${bootsp_agb_expect}" registration "\"v2\"")
+session_expect(bootsp_agb_expect "${bootsp_agb_expect}" load_accepted true)
+session_expect(bootsp_agb_expect "${bootsp_agb_expect}" mask "\"0x0000003f\"")
+session_expect(bootsp_agb_expect "${bootsp_agb_expect}" boot_state "\"applied\"")
+session_expect(bootsp_agb_expect "${bootsp_agb_expect}" runs 8)
+session_expect(bootsp_agb_expect "${bootsp_agb_expect}" all_fresh true)
+session_expect(bootsp_agb_expect "${bootsp_agb_expect}" mailbox_present true)
+session_expect(bootsp_agb_expect "${bootsp_agb_expect}" keyinput "\"0x03fe\"")
+session_expect(bootsp_agb_expect "${bootsp_agb_expect}" boot_sp "\"0x03007f00\"")
+session_require_pass(boot-sp-agb "${bootsp_agb_report}" "${bootsp_agb_expect}")
+set(bootsp_none_expect "{}")
+session_expect(bootsp_none_expect "${bootsp_none_expect}" fixture_sha
+  "\"${bootsp_none_report_sha}\"")
+session_expect(bootsp_none_expect "${bootsp_none_expect}" registration "\"v2\"")
+session_expect(bootsp_none_expect "${bootsp_none_expect}" load_accepted true)
+session_expect(bootsp_none_expect "${bootsp_none_expect}" mask "\"0x00000000\"")
+session_expect(bootsp_none_expect "${bootsp_none_expect}" boot_state "\"not-applied\"")
+session_expect(bootsp_none_expect "${bootsp_none_expect}" runs 8)
+session_expect(bootsp_none_expect "${bootsp_none_expect}" all_fresh true)
+session_expect(bootsp_none_expect "${bootsp_none_expect}" mailbox_present true)
+session_expect(bootsp_none_expect "${bootsp_none_expect}" keyinput "\"0x03fe\"")
+session_expect(bootsp_none_expect "${bootsp_none_expect}" boot_sp "\"0x00000000\"")
+session_require_pass(boot-sp-none "${bootsp_none_report}" "${bootsp_none_expect}")
+list(REMOVE_ITEM checks_remaining boot-sp)
+
+# --- controls: one mutation per judge rule --------------------------------
 set(stage controls)
+set(mutated "")
 string(JSON mutated SET "${pass_report}" hle mask "\"0x00000000\"")
 session_require_fail(mask-mismatch "${mutated}" "${pass_expect}" "mask-mismatch")
+
+string(JSON mutated SET "${pass_report}" core_option registration "\"\"")
+session_require_fail(option-registration-missing "${mutated}" "${pass_expect}"
+  "option-registration-missing")
+
+string(JSON mutated SET "${pass_report}" core_option default_value "\"agb-hle\"")
+session_require_fail(option-default-wrong "${mutated}" "${pass_expect}"
+  "option-default-wrong")
+
+string(JSON mutated SET "${pass_report}" core_option values "[\"none\"]")
+session_require_fail(option-values-wrong "${mutated}" "${pass_expect}"
+  "option-values-wrong")
+
+set(wrong_registration "${pass_expect}")
+session_expect(wrong_registration "${wrong_registration}" registration "\"v0\"")
+session_require_fail(option-registration-wrong "${pass_report}"
+  "${wrong_registration}" "option-registration-wrong")
+
+set(expect_not_accepted "${pass_expect}")
+session_expect(expect_not_accepted "${expect_not_accepted}" load_accepted false)
+session_require_fail(load-unexpectedly-accepted "${mask0_report}"
+  "${expect_not_accepted}" "load-unexpectedly-accepted")
+
+string(JSON mutated SET "${pass_report}" runs 0 epoch_start 5)
+string(JSON mutated SET "${mutated}" runs 0 epoch_end 4)
+session_require_fail(epoch-not-monotonic "${mutated}" "${pass_expect}"
+  "epoch-not-monotonic")
+
+string(JSON mutated SET "${mask0_report}" runs 0 fresh true)
+session_require_fail(stale-run-fresh "${mutated}" "${mask0_expect}"
+  "stale-run-fresh")
+
+string(JSON mutated SET "${pass_report}" runs 0 frame_sha256 "\"\"")
+set(frame_equal_expect "${pass_expect}")
+session_expect(frame_equal_expect "${frame_equal_expect}" frame_equal true)
+session_require_fail(frame-hash-missing "${mutated}" "${frame_equal_expect}"
+  "frame-hash-missing")
+
+string(JSON mutated SET "${reset_report}" reset marker_seen false)
+session_require_fail(reset-marker-missing "${mutated}" "${reset_expect}"
+  "reset-marker-missing")
+
+string(JSON mutated SET "${reset_report}" reset mask_reapplied false)
+session_require_fail(reset-reapply-missing "${mutated}" "${reset_expect}"
+  "reset-reapply-missing")
+
+string(JSON mutated SET "${reset_report}" reset post_reset_pass false)
+session_require_fail(reset-pass-missing "${mutated}" "${reset_expect}"
+  "reset-pass-missing")
+
+string(JSON mutated SET "${bootsp_agb_report}" mailbox boot_sp_usr
+  "\"0x00000000\"")
+session_require_fail(boot-sp-wrong "${mutated}" "${bootsp_agb_expect}"
+  "boot-sp-wrong")
+
 list(REMOVE_ITEM checks_remaining controls)
 list(JOIN checks_remaining "," not_run)
 message(STATUS "hle-libretro-session: session_passes=1 stage=complete checks_not_run=${not_run}")
