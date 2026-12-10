@@ -19065,6 +19065,30 @@ static void test_hle_irq_mask_zero_control(void)
     gbl_machine_dispose(&mask_cpuset);
 }
 
+/* The new active bit is part of the canonical CPU comparison and the
+ * direct-start predicate, so a state-diff test cannot pass silently. */
+static void test_hle_irq_state_helpers(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine fresh = { 0 };
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    bool loaded = false;
+    bool prepared;
+
+    make_empty_image(image);
+    loaded = machine_load(&fresh, image);
+    test_case(loaded && gbl_test_cpu_is_direct_start(&fresh.cpu),
+              "the direct-start helper requires an inactive IRQ trampoline");
+    gbl_machine_dispose(&fresh);
+
+    prepared = prepare_hle_irq_machine(&machine, image) &&
+               run_units(&machine, UINT64_C(64), 3u, &result);
+    test_case(prepared && !machine.cpu.irq_trampoline_active,
+              "the IRQ trampoline active flag is false after the round trip");
+    gbl_machine_dispose(&machine);
+}
+
 /* Build the fixed CpuSet determinism fixture. The optional mutation flips one
  * source byte so the printed destination digest must differ; the trace,
  * cycle, instruction, and mailbox fields stay identical. */
@@ -19546,7 +19570,8 @@ static const cpu_test_function hle_functions[] = {
 };
 static const cpu_test_function hle_irq_functions[] = {
     test_hle_irq_round_trip,
-    test_hle_irq_mask_zero_control
+    test_hle_irq_mask_zero_control,
+    test_hle_irq_state_helpers
 };
 static const cpu_test_function hle_determinism_functions[] = {
     test_hle_determinism
@@ -19614,7 +19639,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
     CPU_TEST_GROUP("hle", 95u, hle_functions),
-    CPU_TEST_GROUP("hle.irq", 10u, hle_irq_functions),
+    CPU_TEST_GROUP("hle.irq", 12u, hle_irq_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,

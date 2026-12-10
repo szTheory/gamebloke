@@ -19,6 +19,7 @@
   "checks": [
     "cpu.hle",
     "cpu.hle.determinism",
+    "cpu.hle.irq",
     "gates.hle.parity.unit",
     "hle.determinism",
     "hle.lint",

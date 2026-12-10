@@ -506,7 +506,8 @@ static bool gbl_test_cpu_equal(const gbl_cpu_state *left,
         left->irq_observation.accepted !=
             right->irq_observation.accepted ||
         left->irq_observation.entered !=
-            right->irq_observation.entered) {
+            right->irq_observation.entered ||
+        left->irq_trampoline_active != right->irq_trampoline_active) {
         return false;
     }
     for (index = 0u; index < 2u; ++index) {
@@ -551,7 +552,7 @@ static inline bool gbl_test_cpu_is_direct_start(const gbl_cpu_state *cpu)
         cpu->irq_observation.sampled || cpu->irq_observation.eligible ||
         cpu->irq_observation.master_enabled ||
         cpu->irq_observation.cpu_masked || cpu->irq_observation.accepted ||
-        cpu->irq_observation.entered) {
+        cpu->irq_observation.entered || cpu->irq_trampoline_active) {
         return false;
     }
     for (index = 0u; index < 8u; ++index) {
