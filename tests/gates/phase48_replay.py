@@ -58,10 +58,13 @@ REQUIRED_PHRASES = (
 
 # A 64-hex digest must not appear anywhere in the record; the lookarounds keep a
 # 40-hex build commit or a longer run of hex from matching.
+DIGEST_RE = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])")
 FORBIDDEN_PATTERNS = (
-    (re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])"), "a 64-hex digest"),
+    (DIGEST_RE, "a 64-hex digest"),
     (re.compile(r"/private/"), "/private/ path"),
-    (re.compile(r"/Users/"), "home path"),
+    (re.compile(r"/Users/", re.IGNORECASE), "home path"),
+    (re.compile(r"/home/[A-Za-z0-9._-]+", re.IGNORECASE), "home path"),
+    (re.compile(r"[A-Za-z]:\\Users\\[A-Za-z0-9._-]+", re.IGNORECASE), "home path"),
     (re.compile(r"~/"), "home path"),
     (re.compile(r"gba_bios\.bin", re.IGNORECASE), "BIOS filename"),
     (re.compile(r"bios\.bin", re.IGNORECASE), "BIOS filename"),

@@ -63,7 +63,17 @@ class ReplayRecordTests(unittest.TestCase):
         self.assertTrue(any("/private/ path" in finding for finding in findings))
 
     def test_home_path_is_reported(self) -> None:
-        text = real() + "\nhome: /Users/owner/rom.gba\n"
+        text = real() + "\nhome: " + "/" + "Users/owner/rom.gba\n"
+        findings = replay.check_replay(text)
+        self.assertTrue(any("home path" in finding for finding in findings))
+
+    def test_linux_home_path_is_reported(self) -> None:
+        text = real() + "\nhome: " + "/" + "home/owner/rom.gba\n"
+        findings = replay.check_replay(text)
+        self.assertTrue(any("home path" in finding for finding in findings))
+
+    def test_windows_home_path_is_reported(self) -> None:
+        text = real() + "\nhome: " + "C:" + "\\Users\\owner\\rom.gba\n"
         findings = replay.check_replay(text)
         self.assertTrue(any("home path" in finding for finding in findings))
 
