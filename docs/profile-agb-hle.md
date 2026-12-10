@@ -44,14 +44,25 @@ running. No result may claim boot-ROM behavior.
 
 This profile declares `hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq`
 as its BIOS provider, so the claim names the authored HLE services instead of a
-BIOS. ARM and Thumb SWI dispatch and `hle:cpuset` copy/fill are implemented
-under the opt-in `agb-hle` profile; the remaining names are registered with the
-`swi` or `irq` kind their registry entries record. The core dispatches only a
-registered service that is implemented: a registered-but-unimplemented service
-takes the named `hle-service-not-implemented` stop, never the CpuSet planner,
-and the source guard stops as before, without fetching a BIOS vector or entering
-SVC mode. The runner accepts at most six provider tokens, so this v2 list is at
-the run-time bound. The service identity is `secondary-source-qualified` and the
+BIOS. ARM and Thumb SWI dispatch, `hle:cpuset` copy/fill, and the `hle:irq`
+trampoline are implemented under the opt-in `agb-hle` profile; the remaining
+names are registered with the `swi` or `irq` kind their registry entries record.
+The core dispatches only a registered service that is implemented: a
+registered-but-unimplemented service takes the named
+`hle-service-not-implemented` stop, never the CpuSet planner, and the source
+guard stops as before, without fetching a BIOS vector or entering SVC mode.
+
+The IRQ trampoline is implemented as a project-selected, secondary-source-qualified
+dispatcher. When the IRQ HLE bit is set and a boundary IRQ is accepted, it enters
+IRQ mode, saves the `{r0-r3,r12,lr}` frame on the IRQ stack, and dispatches the
+ARM handler at `0x03007FFC`; the handler returns through a readable sentinel.
+The trampoline does not acknowledge `IF`, does not write `0x03007FF8`, does not
+change `IME` or `IE`, and does not install a default handler. The guest handler
+owns those effects, so this profile claims no Nintendo BIOS equivalence for the
+dispatcher.
+
+The runner accepts at most six provider tokens, so this v2 list is at the
+run-time bound. The service identity is `secondary-source-qualified` and the
 cycle policy is project-selected, not hardware timing. The exact v14.0 evidence
 ceiling — one build/host for one owner-authorized local Golden Sun replay
 advanced past SWI 0x0B, with no Nintendo BIOS equivalence, compatibility,
