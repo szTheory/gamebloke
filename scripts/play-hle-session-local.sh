@@ -182,7 +182,7 @@ if [ "$mode" = smoke ]; then
     printf '%s\n' 'play-hle-session-local: --smoke requires RetroArch.app; set RETROARCH_BIN to its Contents/MacOS/RetroArch executable' >&2
     exit 1
   }
-  if ! open -n -g -j -a "$retroarch_bin" --args \
+  if ! open -n -g -j -a "$app_bundle" --args \
     --config="$config" -L "$core" "$content" --verbose \
     --log-file="$log_file" --max-frames=120 --max-frames-ss \
     --max-frames-ss-path="$screenshot" > "$launch_error" 2>&1; then
@@ -224,7 +224,7 @@ fi
 print_option_note
 print_controls
 if [ -n "$app_bundle" ]; then
-  if ! open -n -a "$retroarch_bin" --args --config="$config" -L "$core" "$content" \
+  if ! open -n -a "$app_bundle" --args --config="$config" -L "$core" "$content" \
       --verbose --log-file="$log_file" > "$launch_error" 2>&1; then
     cat "$launch_error" >&2
     if grep -q 'kLSNoLaunchPermissionErr' "$launch_error"; then
