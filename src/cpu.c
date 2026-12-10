@@ -5674,6 +5674,27 @@ static bool gbl_cpu_hle_swi_execute(
     }
 }
 
+/* Complete an active IntrWait/VBlankIntrWait whose flag word has a matched bit:
+ * clear those bits, clear the wait state, and leave the machine RUNNING so the
+ * caller resumes decode. Returns false (machine unchanged) when no bit is
+ * matched, so the caller can re-enter HALTED. Charges no cycles and emits no
+ * trace record; the wait cycles were already charged by gbl_cpu_wait_halted. */
+static bool gbl_cpu_hle_intrwait_complete(gbl_machine *machine)
+{
+    const uint16_t flag_word = gbl_cpu_hle_flag_word(machine);
+    const uint16_t matched =
+        (uint16_t)(flag_word & machine->cpu.intrwait_flags);
+
+    if (matched == 0u) {
+        return false;
+    }
+    gbl_cpu_hle_write_flag_word(machine,
+                                (uint16_t)(flag_word & (uint16_t)~matched));
+    machine->cpu.intrwait_active = false;
+    machine->cpu.intrwait_flags = 0u;
+    return true;
+}
+
 gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                                  const gbl_run_options *options,
                                  gbl_run_result *result,
@@ -6036,20 +6057,11 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
          * already charged by gbl_cpu_wait_halted. */
         if (!asynchronous_irq && !machine->cpu.irq_trampoline_active &&
             machine->cpu.intrwait_active) {
-            const uint16_t flag_word = gbl_cpu_hle_flag_word(machine);
-            const uint16_t matched =
-                (uint16_t)(flag_word & machine->cpu.intrwait_flags);
-
-            if (matched != 0u) {
-                gbl_cpu_hle_write_flag_word(
-                    machine, (uint16_t)(flag_word & (uint16_t)~matched));
-                machine->cpu.intrwait_active = false;
-                machine->cpu.intrwait_flags = 0u;
-                /* fall through to decode */
-            } else {
+            if (!gbl_cpu_hle_intrwait_complete(machine)) {
                 machine->power_state = GBL_MACHINE_POWER_HALTED;
                 continue;
             }
+            /* fall through to decode */
         }
         if (!asynchronous_irq && !gbl_cpu_decode(machine, &unit)) {
             run_result.termination = GBL_RUN_STOPPED;
@@ -6422,6 +6434,17 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             machine->cpu.pipeline[0] = (gbl_cpu_pipeline_entry){ 0 };
             machine->cpu.pipeline[1] = (gbl_cpu_pipeline_entry){ 0 };
             machine->cpu.irq_trampoline_active = false;
+            /* The handler has returned, so complete an active IntrWait at the
+             * return commit rather than only at the top of the next iteration:
+             * a bounded run that stops on the unit limit immediately after this
+             * epilogue must still observe the cleared matched bits and wait
+             * state ("clears the matched bits on return"). When the handler did
+             * not satisfy the wait, re-enter HALTED so the next iteration takes
+             * the wait path. */
+            if (machine->cpu.intrwait_active &&
+                !gbl_cpu_hle_intrwait_complete(machine)) {
+                machine->power_state = GBL_MACHINE_POWER_HALTED;
+            }
         } else {
             gbl_cpu_commit_effects(&machine->cpu, &unit);
             machine->cpu.execution_address = machine->cpu.pipeline[1].address;

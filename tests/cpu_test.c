@@ -19390,6 +19390,54 @@ static void test_hle_intrwait_no_progress_times_out(void)
     gbl_machine_dispose(&machine);
 }
 
+/* A bounded run of exactly 15 units stops on the unit limit right after the IRQ
+ * epilogue commits: IRQ entry + 13 handler instructions + epilogue. The
+ * completion must have run as part of the return commit, so the matched flag
+ * bits and the wait state are already cleared at the run boundary rather than
+ * waiting for the next gbl_cpu_run call. */
+static void test_hle_intrwait_completion_at_unit_limit(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    gbl_run_result resumed = { 0 };
+    bool prepared = prepare_hle_wait_machine(
+        &machine, image,
+        GBL_HLE_SERVICE_INTRWAIT | GBL_HLE_SERVICE_IRQ,
+        UINT32_C(0xEF040000), true, true);
+
+    test_case(prepared,
+              "HLE IntrWait unit-limit fixture loads and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    write_halfword(machine.iwram, 0x7FF8u, UINT16_C(0x0003));
+    machine.iwram[0x7FFAu] = UINT8_C(0xAB);
+    machine.iwram[0x7FFBu] = UINT8_C(0xCD);
+    machine.cpu.r0_7[0] = 1u;
+    machine.cpu.r0_7[1] = 1u;
+    machine.interrupt_master_enable = 0u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.cpu.intrwait_active &&
+                  machine.power_state == GBL_MACHINE_POWER_HALTED,
+              "IntrWait enters the wait before the bounded unit-limit run");
+    machine.interrupt_flags = UINT16_C(0x0001);
+    machine.interrupt_enable = UINT16_C(0x0001);
+    test_case(run_units(&machine, UINT64_C(256), 15u, &resumed) &&
+                  resumed.termination == GBL_RUN_PROGRESS &&
+                  resumed.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  read_test_word(machine.ewram, 0x100u) == 1u &&
+                  (read_test_word(machine.iwram, 0x7FF8u) &
+                   UINT32_C(0xFFFF)) == 0u &&
+                  !machine.cpu.intrwait_active &&
+                  machine.cpu.intrwait_flags == 0u &&
+                  machine.power_state == GBL_MACHINE_POWER_RUNNING &&
+                  machine.iwram[0x7FFAu] == UINT8_C(0xAB) &&
+                  machine.iwram[0x7FFBu] == UINT8_C(0xCD),
+              "a bounded run that stops on the unit limit right after the IRQ epilogue still clears the matched bits and the wait state");
+    gbl_machine_dispose(&machine);
+}
+
 static void test_hle_wait_state_helpers(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
@@ -20748,6 +20796,7 @@ static const cpu_test_function hle_wait_functions[] = {
     test_hle_intrwait_cpsr_i_times_out,
     test_hle_intrwait_ack_without_flag_times_out,
     test_hle_intrwait_no_progress_times_out,
+    test_hle_intrwait_completion_at_unit_limit,
     test_hle_wait_state_helpers
 };
 
@@ -20812,7 +20861,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
     CPU_TEST_GROUP("hle", 95u, hle_functions),
     CPU_TEST_GROUP("hle.irq", 52u, hle_irq_functions),
-    CPU_TEST_GROUP("hle.wait", 27u, hle_wait_functions),
+    CPU_TEST_GROUP("hle.wait", 30u, hle_wait_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
