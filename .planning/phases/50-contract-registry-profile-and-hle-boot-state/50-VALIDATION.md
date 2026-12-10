@@ -1,9 +1,9 @@
 ---
 phase: "50"
 slug: "contract-registry-profile-and-hle-boot-state"
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: planned
+nyquist_compliant: true
+wave_0_complete: true
 created: "2026-12-09"
 ---
 
@@ -38,12 +38,18 @@ created: "2026-12-09"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| TBD | TBD | TBD | HLE-11 | T-50-01 / — | Registry refuses unknown/empty/duplicate/misspelled services | CMake gate + negative controls | `ctest --test-dir build/ci -R '^hle\.(lint|nc\.|pos\.)' --output-on-failure` | ✅ extend | ⬜ pending |
-| TBD | TBD | TBD | HLE-11 | T-50-01 | C table ↔ contract parity; per-service kind/SWI/mask; `MASK_ALL` | Python unittest | `ctest --test-dir build/ci -R '^gates\.hle\.parity\.unit$' --output-on-failure` | ✅ extend | ⬜ pending |
-| TBD | TBD | TBD | HLE-11 | T-50-02 | Profile closure refuses missing/empty/duplicate/unknown/mismatch; `agb` v16 unchanged | CMake gate + negative controls | `ctest --test-dir build/ci -R '^profile\.(lint|nc\.bad_hle_service|pos\.agb_hle)$' --output-on-failure` | ✅ extend | ⬜ pending |
-| TBD | TBD | TBD | HLE-12 | T-50-03 | Bounded provider list → mask; unknown/malformed refuse; mask-0 identical | C unit + runner integration + differential control | `ctest --test-dir build/ci -R '^(runner\.unit|hle\.runner\.cpuset|hle\.determinism)$' --output-on-failure` | ✅ extend | ⬜ pending |
-| TBD | TBD | TBD | HLE-13 | T-50-04 | `agb-hle` v2 full list + boot state applied once after reset+load and re-applied after reset; project-selected | CMake profile gate + C unit + parity gate | `ctest --test-dir build/ci -R '^(profile\.lint\.agb-hle|profile\.pos\.agb_hle|cpu\.boot_state|gates\.hle\.parity\.unit)$' --output-on-failure` | ✅ extend | ⬜ pending |
-| TBD | TBD | TBD | HLE-13 / SC4 | T-50-05 | `agb` v16 SHA unchanged; evidence manifest/inventory reconciled | Python unittest | `ctest --test-dir build/ci -R '^(gates\.phase49\.evidence\.unit|gates\.hle\.evidence\.unit)$' --output-on-failure` | ✅ extend | ⬜ pending |
+| 50-01/T1 | 50-01 | 1 | HLE-11 | T-50-01 / T-50-02 | Two-service tracer: registry, gate, table, mask, named stop, stop-result mapping | CMake gate + Python parity + C unit | `ctest --test-dir build/ci -R '^(hle\.(lint|pos\.copy|nc\.bad_schema)|gates\.hle\.parity\.unit|cpu\.hle)$' --output-on-failure` | ✅ extend | ⬜ pending |
+| 50-02/T1 | 50-02 | 2 | HLE-11 | T-50-01 | Six-service closed set; kind negatives refuse with stable codes | CMake gate + Python parity | `ctest --test-dir build/ci -R '^(hle\.(lint|pos\.copy|nc\.(bad_kind|irq_with_swi|swi_missing_swi))|gates\.hle\.parity\.unit)$' --output-on-failure` | ✅ extend | ⬜ pending |
+| 50-02/T2 | 50-02 | 2 | HLE-11 | T-50-01 | Parity gate pins kind, planner, per-service mask bits; drift has teeth | Python unittest | `ctest --test-dir build/ci -R '^(gates\.hle\.parity\.unit|hle\.lint|cpu\.hle|hle\.determinism)$' --output-on-failure` | ✅ extend | ⬜ pending |
+| 50-03/T1 | 50-03 | 3 | HLE-12 | T-50-03 / T-50-04 | Bounded provider list → mask; unknown/malformed/too-many refuse; runner token case | C unit + runner integration | `ctest --test-dir build/ci -R '^(runner\.unit|runner\.profile\.refusal|hle\.runner\.cpuset)$' --output-on-failure` | ✅ extend | ⬜ pending |
+| 50-03/T2 | 50-03 | 3 | HLE-12 | T-50-04 | Multi-token/duplicate positives; unknown-token and boundary refusals | CMake gate | `ctest --test-dir build/ci -R '^(runner\.unit|runner\.profile|runner\.profile\.refusal|hle\.runner\.cpuset)$' --output-on-failure` | ✅ extend | ⬜ pending |
+| 50-03/T3 | 50-03 | 3 | HLE-12 | T-50-05 | Mask-0 no-profile vs `none` byte-identical including explicit trace | CMake gate differential | `ctest --test-dir build/ci -R '^(runner\.profile|hle\.runner\.cpuset|hle\.determinism)$' --output-on-failure` | ✅ extend | ⬜ pending |
+| 50-04/T1 | 50-04 | 4 | HLE-13 | T-50-06 | `agb-hle` v2 full list + boot state; narrative matches; profile positives | CMake profile gate | `ctest --test-dir build/ci -R '^(profile\.lint\.agb-hle|profile\.pos\.agb_hle)$' --output-on-failure` | ✅ extend | ⬜ pending |
+| 50-04/T2 | 50-04 | 4 | HLE-13 | T-50-07 | Evidence manifest and every consumer pin name v2; `agb` SHA unchanged | Python unittest + runner gates | `ctest --test-dir build/ci -R '^(gates\.hle\.evidence\.unit|gates\.phase49\.evidence\.unit|hle\.runner\.cpuset|runner\.relocation|runner\.unit)$' --output-on-failure` | ✅ extend | ⬜ pending |
+| 50-05/T1 | 50-05 | 5 | HLE-13 | T-50-06 | Boot-state validator and doc sync reject planted mutations | CMake gate + negative controls | `ctest --test-dir build/ci -R '^(profile\.lint\.agb-hle|profile\.pos\.agb_hle|profile\.nc\.bad_bios_boot_state|profile\.nc\.bad_hle_service)$' --output-on-failure` | ✅ extend | ⬜ pending |
+| 50-06/T1 | 50-06 | 6 | HLE-13 | T-50-08 | Boot constants and explicit apply API; setter/reset unchanged | C unit | `ctest --test-dir build/ci -R '^(cpu\.hle|cpu\.hle\.determinism)$' --output-on-failure` | ✅ extend | ⬜ pending |
+| 50-06/T2 | 50-06 | 6 | HLE-13 | T-50-08 / T-50-09 | Runner applies only on nonzero mask; reset/set/apply restores; mailbox unchanged | C unit + runner integration | `ctest --test-dir build/ci -R '^(cpu\.boot_state|hle\.runner\.cpuset|cpu\.hle)$' --output-on-failure` | ✅ extend | ⬜ pending |
+| 50-06/T3 | 50-06 | 6 | HLE-13 | T-50-08 | C boot constants equal profile boot-state values; drift has teeth | Python unittest | `ctest --test-dir build/ci -R '^(gates\.hle\.parity\.unit|cpu\.boot_state)$' --output-on-failure` | ✅ extend | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -73,11 +79,11 @@ All phase behaviors have automated verification. This phase changes no runtime b
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 300s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references
+- [x] No watch-mode flags
+- [x] Feedback latency < 300s
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending
+**Approval:** pending execution

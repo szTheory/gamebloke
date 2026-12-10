@@ -576,47 +576,47 @@ Source: reset behavior `[VERIFIED: src/machine.c:5772-5780,5843-5845,5908-5914]`
 | A11 | The historical Phase 48 replay record keeps `bios_provider: hle:cpuset` and is not rewritten. | Evidence pins | Rewriting it would falsify the historical replay. |
 | A12 | The boot state is project-selected, not a BIOS-equivalence claim. | Boot state | Any wording that implies equivalence violates the evidence ceiling. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Per-service dispatch identity in Phase 50 vs Phase 52.**
    - What we know: `gbl_cpu_dispatch_swi` unconditionally calls the CpuSet planner; the milestone research says Phase 50 must avoid CP-1; HLE-20 (per-service planners) is Phase 52.
    - What's unclear: whether Phase 50 should add a table `planner` tag with a named stop, or a smaller `service == 11` guard.
-   - Recommendation: table tag + named stop (`hle-service-not-implemented`). It scales into Phase 52 and keeps the registry/table parity honest.
+   - RESOLVED: table tag + named stop (`hle-service-not-implemented`). It scales into Phase 52 and keeps the registry/table parity honest.
 
 2. **Boot-state API and reset re-apply.**
    - What we know: `gbl_machine_reset` clears the mask and all banks; HLE-23 says the adapter re-applies the mask and boot state.
    - What's unclear: whether Phase 50 should also make reset re-apply automatically.
-   - Recommendation: explicit apply API; Phase 50 tests the reset → set mask → apply sequence; Phase 54 wires the adapter. Do not change reset semantics.
+   - RESOLVED: explicit apply API; Phase 50 tests the reset → set mask → apply sequence; Phase 54 wires the adapter. Do not change reset semantics.
 
 3. **Duplicate provider tokens.**
    - What we know: the grammar allows duplicates; the closure dedupes; the current runner returns 0 for `hle:cpuset,cpuset`.
    - What's unclear: whether HLE-12's "malformed" includes duplicates.
-   - Recommendation: accept duplicates idempotently (OR the bit), matching the grammar/closure; document it in the parser test.
+   - RESOLVED: accept duplicates idempotently (OR the bit), matching the grammar/closure; document it in the parser test.
 
 4. **Boot-state JSON shape and doc sync.**
    - What we know: the shape is Claude's discretion; the profile gate and doc sync must pin it.
    - What's unclear: whether to add a new doc-sync helper or a pinned sentence.
-   - Recommendation: a `bios_boot_state` object with the values above and a `## BIOS boot state` table; extend the doc-sync helpers to require it when the profile declares it.
+   - RESOLVED: a `bios_boot_state` object with the values above and a `## BIOS boot state` table; extend the doc-sync helpers to require it when the profile declares it.
 
 5. **New stop reason name and result token.**
    - What we know: `runner/run.c` maps `GBL_CPU_STOP_*` to strings.
    - What's unclear: whether the new stop belongs in `cpu_policy`'s `cpu_stop` table.
-   - Recommendation: name it `GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED` → `hle-service-not-implemented`; it is an HLE stop, not a CPU-policy stop, so it does not belong in the six-row `cpu_stop` table.
+   - RESOLVED: name it `GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED` → `hle-service-not-implemented`; it is an HLE stop, not a CPU-policy stop, so it does not belong in the six-row `cpu_stop` table.
 
 6. **Exact new-service identity sources and encodings.**
    - What we know: the cpuset pattern and the SWI numbers.
    - What's unclear: the canonical source labels the gate should pin.
-   - Recommendation: pin the GBATEK and GBA BIOS Reference labels used by the existing cpuset entry, with the service-specific page names; verify the encoding strings before pinning.
+   - RESOLVED: pin the GBATEK and GBA BIOS Reference labels used by the existing cpuset entry, with the service-specific page names; verify the encoding strings before pinning.
 
 7. **New test IDs vs extending existing IDs.**
    - What we know: `tests/inventory/ci.txt` and `contracts/hle-evidence.json` must move together.
    - What's unclear: how many new controls to add.
-   - Recommendation: extend `test_hle_parity.py`, `hle_case.cmake`, `profile_case.cmake`, and `hle_runner.cmake`; add new control IDs only for genuinely new reason codes, and update the inventory + manifest in the same plan.
+   - RESOLVED: extend `test_hle_parity.py`, `hle_case.cmake`, `profile_case.cmake`, and `hle_runner.cmake`; add new control IDs only for genuinely new reason codes, and update the inventory + manifest in the same plan.
 
 8. **Mask-0 byte-identity proof.**
    - What we know: the mask-0 branch must stay untouched; there is no pre-change golden binary in the tree.
    - What's unclear: whether a differential `none` vs no-profile run is sufficient.
-   - Recommendation: keep the mask-0 code path structurally unchanged; add a differential control (same fixture, `none` vs no profile) asserting identical status/reason/cycles/instructions/trace, plus the existing `agb` SHA pin and determinism gates.
+   - RESOLVED: keep the mask-0 code path structurally unchanged; add a differential control (same fixture, `none` vs no profile) asserting identical status/reason/cycles/instructions/trace, plus the existing `agb` SHA pin and determinism gates.
 
 ## Environment Availability
 

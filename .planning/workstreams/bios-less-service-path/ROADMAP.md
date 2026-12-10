@@ -38,12 +38,14 @@ Full detail: `milestones/v14.0-ROADMAP.md`
   2. The runner accepts a bounded comma-separated provider list and maps it to the HLE mask; an unknown or malformed token refuses the run with a stable result, and the mask-0 no-BIOS path stays byte-identical.
   3. The `agb-hle` v2 profile declares the full provider/service list and the project-selected BIOS boot state (`SP_irq=0x03007FA0`, `SP_svc=0x03007FE0`, `SP_usr=0x03007F00`, `0x03007FF8=0`, `0x03007FFC=0`), applied once after reset and ROM load and re-applied after every reset, and labeled project-selected rather than BIOS equivalence.
   4. The `agb` v16 profile and its pins remain unchanged, and the profile/registry parity gate plus its negative controls pass.
-**Plans**: 4 plans
+**Plans**: 6 plans
 Plans:
-- [ ] 50-01-PLAN.md — Registry v2, per-service dispatch identity, and named unimplemented-service stop
-- [ ] 50-02-PLAN.md — Bounded runner provider-list parser and mask-0 differential control
-- [ ] 50-03-PLAN.md — agb-hle v2 profile, BIOS boot state declaration, and evidence pin wave
-- [ ] 50-04-PLAN.md — Explicit boot-state apply API, runner call, and reset/re-apply proof
+- [ ] 50-01-PLAN.md — Registry v2 tracer: cpufastset registration and named unimplemented-service stop
+- [ ] 50-02-PLAN.md — Six-service registry expansion and parity gate
+- [ ] 50-03-PLAN.md — Bounded runner provider-list parser, runner token case, and mask-0 differential control
+- [ ] 50-04-PLAN.md — agb-hle v2 profile, BIOS boot state declaration, and evidence pin wave
+- [ ] 50-05-PLAN.md — Boot-state validator, doc sync, and profile negatives
+- [ ] 50-06-PLAN.md — Explicit boot-state apply API, runner call, and reset/re-apply proof
 
 ### Phase 51: IRQ Trampoline
 **Goal**: When the IRQ HLE capability is enabled, an accepted boundary IRQ enters IRQ mode, saves the BIOS-specified register frame, dispatches to the guest handler at `0x03007FFC`, and returns through a readable sentinel to the interrupted instruction — without acknowledging `IF`, writing the flag word, or installing a default handler.
