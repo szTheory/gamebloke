@@ -5484,9 +5484,11 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
         }
         /* Sentinel gate: a guest handler that returned through LR_irq (or
          * LR_irq - 4 for `SUBS PC, LR, #4`) is intercepted here, before decode.
-         * Clearing the pipeline also keeps the later boundary sampler from
-         * re-planning an entry over the epilogue; the sampler is additionally
-         * guarded by !asynchronous_irq. */
+         * A handler that popped the entry frame directly also lands on the
+         * sentinel because the entry wrote it into the frame's LR slot. The
+         * pipeline is intentionally left untouched until the epilogue commits;
+         * a preflight or trace refusal must not mutate the machine, and the
+         * boundary sampler is skipped by !asynchronous_irq. */
         if (machine->cpu.irq_trampoline_active &&
             (machine->hle_service_mask & GBL_HLE_SERVICE_IRQ) != 0u &&
             (machine->cpu.execution_address == GBL_HLE_IRQ_RETURN_SENTINEL ||
@@ -5497,8 +5499,6 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                 run_result.reason = GBL_RUN_REASON_INVALID_CPU_STATE;
                 break;
             }
-            machine->cpu.pipeline[0].valid = false;
-            machine->cpu.pipeline[1].valid = false;
             asynchronous_irq = true;
         }
         {
