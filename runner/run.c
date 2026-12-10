@@ -7,10 +7,13 @@
 
 #include "sha256.h"
 #include "audio_internal.h"
+#include "hle_services.h"
 
 enum {
     GBL_RUNNER_MIN_ROM_BYTES = 0xC0u,
-    GBL_RUNNER_ROM_SENTINEL_BYTES = 1u
+    GBL_RUNNER_ROM_SENTINEL_BYTES = 1u,
+    GBL_RUNNER_HLE_PROVIDER_MAX_TOKENS = 6u,
+    GBL_RUNNER_HLE_PROVIDER_MAX_BYTES = 255u
 };
 
 #define GBL_RUNNER_MAILBOX_CONVENTION "five-word-v1-final-marker"
@@ -470,18 +473,107 @@ static bool gbl_runner_bios_provider_valid(const char *value)
     return false;
 }
 
-/* Maps the profile provider token to the HLE service mask applied to the
- * canonical machine. Only an exact `hle:cpuset` token enables a service; the
- * tokens `none`, `project-stub`, the empty string, and every other `hle:` name
- * (including `hle:unknown`) leave HLE off. The comparison is byte-wise exact,
- * never a substring or prefix match: a hostile profile cannot enable an
- * unintended service through a crafted provider spelling. */
-uint32_t gbl_runner_hle_mask_from_provider(const char *provider)
+/* Looks up one `hle:` list token by exact name in the closed registry table.
+ * The token is a bounded span, not a NUL-terminated string, so this never reads
+ * past the caller's provider buffer. Returns false for an unregistered name. */
+static bool gbl_runner_hle_service_lookup(const char *token, size_t length,
+                                          uint32_t *mask_out)
 {
-    if (provider != NULL && strcmp(provider, "hle:cpuset") == 0) {
-        return GBL_HLE_SERVICE_CPUSET;
+    bool found = false;
+
+#define GBL_RUNNER_HLE_NAME_MATCH(name, kind, swi, service_mask, planner) \
+    if (strlen(#name) == length && memcmp(token, #name, length) == 0) {   \
+        *mask_out = (uint32_t)(service_mask);                             \
+        found = true;                                                     \
     }
-    return 0u;
+    GBL_HLE_SERVICE_TABLE(GBL_RUNNER_HLE_NAME_MATCH)
+#undef GBL_RUNNER_HLE_NAME_MATCH
+    return found;
+}
+
+/* Parses a bounded provider into the HLE service mask. The provider is the
+ * already-grammar-validated profile value; only an `hle:` list selects
+ * services. The scan is two passes over the same bounded bytes: the first
+ * validates every token's shape and counts tokens (so an over-long list is
+ * TOO_MANY even when a name is unknown), and the second resolves each token in
+ * the closed registry and ORs its bit. Duplicate tokens are idempotent. No
+ * allocation, and no read past the 255-byte stored-provider bound. */
+gbl_runner_hle_provider_status gbl_runner_hle_mask_from_provider(
+    const char *provider, uint32_t *mask_out)
+{
+    const char *cursor;
+    uint32_t mask = 0u;
+    unsigned int token_count = 0u;
+    size_t provider_length = 0u;
+
+    if (mask_out == NULL) {
+        return GBL_RUNNER_HLE_PROVIDER_MALFORMED;
+    }
+    *mask_out = 0u;
+    if (provider == NULL) {
+        return GBL_RUNNER_HLE_PROVIDER_OK;
+    }
+    while (provider_length <= (size_t)GBL_RUNNER_HLE_PROVIDER_MAX_BYTES &&
+           provider[provider_length] != '\0') {
+        provider_length++;
+    }
+    if (provider_length > (size_t)GBL_RUNNER_HLE_PROVIDER_MAX_BYTES) {
+        return GBL_RUNNER_HLE_PROVIDER_MALFORMED;
+    }
+    if (provider_length == 0u ||
+        strncmp(provider, "hle:", 4u) != 0) {
+        /* Grammar-valid non-HLE providers and any other non-`hle:` spelling
+         * leave HLE off. */
+        return GBL_RUNNER_HLE_PROVIDER_OK;
+    }
+
+    /* Pass 1: validate the comma list's shape and count tokens. */
+    cursor = provider + 4;
+    for (;;) {
+        const char *token_start = cursor;
+
+        while (*cursor != '\0' &&
+               gbl_runner_provider_name_char((unsigned char)*cursor)) {
+            cursor++;
+        }
+        if (cursor == token_start) {
+            return GBL_RUNNER_HLE_PROVIDER_MALFORMED;
+        }
+        if (*cursor != '\0' && *cursor != ',') {
+            return GBL_RUNNER_HLE_PROVIDER_MALFORMED;
+        }
+        token_count++;
+        if (token_count > (unsigned int)GBL_RUNNER_HLE_PROVIDER_MAX_TOKENS) {
+            return GBL_RUNNER_HLE_PROVIDER_TOO_MANY;
+        }
+        if (*cursor == '\0') {
+            break;
+        }
+        cursor++;
+    }
+
+    /* Pass 2: resolve each token in the closed registry. */
+    cursor = provider + 4;
+    for (;;) {
+        const char *token_start = cursor;
+        uint32_t token_mask = 0u;
+
+        while (*cursor != '\0' &&
+               gbl_runner_provider_name_char((unsigned char)*cursor)) {
+            cursor++;
+        }
+        if (!gbl_runner_hle_service_lookup(
+                token_start, (size_t)(cursor - token_start), &token_mask)) {
+            return GBL_RUNNER_HLE_PROVIDER_UNKNOWN;
+        }
+        mask |= token_mask;
+        if (*cursor == '\0') {
+            break;
+        }
+        cursor++;
+    }
+    *mask_out = mask;
+    return GBL_RUNNER_HLE_PROVIDER_OK;
 }
 
 static bool gbl_runner_profile_utf8_valid(const unsigned char *bytes,
@@ -2336,23 +2428,48 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
         return result->status;
     }
 
-    /* Apply the profile-derived HLE mask after the machine and copied ROM are
-     * established and verified, before the run loop. A zero mask (no profile,
-     * none, project-stub, or any non-cpuset provider) restores the exact
-     * no-BIOS path; a setter refusal is a harness failure, never a guest run. */
-    if (gbl_machine_set_hle_services(
-            machine, gbl_runner_hle_mask_from_provider(
-                         result->bios_provider)) != GBL_TIME_STATUS_OK) {
-        result->status = GBL_RUNNER_HARNESS_FAIL;
-        gbl_runner_set_reason(result, "hle-service-mask-refused");
-        gbl_runner_set_termination(result, "not-started");
-        gbl_machine_dispose(machine);
-        result->allocator.release(result->allocator.context, machine,
-                                  sizeof *machine);
-        result->allocator.release(result->allocator.context, rom_bytes,
-                                  GBL_RUNNER_MAX_ROM_BYTES +
-                                      (size_t)GBL_RUNNER_ROM_SENTINEL_BYTES);
-        return result->status;
+    /* Parse the profile-derived provider list after the machine and copied ROM
+     * are established and verified, before the run loop. A malformed or
+     * unknown token refuses the run before the guest executes; a zero mask (no
+     * profile, none, project-stub, or any non-HLE provider) restores the exact
+     * no-BIOS path. A setter refusal is a harness failure, never a guest run. */
+    {
+        uint32_t hle_mask = 0u;
+        const gbl_runner_hle_provider_status provider_status =
+            gbl_runner_hle_mask_from_provider(result->bios_provider,
+                                              &hle_mask);
+
+        if (provider_status != GBL_RUNNER_HLE_PROVIDER_OK) {
+            const char *code =
+                provider_status == GBL_RUNNER_HLE_PROVIDER_MALFORMED
+                    ? "malformed-hle-provider"
+                    : "unknown-hle-service";
+
+            result->status = GBL_RUNNER_REFUSED;
+            gbl_runner_set_reason(result, code);
+            gbl_runner_set_refusal(result, code, "guest-not-executed");
+            gbl_runner_set_termination(result, "refused-before-run");
+            gbl_machine_dispose(machine);
+            result->allocator.release(result->allocator.context, machine,
+                                      sizeof *machine);
+            result->allocator.release(result->allocator.context, rom_bytes,
+                                      GBL_RUNNER_MAX_ROM_BYTES +
+                                          (size_t)GBL_RUNNER_ROM_SENTINEL_BYTES);
+            return result->status;
+        }
+        if (gbl_machine_set_hle_services(machine, hle_mask) !=
+            GBL_TIME_STATUS_OK) {
+            result->status = GBL_RUNNER_HARNESS_FAIL;
+            gbl_runner_set_reason(result, "hle-service-mask-refused");
+            gbl_runner_set_termination(result, "not-started");
+            gbl_machine_dispose(machine);
+            result->allocator.release(result->allocator.context, machine,
+                                      sizeof *machine);
+            result->allocator.release(result->allocator.context, rom_bytes,
+                                      GBL_RUNNER_MAX_ROM_BYTES +
+                                          (size_t)GBL_RUNNER_ROM_SENTINEL_BYTES);
+            return result->status;
+        }
     }
     if (result->audio.requested) {
         if (!gbl_runner_audio_buffers_allocate(result, options, rom_bytes,

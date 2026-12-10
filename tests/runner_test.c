@@ -170,6 +170,8 @@ static bool gbl_test_guest_stop_json_matrix(void)
           "halt-deadlock", true },
         { GBL_EXCEPTION_NONE, GBL_CPU_STOP_UNSUPPORTED_HLE_SWI,
           "unsupported-hle-swi", true },
+        { GBL_EXCEPTION_NONE, GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED,
+          "hle-service-not-implemented", true },
         { GBL_EXCEPTION_NONE, GBL_CPU_STOP_HLE_CPUSET_GUARD,
           "hle-cpuset-guard", true }
     };
@@ -255,10 +257,14 @@ static bool gbl_test_instruction_stop_json(const char *directory)
         { 0xEE000010u, false, "no-bios-coprocessor", 1u, NULL },
         /* ARM EF00000B is service 0, which the cpuset registry does not
          * provide: HLE on yields the terminal unsupported-hle-swi stop before
-         * execution. The same SWI under an unregistered hle: name maps to a
-         * zero mask and stays on the no-BIOS stop. */
+         * execution. ARM EF0C0000 is registered cpufastset (planner none), so
+         * it takes the named not-implemented stop before execution. The same
+         * service-0 SWI under a grammar-valid mask-0 provider stays on the
+         * no-BIOS stop. */
         { 0xEF00000Bu, false, "unsupported-hle-swi", 0u, "hle:cpuset" },
-        { 0xEF00000Bu, false, "no-bios-swi", 1u, "hle:unknown" }
+        { 0xEF0C0000u, false, "hle-service-not-implemented", 0u,
+          "hle:cpufastset" },
+        { 0xEF00000Bu, false, "no-bios-swi", 1u, "none" }
     };
     size_t index;
     for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index) {
@@ -276,16 +282,19 @@ static bool gbl_test_instruction_stop_json(const char *directory)
         char time[128];
         FILE *output;
         size_t count;
+        uint32_t hle_mask = 0u;
+        gbl_runner_hle_provider_status provider_status;
         bool okay;
         image[0] = (uint8_t)(cases[index].opcode & 0xFFu);
         image[1] = (uint8_t)((cases[index].opcode >> 8u) & 0xFFu);
         image[2] = (uint8_t)((cases[index].opcode >> 16u) & 0xFFu);
         image[3] = (uint8_t)(cases[index].opcode >> 24u);
-        okay = gbl_machine_init(&machine, &allocator) == GBL_BUS_STATUS_OK &&
+        provider_status =
+            gbl_runner_hle_mask_from_provider(cases[index].provider, &hle_mask);
+        okay = provider_status == GBL_RUNNER_HLE_PROVIDER_OK &&
+            gbl_machine_init(&machine, &allocator) == GBL_BUS_STATUS_OK &&
             gbl_load_rom(&machine, image, sizeof(image)).status == GBL_LOAD_STATUS_OK &&
-            gbl_machine_set_hle_services(
-                &machine,
-                gbl_runner_hle_mask_from_provider(cases[index].provider)) ==
+            gbl_machine_set_hle_services(&machine, hle_mask) ==
                 GBL_TIME_STATUS_OK &&
             gbl_cpu_set_cpsr(&machine, cases[index].thumb ? 0x7Fu : 0x5Fu) ==
                 GBL_CPU_STATUS_OK &&
@@ -5619,18 +5628,67 @@ static bool gbl_test_profile_refused(const char *rom_path,
            gbl_test_profile_json_claim(result, "none");
 }
 
+static bool gbl_test_hle_provider_case(const char *provider,
+                                       gbl_runner_hle_provider_status expected,
+                                       uint32_t expected_mask)
+{
+    uint32_t mask = UINT32_C(0xFFFFFFFF);
+
+    return gbl_runner_hle_mask_from_provider(provider, &mask) == expected &&
+           mask == expected_mask;
+}
+
 static bool gbl_test_hle_mask_mapping(void)
 {
-    return gbl_runner_hle_mask_from_provider("hle:cpuset") ==
-               GBL_HLE_SERVICE_CPUSET &&
-           gbl_runner_hle_mask_from_provider("none") == 0u &&
-           gbl_runner_hle_mask_from_provider("project-stub") == 0u &&
-           gbl_runner_hle_mask_from_provider("") == 0u &&
-           gbl_runner_hle_mask_from_provider("hle:unknown") == 0u &&
-           gbl_runner_hle_mask_from_provider("hle:cpuset-extra") == 0u &&
-           gbl_runner_hle_mask_from_provider("xhle:cpuset") == 0u &&
-           gbl_runner_hle_mask_from_provider("hle:cpuset,cpuset") == 0u &&
-           gbl_runner_hle_mask_from_provider(NULL) == 0u;
+    static const char replacement[] =
+        "replacement:x@0123456789abcdef0123456789abcdef01234567";
+    static const char official[] =
+        "user-official@0123456789abcdef0123456789abcdef"
+        "0123456789abcdef0123456789abcdef";
+
+    return gbl_test_hle_provider_case("hle:cpuset",
+                                      GBL_RUNNER_HLE_PROVIDER_OK,
+                                      GBL_HLE_SERVICE_CPUSET) &&
+           gbl_test_hle_provider_case("hle:cpufastset",
+                                      GBL_RUNNER_HLE_PROVIDER_OK,
+                                      GBL_HLE_SERVICE_CPUFASTSET) &&
+           gbl_test_hle_provider_case(
+               "hle:cpuset,cpufastset", GBL_RUNNER_HLE_PROVIDER_OK,
+               GBL_HLE_SERVICE_CPUSET | GBL_HLE_SERVICE_CPUFASTSET) &&
+           gbl_test_hle_provider_case(
+               "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq",
+               GBL_RUNNER_HLE_PROVIDER_OK, GBL_HLE_SERVICE_MASK_ALL) &&
+           gbl_test_hle_provider_case("hle:cpuset,cpuset",
+                                      GBL_RUNNER_HLE_PROVIDER_OK,
+                                      GBL_HLE_SERVICE_CPUSET) &&
+           gbl_test_hle_provider_case("none", GBL_RUNNER_HLE_PROVIDER_OK,
+                                      0u) &&
+           gbl_test_hle_provider_case("project-stub",
+                                      GBL_RUNNER_HLE_PROVIDER_OK, 0u) &&
+           gbl_test_hle_provider_case(replacement,
+                                      GBL_RUNNER_HLE_PROVIDER_OK, 0u) &&
+           gbl_test_hle_provider_case(official,
+                                      GBL_RUNNER_HLE_PROVIDER_OK, 0u) &&
+           gbl_test_hle_provider_case("", GBL_RUNNER_HLE_PROVIDER_OK, 0u) &&
+           gbl_test_hle_provider_case(NULL, GBL_RUNNER_HLE_PROVIDER_OK, 0u) &&
+           gbl_test_hle_provider_case("xhle:cpuset",
+                                      GBL_RUNNER_HLE_PROVIDER_OK, 0u) &&
+           gbl_test_hle_provider_case("hle:unknown",
+                                      GBL_RUNNER_HLE_PROVIDER_UNKNOWN, 0u) &&
+           gbl_test_hle_provider_case("hle:cpuset,unknown",
+                                      GBL_RUNNER_HLE_PROVIDER_UNKNOWN, 0u) &&
+           gbl_test_hle_provider_case("hle:",
+                                      GBL_RUNNER_HLE_PROVIDER_MALFORMED, 0u) &&
+           gbl_test_hle_provider_case("hle:cpuset,",
+                                      GBL_RUNNER_HLE_PROVIDER_MALFORMED, 0u) &&
+           gbl_test_hle_provider_case("hle:cpuset,,halt",
+                                      GBL_RUNNER_HLE_PROVIDER_MALFORMED, 0u) &&
+           gbl_test_hle_provider_case("hle:cpuset-extra",
+                                      GBL_RUNNER_HLE_PROVIDER_MALFORMED, 0u) &&
+           gbl_test_hle_provider_case("hle:a,b,c,d,e,f,g",
+                                      GBL_RUNNER_HLE_PROVIDER_TOO_MANY, 0u) &&
+           gbl_runner_hle_mask_from_provider("hle:cpuset", NULL) ==
+               GBL_RUNNER_HLE_PROVIDER_MALFORMED;
 }
 
 static bool gbl_test_runner_hle_dispatch(const char *fixture_directory,
@@ -5639,7 +5697,7 @@ static bool gbl_test_runner_hle_dispatch(const char *fixture_directory,
     char directory[GBL_RUNNER_TEST_PATH_CAPACITY];
     char rom_path[GBL_RUNNER_TEST_PATH_CAPACITY];
     char cpuset_path[GBL_RUNNER_TEST_PATH_CAPACITY];
-    char unknown_path[GBL_RUNNER_TEST_PATH_CAPACITY];
+    char none_path[GBL_RUNNER_TEST_PATH_CAPACITY];
     gbl_runner_result result;
     bool okay;
 
@@ -5652,12 +5710,12 @@ static bool gbl_test_runner_hle_dispatch(const char *fixture_directory,
             directory, "hle-cpuset.json",
             "{\"bios_provider\":\"hle:cpuset\"}") ||
         !gbl_test_write_profile_text(
-            directory, "hle-unknown.json",
-            "{\"bios_provider\":\"hle:unknown\"}") ||
+            directory, "hle-none.json",
+            "{\"bios_provider\":\"none\"}") ||
         !gbl_test_path(cpuset_path, sizeof cpuset_path, directory,
                        "hle-cpuset.json") ||
-        !gbl_test_path(unknown_path, sizeof unknown_path, directory,
-                       "hle-unknown.json")) {
+        !gbl_test_path(none_path, sizeof none_path, directory,
+                       "hle-none.json")) {
         return false;
     }
 
@@ -5672,11 +5730,11 @@ static bool gbl_test_runner_hle_dispatch(const char *fixture_directory,
            strcmp(result.termination, "unsupported-hle-swi") == 0;
     gbl_runner_result_dispose(&result);
 
-    /* hle:unknown maps to a zero mask: HLE stays off and the same ROM stops on
+    /* A grammar-valid mask-0 provider leaves HLE off: the same ROM stops on
      * the unchanged no-BIOS path. */
     memset(&result, 0, sizeof result);
     okay = okay &&
-           gbl_test_profile_execute(rom_path, NULL, unknown_path, &result) ==
+           gbl_test_profile_execute(rom_path, NULL, none_path, &result) ==
                GBL_RUNNER_GUEST_STOP &&
            result.status == GBL_RUNNER_GUEST_STOP && result.ran &&
            strcmp(result.reason, "no-bios-swi") == 0 &&
@@ -6277,10 +6335,10 @@ static bool gbl_test_execute_all(const char *fixture_directory,
         "profile reader validates only bios_provider and refuses malformed, missing, unreadable, and oversized inputs");
     gbl_test_case(
         gbl_test_hle_mask_mapping(),
-        "exact hle:cpuset provider enables only the cpuset mask bit");
+        "bounded provider list maps names to mask bits and refuses unknown or malformed tokens");
     gbl_test_case(
         gbl_test_runner_hle_dispatch(fixture_directory, scratch_directory),
-        "hle:cpuset reaches unsupported-hle-swi while hle:unknown stays no-bios-swi");
+        "hle:cpuset reaches unsupported-hle-swi while a mask-0 provider stays no-bios-swi");
     gbl_test_case(
         gbl_test_runner_hle_cpuset(fixture_directory, scratch_directory),
         "owned ARM EF0B0000 CpuSet copy+fill passes under hle:cpuset and stops no-bios-swi without a profile");

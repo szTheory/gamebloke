@@ -266,11 +266,23 @@ void gbl_runner_classify_guest_stop(gbl_runner_result *result,
                                     const gbl_machine *machine,
                                     gbl_run_reason reason);
 
-/* Internal host-test seam for the profile-to-HLE-mask mapping. Returns the
- * service mask for an exact `hle:cpuset` provider token and zero for every
- * other provider (none, project-stub, empty, or any other hle: name). This is
- * not a stable embedding ABI. */
-uint32_t gbl_runner_hle_mask_from_provider(const char *provider);
+typedef enum gbl_runner_hle_provider_status {
+    GBL_RUNNER_HLE_PROVIDER_OK = 0,
+    GBL_RUNNER_HLE_PROVIDER_UNKNOWN = 1,
+    GBL_RUNNER_HLE_PROVIDER_MALFORMED = 2,
+    GBL_RUNNER_HLE_PROVIDER_TOO_MANY = 3
+} gbl_runner_hle_provider_status;
+
+/* Internal host-test seam for the profile-to-HLE-mask mapping. Parses a bounded
+ * comma-separated `hle:` provider list into the service mask. Returns OK with
+ * mask 0 for `none`, `project-stub`, `replacement:*`, `user-official@*`, the
+ * empty string, NULL, and any provider that does not begin with `hle:`. An
+ * `hle:` list with an unknown name returns UNKNOWN; an empty or invalid token
+ * returns MALFORMED; more than six tokens returns TOO_MANY. A NULL mask_out is
+ * MALFORMED. On any non-OK status the mask is left at 0. This is not a stable
+ * embedding ABI. */
+gbl_runner_hle_provider_status gbl_runner_hle_mask_from_provider(
+    const char *provider, uint32_t *mask_out);
 
 /* Writes one gamebloke.result/1 JSON object followed by one newline. */
 bool gbl_runner_write_json(FILE *output, const gbl_runner_result *result);
