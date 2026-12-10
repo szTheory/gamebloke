@@ -18,10 +18,30 @@ from typing import Dict, List, Optional, Sequence, Tuple
 DECISION_NAME = "45-G4-DECISION.md"
 IDENTITY_NAME = "45-SWI-0B-IDENTITY.md"
 PHASE_DIR = "45-authority-service-identity-and-profile-contract"
-DEFAULT_RECORDS_DIR = (
-    Path(__file__).resolve().parents[2]
-    / ".planning" / "workstreams" / "bios-less-service-path" / "phases" / PHASE_DIR
-)
+
+
+def _resolve_phase_dir(phase_dir: str) -> Path:
+    """Follow the phase directory into the archived milestone tree when moved.
+
+    The milestone close-out archives `phases/<dir>` under
+    `milestones/<milestone>-phases/<dir>`. Resolve the active location first,
+    then the single archived match, so the gate keeps pinning the real records
+    instead of a path the archive removed.
+    """
+    workstream = (
+        Path(__file__).resolve().parents[2]
+        / ".planning" / "workstreams" / "bios-less-service-path"
+    )
+    active = workstream / "phases" / phase_dir
+    if active.is_dir():
+        return active
+    archived = sorted((workstream / "milestones").glob(f"*-phases/{phase_dir}"))
+    if len(archived) == 1:
+        return archived[0]
+    return active
+
+
+DEFAULT_RECORDS_DIR = _resolve_phase_dir(PHASE_DIR)
 
 DECISION_KEYS = ("schema", "gate", "gate_class", "decision", "status", "decided_by",
                  "decided_at")

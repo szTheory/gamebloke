@@ -18,11 +18,30 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 REPLAY_NAME = "48-REPLAY.md"
 PHASE_DIR = "48-golden-sun-route-replay-local-private"
-DEFAULT_REPLAY_PATH = (
-    Path(__file__).resolve().parents[2]
-    / ".planning" / "workstreams" / "bios-less-service-path" / "phases" / PHASE_DIR
-    / REPLAY_NAME
-)
+
+
+def _resolve_phase_dir(phase_dir: str) -> Path:
+    """Follow the phase directory into the archived milestone tree when moved.
+
+    The milestone close-out archives `phases/<dir>` under
+    `milestones/<milestone>-phases/<dir>`. Resolve the active location first,
+    then the single archived match, so the gate keeps pinning the real record
+    instead of a path the archive removed.
+    """
+    workstream = (
+        Path(__file__).resolve().parents[2]
+        / ".planning" / "workstreams" / "bios-less-service-path"
+    )
+    active = workstream / "phases" / phase_dir
+    if active.is_dir():
+        return active
+    archived = sorted((workstream / "milestones").glob(f"*-phases/{phase_dir}"))
+    if len(archived) == 1:
+        return archived[0]
+    return active
+
+
+DEFAULT_REPLAY_PATH = _resolve_phase_dir(PHASE_DIR) / REPLAY_NAME
 
 REQUIRED_KEYS = (
     "schema", "phase", "rom_file", "profile", "bios_provider", "input_timeline",
