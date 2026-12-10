@@ -102,6 +102,11 @@ class ReplayRecordTests(unittest.TestCase):
         findings = replay.check_replay(text)
         self.assertTrue(any("stop_reason" in finding for finding in findings))
 
+    def test_valid_but_wrong_stop_token_is_reported(self) -> None:
+        text = edit(real(), "stop_reason: no-bios-irq", "stop_reason: fake-stop")
+        findings = replay.check_replay(text)
+        self.assertTrue(any("stop_reason" in finding for finding in findings))
+
     def test_present_digest_is_reported(self) -> None:
         text = edit(real(), "rom_digest: omitted", "rom_digest: " + "0" * 40)
         findings = replay.check_replay(text)

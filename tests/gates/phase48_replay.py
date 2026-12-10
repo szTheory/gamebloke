@@ -41,6 +41,8 @@ REQUIRED_VALUES = (
     ("input_timeline", "script-zero-events"),
     ("loader_admission", "admitted"),
     ("status", "GUEST_STOP"),
+    ("stop_reason", "no-bios-irq"),
+    ("termination", "no-bios-irq"),
     ("frame_state", "valid"),
     ("frame_reason", "none"),
     ("save_access", "none-observed"),
