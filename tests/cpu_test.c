@@ -19006,6 +19006,100 @@ static void test_hle_irq_round_trip(void)
     gbl_machine_dispose(&machine);
 }
 
+/* Load a synthetic ARM image, apply the project-selected HLE boot state, install
+ * `service_mask`, and stage an EWRAM wait handler with its pointer word at
+ * 0x03007FFC. The handler increments the counter at r12 (0x02000100), stores the
+ * serviced halfword into the guest flag word at 0x03007FF8, acknowledges IF at
+ * 0x04000202, and returns through BX LR. IF/IE/IME are cleared so a test can
+ * control exactly when an interrupt becomes pending; the pipeline is primed at
+ * 0x08000000 with `swi_word` followed by a no-op. */
+static bool prepare_hle_wait_machine(gbl_machine *machine,
+                                     uint8_t image[TEST_IMAGE_SIZE],
+                                     uint32_t service_mask,
+                                     uint32_t swi_word)
+{
+    const uint32_t handler_words[] = {
+        UINT32_C(0xE59C0000), /* LDR  r0, [r12] */
+        UINT32_C(0xE2800001), /* ADD  r0, r0, #1 */
+        UINT32_C(0xE58C0000), /* STR  r0, [r12] */
+        UINT32_C(0xE3A01403), /* MOV  r1, #0x03000000 */
+        UINT32_C(0xE2811C7F), /* ADD  r1, r1, #0x7F00 */
+        UINT32_C(0xE28110F8), /* ADD  r1, r1, #0xF8 */
+        UINT32_C(0xE3A02001), /* MOV  r2, #1 */
+        UINT32_C(0xE1C120B0), /* STRH r2, [r1] */
+        UINT32_C(0xE3A03301), /* MOV  r3, #0x04000000 */
+        UINT32_C(0xE2833C02), /* ADD  r3, r3, #0x200 */
+        UINT32_C(0xE2833002), /* ADD  r3, r3, #0x02 */
+        UINT32_C(0xE1C320B0), /* STRH r2, [r3] */
+        UINT32_C(0xE12FFF1E)  /* BX   LR */
+    };
+    size_t index;
+
+    make_empty_image(image);
+    write_word(image, 0x00u, swi_word);
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    if (!machine_load(machine, image)) {
+        return false;
+    }
+    if (gbl_machine_apply_hle_boot_state(machine) != GBL_TIME_STATUS_OK ||
+        gbl_machine_set_hle_services(machine, service_mask) !=
+            GBL_TIME_STATUS_OK) {
+        return false;
+    }
+    for (index = 0u; index < sizeof(handler_words) / sizeof(handler_words[0]);
+         ++index) {
+        write_word(machine->ewram, index * 4u, handler_words[index]);
+    }
+    write_word(machine->iwram, 0x7FFCu, UINT32_C(0x02000000));
+    machine->cpu.execution_address = UINT32_C(0x08000000);
+    machine->cpu.cpsr = TEST_CPSR_SYSTEM;
+    machine->cpu.pipeline[0] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x08000000), swi_word, 4u, true
+    };
+    machine->cpu.pipeline[1] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x08000004), UINT32_C(0xE1A00000), 4u, true
+    };
+    machine->cpu.next_fetch_sequential = true;
+    machine->cpu.usr_r8_14[4] = UINT32_C(0x02000100); /* r12: counter address */
+    machine->interrupt_flags = 0u;
+    machine->interrupt_enable = 0u;
+    machine->interrupt_master_enable = 0u;
+    return true;
+}
+
+static void test_hle_halt_round_trip(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    gbl_run_result resumed = { 0 };
+    bool prepared = prepare_hle_wait_machine(
+        &machine, image, GBL_HLE_SERVICE_HALT, UINT32_C(0xEF020000));
+
+    test_case(prepared,
+              "HLE halt fixture loads, applies the boot state, and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.power_state == GBL_MACHINE_POWER_HALTED &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == 1u &&
+                  machine.cpu.execution_address == UINT32_C(0x08000004) &&
+                  !machine.cpu.stopped,
+              "Halt enters HALTED when no interrupt is pending and retires exactly one instruction");
+    machine.interrupt_flags = UINT16_C(0x0008);
+    machine.interrupt_enable = UINT16_C(0x0008);
+    machine.cpu.cpsr = TEST_CPSR_SYSTEM | UINT32_C(0x00000080);
+    test_case(run_units(&machine, UINT64_C(64), 2u, &resumed) &&
+                  machine.power_state == GBL_MACHINE_POWER_RUNNING &&
+                  resumed.power_cause == GBL_CPU_POWER_CAUSE_WAKE_PENDING &&
+                  machine.interrupt_flags == UINT16_C(0x0008),
+              "a pending (IE & IF) wakes HALTED with IME=0 and CPSR.I=1, leaving IF unchanged");
+    gbl_machine_dispose(&machine);
+}
+
 static bool run_hle_irq_mask_control(gbl_machine *machine, uint32_t mask)
 {
     gbl_run_result result = { 0 };
@@ -20324,6 +20418,9 @@ static const cpu_test_function hle_determinism_functions[] = {
 };static const cpu_test_function hle_determinism_mutated_functions[] = {
     test_hle_determinism_mutated
 };
+static const cpu_test_function hle_wait_functions[] = {
+    test_hle_halt_round_trip
+};
 
 static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("unit_boundaries", 66u, unit_boundaries_functions),
@@ -20386,6 +20483,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
     CPU_TEST_GROUP("hle", 95u, hle_functions),
     CPU_TEST_GROUP("hle.irq", 52u, hle_irq_functions),
+    CPU_TEST_GROUP("hle.wait", 3u, hle_wait_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,

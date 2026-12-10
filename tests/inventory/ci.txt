@@ -126,6 +126,7 @@ cpu.exceptions core,cpu,unit
 cpu.hle core,cpu,unit
 cpu.hle.determinism core,cpu,unit
 cpu.hle.irq core,cpu,unit
+cpu.hle.wait core,cpu,unit
 cpu.irq.boundary core,cpu,unit
 cpu.irq.refusal core,cpu,unit
 cpu.isa_classification core,cpu,unit

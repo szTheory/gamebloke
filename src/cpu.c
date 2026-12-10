@@ -138,10 +138,32 @@ typedef enum gbl_cpu_pc_read_context {
     GBL_CPU_PC_READ_THUMB_ALIGNED_ADDRESS = 3
 } gbl_cpu_pc_read_context;
 
+/* Registry planner tags. `cpuset` names the implemented CpuSet SWI planner,
+ * `irq` names the asynchronous boundary planner, `halt` names the Halt SWI
+ * planner, and `none` marks a registered-but-unimplemented service, which
+ * takes a named terminal stop instead of a real planner. The lowercase
+ * aliases let the registry tag token-paste to an enum value. */
+typedef enum gbl_hle_planner {
+    GBL_HLE_PLANNER_NONE = 0,
+    GBL_HLE_PLANNER_CPUSET = 1,
+    GBL_HLE_PLANNER_IRQ = 2,
+    GBL_HLE_PLANNER_HALT = 3,
+    GBL_HLE_PLANNER_INTRWAIT = 4,
+    GBL_HLE_PLANNER_VBLANKINTRWAIT = 5
+} gbl_hle_planner;
+
+#define GBL_HLE_PLANNER_none GBL_HLE_PLANNER_NONE
+#define GBL_HLE_PLANNER_cpuset GBL_HLE_PLANNER_CPUSET
+#define GBL_HLE_PLANNER_irq GBL_HLE_PLANNER_IRQ
+#define GBL_HLE_PLANNER_halt GBL_HLE_PLANNER_HALT
+#define GBL_HLE_PLANNER_intrwait GBL_HLE_PLANNER_INTRWAIT
+#define GBL_HLE_PLANNER_vblankintrwait GBL_HLE_PLANNER_VBLANKINTRWAIT
+
 /* CpuSet plan: decoded control word plus the source/destination registers.
  * Filled at decode (plan) time so the guard and cycle policy are decided
  * before any memory effect; embedded in the ephemeral unit. */
 typedef struct gbl_hle_plan {
+    gbl_hle_planner planner;
     uint32_t source_address;
     uint32_t destination_address;
     uint32_t count;
@@ -2525,20 +2547,6 @@ static bool gbl_cpu_prepare_thumb_multiple_transfer(
     return true;
 }
 
-/* Registry planner tags. `cpuset` names the implemented SWI planner, `irq`
- * names the asynchronous boundary planner, and `none` marks a
- * registered-but-unimplemented service, which takes a named terminal stop
- * instead of a real planner. */
-typedef enum gbl_hle_planner {
-    GBL_HLE_PLANNER_NONE = 0,
-    GBL_HLE_PLANNER_CPUSET = 1,
-    GBL_HLE_PLANNER_IRQ = 2
-} gbl_hle_planner;
-
-#define GBL_HLE_PLANNER_none GBL_HLE_PLANNER_NONE
-#define GBL_HLE_PLANNER_cpuset GBL_HLE_PLANNER_CPUSET
-#define GBL_HLE_PLANNER_irq GBL_HLE_PLANNER_IRQ
-
 /* Closed-registry lookup: returns the mask bit for a service number, or 0 when
  * the service is not registered. The registry is the only source of service
  * numbers; an unknown SWI never maps to a bit. An `irq` row carries
@@ -2582,6 +2590,7 @@ static bool gbl_cpu_hle_plan_cpuset(gbl_machine *machine,
 {
     const gbl_cpu_state *cpu = &machine->cpu;
     gbl_hle_plan *plan = &unit->hle_plan;
+    plan->planner = GBL_HLE_PLANNER_CPUSET;
     const uint32_t source = gbl_cpu_read_register(
         cpu, (uint8_t)0u, unit->instruction_address,
         GBL_CPU_PC_READ_NORMAL);
@@ -2656,6 +2665,20 @@ static bool gbl_cpu_hle_plan_cpuset(gbl_machine *machine,
             return false;
         }
     }
+    return true;
+}
+
+/* Plan the Halt service: tag the unit, charge the fixed dispatch, and let the
+ * normal sequential fetch retire the SWI. It reads no guest registers and
+ * schedules no memory or register effects; the power-state transition happens
+ * at commit time in gbl_cpu_hle_swi_execute_halt. */
+static bool gbl_cpu_hle_plan_halt(gbl_machine *machine, gbl_cpu_unit *unit)
+{
+    gbl_hle_plan *plan = &unit->hle_plan;
+
+    (void)machine;
+    plan->planner = GBL_HLE_PLANNER_HALT;
+    unit->hle_internal_cycles = GBL_HLE_DISPATCH_CYCLES;
     return true;
 }
 
@@ -2987,6 +3010,20 @@ static bool gbl_cpu_dispatch_swi(gbl_machine *machine, gbl_cpu_unit *unit,
         case GBL_HLE_PLANNER_CPUSET:
             unit->kind = GBL_CPU_UNIT_HLE_SWI;
             if (!gbl_cpu_hle_plan_cpuset(machine, unit)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+                return true;
+            }
+            /* A tripped guard is planned as a terminal HLE stop with no
+             * fetch. */
+            if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
+                !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
+                                                   thumb)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+            }
+            return true;
+        case GBL_HLE_PLANNER_HALT:
+            unit->kind = GBL_CPU_UNIT_HLE_SWI;
+            if (!gbl_cpu_hle_plan_halt(machine, unit)) {
                 unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
                 return true;
             }
@@ -5369,7 +5406,7 @@ static bool gbl_cpu_wait_halted(gbl_machine *machine, uint64_t remaining,
  * that fetch goes through gbl_bus_read_role, which clears the flag. Source
  * reads sample the HLE-charge-time preview, not the end-of-unit projection, so
  * time-dependent I/O sees the documented completion point. */
-static bool gbl_cpu_hle_swi_execute(
+static bool gbl_cpu_hle_swi_execute_cpuset(
     gbl_machine *machine, const gbl_cpu_unit *unit,
     const gbl_machine_time_preview *time_preview)
 {
@@ -5450,6 +5487,45 @@ static bool gbl_cpu_hle_swi_execute(
      * sequential DMA stream (gbl_bus_read_role clears it), so no clear here. */
     machine->open_bus = open_bus;
     return true;
+}
+
+/* Commit the Halt service. The wake condition is the existing HALTED power
+ * state's `(IF & IE) != 0` pending path, which ignores IME and CPSR.I. When no
+ * interrupt is pending, enter HALTED and let the run loop's wait path own the
+ * wake; when one is already pending, return immediately and leave the machine
+ * RUNNING. IF, IE, IME, and CPSR are never modified here. */
+static bool gbl_cpu_hle_swi_execute_halt(gbl_machine *machine)
+{
+    const uint16_t pending = (uint16_t)(machine->interrupt_flags &
+                                        machine->interrupt_enable &
+                                        UINT16_C(0x3FFF));
+
+    if (pending == 0u) {
+        machine->power_state = GBL_MACHINE_POWER_HALTED;
+    }
+    return true;
+}
+
+/* Commit-time HLE SWI dispatcher: route each unit to the executor for the
+ * planner tag recorded in its plan. The CpuSet body is unchanged behind this
+ * seam; an unplanned or async tag is refused rather than mis-executed. */
+static bool gbl_cpu_hle_swi_execute(
+    gbl_machine *machine, const gbl_cpu_unit *unit,
+    const gbl_machine_time_preview *time_preview)
+{
+    if (machine == NULL || unit == NULL || time_preview == NULL) {
+        return false;
+    }
+    switch (unit->hle_plan.planner) {
+    case GBL_HLE_PLANNER_CPUSET:
+        return gbl_cpu_hle_swi_execute_cpuset(machine, unit, time_preview);
+    case GBL_HLE_PLANNER_HALT:
+        return gbl_cpu_hle_swi_execute_halt(machine);
+    case GBL_HLE_PLANNER_NONE:
+    case GBL_HLE_PLANNER_IRQ:
+    default:
+        return false;
+    }
 }
 
 gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
