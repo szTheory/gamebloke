@@ -140,6 +140,20 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(replay.main([str(path)]), 2)
             self.assertIn("phase48-replay:", err.getvalue())
 
+    def test_main_redacts_present_digest_from_stderr(self) -> None:
+        digest = "deadbeef" * 8
+        with tempfile.TemporaryDirectory(prefix="gamebloke-p48-replay-") as tmp:
+            path = Path(tmp) / replay.REPLAY_NAME
+            path.write_text(
+                edit(real(), "rom_digest: omitted", "rom_digest: " + digest),
+                encoding="utf-8")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(replay.main([str(path)]), 2)
+            output = err.getvalue()
+            self.assertIn("rom_digest", output)
+            self.assertNotIn(digest, output)
+
     def test_main_passes_on_a_clean_copy(self) -> None:
         with tempfile.TemporaryDirectory(prefix="gamebloke-p48-replay-") as tmp:
             path = Path(tmp) / replay.REPLAY_NAME

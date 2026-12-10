@@ -100,6 +100,19 @@ def normalize(text: str) -> str:
     return " ".join(text.split())
 
 
+def describe(value: str) -> str:
+    """Quote a header value for a finding, redacting anything the gate forbids.
+
+    A wrong-value finding must never republish the content the forbidden patterns
+    exist to keep private (for example the ROM SHA-256), because CI captures
+    stderr in public logs.
+    """
+    for pattern, _label in FORBIDDEN_PATTERNS:
+        if pattern.search(value):
+            return "<redacted>"
+    return repr(value)
+
+
 def parse_frontmatter(text: str) -> Tuple[Dict[str, str], List[str]]:
     """Return the header mapping and its key order, or refuse a malformed header."""
     if not text.endswith("\n"):
@@ -146,8 +159,12 @@ def check_replay(text: str) -> List[str]:
 
     for key, value in REQUIRED_VALUES:
         if key in header and header[key] != value:
-            findings.append("%s: %s is %r, expected %r"
-                            % (REPLAY_NAME, key, header[key], value))
+            if key == "rom_digest":
+                findings.append("%s: %s is present; it must be omitted (expected %r)"
+                                % (REPLAY_NAME, key, value))
+            else:
+                findings.append("%s: %s is %s, expected %r"
+                                % (REPLAY_NAME, key, describe(header[key]), value))
 
     build_commit = header.get("build_commit", "")
     if not BUILD_COMMIT_RE.match(build_commit):
