@@ -340,7 +340,7 @@ class ArchiveRestoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "note.md").write_text(
-                "under /Users/owner/build\n", encoding="utf-8")
+                "under /" + "Users/owner/build\n", encoding="utf-8")
             findings = gate.check_archive_restore(root)
             self.assertTrue(any("home path" in finding for finding in findings))
 

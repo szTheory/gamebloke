@@ -62,7 +62,9 @@ release, and it does not declare the milestone complete while HLE-25 is open.
 - `gh release view v15.0` → exit 1 (`release not found`); no v15.0 release
   exists.
 - `gh release list --limit 100` → empty; no v15 release row exists.
-- This milestone close-out creates no tag and no release.
+- This milestone close-out creates no tag and no release. A later,
+  owner-authorized commit (`9bea4302`) published the separate software
+  prerelease `v0.1.0-alpha.1`; no `v15*` tag or v15.0 release exists.
 
 ## Preserved `agb` v16 evidence
 
@@ -97,8 +99,9 @@ or private path are tracked.
 - The real-time target and regression bar remain an open owner gate.
 - Filing the libfuturo extension request remains an open owner gate (external
   publication).
-- The license and publication gate remains open; the repository has no root
-  LICENSE.
+- The license and publication gate was resolved by the owner after this
+  close-out: the repository now carries the Apache-2.0 root `LICENSE` and the
+  `v0.1.0-alpha.1` core prerelease (commit `9bea4302`).
 - The Phase 54 replay commercial-title filename policy remains an open question.
 
 ## Scope

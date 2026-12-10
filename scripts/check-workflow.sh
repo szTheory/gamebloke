@@ -31,7 +31,8 @@
 #   workflow: no-timeout: <job>              job without timeout-minutes
 #   workflow: permissions                    top-level permissions not exactly contents: read
 #   workflow: job-permissions: <job>         job-level permissions beyond contents: read and
-#                                            pull-requests: read (or `{}`)
+#                                            pull-requests: read (or `{}`); release.yml's
+#                                            linux-x86_64 job may also hold contents: write
 #   workflow: missing-ci-yml                 no argument given and .github/workflows/ci.yml is absent
 #   workflow: persist-credentials: <line>    checkout without persist-credentials: false
 #   workflow: full-history-required: <job>  admitted build/ASan/diagnostics checkout without fetch-depth: 0
@@ -110,6 +111,10 @@ function strip_comment(s,   i, n, ch, q) {
 
 BEGIN {
   heavy["build"] = 1; heavy["asan"] = 1; heavy["hygiene"] = 1; heavy["diagnostics"] = 1
+  # release.yml is the one workflow that publishes, so its single job may hold
+  # contents: write. The top-level default still has to be contents: read and
+  # no other job may escalate.
+  release = (fname == "release.yml")
   # The only run lines a heavy job may have besides `cmake --workflow --preset
   # <name>`: the pinned package or host-tool setup guards.
   setup_re = "^dpkg -s [a-z0-9.+ -]+ >/dev/null 2>&1 \\|\\| \\{ sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y [a-z0-9.+ -]+; \\}$"
@@ -221,7 +226,9 @@ BEGIN {
       } else if (permcol != "") {
         pl = t
         gsub(/[ \t]+/, " ", pl)
-        if (pl != "contents: read" && pl != "pull-requests: read") jperm_bad[permcol] = 1
+        if (pl != "contents: read" && pl != "pull-requests: read" &&
+            !(release && permcol == "linux-x86_64" && pl == "contents: write"))
+          jperm_bad[permcol] = 1
       }
     }
   }

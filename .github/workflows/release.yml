@@ -15,7 +15,7 @@ on:
         required: true
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -25,6 +25,8 @@ jobs:
   linux-x86_64:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,8 +46,9 @@ jobs:
             --output-on-failure
 
       - name: Package
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
           sh scripts/package-libretro-release.sh build/ci dist "$TAG"
 
       - name: Verify the Linux x86_64 artifact
@@ -55,8 +58,9 @@ jobs:
           (cd dist && sha256sum -c SHA256SUMS)
 
       - name: Write release notes
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
           REVISION=$(git rev-parse HEAD)
           cat > /tmp/release-notes.md <<EOF
           # Gamebloke $TAG — experimental GBA Libretro core (Linux x86_64)
@@ -117,8 +121,8 @@ jobs:
       - name: Publish prerelease
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/gamebloke_libretro.so \
               dist/gamebloke_libretro.info dist/SHA256SUMS dist/BUILD-INFO.txt --clobber
