@@ -84,7 +84,7 @@ and the relocation assertion together.
 
 ## Project Constraints (from CLAUDE.md)
 
-`/Users/jon/projects/gamebloke/.claude/CLAUDE.md` defers to the root `AGENTS.md`. The
+the project `.claude/CLAUDE.md` defers to the root `AGENTS.md`. The
 actionable directives that constrain this phase:
 
 - **Rights:** Do not put commercial ROMs, Nintendo BIOS bytes, private saves,
@@ -218,7 +218,7 @@ src/
 include/gamebloke/
 ├── gamebloke.h           # new stop reason + mask bit already exists
 runner/
-├── run.c                 # new stop-reason token: hle-cpufastset-guard
+├── run.c                 # new stop-reason name hle-cpufastset-guard
 tests/
 ├── cpu_test.c            # hle.cpufastset selector + tests; remove named-stop test
 ├── runner_test.c         # update EF0C0000 stop expectation; add guard token

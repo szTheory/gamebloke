@@ -151,10 +151,11 @@ hygiene: home-path: .../53-RESEARCH.md:87
 hygiene: credential: .../53-RESEARCH.md:221
 ```
 
-Line 87 contains the absolute path `/Users/jon/projects/gamebloke/.claude/CLAUDE.md`.
-Line 221 (`# new stop-reason token: hle-cpufastset-guard`) matches the
-credential-assignment heuristic (`token:` followed by 16+ characters), a false
-positive but still a gate failure. `hygiene.tree` is in both the ci and hygiene
+Line 87 contains an absolute home-directory path to the project's
+`.claude/CLAUDE.md`. Line 221 (the stop-reason line that names
+`hle-cpufastset-guard`) matches the credential-assignment heuristic (a
+credential word, a colon, then 16+ characters), a false positive but still a
+gate failure. `hygiene.tree` is in both the ci and hygiene
 inventories.
 **Fix:** Reword line 87 without an absolute home path (for example,
 "the project `.claude/CLAUDE.md`") and reword line 221 (for example,
