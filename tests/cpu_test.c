@@ -17807,6 +17807,943 @@ static void test_dma_waitcnt_quote_agreement(void)
     gbl_machine_dispose(&machine);
 }
 
+static void test_hle_setter_refusal(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    bool loaded;
+
+    make_empty_image(image);
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "HLE setter test image loads through the canonical ROM bus");
+    if (!loaded) {
+        return;
+    }
+    test_case(machine.hle_service_mask == 0u,
+              "HLE mask starts cleared after machine load");
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_CPUSET) ==
+                  GBL_TIME_STATUS_OK &&
+                  machine.hle_service_mask == GBL_HLE_SERVICE_CPUSET,
+              "HLE setter accepts the registered cpuset mask bit");
+    test_case(gbl_machine_set_hle_services(
+                  &machine,
+                  GBL_HLE_SERVICE_MASK_ALL | UINT32_C(0x80000000)) ==
+                  GBL_TIME_STATUS_INVALID_ARGUMENT &&
+                  machine.hle_service_mask == GBL_HLE_SERVICE_CPUSET,
+              "HLE setter refuses an unknown mask bit without mutation");
+    test_case(gbl_machine_set_hle_services(&machine, 0u) ==
+                  GBL_TIME_STATUS_OK &&
+                  machine.hle_service_mask == 0u,
+              "HLE setter accepts zero to restore the no-BIOS path");
+    test_case(gbl_machine_set_hle_services(NULL, GBL_HLE_SERVICE_CPUSET) ==
+                  GBL_TIME_STATUS_INVALID_ARGUMENT,
+              "HLE setter refuses a null machine");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_thumb_cpuset_copy(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    gbl_trace_record records[8] = { { 0 } };
+    gbl_trace_buffer trace = { records, 8u, 0u, 0u };
+    const uint16_t program[2] = { UINT16_C(0xDF0B), UINT16_C(0x46C0) };
+    uint32_t svc_lr_before;
+    uint32_t spsr_before;
+    bool prepared;
+    bool ran;
+    bool saw_exception = false;
+    size_t index;
+
+    prepared = prepare_thumb_stream(&machine, image, UINT32_C(0x08000000),
+                                    TEST_CPSR_SYSTEM | TEST_CPSR_T, program,
+                                    2u);
+    test_case(prepared, "HLE Thumb SWI image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.ewram[0x10u] = 0x34u;
+    machine.ewram[0x11u] = 0x12u;
+    machine.cpu.r0_7[0] = UINT32_C(0x02000010);
+    machine.cpu.r0_7[1] = UINT32_C(0x03000020);
+    machine.cpu.r0_7[2] = UINT32_C(1); /* control: one 16-bit unit, copy */
+    svc_lr_before = machine.cpu.svc_r13_14[1];
+    spsr_before = machine.cpu.spsr[2];
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_CPUSET) ==
+                  GBL_TIME_STATUS_OK,
+              "HLE mask enables cpuset before the Thumb SWI");
+    ran = run_traced_units(&machine, UINT64_C(64), 2u,
+                           GBL_TRACE_CATEGORY_MASK, &trace, &result);
+    for (index = 0u; index < trace.count; ++index) {
+        if (records[index].category == GBL_TRACE_EXCEPTION) {
+            saw_exception = true;
+        }
+    }
+    test_case(ran && result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(2) &&
+                  !machine.cpu.stopped &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_NONE,
+              "Thumb DF0B retires as a sequential HLE unit and continues");
+    test_case(machine.iwram[0x20u] == 0x34u &&
+                  machine.iwram[0x21u] == 0x12u,
+              "CpuSet copies the 16-bit source unit into the destination");
+    test_case(!saw_exception &&
+                  machine.cpu.execution_address == UINT32_C(0x08000004),
+              "HLE SWI fetches the next instruction instead of vector 8");
+    test_case((machine.cpu.cpsr & TEST_CPSR_MODE_MASK) == TEST_CPSR_SYSTEM &&
+                  (machine.cpu.cpsr & TEST_CPSR_T) != 0u &&
+                  machine.cpu.svc_r13_14[1] == svc_lr_before &&
+                  machine.cpu.spsr[2] == spsr_before,
+              "HLE SWI leaves the mode, SVC bank, and SPSR unchanged");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_arm_dispatch(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    uint32_t svc_lr_before;
+    uint32_t spsr_before;
+    bool loaded;
+
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xE1A00000));
+    write_word(image, 0x04u, UINT32_C(0xEF0B0000));
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "ARM HLE image loads through the canonical ROM bus");
+    if (!loaded) {
+        return;
+    }
+    prepare_arm_instruction(&machine, UINT32_C(0xE1A00000),
+                            TEST_CPSR_SYSTEM);
+    machine.cpu.pipeline[1] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x08000004), UINT32_C(0xEF0B0000), 4u, true
+    };
+    machine.ewram[0x10u] = 0x78u;
+    machine.ewram[0x11u] = 0x56u;
+    machine.cpu.r0_7[0] = UINT32_C(0x02000010);
+    machine.cpu.r0_7[1] = UINT32_C(0x03000020);
+    machine.cpu.r0_7[2] = UINT32_C(1); /* control: one 16-bit unit, copy */
+    svc_lr_before = machine.cpu.svc_r13_14[1];
+    spsr_before = machine.cpu.spsr[2];
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_CPUSET) ==
+                  GBL_TIME_STATUS_OK,
+              "HLE mask enables cpuset before the ARM SWI");
+    test_case(run_units(&machine, UINT64_C(64), 2u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(2) &&
+                  !machine.cpu.stopped &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_NONE &&
+                  machine.cpu.execution_address == UINT32_C(0x08000008),
+              "ARM EF0B0000 dispatches to cpuset and returns to SWI PC plus four");
+    test_case(machine.iwram[0x20u] == 0x78u &&
+                  machine.iwram[0x21u] == 0x56u,
+              "ARM CpuSet copies the 16-bit source unit");
+    test_case((machine.cpu.cpsr & TEST_CPSR_T) == 0u &&
+                  (machine.cpu.cpsr & TEST_CPSR_MODE_MASK) ==
+                      TEST_CPSR_SYSTEM &&
+                  machine.cpu.svc_r13_14[1] == svc_lr_before &&
+                  machine.cpu.spsr[2] == spsr_before,
+              "ARM HLE SWI keeps the ARM ISA and leaves the SVC bank and SPSR");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_arm_unsupported_stop(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool loaded;
+
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xEF00000B));
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "ARM unsupported-SWI image loads");
+    if (!loaded) {
+        return;
+    }
+    prepare_arm_instruction(&machine, UINT32_C(0xEF00000B),
+                            TEST_CPSR_SYSTEM);
+    machine.iwram[0x20u] = 0xA5u;
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_CPUSET) ==
+                  GBL_TIME_STATUS_OK,
+              "HLE mask enables cpuset before the unregistered ARM SWI");
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 0u && result.instructions == 0u &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason ==
+                      GBL_CPU_STOP_UNSUPPORTED_HLE_SWI &&
+                  machine.cpu.execution_address == UINT32_C(0x08000000),
+              "ARM EF00000B stops unsupported-hle-swi at the SWI PC with zero cycles");
+    test_case(machine.iwram[0x20u] == 0xA5u,
+              "unsupported ARM SWI writes no memory");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_arm_condition_false_noop(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool loaded;
+
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0x0F0B0000));
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "condition-false ARM SWI image loads");
+    if (!loaded) {
+        return;
+    }
+    prepare_arm_instruction(&machine, UINT32_C(0x0F0B0000),
+                            TEST_CPSR_SYSTEM);
+    machine.iwram[0x20u] = 0xA5u;
+    machine.cpu.r0_7[0] = UINT32_C(0x02000010);
+    machine.cpu.r0_7[1] = UINT32_C(0x03000020);
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_CPUSET) ==
+                  GBL_TIME_STATUS_OK,
+              "HLE mask enables cpuset before the condition-false ARM SWI");
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  !machine.cpu.stopped &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_NONE &&
+                  machine.cpu.execution_address == UINT32_C(0x08000004),
+              "condition-false ARM SWI retires as a sequential no-op");
+    test_case(machine.iwram[0x20u] == 0xA5u,
+              "condition-false ARM SWI performs no CpuSet memory effect");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_mask_zero_no_bios_control(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool loaded;
+
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xEF0B0000));
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "mask-zero HLE control image loads");
+    if (!loaded) {
+        return;
+    }
+    prepare_arm_instruction(&machine, UINT32_C(0xEF0B0000),
+                            TEST_CPSR_SYSTEM);
+    test_case(machine.hle_service_mask == 0u,
+              "mask-zero control leaves HLE disabled");
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 1u && result.instructions == 1u &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_SWI_NO_BIOS &&
+                  machine.cpu.execution_address == UINT32_C(0x00000008) &&
+                  machine.cpu.last_exception.kind == GBL_EXCEPTION_SWI,
+              "mask-zero EF0B0000 keeps the no-BIOS SWI stop at vector 8");
+    gbl_machine_dispose(&machine);
+}
+
+/* Load an ARM EF0B0000 (SWI #0x0B0000 -> cpuset) image and prime r0/r1/r2.
+ * prepare_arm_instruction preloads the pipeline so one unit retires the SWI
+ * and the next instruction is fetched but not executed. */
+static bool hle_prepare_arm_cpuset(gbl_machine *machine,
+                                   uint8_t image[TEST_IMAGE_SIZE],
+                                   uint32_t r0, uint32_t r1, uint32_t r2,
+                                   uint32_t cpsr)
+{
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xEF0B0000));
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    if (!machine_load(machine, image)) {
+        return false;
+    }
+    prepare_arm_instruction(machine, UINT32_C(0xEF0B0000), cpsr);
+    machine->cpu.r0_7[0] = r0;
+    machine->cpu.r0_7[1] = r1;
+    machine->cpu.r0_7[2] = r2;
+    return gbl_machine_set_hle_services(machine,
+                                        GBL_HLE_SERVICE_CPUSET) ==
+           GBL_TIME_STATUS_OK;
+}
+
+static void test_hle_cpuset_16bit_copy(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+    uint32_t index;
+
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        UINT32_C(3), /* count 3, 16-bit, copy */
+        TEST_CPSR_SYSTEM | TEST_CPSR_N | TEST_CPSR_C);
+    test_case(prepared, "16-bit copy CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    for (index = 0u; index < 6u; ++index) {
+        machine.ewram[0x10u + index] = (uint8_t)(0x11u + index);
+    }
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(7) &&
+                  !machine.cpu.stopped,
+              "16-bit CpuSet copy charges 4 + 3 x 1 internal cycles once");
+    test_case(gbl_test_bytes_equal(&machine.iwram[0x20], &machine.ewram[0x10],
+                                   6u),
+              "16-bit CpuSet copy transfers count units in order");
+    test_case(machine.cpu.r0_7[3] == UINT32_C(0x170) &&
+                  machine.cpu.r0_7[0] == UINT32_C(0x02000010) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000020) &&
+                  machine.cpu.r0_7[2] == UINT32_C(3) &&
+                  (machine.cpu.cpsr & (TEST_CPSR_N | TEST_CPSR_C)) ==
+                      (TEST_CPSR_N | TEST_CPSR_C),
+              "16-bit copy sets r3=0x170, preserves r2/flags, leaves r0/r1");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpuset_io_destination_noop(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+    uint32_t dispcnt_before;
+    uint32_t ppu_dispcnt_before;
+
+    /* A CpuSet destination in the IO region is a documented project-selected
+     * no-op; 0x04000000/0x04000001 must not mutate DISPCNT or trip the unit
+     * time-preview consistency check. */
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x04000000),
+        UINT32_C(2), TEST_CPSR_SYSTEM);
+    test_case(prepared, "IO-destination CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.ewram[0x10u] = 0xFFu;
+    machine.ewram[0x11u] = 0xFFu;
+    machine.ewram[0x12u] = 0xFFu;
+    machine.ewram[0x13u] = 0xFFu;
+    dispcnt_before = machine.dispcnt;
+    ppu_dispcnt_before = machine.ppu.dispcnt;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  !machine.cpu.stopped &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_NONE,
+              "IO-destination CpuSet retires without an internal-error stop");
+    test_case(machine.dispcnt == dispcnt_before &&
+                  machine.ppu.dispcnt == ppu_dispcnt_before,
+              "IO-destination CpuSet leaves DISPCNT unchanged");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpuset_bus_side_effects(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        UINT32_C(2), TEST_CPSR_SYSTEM);
+    test_case(prepared, "bus-side-effect CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    /* Move the SWI to the last ROM word so its trailing fetch falls off the
+     * ROM tail and, like any fallback read, leaves the open-bus latch alone.
+     * That makes the HLE-published latch observable after the unit. */
+    machine.cpu.execution_address = UINT32_C(0x080000BC);
+    machine.cpu.pipeline[0] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x080000BC), UINT32_C(0xEF0B0000), 4u, true
+    };
+    machine.cpu.pipeline[1] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x080000C0), UINT32_C(0xE1A00000), 4u, true
+    };
+    machine.ewram[0x10u] = 0x11u;
+    machine.ewram[0x11u] = 0x22u;
+    machine.ewram[0x12u] = 0x33u;
+    machine.ewram[0x13u] = 0x44u;
+    machine.open_bus = UINT32_C(0xDEADBEEF);
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  gbl_test_bytes_equal(&machine.iwram[0x20],
+                                       &machine.ewram[0x10], 4u),
+              "bus-side-effect CpuSet still copies in order");
+    test_case(machine.open_bus == UINT32_C(0x44334433),
+              "HLE source reads chain the normal open-bus latch");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpuset_source_samples_charge_point(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    gbl_bus_result timer_write;
+    bool prepared;
+    uint32_t copied;
+
+    /* A time-dependent I/O source (timer 0 counter, divisor 1) must be sampled
+     * at the HLE-charge point, before the trailing fetch advances machine
+     * time. If the end-of-unit preview were used the copy would equal the
+     * counter at unit completion instead. */
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x04000100), UINT32_C(0x03000020),
+        UINT32_C(1), TEST_CPSR_SYSTEM);
+    test_case(prepared, "time-dependent-source CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    timer_write = gbl_bus_write(&machine, UINT32_C(0x04000102), 2u,
+                                GBL_BUS_CLASS_NONSEQUENTIAL,
+                                UINT32_C(0x0080));
+    test_case(timer_write.status == GBL_BUS_STATUS_OK,
+              "timer 0 enables with divisor 1 before the CpuSet");
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  !machine.cpu.stopped,
+              "time-dependent-source CpuSet retires");
+    copied = (uint32_t)machine.iwram[0x20] |
+             ((uint32_t)machine.iwram[0x21] << 8u);
+    {
+        gbl_machine_time_preview end_preview = { 0 };
+        uint32_t counter_at_end = 0u;
+
+        test_case(gbl_machine_prepare_time(&machine, machine.master_cycles,
+                                           &end_preview) ==
+                      GBL_TIME_STATUS_OK,
+                  "end-of-unit timer preview prepares");
+        counter_at_end =
+            (uint32_t)gbl_timer_read(&end_preview, UINT32_C(0x04000100)) |
+            ((uint32_t)gbl_timer_read(&end_preview,
+                                      UINT32_C(0x04000101))
+             << 8u);
+        test_case(copied > 0u && copied < counter_at_end,
+                  "HLE source read samples before the trailing fetch");
+    }
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpuset_32bit_copy(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+    uint32_t index;
+    const uint32_t control = UINT32_C(0x04000002); /* count 2, 32-bit copy */
+
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        control, TEST_CPSR_SYSTEM | TEST_CPSR_N | TEST_CPSR_C);
+    test_case(prepared, "32-bit copy CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    for (index = 0u; index < 8u; ++index) {
+        machine.ewram[0x10u + index] = (uint8_t)(0x21u + index);
+    }
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(8) &&
+                  !machine.cpu.stopped,
+              "32-bit CpuSet copy charges 4 + 2 x 2 internal cycles once");
+    test_case(gbl_test_bytes_equal(&machine.iwram[0x20], &machine.ewram[0x10],
+                                   8u),
+              "32-bit CpuSet copy transfers count word units in order");
+    test_case(machine.cpu.r0_7[3] == UINT32_C(0x170) &&
+                  machine.cpu.r0_7[0] == UINT32_C(0x02000018) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000028) &&
+                  machine.cpu.r0_7[2] == control &&
+                  (machine.cpu.cpsr & (TEST_CPSR_N | TEST_CPSR_C)) ==
+                      (TEST_CPSR_N | TEST_CPSR_C),
+              "32-bit copy advances r0/r1 past the region, preserving r2/flags");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpuset_16bit_fill(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+    const uint32_t control = UINT32_C(0x01000002); /* count 2, fill, 16-bit */
+    const uint8_t expected[4] = { 0xEFu, 0xBEu, 0xEFu, 0xBEu };
+
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        control, TEST_CPSR_SYSTEM);
+    test_case(prepared, "16-bit fill CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.ewram[0x10u] = 0xEFu;
+    machine.ewram[0x11u] = 0xBEu;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(6) &&
+                  !machine.cpu.stopped,
+              "16-bit CpuSet fill charges 4 + 2 x 1 internal cycles once");
+    test_case(gbl_test_bytes_equal(&machine.iwram[0x20], expected, 4u),
+              "16-bit CpuSet fill writes the fixed source unit count times");
+    test_case(machine.cpu.r0_7[3] == UINT32_C(0x170) &&
+                  machine.cpu.r0_7[0] == UINT32_C(0x02000010) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000020) &&
+                  machine.cpu.r0_7[2] == control,
+              "16-bit fill leaves r0/r1 unchanged (project-selected)");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpuset_32bit_fill(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+    const uint32_t control = UINT32_C(0x05000002); /* count 2, fill, 32-bit */
+    const uint8_t expected[8] = { 0xEFu, 0xBEu, 0xADu, 0xDEu,
+                                  0xEFu, 0xBEu, 0xADu, 0xDEu };
+
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        control, TEST_CPSR_SYSTEM);
+    test_case(prepared, "32-bit fill CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.ewram[0x10u] = 0xEFu;
+    machine.ewram[0x11u] = 0xBEu;
+    machine.ewram[0x12u] = 0xADu;
+    machine.ewram[0x13u] = 0xDEu;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(8) &&
+                  !machine.cpu.stopped,
+              "32-bit CpuSet fill charges 4 + 2 x 2 internal cycles once");
+    test_case(gbl_test_bytes_equal(&machine.iwram[0x20], expected, 8u),
+              "32-bit CpuSet fill writes the fixed word count times");
+    test_case(machine.cpu.r0_7[3] == UINT32_C(0x170) &&
+                  machine.cpu.r0_7[0] == UINT32_C(0x02000014) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000028) &&
+                  machine.cpu.r0_7[2] == control,
+              "32-bit fill advances r0 by 4 and r1 past the written region");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpuset_ignored_bits(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+    uint32_t index;
+    /* count 2, 16-bit copy, with ignored bits 21-23/25/30/31 set. */
+    const uint32_t control =
+        UINT32_C(0x42E00002);
+
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        control, TEST_CPSR_SYSTEM);
+    test_case(prepared, "ignored-control-bits CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    for (index = 0u; index < 4u; ++index) {
+        machine.ewram[0x10u + index] = (uint8_t)(0x31u + index);
+    }
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(6),
+              "ignored control bits do not change the 16-bit copy cost");
+    test_case(gbl_test_bytes_equal(&machine.iwram[0x20], &machine.ewram[0x10],
+                                   4u) &&
+                  machine.cpu.r0_7[0] == UINT32_C(0x02000010) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000020) &&
+                  machine.cpu.r0_7[3] == UINT32_C(0x170),
+              "ignored control bits do not change the transfer or registers");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpuset_unaligned(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+    uint32_t index;
+
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x02000011), UINT32_C(0x03000021),
+        UINT32_C(2), TEST_CPSR_SYSTEM);
+    test_case(prepared, "unaligned CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    for (index = 0u; index < 4u; ++index) {
+        machine.ewram[0x10u + index] = (uint8_t)(0x51u + index);
+    }
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1),
+              "unaligned CpuSet copy retires");
+    test_case(gbl_test_bytes_equal(&machine.iwram[0x20], &machine.ewram[0x10],
+                                   4u),
+              "unaligned source/destination align down to the unit width");
+    test_case(machine.cpu.r0_7[0] == UINT32_C(0x02000011) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000021),
+              "unaligned 16-bit copy leaves r0/r1 unchanged");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpuset_overlap(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+    const uint8_t expected[8] = { 0x01u, 0x02u, 0x01u, 0x02u,
+                                  0x01u, 0x02u, 0x01u, 0x02u };
+
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x02000012),
+        UINT32_C(4), TEST_CPSR_SYSTEM);
+    test_case(prepared, "overlapping CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.ewram[0x10u] = 0x01u;
+    machine.ewram[0x11u] = 0x02u;
+    machine.ewram[0x12u] = 0x03u;
+    machine.ewram[0x13u] = 0x04u;
+    machine.ewram[0x14u] = 0x05u;
+    machine.ewram[0x15u] = 0x06u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT,
+              "overlapping CpuSet copy retires");
+    test_case(gbl_test_bytes_equal(&machine.ewram[0x12], expected, 8u),
+              "overlapping copy proceeds in ascending unit order");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpuset_cycle_budget(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        UINT32_C(2), TEST_CPSR_SYSTEM);
+    test_case(prepared, "cycle-budget CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.ewram[0x10u] = 0x11u;
+    machine.ewram[0x11u] = 0x22u;
+    machine.ewram[0x12u] = 0x33u;
+    machine.ewram[0x13u] = 0x44u;
+    machine.iwram[0x20u] = 0xA5u;
+    /* The fixed 4 + 2 x 1 internal cycles alone exceed this budget. */
+    test_case(run_units(&machine, UINT64_C(5), 1u, &result) &&
+                  result.termination == GBL_RUN_TIMEOUT &&
+                  result.reason == GBL_RUN_REASON_CYCLE_BUDGET &&
+                  result.cycles == 0u && result.instructions == 0u,
+              "a too-small budget refuses the CpuSet before any work");
+    test_case(machine.iwram[0x20u] == 0xA5u && !machine.cpu.stopped,
+              "the refused CpuSet leaves the destination unchanged");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpuset_count_zero(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        UINT32_C(0), TEST_CPSR_SYSTEM);
+    test_case(prepared, "count-0 CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.iwram[0x20u] = 0xA5u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(4) &&
+                  !machine.cpu.stopped,
+              "count 0 continues, retires one instruction, and charges dispatch");
+    test_case(machine.iwram[0x20u] == 0xA5u &&
+                  machine.cpu.r0_7[0] == UINT32_C(0x02000010) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000020) &&
+                  machine.cpu.r0_7[3] == 0u,
+              "count 0 writes nothing and leaves r0/r1/r3 unchanged");
+    test_case((machine.cpu.cpsr & TEST_CPSR_Z) != 0u,
+              "count 0 sets Z");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpuset_guard_start(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x01000000), UINT32_C(0x03000020),
+        UINT32_C(2), TEST_CPSR_SYSTEM);
+    test_case(prepared, "guard-start CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.iwram[0x20u] = 0xA5u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 0u && result.instructions == 0u &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason ==
+                      GBL_CPU_STOP_HLE_CPUSET_GUARD &&
+                  machine.cpu.execution_address == UINT32_C(0x08000000),
+              "source start below 0x02000000 stops hle-cpuset-guard at the SWI PC");
+    test_case(machine.iwram[0x20u] == 0xA5u &&
+                  machine.cpu.r0_7[3] == 0u,
+              "guard on source start writes no memory and sets no r3");
+    test_case((machine.cpu.cpsr & TEST_CPSR_Z) != 0u,
+              "guard sets Z before the terminal stop");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpuset_guard_end(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    /* Source start is high, but the wrapped end lands below 0x02000000. */
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0xFFFFFFFE), UINT32_C(0x03000020),
+        UINT32_C(2), TEST_CPSR_SYSTEM);
+    test_case(prepared, "guard-end CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.iwram[0x20u] = 0xA5u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 0u && result.instructions == 0u &&
+                  machine.cpu.stop_reason ==
+                      GBL_CPU_STOP_HLE_CPUSET_GUARD,
+              "wrapped source end below 0x02000000 stops hle-cpuset-guard");
+    test_case(machine.iwram[0x20u] == 0xA5u &&
+                  (machine.cpu.cpsr & TEST_CPSR_Z) != 0u,
+              "guard on source end writes nothing and sets Z");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpuset_mode_effects(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    gbl_trace_record records[8] = { { 0 } };
+    gbl_trace_buffer trace = { records, 8u, 0u, 0u };
+    uint32_t svc_lr_before;
+    uint32_t spsr_before;
+    bool prepared;
+    bool saw_exception = false;
+    size_t index;
+
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        UINT32_C(1), TEST_CPSR_SYSTEM);
+    test_case(prepared, "mode-effects CpuSet image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.ewram[0x10u] = 0x5Au;
+    machine.ewram[0x11u] = 0xA5u;
+    svc_lr_before = machine.cpu.svc_r13_14[1];
+    spsr_before = machine.cpu.spsr[2];
+    test_case(run_traced_units(&machine, UINT64_C(64), 1u,
+                               GBL_TRACE_CATEGORY_MASK, &trace, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.instructions == UINT64_C(1) &&
+                  machine.cpu.execution_address == UINT32_C(0x08000004),
+              "successful HLE SWI retires and fetches the next instruction");
+    for (index = 0u; index < trace.count; ++index) {
+        if (records[index].category == GBL_TRACE_EXCEPTION) {
+            saw_exception = true;
+        }
+    }
+    test_case(!saw_exception &&
+                  machine.cpu.last_exception.kind == GBL_EXCEPTION_NONE &&
+                  (machine.cpu.cpsr & TEST_CPSR_MODE_MASK) ==
+                      TEST_CPSR_SYSTEM &&
+                  (machine.cpu.cpsr & TEST_CPSR_T) == 0u,
+              "HLE SWI takes no exception and keeps the caller mode");
+    test_case(machine.cpu.svc_r13_14[1] == svc_lr_before &&
+                  machine.cpu.spsr[2] == spsr_before,
+              "HLE SWI leaves the SVC bank and SPSR unchanged");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_no_bios_control_image(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool loaded;
+    bool exact;
+
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xEF0B0000));
+    write_word(image, 0x04u, UINT32_C(0xE3A0002A));
+    write_word(image, 0x08u, UINT32_C(0xE3A00063));
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "mask-zero no-BIOS control image loads");
+    if (!loaded) {
+        return;
+    }
+    machine.cpu.cpsr = UINT32_C(0xA000001F);
+    exact = gbl_machine_set_hle_services(&machine, 0u) == GBL_TIME_STATUS_OK &&
+            run_units(&machine, UINT64_C(15), 0u, &result);
+    test_case(exact && result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == UINT64_C(15) &&
+                  result.instructions == UINT64_C(1) &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_SWI_NO_BIOS,
+              "mask 0 keeps the no-BIOS SWI stop at 15 cycles / one instruction");
+    test_case(machine.cpu.cpsr == UINT32_C(0xA0000093) &&
+                  machine.cpu.svc_r13_14[1] == UINT32_C(0x08000004) &&
+                  machine.cpu.spsr[2] == UINT32_C(0xA000001F) &&
+                  machine.cpu.execution_address == UINT32_C(0x00000008) &&
+                  machine.cpu.last_exception.kind == GBL_EXCEPTION_SWI,
+              "mask 0 still enters SVC and selects vector 8");
+    gbl_machine_dispose(&machine);
+}
+
+/* Build the fixed CpuSet determinism fixture. The optional mutation flips one
+ * source byte so the printed destination digest must differ; the trace,
+ * cycle, instruction, and mailbox fields stay identical. */
+static uint64_t hle_determinism_digest(bool mutate)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    gbl_trace_record records[16] = { { 0 } };
+    gbl_trace_buffer trace = { records, 16u, 0u, 0u };
+    gbl_mailbox_result mailbox = { GBL_MAILBOX_ABSENT, 0u };
+    uint64_t digest = UINT64_C(14695981039346656037);
+    uint64_t trace_digest = UINT64_C(14695981039346656037);
+    bool prepared;
+    bool ran = false;
+    size_t index;
+
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        UINT32_C(4), TEST_CPSR_SYSTEM);
+    if (prepared) {
+        for (index = 0u; index < 8u; ++index) {
+            machine.ewram[0x10u + index] = (uint8_t)(0x40u + index);
+        }
+        if (mutate) {
+            machine.ewram[0x13u] ^= UINT8_C(0xFF);
+        }
+        ran = run_traced_units(&machine, UINT64_C(64), 1u,
+                               GBL_TRACE_CATEGORY_MASK, &trace, &result);
+        mailbox = gbl_mailbox_read(&machine);
+    }
+    digest = gbl_test_digest_u64(digest, ran ? 1u : 0u);
+    for (index = 0u; index < trace.count; ++index) {
+        const gbl_trace_record *record = &records[index];
+
+        trace_digest =
+            gbl_test_digest_u64(trace_digest, (uint64_t)record->category);
+        trace_digest = gbl_test_digest_u64(trace_digest, record->guest_cycle);
+        trace_digest =
+            gbl_test_digest_u64(trace_digest, record->instruction_address);
+        trace_digest = gbl_test_digest_u64(trace_digest, record->opcode);
+        trace_digest = gbl_test_digest_u64(trace_digest, record->address);
+        trace_digest = gbl_test_digest_u64(trace_digest, record->value);
+        trace_digest = gbl_test_digest_u64(trace_digest, (uint64_t)record->width);
+        trace_digest = gbl_test_digest_u64(
+            trace_digest, (uint64_t)record->access_class);
+        trace_digest = gbl_test_digest_u64(
+            trace_digest, (uint64_t)record->bus_outcome);
+    }
+    digest = gbl_test_digest_u64(digest, trace_digest);
+    digest = gbl_test_digest_u64(digest, result.cycles);
+    digest = gbl_test_digest_u64(digest, result.instructions);
+    digest = gbl_test_digest_u64(digest, (uint64_t)mailbox.status);
+    digest = gbl_test_digest_u64(digest, mailbox.case_id);
+    digest = gbl_test_digest_bytes(digest, &machine.iwram[0x20], 8u);
+    printf("{\"type\":\"hle-determinism\",\"digest\":%llu,"
+           "\"trace_digest\":%llu,\"trace_records\":%llu,"
+           "\"cycles\":%llu,\"instructions\":%llu,\"mailbox_status\":%u,"
+           "\"mailbox_case_id\":%u}\n",
+           (unsigned long long)digest, (unsigned long long)trace_digest,
+           (unsigned long long)trace.count,
+           (unsigned long long)result.cycles,
+           (unsigned long long)result.instructions,
+           (unsigned int)mailbox.status, mailbox.case_id);
+    test_case(ran && trace.count != 0u, "HLE determinism fixture runs");
+    gbl_machine_dispose(&machine);
+    return digest;
+}
+
+static void test_hle_determinism(void)
+{
+    (void)hle_determinism_digest(false);
+}
+
+static void test_hle_determinism_mutated(void)
+{
+    (void)hle_determinism_digest(true);
+}
+
 typedef void (*cpu_test_function)(void);
 
 typedef struct cpu_test_group {
@@ -18176,6 +19113,36 @@ static const cpu_test_function ppu_access_controls_functions[] = {
 static const cpu_test_function power_boundary_functions[] = {
     test_power_boundary
 };
+static const cpu_test_function hle_functions[] = {
+    test_hle_setter_refusal,
+    test_hle_thumb_cpuset_copy,
+    test_hle_arm_dispatch,
+    test_hle_arm_unsupported_stop,
+    test_hle_arm_condition_false_noop,
+    test_hle_mask_zero_no_bios_control,
+    test_hle_cpuset_16bit_copy,
+    test_hle_cpuset_io_destination_noop,
+    test_hle_cpuset_bus_side_effects,
+    test_hle_cpuset_source_samples_charge_point,
+    test_hle_cpuset_32bit_copy,
+    test_hle_cpuset_16bit_fill,
+    test_hle_cpuset_32bit_fill,
+    test_hle_cpuset_ignored_bits,
+    test_hle_cpuset_unaligned,
+    test_hle_cpuset_overlap,
+    test_hle_cpuset_cycle_budget,
+    test_hle_cpuset_count_zero,
+    test_hle_cpuset_guard_start,
+    test_hle_cpuset_guard_end,
+    test_hle_cpuset_mode_effects,
+    test_hle_no_bios_control_image
+};
+static const cpu_test_function hle_determinism_functions[] = {
+    test_hle_determinism
+};
+static const cpu_test_function hle_determinism_mutated_functions[] = {
+    test_hle_determinism_mutated
+};
 
 static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("unit_boundaries", 66u, unit_boundaries_functions),
@@ -18235,7 +19202,11 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("slots_bounds", 31u, slots_bounds_functions),
     CPU_TEST_GROUP("irq.boundary", 4u, irq_boundary_functions),
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
-    CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions)
+    CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
+    CPU_TEST_GROUP("hle", 86u, hle_functions),
+    CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
+    CPU_TEST_GROUP("hle.determinism.mutated", 1u,
+                   hle_determinism_mutated_functions)
 };
 
 #undef CPU_TEST_GROUP

@@ -50,7 +50,8 @@ file(RENAME "${original_prefix}" "${moved_prefix}")
 
 file(GLOB_RECURSE installed_files LIST_DIRECTORIES FALSE
   RELATIVE "${moved_prefix}" "${moved_prefix}/*")
-if(NOT installed_files STREQUAL "bin/gamebloke-run")
+list(SORT installed_files)
+if(NOT installed_files STREQUAL "bin/gamebloke-run;share/gamebloke/profiles/agb-hle.json")
   message(FATAL_ERROR
     "runner-relocation: unexpected-install-assets: ${installed_files}")
 endif()
@@ -393,6 +394,153 @@ function(gbl_check_admitted prefix)
   endforeach()
 endfunction()
 
+function(gbl_check_relocation_hle prefix out_ok out_reason out_detail)
+  set(installed_runner "${prefix}/bin/gamebloke-run")
+  set(source_profile "${SRC}/profiles/agb-hle.json")
+  set(installed_profile "${prefix}/share/gamebloke/profiles/agb-hle.json")
+  if(NOT EXISTS "${installed_profile}" OR IS_DIRECTORY "${installed_profile}")
+    set(${out_ok} FALSE PARENT_SCOPE)
+    set(${out_reason} "installed-profile-missing" PARENT_SCOPE)
+    set(${out_detail} "${installed_profile}" PARENT_SCOPE)
+    return()
+  endif()
+  file(SHA256 "${source_profile}" source_profile_digest)
+  file(SHA256 "${installed_profile}" installed_profile_digest)
+  if(NOT source_profile_digest STREQUAL installed_profile_digest)
+    set(${out_ok} FALSE PARENT_SCOPE)
+    set(${out_reason} "installed-profile-identity-mismatch" PARENT_SCOPE)
+    set(${out_detail}
+      "source=${source_profile_digest}; installed=${installed_profile_digest}"
+      PARENT_SCOPE)
+    return()
+  endif()
+
+  # Rebuild the clean environment locally: the caller's clean_env is function
+  # scope inside gbl_check_relocation and is not visible here.
+  set(clean_env
+    "${CMAKE_COMMAND}" -E env
+    --unset=GBL_FIXTURE_INDEX
+    --unset=GBL_CONTROL_INDEX
+    --unset=GBL_MANIFEST
+    --unset=GBL_SOURCE_DIR
+    --unset=GBL_PRODUCTION_INDEX)
+
+  execute_process(
+    COMMAND ${clean_env} "${installed_runner}" --help
+    WORKING_DIRECTORY "${cwd}"
+    RESULT_VARIABLE hle_help_status
+    OUTPUT_VARIABLE hle_help
+    ERROR_VARIABLE hle_help_error)
+  if(NOT "${hle_help_status}" STREQUAL "0" OR
+      NOT "${hle_help}" MATCHES "--profile PATH" OR
+      NOT "${hle_help_error}" STREQUAL "")
+    set(${out_ok} FALSE PARENT_SCOPE)
+    set(${out_reason} "installed-profile-help-failed" PARENT_SCOPE)
+    set(${out_detail} "moved executable did not document --profile PATH" PARENT_SCOPE)
+    return()
+  endif()
+
+  set(hle_fixture "${BIN}/generated/fixtures/owned-hle-cpuset.gba")
+  if(NOT EXISTS "${hle_fixture}" OR IS_DIRECTORY "${hle_fixture}")
+    set(${out_ok} FALSE PARENT_SCOPE)
+    set(${out_reason} "missing-hle-image" PARENT_SCOPE)
+    set(${out_detail} "${hle_fixture}" PARENT_SCOPE)
+    return()
+  endif()
+
+  execute_process(
+    COMMAND ${clean_env} "${installed_runner}" --rom "${hle_fixture}"
+      --profile "${installed_profile}" --cycles 1000
+    WORKING_DIRECTORY "${cwd}"
+    RESULT_VARIABLE hle_status
+    OUTPUT_VARIABLE hle_json
+    ERROR_VARIABLE hle_error)
+  if(NOT "${hle_status}" STREQUAL "1" OR NOT "${hle_error}" STREQUAL "")
+    set(${out_ok} FALSE PARENT_SCOPE)
+    set(${out_reason} "installed-profile-run-failed" PARENT_SCOPE)
+    set(${out_detail}
+      "exit=${hle_status}; stderr=${hle_error}" PARENT_SCOPE)
+    return()
+  endif()
+  string(JSON status GET "${hle_json}" status)
+  string(JSON reason GET "${hle_json}" reason)
+  string(JSON provider GET "${hle_json}" claim bios_provider)
+  string(JSON semantic_state GET "${hle_json}" semantic state)
+  string(JSON case_id GET "${hle_json}" semantic case_id)
+  if(NOT status STREQUAL "GUEST_STOP" OR
+      NOT reason STREQUAL "unregistered-content" OR
+      NOT provider STREQUAL "hle:cpuset" OR
+      NOT semantic_state STREQUAL "pass" OR
+      NOT case_id STREQUAL "4801")
+    set(${out_ok} FALSE PARENT_SCOPE)
+    set(${out_reason} "installed-profile-observation-mismatch" PARENT_SCOPE)
+    set(${out_detail}
+      "status=${status}; reason=${reason}; provider=${provider}; semantic=${semantic_state}/${case_id}"
+      PARENT_SCOPE)
+    return()
+  endif()
+
+  execute_process(
+    COMMAND ${clean_env} "${installed_runner}" --rom "${hle_fixture}"
+      --profile "${sandbox}/does-not-exist.json" --cycles 1000
+    WORKING_DIRECTORY "${cwd}"
+    RESULT_VARIABLE missing_profile_status
+    OUTPUT_VARIABLE missing_profile_json
+    ERROR_VARIABLE missing_profile_error)
+  if(NOT "${missing_profile_status}" STREQUAL "1" OR
+      NOT "${missing_profile_error}" STREQUAL "")
+    set(${out_ok} FALSE PARENT_SCOPE)
+    set(${out_reason} "installed-missing-profile-control-failed" PARENT_SCOPE)
+    set(${out_detail}
+      "exit=${missing_profile_status}; stderr=${missing_profile_error}"
+      PARENT_SCOPE)
+    return()
+  endif()
+  string(JSON missing_status GET "${missing_profile_json}" status)
+  string(JSON missing_reason GET "${missing_profile_json}" reason)
+  if(NOT missing_status STREQUAL "REFUSED" OR
+      NOT missing_reason STREQUAL "profile-missing")
+    set(${out_ok} FALSE PARENT_SCOPE)
+    set(${out_reason} "installed-missing-profile-control-failed" PARENT_SCOPE)
+    set(${out_detail}
+      "status=${missing_status}; reason=${missing_reason}" PARENT_SCOPE)
+    return()
+  endif()
+  string(JSON missing_ran ERROR_VARIABLE missing_ran_error
+    GET "${missing_profile_json}" fixture ran)
+  string(JSON missing_termination ERROR_VARIABLE missing_termination_error
+    GET "${missing_profile_json}" termination)
+  if(NOT "${missing_ran_error}" STREQUAL "NOTFOUND" OR
+      NOT "${missing_termination_error}" STREQUAL "NOTFOUND" OR
+      missing_ran OR
+      NOT missing_termination STREQUAL "refused-before-run")
+    set(${out_ok} FALSE PARENT_SCOPE)
+    set(${out_reason} "installed-missing-profile-control-failed" PARENT_SCOPE)
+    set(${out_detail}
+      "ran=${missing_ran}; termination=${missing_termination}" PARENT_SCOPE)
+    return()
+  endif()
+
+  # Match gbl_check_relocation: neither HLE result may expose a host path.
+  foreach(path IN ITEMS "${SRC}" "${BIN}" "${original_prefix}" "${moved_prefix}")
+    foreach(output IN ITEMS "${hle_json}" "${missing_profile_json}")
+      string(FIND "${output}" "${path}" hle_path_index)
+      if(NOT hle_path_index EQUAL -1)
+        set(${out_ok} FALSE PARENT_SCOPE)
+        set(${out_reason} "installed-profile-absolute-path-leak" PARENT_SCOPE)
+        set(${out_detail} "HLE result contains ${path}" PARENT_SCOPE)
+        return()
+      endif()
+    endforeach()
+  endforeach()
+
+  set(${out_ok} TRUE PARENT_SCOPE)
+  set(${out_reason} "" PARENT_SCOPE)
+  set(${out_detail}
+    "${status}/${reason}; provider=${provider}; semantic=${semantic_state}/${case_id}; missing-profile=${missing_reason}"
+    PARENT_SCOPE)
+endfunction()
+
 if(MODE STREQUAL "clean" OR MODE STREQUAL "admitted")
   gbl_check_relocation("${moved_prefix}" "clean" okay reason detail)
   if(NOT okay)
@@ -402,6 +550,11 @@ if(MODE STREQUAL "clean" OR MODE STREQUAL "admitted")
   if(MODE STREQUAL "admitted")
     gbl_check_admitted("${moved_prefix}")
   endif()
+  gbl_check_relocation_hle("${moved_prefix}" hle_ok hle_reason hle_detail)
+  if(NOT hle_ok)
+    message(FATAL_ERROR "runner-relocation: hle-${hle_reason}: ${hle_detail}")
+  endif()
+  message(STATUS "runner-relocation: hle-pass: ${hle_detail}")
 else()
   set(broken_prefix "${sandbox}/broken-copy")
   execute_process(

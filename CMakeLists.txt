@@ -413,6 +413,7 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
       owned-arm-partial.gba
       owned-arm-loop.gba
       owned-arm-swi.gba
+      owned-hle-cpuset.gba
       owned-arm-undefined.gba
       owned-arm-coprocessor.gba
       owned-register-arm-zero.gba
@@ -573,6 +574,7 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
         "-DGBL_OUTPUT_ROOT=${CMAKE_BINARY_DIR}"
         "-DGBL_ARTIFACT_ROOT=${CMAKE_BINARY_DIR}"
         "-DGBL_CONTROL_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-pass.gba"
+        "-DGBL_CONTROL_HLE_CPUSET_IMAGE=${GBL_FIXTURE_DIR}/owned-hle-cpuset.gba"
         "-DGBL_CONTROL_FAIL_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-fail.gba"
         "-DGBL_CONTROL_SKIP_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-pass.gba"
         "-DGBL_CONTROL_ZERO_CASE_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-pass-zero-case.gba"
@@ -630,6 +632,8 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
       add_dependencies(gamebloke-run gbl_local_audio_image)
     endif()
     install(TARGETS gamebloke-run RUNTIME DESTINATION bin)
+    install(FILES "${CMAKE_SOURCE_DIR}/profiles/agb-hle.json"
+      DESTINATION share/gamebloke/profiles)
 
     add_executable(gamebloke-run-control ${GBL_RUNNER_SOURCES})
     target_include_directories(gamebloke-run-control PRIVATE src "${GBL_CONTROL_INDEX_DIR}")
@@ -654,7 +658,8 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
       GBL_RUNNER_TESTING=1
       "GBL_RUNNER_TEST_FIXTURE_DIR=\"${GBL_FIXTURE_DIR}\""
       "GBL_RUNNER_TEST_SCRATCH_DIR=\"${CMAKE_BINARY_DIR}/runner-test\""
-      "GBL_RUNNER_TEST_CLI=\"$<TARGET_FILE:gamebloke-run-control>\"")
+      "GBL_RUNNER_TEST_CLI=\"$<TARGET_FILE:gamebloke-run-control>\""
+      "GBL_RUNNER_TEST_AGB_HLE_PROFILE=\"${CMAKE_SOURCE_DIR}/profiles/agb-hle.json\"")
     target_link_libraries(runner_test PRIVATE gamebloke_core gbl_warnings)
     add_dependencies(runner_test gbl_fixture_indexes)
 

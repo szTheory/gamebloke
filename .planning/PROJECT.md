@@ -20,13 +20,14 @@ says exactly what it proves and what it does not.
 
 ## Current State
 
-The latest completed internal milestone is v10.0 OSS and Homebrew Compatibility
-Ladder, completed 2026-12-02 and archived during cleanup on 2026-12-03. Its
-audit passed all six requirements across four phases; this was not a software
-release. Its evidence ceiling is the exact patched build's bounded timed-input
-to-valid-raw-frame response, fresh replay, and changed-input comparison. It
-does not establish a semantic menu-to-gameplay witness or estimate the
-commercial compatibility gap ([v10 audit](milestones/ws-oss-compatibility-ladder-2026-12-03/milestones/v10.0-MILESTONE-AUDIT.md)).
+The latest completed internal milestone is v14.0 BIOS-Less Service Path,
+completed and archived 2026-12-09. Its audit passed 5/5 phases and 10/10
+requirements; the integration PR (#27) is open and unmerged. Its evidence
+ceiling is the named `hle:cpuset` subset executing deterministically for owned
+synthetic ROMs, plus one local Golden Sun replay that advanced past SWI 0x0B to
+`no-bios-irq` (PC 0x08006866, 198,573 cycles) on one build/host. It establishes
+no BIOS equivalence, compatibility, accuracy, playability, real-time behavior,
+or presentation ([v14 audit](workstreams/bios-less-service-path/milestones/v14.0-MILESTONE-AUDIT.md)).
 
 v11.0 GBA Runtime Performance shipped 2026-12-05 (merged as 6af8857, no tag;
 [v11 roadmap](workstreams/gba-runtime-performance/ROADMAP.md)). On the exact
@@ -41,8 +42,10 @@ report, not instrumented). CI keeps characterization only, with no speed
 threshold.
 
 v12.0 Arkanoid Gameplay Witness shipped 2026-12-05 and v13.0 Session Measurement
-and In-Game Throughput shipped 2026-12-06 (see below). No milestone is active;
-the G4 BIOS/HLE choice awaits the owner.
+and In-Game Throughput shipped 2026-12-06 (see below). The v14.0 G4 decision
+(S1, authored HLE for `cpuset`) was recorded 2026-12-08; v14.0 completed
+2026-12-09. The next owner decision is a real-time target; without it,
+performance stays characterization-only.
 
 v9.0 Drill Dozer was closed/rescoped at the prelaunch boundary with
 `gaps_found`, not completed. No Drill Dozer load, guest progress or stop reason,
@@ -103,23 +106,30 @@ commercial compatibility, physical-controller behavior, or hardware accuracy.
 
 ## Next Milestone Goals
 
-The active [v11 rolling horizon](workstreams/gba-runtime-performance/ROADMAP.md)
-sets the next decisions:
+The active [v14.0 rolling horizon](workstreams/bios-less-service-path/ROADMAP.md)
+sets the next decisions (refreshed 2026-12-09 with verified owner-supplied
+cross-project advice; see `RETROSPECTIVE.md`):
 
-- **Near term:** Finish the fixture-specific performance loop with matched
-  Release baselines, sampled attribution, one profile-supported change, and a
-  same-host replay comparison. Add a CI speed threshold only if repeated
-  runner measurements clear variance and a slowdown control fails as intended.
-- **Mid term:** Promote an in-game workload only after a fresh-state,
-  timed-input menu-to-gameplay witness is reproducible, distinguishes a
-  no-transition control, and yields a valid frame; then measure that exact
-  workload.
-- **Long term:** Qualify RetroArch presentation or a bounded retail route only
-  through its own host evidence and gates. A retail smoke test first requires
-  OS-enforced save denial on the selected host. Evaluate LibFuturo Player, then
-  Playstead reuse through LibFuturo, only after the core and consumer support
-  the same named GBA profile and persistence behavior. BIOS work, save access,
-  publication, and physical qualification retain their separate owner gates.
+- **Immediate owner decision:** State a real-time target and regression bar.
+  Without one, performance stays characterization-only. The measured rate is
+  ~7 FPS against 59.7 Hz (0.10-0.13x) on the patched Arkanoid fixture.
+- **Immediate recommendation (v15.0 First Visible Session):** Batch the next
+  HLE work (IRQ trampoline plus VBlankIntrWait/IntrWait, Halt, CpuFastSet) to
+  advance Golden Sun past `no-bios-irq`; end the milestone on a real RetroArch
+  session with a valid frame and input response, not only headless JSON. Add a
+  post-fix re-profile, a jsmolka local lane with pass counts, and a thin
+  libfuturo adapter prototype.
+- **Near term:** Process brakes: cap planning-document gates, require a behavior
+  test with each new gate, keep STATE short, one squash PR per phase, and prune
+  stale branches, the worktree and the build directory.
+- **Mid term:** Qualify RetroArch presentation only after a valid frame and a
+  real-time target; owner `blocking-human` session for visible/audible/
+  playability.
+- **Long term:** A bounded retail route first requires OS-enforced save denial
+  on the selected host. Evaluate LibFuturo Player, then Playstead reuse through
+  LibFuturo, only after the core and consumer support the same named GBA
+  profile and persistence behavior. BIOS work, save access, publication, and
+  physical qualification retain their separate owner gates.
 
 The owner's supplied `private/owner-roms/gba_bios.bin` is authorized for local
 runtime input only. It must not be committed, uploaded, used in public CI, or

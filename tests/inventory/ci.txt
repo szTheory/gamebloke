@@ -122,6 +122,8 @@ cpu.dma.refusal core,cpu,unit
 cpu.dma.tracer core,cpu,unit
 cpu.dma.waitcnt core,cpu,unit
 cpu.exceptions core,cpu,unit
+cpu.hle core,cpu,unit
+cpu.hle.determinism core,cpu,unit
 cpu.irq.boundary core,cpu,unit
 cpu.irq.refusal core,cpu,unit
 cpu.isa_classification core,cpu,unit
@@ -967,6 +969,8 @@ fetch.nc.usage control,fetch
 fetch.pos.fetch_ok fetch,positive
 fetch.pos.idempotent fetch,positive
 fetch.untracked fetch,gate
+gates.hle.evidence.unit gate,records,unit
+gates.hle.parity.unit gate,parity,records
 gates.phase37.arm.unit gate,unit
 gates.phase37.compare.unit gate,unit
 gates.phase37.fresh_clone.unit gate,unit
@@ -974,6 +978,10 @@ gates.phase37.receipts.unit gate,unit
 gates.phase41.measure.unit gate,unit
 gates.phase43.profile.unit gate,unit
 gates.phase44.trace.unit gate,unit
+gates.phase45.records.routing gate,hygiene
+gates.phase45.records.unit gate,records,unit
+gates.phase48.replay.unit gate,records,unit
+gates.phase49.evidence.unit gate,records,unit
 gates.python.nc.broken_arm control,gate
 gates.python.nc.broken_compare control,gate
 gates.python.nc.broken_compare_guard control,gate
@@ -981,6 +989,21 @@ gates.python.nc.broken_guard control,gate
 gates.python.nc.broken_validate_schema control,gate
 gates.python.nc.broken_validate_stale control,gate
 gates.python.pos.clean_copy gate,positive
+hle.determinism determinism,gate,integration
+hle.lint gate,hle
+hle.nc.bad_encoding control,hle
+hle.nc.bad_evidence_ceiling control,hle
+hle.nc.bad_identity_basis control,hle
+hle.nc.bad_identity_sources control,hle
+hle.nc.bad_schema control,hle
+hle.nc.bad_swi control,hle
+hle.nc.duplicate_name control,hle
+hle.nc.empty_name control,hle
+hle.nc.missing_services control,hle
+hle.nc.unknown_name control,hle
+hle.nc.usage control,hle
+hle.pos.copy hle,positive
+hle.runner.cpuset gate,hle,integration,runner
 hygiene.hook hygiene,unit
 hygiene.nc.credential control,hygiene
 hygiene.nc.credential_upper control,hygiene
@@ -1150,11 +1173,13 @@ ppu.tracer bus,core,integration,ppu
 ppu.window.obj bus,core,integration,ppu
 ppu.window.rect bus,core,integration,ppu
 profile.lint gate,profile
+profile.lint.agb-hle gate,profile
 profile.nc.audio_mix control,profile
 profile.nc.audio_policy control,profile
 profile.nc.bad_bios_provider control,profile
 profile.nc.bad_boot control,profile
 profile.nc.bad_cart control,profile
+profile.nc.bad_hle_service control,profile
 profile.nc.bad_machine control,profile
 profile.nc.bad_schema control,profile
 profile.nc.bad_source_label control,profile
@@ -1181,6 +1206,7 @@ profile.nc.timing_arithmetic control,profile
 profile.nc.unmodeled_bad_entry control,profile
 profile.nc.unmodeled_missing control,profile
 profile.nc.usage control,profile
+profile.pos.agb_hle positive,profile
 profile.pos.bus_policy_copy positive,profile
 profile.pos.coordinated_change positive,profile
 profile.pos.copy positive,profile
@@ -1247,6 +1273,8 @@ runner.ppu.output integration,ppu,runner
 runner.ppu.output-controls integration,ppu,runner
 runner.ppu.production integration,ppu,runner
 runner.ppu.production-controls integration,ppu,runner
+runner.profile gate,integration,runner
+runner.profile.refusal gate,integration,runner
 runner.relocation gate,integration,runner
 runner.relocation_admitted diagnostics,gate,integration,runner skip-ok
 runner.relocation_control control,runner

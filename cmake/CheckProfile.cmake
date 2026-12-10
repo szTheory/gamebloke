@@ -2,7 +2,11 @@
 #
 # Script mode:   cmake -DPROFILE=<profiles/agb.json> -DDOC=<docs/profile-agb.md> \
 #                      -DREGISTRY=<registry/disputes.json> -DVOCAB=<contracts/evidence.json> \
+#                      [-DHLE=<contracts/hle-services.json>] \
 #                      -P cmake/CheckProfile.cmake
+#
+# -DHLE= is optional: when it names the closed HLE registry, a grammar-valid
+# `hle:` provider is closed against it with the `bad-hle-service` finding.
 #
 # profiles/agb.json is the authority for the machine profile; docs/profile-agb.md
 # is the narrative. This check reads the vocabulary and the dispute registry
@@ -20,6 +24,10 @@
 #   bad-boot               boot is not `direct-start`
 #   bad-bios-provider      bios_provider fails gbl_bios_provider_valid (cmake/CheckContract.cmake)
 #   bad-cart               cart is not an object or its kind is not `rom-only`
+#   bad-hle-service        hle.services is missing, not an array, empty, duplicate, or
+#                          unknown to contracts/hle-services.json, or does not exactly
+#                          match the hle: names in a grammar-valid bios_provider;
+#                          grammar failures stay bad-bios-provider
 #   missing-source         a timing entry without `source`, or a non-UNK entry without a
 #                          non-empty `cite`
 #   bad-source-label       a source outside the vocabulary labels, or a null value under a
@@ -55,6 +63,8 @@
 #   doc-missing-id         a JSON unmodeled id is absent from the document table
 #   doc-extra-id           a document table id is absent from the JSON
 #   doc-version-mismatch   no `profile_version: N` line in the document, or N differs
+#   doc-hle-mismatch       the narrative does not name the profile's hle.services
+#                          set in its pinned `hle.services` list sentence
 #   bus-policy-missing     bus_policy is absent or null
 #   bus-policy-value       bus policy structure, request costs, width/class enums, or unit is wrong
 #   bus-policy-source      bus policy is not project-authored with its explicit citation
@@ -1096,8 +1106,27 @@ function(gbl__profile_read_policy doc)
   endif()
 endfunction()
 
+# gbl__profile_policy_version(<out> <doc>): the policy-contract version used by
+# the CPU/IRQ/PPU/audio minimum checks. A profile may name a separate
+# contract_version (the shared policy contract its cloned sections implement)
+# while profile_version stays the lineage's own revision; fall back to
+# profile_version when contract_version is absent or not a positive integer.
+function(gbl__profile_policy_version out doc)
+  foreach(key IN ITEMS contract_version profile_version)
+    gbl_json_type(version_type "${doc}" ${key})
+    if("${version_type}" STREQUAL "NUMBER")
+      string(JSON version_text GET "${doc}" ${key})
+      if("${version_text}" MATCHES "^[1-9][0-9]*$")
+        set(${out} "${version_text}" PARENT_SCOPE)
+        return()
+      endif()
+    endif()
+  endforeach()
+  set(${out} "" PARENT_SCOPE)
+endfunction()
+
 function(gbl__profile_cpu_policy doc)
-  string(JSON cpu_version ERROR_VARIABLE version_error GET "${doc}" profile_version)
+  gbl__profile_policy_version(cpu_version "${doc}")
   if(NOT "${cpu_version}" MATCHES "^[1-9][0-9]*$" OR cpu_version LESS 5)
     gbl_finding(profile cpu-policy-value "profile_version: expected 5 or later for this CPU contract")
   endif()
@@ -1192,8 +1221,7 @@ function(gbl__profile_cpu_policy doc)
 endfunction()
 
 function(gbl__profile_irq_input_power_policy doc)
-  string(JSON policy_version ERROR_VARIABLE version_error GET
-    "${doc}" profile_version)
+  gbl__profile_policy_version(policy_version "${doc}")
   if(NOT "${policy_version}" MATCHES "^[1-9][0-9]*$" OR
       policy_version LESS 7)
     gbl_finding(profile irq-policy-value
@@ -1476,8 +1504,7 @@ function(gbl__profile_timing doc)
 endfunction()
 
 function(gbl__profile_ppu_policy_scalars doc)
-  string(JSON policy_version ERROR_VARIABLE version_error GET
-    "${doc}" profile_version)
+  gbl__profile_policy_version(policy_version "${doc}")
   if(NOT "${policy_version}" MATCHES "^[1-9][0-9]*$" OR
       policy_version LESS 15)
     gbl_finding(profile ppu-policy-value
@@ -1559,17 +1586,11 @@ function(gbl__profile_audio_policy profile)
     return()
   endif()
 
-  gbl_json_type(version_type "${profile}" profile_version)
-  if(NOT "${version_type}" STREQUAL "NUMBER")
+  gbl__profile_policy_version(policy_version "${profile}")
+  if(NOT "${policy_version}" MATCHES "^[1-9][0-9]*$" OR
+      policy_version LESS 16)
     gbl_finding(profile audio-policy-value
       "profile_version: expected 16 or later for audio policy")
-  else()
-    string(JSON profile_version GET "${profile}" profile_version)
-    if(NOT profile_version MATCHES "^[1-9][0-9]*$" OR
-        profile_version LESS 16)
-      gbl_finding(profile audio-policy-value
-        "profile_version: expected 16 or later for audio policy")
-    endif()
   endif()
 
   list(LENGTH GBL_PROFILE_AUDIO_POLICY_ROWS scalar_count)
@@ -3119,12 +3140,13 @@ function(gbl__profile_doc_cpu_sync normalized_text)
 
 endfunction()
 
-function(gbl__profile_doc_version_sync normalized_text version)
-  # Count complete standalone lines instead of matching one substring; a
-  # second contradictory visible version must not be silently ignored.
+# gbl__profile_doc_version_lines(<out-count> <out-value> <normalized-text> <key>):
+# count complete standalone `<key>: N` lines and keep the last N. A second
+# contradictory visible value must not be silently ignored.
+function(gbl__profile_doc_version_lines out_count out_value normalized_text key)
   set(remaining "${normalized_text}")
-  set(version_count 0)
-  set(document_version "")
+  set(line_count 0)
+  set(document_value "")
   while(TRUE)
     string(FIND "${remaining}" "\n" line_end)
     if(line_end EQUAL -1)
@@ -3137,15 +3159,21 @@ function(gbl__profile_doc_version_sync normalized_text version)
       string(SUBSTRING "${remaining}" ${next_line} -1 remaining)
       set(last_line FALSE)
     endif()
-    if("${line}" MATCHES "^profile_version: ([0-9]+)$")
-      math(EXPR version_count "${version_count}+1")
-      set(document_version "${CMAKE_MATCH_1}")
+    if("${line}" MATCHES "^${key}: ([0-9]+)$")
+      math(EXPR line_count "${line_count}+1")
+      set(document_value "${CMAKE_MATCH_1}")
     endif()
     if(last_line)
       break()
     endif()
   endwhile()
+  set(${out_count} ${line_count} PARENT_SCOPE)
+  set(${out_value} "${document_value}" PARENT_SCOPE)
+endfunction()
 
+function(gbl__profile_doc_version_sync normalized_text version)
+  gbl__profile_doc_version_lines(version_count document_version
+    "${normalized_text}" "profile_version")
   if(version_count EQUAL 0)
     gbl_finding(profile doc-version-mismatch "no profile_version line")
   elseif(version_count GREATER 1)
@@ -3157,6 +3185,83 @@ function(gbl__profile_doc_version_sync normalized_text version)
     endif()
   endif()
 
+endfunction()
+
+# gbl__profile_doc_contract_version_sync(<normalized-text> <profile-json>): when
+# the profile names a contract_version, the narrative must carry exactly that
+# value on one standalone line, so the authority and its prose cannot drift on
+# the field the agb-hle lineage added.
+function(gbl__profile_doc_contract_version_sync normalized_text profile)
+  gbl_json_type(cv_ty "${profile}" contract_version)
+  if(NOT "${cv_ty}" STREQUAL "NUMBER")
+    return()
+  endif()
+  string(JSON cv_text GET "${profile}" contract_version)
+  if(NOT "${cv_text}" MATCHES "^[1-9][0-9]*$")
+    return()
+  endif()
+  gbl__profile_doc_version_lines(cv_count document_cv
+    "${normalized_text}" "contract_version")
+  if(cv_count EQUAL 0)
+    gbl_finding(profile doc-version-mismatch "no contract_version line")
+  elseif(cv_count GREATER 1)
+    gbl_finding(profile doc-version-mismatch
+      "expected exactly one contract_version line, found ${cv_count}")
+  elseif(NOT "${document_cv}" STREQUAL "${cv_text}")
+    gbl_finding(profile doc-version-mismatch
+      "document contract_version ${document_cv}, profile ${cv_text}")
+  endif()
+endfunction()
+
+# gbl__profile_doc_hle_sync(<normalized-text> <profile-json>): when the profile
+# declares hle.services, the narrative must name exactly that set in its pinned
+# sentence, so adding or renaming a service is a two-file change. The match is
+# bounded to the sentence: an extra backticked name after the pinned phrase is
+# a mismatch, not a substring hit.
+function(gbl__profile_doc_hle_sync normalized_text profile)
+  gbl_json_type(services_ty "${profile}" hle services)
+  if(NOT "${services_ty}" STREQUAL "ARRAY")
+    return()
+  endif()
+  gbl_json_length(slen "${profile}" hle services)
+  if(slen LESS 1)
+    return()
+  endif()
+  set(names "")
+  math(EXPR slast "${slen}-1")
+  foreach(i RANGE ${slast})
+    gbl_json_string(name "${profile}" hle services ${i})
+    if(NOT "${name}" STREQUAL "<missing>")
+      list(APPEND names "${name}")
+    endif()
+  endforeach()
+  string(REPLACE ";" "`, `" display "${names}")
+  # The pinned sentence wraps across source lines; collapse whitespace runs so
+  # the check matches the prose, not its line breaks.
+  string(REGEX REPLACE "[ \t\n]+" " " flat "${normalized_text}")
+  set(pinned "`hle.services` list names `${display}`")
+  string(FIND "${flat}" "${pinned}" at)
+  set(mismatch TRUE)
+  if(NOT at EQUAL -1)
+    # Bound the match to the pinned sentence: any further backticked name
+    # before its terminating punctuation means the narrative names an extra
+    # service, so the documented set is not the profile's set.
+    string(LENGTH "${pinned}" pinned_length)
+    math(EXPR after "${at}+${pinned_length}")
+    string(LENGTH "${flat}" flat_length)
+    set(sentence_tail "")
+    if(after LESS flat_length)
+      string(SUBSTRING "${flat}" ${after} -1 sentence_tail)
+    endif()
+    string(REGEX MATCH "^[^.!?]*" sentence_tail "${sentence_tail}")
+    if(NOT sentence_tail MATCHES "`")
+      set(mismatch FALSE)
+    endif()
+  endif()
+  if(mismatch)
+    gbl_finding(profile doc-hle-mismatch
+      "hle.services list names `${display}`")
+  endif()
 endfunction()
 
 # gbl__profile_doc_sync(<doc-file> <profile-json> <json-ids> <version-text>): the canonical
@@ -3240,6 +3345,8 @@ function(gbl__profile_doc_sync docfile profile json_ids version)
   endif()
 
   gbl__profile_doc_version_sync("${normalized_text}" "${version}")
+  gbl__profile_doc_contract_version_sync("${normalized_text}" "${profile}")
+  gbl__profile_doc_hle_sync("${normalized_text}" "${profile}")
 
   foreach(heading IN ITEMS "## Bus policy" "## Initialization policy" "## Read policy")
     string(FIND "${normalized_text}" "${heading}" heading_at)
@@ -3327,6 +3434,100 @@ function(gbl__profile_doc_sync docfile profile json_ids version)
   gbl__profile_doc_unmodeled_sync("${normalized_text}" "${json_ids}")
 endfunction()
 
+# gbl__profile_hle_same_set(<out-ok> <expected-list> <actual-list>): case-sensitive
+# set equality, insensitive to order and duplicates.
+function(gbl__profile_hle_same_set out expected actual)
+  set(e "${expected}")
+  set(a "${actual}")
+  list(REMOVE_DUPLICATES e)
+  list(REMOVE_DUPLICATES a)
+  list(SORT e)
+  list(SORT a)
+  if("${e}" STREQUAL "${a}")
+    set(${out} TRUE PARENT_SCOPE)
+  else()
+    set(${out} FALSE PARENT_SCOPE)
+  endif()
+endfunction()
+
+# gbl__profile_hle_closure(<doc> <bios-provider> <registry-names>): the
+# bad-hle-service closure. It runs only for a grammar-valid provider, so grammar
+# failures stay bad-bios-provider and the two boundaries stay distinct. The
+# `hle` object shape is validated for every provider form, so a malformed or
+# empty `hle.services` cannot hide behind a non-`hle:` provider.
+function(gbl__profile_hle_closure doc bios registry_names)
+  set(provider_names "")
+  if("${bios}" MATCHES "^hle:(.*)$")
+    set(provider_names "${CMAKE_MATCH_1}")
+    string(REPLACE "," ";" provider_names "${provider_names}")
+  endif()
+
+  gbl_json_type(hle_ty "${doc}" hle)
+  if(NOT "${hle_ty}" STREQUAL "MISSING" AND NOT "${hle_ty}" STREQUAL "OBJECT")
+    gbl_finding(profile bad-hle-service "hle: not an object")
+    return()
+  endif()
+
+  set(services "")
+  set(services_ty MISSING)
+  if("${hle_ty}" STREQUAL "OBJECT")
+    gbl_json_type(services_ty "${doc}" hle services)
+  endif()
+  if("${hle_ty}" STREQUAL "OBJECT" AND NOT "${services_ty}" STREQUAL "ARRAY")
+    gbl_finding(profile bad-hle-service "hle.services: missing or not an array")
+    return()
+  endif()
+  if("${services_ty}" STREQUAL "ARRAY")
+    gbl_json_length(slen "${doc}" hle services)
+    if(slen LESS 1)
+      gbl_finding(profile bad-hle-service "hle.services: empty")
+      return()
+    endif()
+    math(EXPR slast "${slen}-1")
+    foreach(i RANGE ${slast})
+      gbl_json_type(sty "${doc}" hle services ${i})
+      if(NOT "${sty}" STREQUAL "STRING")
+        gbl_finding(profile bad-hle-service "hle.services[${i}]: empty")
+        continue()
+      endif()
+      string(JSON sname GET "${doc}" hle services ${i})
+      if("${sname}" STREQUAL "")
+        gbl_finding(profile bad-hle-service "hle.services[${i}]: empty")
+        continue()
+      endif()
+      if("${sname}" IN_LIST services)
+        gbl_finding(profile bad-hle-service
+          "hle.services[${i}]: duplicate \"${sname}\"")
+      endif()
+      if(NOT "${sname}" IN_LIST registry_names)
+        gbl_finding(profile bad-hle-service
+          "hle.services[${i}]: unknown \"${sname}\"")
+      endif()
+      list(APPEND services "${sname}")
+    endforeach()
+  endif()
+
+  if(NOT "${bios}" MATCHES "^hle:")
+    if(NOT "${services}" STREQUAL "")
+      gbl_finding(profile bad-hle-service "services declared without an hle provider")
+    endif()
+    return()
+  endif()
+
+  if(NOT "${services_ty}" STREQUAL "ARRAY")
+    gbl_finding(profile bad-hle-service "hle.services: missing or not an array")
+    return()
+  endif()
+
+  gbl__profile_hle_same_set(same "${provider_names}" "${services}")
+  if(NOT same)
+    string(REPLACE ";" ", " provider_display "${provider_names}")
+    string(REPLACE ";" ", " services_display "${services}")
+    gbl_finding(profile bad-hle-service
+      "bios_provider names [${provider_display}] do not match services [${services_display}]")
+  endif()
+endfunction()
+
 function(gbl__profile_required_fields out_version doc)
   # Top-level values stay in one owner function so focused negative controls
   # can exercise the exact production checks without rerunning every policy.
@@ -3375,6 +3576,8 @@ function(gbl__profile_required_fields out_version doc)
     gbl_bios_provider_valid(bios_ok "${bios}")
     if(NOT bios_ok)
       gbl_finding(profile bad-bios-provider "bios_provider")
+    elseif(DEFINED GBL_HLE_REGISTRY_PROVIDED AND GBL_HLE_REGISTRY_PROVIDED)
+      gbl__profile_hle_closure("${doc}" "${bios}" "${GBL_HLE_NAMES}")
     endif()
   endif()
 
@@ -3427,6 +3630,20 @@ if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
   endforeach()
 
   gbl_json_load(doc "${PROFILE}")
+
+  # -DHLE= is optional. When it names the closed registry, resolve its names once
+  # and let gbl__profile_required_fields close a grammar-valid hle: provider
+  # against them. Without it the closure is skipped, so the older 4-arg
+  # selection tests still pass.
+  if(DEFINED HLE AND NOT "${HLE}" STREQUAL "")
+    include("${CMAKE_CURRENT_LIST_DIR}/CheckHleServices.cmake")
+    gbl_hle_services_read(H "${HLE}")
+    set(GBL_HLE_NAMES "${H_NAMES}")
+    set(GBL_HLE_REGISTRY_PROVIDED TRUE)
+  else()
+    set(GBL_HLE_NAMES "")
+    set(GBL_HLE_REGISTRY_PROVIDED FALSE)
+  endif()
 
   # These focused mutation gates still enter through the production checker
   # script, but validate only the owning policy. A clean full-profile control

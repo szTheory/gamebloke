@@ -69,7 +69,7 @@
     "source_grounding": true,
     "source_grounding_authority": "grep"
   },
-  "mode": "yolo",
+  "mode": "interactive",
   "preferences": {
     "vendor_philosophy": "opinionated",
     "research_with_subagents": true,
@@ -87,7 +87,7 @@
   "effort": {
     "default": "medium",
     "routing_tier_defaults": {
-      "light": "xhigh",
+      "light": "low",
       "standard": "medium",
       "heavy": "high"
     }
@@ -100,9 +100,9 @@
       "haiku": "gpt-6-luna"
     },
     "claude": {
-      "opus": "claude-sonnet-5-5",
-      "sonnet": "claude-sonnet-5-5",
-      "haiku": "claude-haiku-5-5"
+      "opus": "opus",
+      "sonnet": "sonnet",
+      "haiku": "haiku"
     }
   },
   "runtime": "claude",

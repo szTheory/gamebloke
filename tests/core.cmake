@@ -61,6 +61,27 @@ gbl_add_test(
     -DCASE=audio_cli -DVALIDATE_PRODUCER=ON
     ${runner_audio_cli_index_option}
     -P "${CMAKE_SOURCE_DIR}/tests/gates/runner_case.cmake")
+set(runner_profile_index_option "")
+if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan")
+  # These lanes do not generate admitted ARM ROMs; the profile positives run
+  # the same production code against the generated control index.
+  set(runner_profile_index_option -DCONTROL_INDEX=ON)
+endif()
+gbl_add_test(
+  NAME runner.profile
+  LABELS gate integration runner
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+    -DCASE=profile -DVALIDATE_PRODUCER=ON
+    ${runner_profile_index_option}
+    -P "${CMAKE_SOURCE_DIR}/tests/gates/runner_case.cmake")
+gbl_add_test(
+  NAME runner.profile.refusal
+  LABELS gate integration runner
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+    -DCASE=profile_refusal -DVALIDATE_PRODUCER=ON
+    -P "${CMAKE_SOURCE_DIR}/tests/gates/runner_case.cmake")
 gbl_add_test(
   NAME runner.relocation
   LABELS gate integration runner
@@ -85,6 +106,12 @@ gbl_add_test(
     "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
     -DMODE=missing-executable
     -P "${CMAKE_SOURCE_DIR}/tests/gates/runner_relocation.cmake")
+gbl_add_test(
+  NAME hle.runner.cpuset
+  LABELS gate hle integration runner
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+    -P "${CMAKE_SOURCE_DIR}/tests/gates/hle_runner.cmake")
 
 if(GBL_LANE STREQUAL "ci")
   find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
@@ -405,12 +432,16 @@ gbl_add_test(
   LABELS cpu core unit
   COMMAND $<TARGET_FILE:cpu_test> budget)
 foreach(selector IN ITEMS arithmetic arm_alu arm_block arm_block_banks arm_block_bounds arm_block_edges arm_pc_return arm_shifts_conditions arm_transfer arm_subword arm_subword_alignment loaded_pc thumb thumb_alu thumb_bl thumb_control thumb_high thumb_multiple thumb_sp thumb_stack thumb_transfer decode alignment modes exceptions multiply_signed_timing multiply_unsigned
-    no_bios peek mailbox psr trace_capacity trace slots slots_bounds isa_classification unit_boundaries irq.boundary irq.refusal power.boundary)
+    no_bios peek mailbox psr trace_capacity trace slots slots_bounds isa_classification unit_boundaries irq.boundary irq.refusal power.boundary hle)
   gbl_add_test(
     NAME cpu.${selector}
     LABELS cpu core unit
     COMMAND $<TARGET_FILE:cpu_test> ${selector})
 endforeach()
+gbl_add_test(
+  NAME cpu.hle.determinism
+  LABELS cpu core unit
+  COMMAND $<TARGET_FILE:cpu_test> hle.determinism)
 gbl_add_test(
   NAME cpu.waitcnt
   LABELS cpu core unit

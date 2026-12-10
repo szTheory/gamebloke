@@ -28,6 +28,81 @@ gbl_add_test(
   COMMAND sh scripts/check-workflow.sh
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
+# hygiene-safe: the Phase 45 G4 decision and SWI 0x0B identity record gate reads
+# two tracked .planning/ records and needs no build tree. A pull request whose
+# every changed path is under .planning/ skips the heavy ci/asan jobs, so the
+# always-on hygiene job is the only place this gate can run on exactly the
+# change class it guards (CR-01). Registering it here makes Python a hygiene
+# lane dependency; the record check is hermetic, so that is the whole cost.
+if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
+  find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+  gbl_add_test(
+    NAME gates.phase45.records.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase45_records
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase45.records.unit PROPERTIES TIMEOUT 60)
+endif()
+
+# hygiene-safe: the Phase 48 local/private replay record gate reads one tracked
+# .planning/ record and needs no build tree. A pull request whose every changed
+# path is under .planning/ skips the heavy ci/asan jobs, so the always-on
+# hygiene job is the only place this gate can run on exactly the change class it
+# guards (CR-01, same gap Phase 45 closed). The `records` label keeps the gate
+# selected by the hygiene test preset's label filter.
+if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
+  find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+  gbl_add_test(
+    NAME gates.phase48.replay.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase48_replay
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase48.replay.unit PROPERTIES TIMEOUT 60)
+
+  # The Phase 49 evidence-ceiling gate reads the tracked ceiling record, the
+  # pinned profiles/agb.json bytes and the two HLE docs, and needs no build
+  # tree. It shares this ci+hygiene block so a .planning/-only or docs-only
+  # pull request still runs it; the `records` label keeps the hygiene preset
+  # selecting it.
+  gbl_add_test(
+    NAME gates.phase49.evidence.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase49_evidence
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase49.evidence.unit PROPERTIES TIMEOUT 60)
+endif()
+
+# hygiene-safe: the Phase 46 HLE registry parity gate compares the hand-maintained
+# C table in src/hle_services.h to contracts/hle-services.json (the authority) and
+# needs no build tree, so it runs in both lanes. The `records` label keeps the
+# gate selected by the hygiene test preset's label filter; without it the gate
+# would be registered but never run in the hygiene lane.
+if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
+  find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+  gbl_add_test(
+    NAME gates.hle.parity.unit
+    LABELS gate parity records
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_hle_parity
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.hle.parity.unit PROPERTIES TIMEOUT 60)
+
+  gbl_add_test(
+    NAME gates.hle.evidence.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_hle_evidence
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.hle.evidence.unit PROPERTIES TIMEOUT 60)
+endif()
+
+# hygiene-safe routing control: the hygiene test preset selects by label, so a
+# filter or inventory edit could silently drop the record gate. This fails when
+# the gate is missing from the hygiene inventory or no hygiene label selects it.
+gbl_add_test(
+  NAME gates.phase45.records.routing
+  LABELS gate hygiene
+  COMMAND "${CMAKE_COMMAND}" "-DSRC=${CMAKE_SOURCE_DIR}"
+    -P "${CMAKE_SOURCE_DIR}/tests/gates/phase45_routing.cmake")
+
 if(GBL_LANE STREQUAL "ci")
   # Classifier case table (D-11): heavy=false only for a complete, .planning/-only listing.
   gbl_add_test(
@@ -165,8 +240,9 @@ if(GBL_LANE STREQUAL "ci")
         -P "${CMAKE_SOURCE_DIR}/tests/ci/ruleset_cases.cmake")
   endforeach()
 
-  # Python gate unit tests (GATE-01). ci lane only: the hygiene lane has no Python
-  # guarantee. Later plans add modules to this one-line list.
+  # Python gate unit tests (GATE-01). Python is resolved above for both the ci
+  # and hygiene lanes (the shared Phase 45 record gate); these remaining tests
+  # run in ci only. Later plans add modules to this one-line list.
   find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
   foreach(module IN ITEMS arm compare fresh_clone receipts)
     gbl_add_test(
@@ -200,6 +276,10 @@ if(GBL_LANE STREQUAL "ci")
     COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase44_trace
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase44.trace.unit PROPERTIES TIMEOUT 60)
+
+  # Phase 48 local/private replay record gate: hermetic over the tracked
+  # 48-REPLAY.md (no private evidence, Docker, host runner or network). It runs
+  # in the ci OR hygiene block above so a .planning/-only pull request runs it.
 
   # Deliberately-broken-gate controls: a mutated copy of the arm or compare gate must
   # fail its own unit tests for the named reason (driver never touches tracked files).

@@ -538,6 +538,145 @@ function(expect_usage name cli)
   endif()
 endfunction()
 
+if(DEFINED CASE AND CASE STREQUAL "profile")
+  set(profile_runner "${production}")
+  set(profile_runner_label production)
+  set(profile_rom "${BIN}/generated/diagnostics/armv4t/arm/roms/arm-268640271.gba")
+  set(profile_fixture_id arm-268640271)
+  if(CONTROL_INDEX)
+    set(profile_runner "${control}")
+    set(profile_runner_label synthetic-control)
+    set(profile_rom "${fixtures}/owned-arm-pass.gba")
+    set(profile_fixture_id synthetic-control-pass)
+  endif()
+  if(NOT EXISTS "${profile_runner}" OR NOT EXISTS "${profile_rom}" OR
+      NOT EXISTS "${unit_test}")
+    message(FATAL_ERROR
+      "runner-case: ${profile_runner_label} profile inputs are missing")
+  endif()
+  set(profile_dir "${scratch}/profile-cli")
+  file(MAKE_DIRECTORY "${profile_dir}")
+  execute_process(
+    COMMAND "${unit_test}" profile-inputs "${profile_dir}"
+    RESULT_VARIABLE profile_inputs_result
+    OUTPUT_VARIABLE profile_inputs_stdout
+    ERROR_VARIABLE profile_inputs_stderr)
+  if(NOT "${profile_inputs_result}" STREQUAL "0")
+    message(FATAL_ERROR
+      "runner-case: profile fixture generation failed: ${profile_inputs_stdout}${profile_inputs_stderr}")
+  endif()
+
+  # No flag stays the unchanged none claim; every grammar-valid form passes
+  # through verbatim from the caller-supplied profile.
+  run_json(profile_default_json profile-default "${profile_runner}" 0 PASS
+    guest-mailbox-pass --rom "${profile_rom}" --fixture "${profile_fixture_id}"
+    --cycles 1000)
+  expect_json_field("${profile_default_json}" none claim bios_provider)
+  # The grammar's 255-byte bound is the runner's stored-provider bound, so the
+  # exact boundary a gate accepts must round-trip through the claim (WR-02).
+  string(REPEAT "a" 251 boundary_name)
+  set(boundary_provider "hle:${boundary_name}")
+  file(WRITE "${profile_dir}/valid-hle-boundary.json"
+    "{\"bios_provider\":\"${boundary_provider}\"}")
+  foreach(pair IN ITEMS
+      "none;valid-none.json"
+      "project-stub;valid-project-stub.json"
+      "hle:cpuset;valid-hle.json"
+      "hle:cpuset;valid-hle-escaped.json"
+      "none;valid-nested-provider.json"
+      "none;valid-escaped-key.json"
+      "replacement:x@0123456789abcdef0123456789abcdef01234567;valid-replacement.json"
+      "user-official@0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef;valid-user-official.json"
+      "${boundary_provider};valid-hle-boundary.json")
+    list(GET pair 0 expected_provider)
+    list(GET pair 1 profile_file)
+    run_json(profile_valid_json "profile-${profile_file}" "${profile_runner}"
+      0 PASS guest-mailbox-pass --rom "${profile_rom}"
+      --fixture "${profile_fixture_id}" --cycles 1000
+      --profile "${profile_dir}/${profile_file}")
+    expect_json_field("${profile_valid_json}" "${expected_provider}"
+      claim bios_provider)
+  endforeach()
+
+  message(STATUS
+    "runner-case: ${profile_runner_label} profile CLI positives passed")
+  return()
+endif()
+
+if(DEFINED CASE AND CASE STREQUAL "profile_refusal")
+  set(profile_runner "${control}")
+  set(profile_rom "${fixtures}/owned-arm-pass.gba")
+  set(profile_fixture_id synthetic-control-pass)
+  if(NOT EXISTS "${profile_runner}" OR NOT EXISTS "${profile_rom}" OR
+      NOT EXISTS "${unit_test}")
+    message(FATAL_ERROR "runner-case: profile refusal inputs are missing")
+  endif()
+  set(profile_dir "${scratch}/profile-refusal")
+  file(MAKE_DIRECTORY "${profile_dir}")
+  execute_process(
+    COMMAND "${unit_test}" profile-inputs "${profile_dir}"
+    RESULT_VARIABLE profile_inputs_result
+    OUTPUT_VARIABLE profile_inputs_stdout
+    ERROR_VARIABLE profile_inputs_stderr)
+  if(NOT "${profile_inputs_result}" STREQUAL "0")
+    message(FATAL_ERROR
+      "runner-case: profile refusal fixture generation failed: ${profile_inputs_stdout}${profile_inputs_stderr}")
+  endif()
+  set(profile_args --rom "${profile_rom}" --fixture "${profile_fixture_id}"
+    --cycles 1000)
+
+  run_json(profile_missing_json profile-missing "${profile_runner}" 1 REFUSED
+    profile-missing ${profile_args}
+    --profile "${profile_dir}/does-not-exist.json")
+  expect_json_field("${profile_missing_json}" profile-missing refusal code)
+  expect_json_field("${profile_missing_json}" guest-not-executed
+    refusal postcondition)
+
+  set(profile_unreadable "${profile_dir}/unreadable.json")
+  file(CHMOD "${profile_unreadable}" PERMISSIONS OWNER_WRITE)
+  run_json(profile_unreadable_json profile-unreadable "${profile_runner}" 1
+    REFUSED profile-unreadable ${profile_args}
+    --profile "${profile_unreadable}")
+  expect_json_field("${profile_unreadable_json}" profile-unreadable
+    refusal code)
+  expect_json_field("${profile_unreadable_json}" guest-not-executed
+    refusal postcondition)
+  # CMake file(CHMOD) cannot touch a write-only file, so restore with chmod.
+  execute_process(COMMAND chmod u+rw "${profile_unreadable}"
+    RESULT_VARIABLE profile_restore_result)
+  if(NOT "${profile_restore_result}" STREQUAL "0")
+    message(FATAL_ERROR
+      "runner-case: could not restore profile fixture permissions")
+  endif()
+
+  run_json(profile_oversize_json profile-oversize "${profile_runner}" 1
+    REFUSED profile-unreadable ${profile_args}
+    --profile "${profile_dir}/oversize.json")
+  expect_json_field("${profile_oversize_json}" profile-unreadable refusal code)
+  expect_json_field("${profile_oversize_json}" guest-not-executed
+    refusal postcondition)
+
+  foreach(profile_file IN ITEMS invalid-hle-empty.json
+      invalid-hle-empty-member.json invalid-hle-trailing-comma.json
+      invalid-m0.json invalid-uppercase.json duplicate.json nested.json
+      escaped.json invalid-escape.json nul.json nonutf8.json trailing.json)
+    run_json(profile_bad_json "profile-${profile_file}" "${profile_runner}"
+      1 REFUSED bad-bios-provider ${profile_args}
+      --profile "${profile_dir}/${profile_file}")
+    expect_json_field("${profile_bad_json}" bad-bios-provider refusal code)
+    expect_json_field("${profile_bad_json}" guest-not-executed
+      refusal postcondition)
+  endforeach()
+
+  expect_usage(profile-empty "${profile_runner}" ${profile_args} --profile "")
+  expect_usage(profile-duplicate "${profile_runner}" ${profile_args}
+    --profile "${profile_dir}/valid-none.json"
+    --profile "${profile_dir}/valid-project-stub.json")
+
+  message(STATUS "runner-case: profile refusal and usage controls passed")
+  return()
+endif()
+
 function(result_request_json_string out value)
   string(REPLACE "\\" "\\\\" encoded "${value}")
   string(REPLACE "\"" "\\\"" encoded "${encoded}")

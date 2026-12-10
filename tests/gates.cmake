@@ -238,6 +238,32 @@ gbl_add_test(
   LABELS contract positive
   COMMAND ${GBL_EVID_DRIVER} -DCASE=copy -P "${GBL_CONTRACT_CASE}")
 
+# ---- HLE service registry (Phase 45) ----------------------------------------
+# The closed registry authority is checked by its own validator; a control per
+# reason code mutates a copy of the real registry, and `copy` proves the clean
+# file is accepted.
+set(GBL_HLE_CASE "${CMAKE_SOURCE_DIR}/tests/gates/hle_case.cmake")
+
+gbl_add_test(
+  NAME hle.lint
+  LABELS gate hle
+  COMMAND "${CMAKE_COMMAND}" "-DSERVICES=${CMAKE_SOURCE_DIR}/contracts/hle-services.json"
+    -P "${CMAKE_SOURCE_DIR}/cmake/CheckHleServices.cmake")
+
+foreach(case IN ITEMS
+    bad_schema missing_services empty_name duplicate_name unknown_name bad_swi
+    bad_encoding bad_identity_basis bad_identity_sources bad_evidence_ceiling usage)
+  gbl_add_test(
+    NAME hle.nc.${case}
+    LABELS control hle
+    COMMAND ${GBL_EVID_DRIVER} "-DCASE=${case}" -P "${GBL_HLE_CASE}")
+endforeach()
+
+gbl_add_test(
+  NAME hle.pos.copy
+  LABELS hle positive
+  COMMAND ${GBL_EVID_DRIVER} -DCASE=copy -P "${GBL_HLE_CASE}")
+
 # ---- agb profile (Phase 2) --------------------------------------------------
 # The real profile is checked against the real document, dispute registry, and
 # vocabulary; a control per reason code mutates a copy of the real profile or
@@ -253,8 +279,18 @@ gbl_add_test(
     "-DVOCAB=${CMAKE_SOURCE_DIR}/contracts/evidence.json"
     -P "${CMAKE_SOURCE_DIR}/cmake/CheckProfile.cmake")
 
+gbl_add_test(
+  NAME profile.lint.agb-hle
+  LABELS gate profile
+  COMMAND "${CMAKE_COMMAND}" "-DPROFILE=${CMAKE_SOURCE_DIR}/profiles/agb-hle.json"
+    "-DDOC=${CMAKE_SOURCE_DIR}/docs/profile-agb-hle.md"
+    "-DREGISTRY=${CMAKE_SOURCE_DIR}/registry/disputes.json"
+    "-DVOCAB=${CMAKE_SOURCE_DIR}/contracts/evidence.json"
+    "-DHLE=${CMAKE_SOURCE_DIR}/contracts/hle-services.json"
+    -P "${CMAKE_SOURCE_DIR}/cmake/CheckProfile.cmake")
+
 foreach(case IN ITEMS
-    audio_mix audio_policy bad_bios_provider bad_boot bad_cart bad_machine bad_schema bad_source_label bad_version
+    audio_mix audio_policy bad_bios_provider bad_boot bad_cart bad_hle_service bad_machine bad_schema bad_source_label bad_version
     bus_policy_doc bus_policy_missing bus_policy_source bus_policy_value
     cpu_policy_doc cpu_policy_value
     dispute_unknown dma_sound_trigger doc_extra_id doc_missing_id doc_no_section doc_version_mismatch
@@ -266,7 +302,7 @@ foreach(case IN ITEMS
     COMMAND ${GBL_EVID_DRIVER} "-DCASE=${case}" -P "${GBL_PROFILE_CASE}")
 endforeach()
 
-foreach(case IN ITEMS bus_policy_copy coordinated_change copy)
+foreach(case IN ITEMS agb_hle bus_policy_copy coordinated_change copy)
   gbl_add_test(
     NAME profile.pos.${case}
     LABELS positive profile

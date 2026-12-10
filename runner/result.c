@@ -1851,8 +1851,12 @@ bool gbl_runner_write_json(FILE *output, const gbl_runner_result *result)
         return false;
     }
     if (fputs(",\"claim\":{\"machine\":\"agb\",\"boot\":\"direct-start\","
-              "\"bios_provider\":\"none\",\"cart\":{\"kind\":\"rom-only\","
-              "\"rom_sha256\":",
+              "\"bios_provider\":",
+              output) == EOF ||
+        !gbl_runner_json_string(
+            output, result->bios_provider[0] != '\0' ? result->bios_provider
+                                                     : "none") ||
+        fputs(",\"cart\":{\"kind\":\"rom-only\",\"rom_sha256\":",
               output) == EOF) {
         return false;
     }

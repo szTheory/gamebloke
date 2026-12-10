@@ -850,7 +850,7 @@ P41 = "phase" + "41"
 TEST_NAME = "gates." + P44 + ".trace.unit"
 INVENTORY_ROW = TEST_NAME + " gate,unit"
 ROW_BEFORE = "gates." + P43 + ".profile.unit gate,unit"
-ROW_AFTER = "gates.python.nc.broken_arm control,gate"
+ROW_AFTER = "gates.phase45.records.routing gate,hygiene"
 SCRIPT_PATH = GATES / (P44 + "_trace.py")
 ALLOWED_TIMEOUTS = ("60", "90", "120")
 

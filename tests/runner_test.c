@@ -20,7 +20,7 @@
 #include <unistd.h>
 
 enum {
-    GBL_RUNNER_TEST_COUNT = 41u,
+    GBL_RUNNER_TEST_COUNT = 45u,
     GBL_RUNNER_TEST_PATH_CAPACITY = 1024u,
     GBL_RUNNER_TEST_WATCHDOG_TICKS = 300u
 };
@@ -167,7 +167,11 @@ static bool gbl_test_guest_stop_json_matrix(void)
         { GBL_EXCEPTION_NONE, GBL_CPU_STOP_STOP_REQUESTED,
           "stop-requested", true },
         { GBL_EXCEPTION_NONE, GBL_CPU_STOP_HALT_DEADLOCK,
-          "halt-deadlock", true }
+          "halt-deadlock", true },
+        { GBL_EXCEPTION_NONE, GBL_CPU_STOP_UNSUPPORTED_HLE_SWI,
+          "unsupported-hle-swi", true },
+        { GBL_EXCEPTION_NONE, GBL_CPU_STOP_HLE_CPUSET_GUARD,
+          "hle-cpuset-guard", true }
     };
     const gbl_cpu_exception_context context = {
         UINT32_C(0x08000100), UINT32_C(0x08000104), UINT32_C(0x08000200),
@@ -240,14 +244,21 @@ static bool gbl_test_instruction_stop_json(const char *directory)
         bool thumb;
         const char *reason;
         uint64_t instructions;
+        const char *provider;
     } cases[] = {
-        { 0xF1A00000u, false, "unpredictable-instruction", 0u },
-        { 0xE12FFF30u, false, "later-architecture-instruction", 0u },
-        { 0x0000BE42u, true, "later-architecture-instruction", 0u },
-        { 0xEFABCDEFu, false, "no-bios-swi", 1u },
-        { 0x0000DFA5u, true, "no-bios-swi", 1u },
-        { 0xE7F000F0u, false, "no-bios-undefined", 1u },
-        { 0xEE000010u, false, "no-bios-coprocessor", 1u }
+        { 0xF1A00000u, false, "unpredictable-instruction", 0u, NULL },
+        { 0xE12FFF30u, false, "later-architecture-instruction", 0u, NULL },
+        { 0x0000BE42u, true, "later-architecture-instruction", 0u, NULL },
+        { 0xEFABCDEFu, false, "no-bios-swi", 1u, NULL },
+        { 0x0000DFA5u, true, "no-bios-swi", 1u, NULL },
+        { 0xE7F000F0u, false, "no-bios-undefined", 1u, NULL },
+        { 0xEE000010u, false, "no-bios-coprocessor", 1u, NULL },
+        /* ARM EF00000B is service 0, which the cpuset registry does not
+         * provide: HLE on yields the terminal unsupported-hle-swi stop before
+         * execution. The same SWI under an unregistered hle: name maps to a
+         * zero mask and stays on the no-BIOS stop. */
+        { 0xEF00000Bu, false, "unsupported-hle-swi", 0u, "hle:cpuset" },
+        { 0xEF00000Bu, false, "no-bios-swi", 1u, "hle:unknown" }
     };
     size_t index;
     for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index) {
@@ -272,6 +283,10 @@ static bool gbl_test_instruction_stop_json(const char *directory)
         image[3] = (uint8_t)(cases[index].opcode >> 24u);
         okay = gbl_machine_init(&machine, &allocator) == GBL_BUS_STATUS_OK &&
             gbl_load_rom(&machine, image, sizeof(image)).status == GBL_LOAD_STATUS_OK &&
+            gbl_machine_set_hle_services(
+                &machine,
+                gbl_runner_hle_mask_from_provider(cases[index].provider)) ==
+                GBL_TIME_STATUS_OK &&
             gbl_cpu_set_cpsr(&machine, cases[index].thumb ? 0x7Fu : 0x5Fu) ==
                 GBL_CPU_STATUS_OK &&
             gbl_cpu_run(&machine, &options, &run) == GBL_RUN_STATUS_OK &&
@@ -5394,6 +5409,429 @@ static bool gbl_test_runner_dma_output_refusal_status(
     return okay;
 }
 
+static bool gbl_test_write_profile_bytes(const char *path,
+                                         const void *bytes, size_t length)
+{
+    FILE *file = fopen(path, "wb");
+    bool okay;
+
+    if (file == NULL) {
+        return false;
+    }
+    okay = length == 0u || fwrite(bytes, 1u, length, file) == length;
+    if (fclose(file) != 0) {
+        okay = false;
+    }
+    return okay;
+}
+
+static bool gbl_test_write_profile_text(const char *directory,
+                                        const char *name, const char *text)
+{
+    char path[GBL_RUNNER_TEST_PATH_CAPACITY];
+
+    return gbl_test_path(path, sizeof path, directory, name) &&
+           gbl_test_write_profile_bytes(path, text, strlen(text));
+}
+
+static bool gbl_test_write_profile_with_byte(const char *directory,
+                                             const char *name,
+                                             unsigned char injected)
+{
+    static const char prefix[] = "{\"bios_provider\":\"hle:cpuset";
+    static const char suffix[] = "\"}";
+    char path[GBL_RUNNER_TEST_PATH_CAPACITY];
+    unsigned char bytes[sizeof prefix + sizeof suffix];
+    size_t length = sizeof prefix - 1u;
+
+    memcpy(bytes, prefix, sizeof prefix - 1u);
+    bytes[length] = injected;
+    length++;
+    memcpy(bytes + length, suffix, sizeof suffix - 1u);
+    length += sizeof suffix - 1u;
+    return gbl_test_path(path, sizeof path, directory, name) &&
+           gbl_test_write_profile_bytes(path, bytes, length);
+}
+
+static bool gbl_test_write_oversize_profile(const char *directory)
+{
+    char path[GBL_RUNNER_TEST_PATH_CAPACITY];
+    unsigned char chunk[4096];
+    FILE *file;
+    size_t remaining = GBL_RUNNER_MAX_PROFILE_BYTES + 1u;
+    bool okay = true;
+
+    if (!gbl_test_path(path, sizeof path, directory, "oversize.json")) {
+        return false;
+    }
+    file = fopen(path, "wb");
+    if (file == NULL) {
+        return false;
+    }
+    memset(chunk, (int)' ', sizeof chunk);
+    while (remaining > 0u) {
+        const size_t count =
+            remaining < sizeof chunk ? remaining : sizeof chunk;
+
+        if (fwrite(chunk, 1u, count, file) != count) {
+            okay = false;
+            break;
+        }
+        remaining -= count;
+    }
+    if (fclose(file) != 0) {
+        okay = false;
+    }
+    return okay;
+}
+
+static bool gbl_test_write_profile_inputs(const char *directory)
+{
+    static const char replacement_hex[] =
+        "0123456789abcdef0123456789abcdef01234567";
+    static const char official_hex[] =
+        "0123456789abcdef0123456789abcdef"
+        "0123456789abcdef0123456789abcdef";
+    static const char valid_hle[] =
+        "{\"schema\":\"gamebloke.profile/1\","
+        "\"bios_provider\":\"hle:cpuset\","
+        "\"hle\":{\"services\":[\"cpuset\"]},"
+        "\"nested\":{\"a\":[1,2,{\"b\":null}],\"t\":true,"
+        "\"f\":false,\"n\":-1.5e+2}}";
+    char text[512];
+    int written;
+
+    if (!gbl_test_write_profile_text(directory, "valid-none.json",
+                                     "{\"bios_provider\":\"none\"}") ||
+        !gbl_test_write_profile_text(directory, "valid-project-stub.json",
+                                     "{\"bios_provider\":\"project-stub\"}") ||
+        !gbl_test_write_profile_text(directory, "valid-hle.json",
+                                     valid_hle)) {
+        return false;
+    }
+    written = snprintf(text, sizeof text,
+                       "{\"bios_provider\":\"replacement:x@%s\"}",
+                       replacement_hex);
+    if (written < 0 || (size_t)written >= sizeof text ||
+        !gbl_test_write_profile_text(directory, "valid-replacement.json",
+                                     text)) {
+        return false;
+    }
+    written = snprintf(text, sizeof text,
+                       "{\"bios_provider\":\"user-official@%s\"}",
+                       official_hex);
+    if (written < 0 || (size_t)written >= sizeof text ||
+        !gbl_test_write_profile_text(directory, "valid-user-official.json",
+                                     text)) {
+        return false;
+    }
+    return
+        gbl_test_write_profile_text(
+            directory, "valid-hle-escaped.json",
+            "{\"bios_provider\":\"hle:\\u0063puset\"}") &&
+        gbl_test_write_profile_text(
+            directory, "valid-nested-provider.json",
+            "{\"bios_provider\":\"none\","
+            "\"nested\":{\"bios_provider\":\"hle:cpuset\"}}") &&
+        gbl_test_write_profile_text(
+            directory, "valid-escaped-key.json",
+            "{\"bios_provid\\u0065r\":\"none\"}") &&
+        gbl_test_write_profile_text(directory, "invalid-hle-empty.json",
+                                    "{\"bios_provider\":\"hle:\"}") &&
+        gbl_test_write_profile_text(directory,
+                                    "invalid-hle-empty-member.json",
+                                    "{\"bios_provider\":\"hle:a,,b\"}") &&
+        gbl_test_write_profile_text(directory,
+                                    "invalid-hle-trailing-comma.json",
+                                    "{\"bios_provider\":\"hle:a,\"}") &&
+        gbl_test_write_profile_text(directory, "invalid-m0.json",
+                                    "{\"bios_provider\":\"M0\"}") &&
+        gbl_test_write_profile_text(directory, "invalid-uppercase.json",
+                                    "{\"bios_provider\":\"NONE\"}") &&
+        gbl_test_write_profile_text(
+            directory, "duplicate.json",
+            "{\"bios_provider\":\"hle:cpuset\","
+            "\"bios_provider\":\"none\"}") &&
+        gbl_test_write_profile_text(
+            directory, "nested.json",
+            "{\"a\":{\"bios_provider\":\"hle:cpuset\"}}") &&
+        gbl_test_write_profile_text(
+            directory, "escaped.json",
+            "{\"bios_provider\":\"hle:cpuset\\\"x\"}") &&
+        gbl_test_write_profile_text(
+            directory, "invalid-escape.json",
+            "{\"bios_provider\":\"hle:\\u00G1\"}") &&
+        gbl_test_write_profile_text(
+            directory, "trailing.json",
+            "{\"bios_provider\":\"hle:cpuset\"}x") &&
+        gbl_test_write_profile_text(directory, "unreadable.json",
+                                    "{\"bios_provider\":\"none\"}") &&
+        gbl_test_write_profile_with_byte(directory, "nul.json", 0u) &&
+        gbl_test_write_profile_with_byte(directory, "nonutf8.json", 0xFFu) &&
+        gbl_test_write_oversize_profile(directory);
+}
+
+static bool gbl_test_profile_json_claim(const gbl_runner_result *result,
+                                        const char *expected)
+{
+    char json[8192];
+    char needle[160];
+    int written;
+
+    if (!gbl_test_serialize_result(result, json, sizeof json)) {
+        return false;
+    }
+    written = snprintf(needle, sizeof needle, "\"bios_provider\":\"%s\"",
+                       expected);
+    return written > 0 && (size_t)written < sizeof needle &&
+           strstr(json, needle) != NULL;
+}
+
+static gbl_runner_status gbl_test_profile_execute(const char *rom_path,
+                                                  const char *fixture_id,
+                                                  const char *profile_path,
+                                                  gbl_runner_result *result)
+{
+    gbl_runner_options options;
+
+    memset(&options, 0, sizeof options);
+    options.rom_path = rom_path;
+    options.fixture_id = fixture_id;
+    options.cycle_budget = UINT64_C(1000);
+    options.profile_path = profile_path;
+    return gbl_runner_execute(&options, result);
+}
+
+static bool gbl_test_profile_refused(const char *rom_path,
+                                     const char *profile_path,
+                                     gbl_runner_result *result,
+                                     const char *code)
+{
+    return gbl_test_profile_execute(rom_path, "synthetic-control-pass",
+                                    profile_path, result) ==
+               GBL_RUNNER_REFUSED &&
+           strcmp(result->reason, code) == 0 &&
+           result->has_refusal &&
+           strcmp(result->refusal_code, code) == 0 &&
+           strcmp(result->refusal_postcondition, "guest-not-executed") == 0 &&
+           strcmp(result->termination, "refused-before-run") == 0 &&
+           !result->ran && result->bios_provider[0] == '\0' &&
+           gbl_test_profile_json_claim(result, "none");
+}
+
+static bool gbl_test_hle_mask_mapping(void)
+{
+    return gbl_runner_hle_mask_from_provider("hle:cpuset") ==
+               GBL_HLE_SERVICE_CPUSET &&
+           gbl_runner_hle_mask_from_provider("none") == 0u &&
+           gbl_runner_hle_mask_from_provider("project-stub") == 0u &&
+           gbl_runner_hle_mask_from_provider("") == 0u &&
+           gbl_runner_hle_mask_from_provider("hle:unknown") == 0u &&
+           gbl_runner_hle_mask_from_provider("hle:cpuset-extra") == 0u &&
+           gbl_runner_hle_mask_from_provider("xhle:cpuset") == 0u &&
+           gbl_runner_hle_mask_from_provider("hle:cpuset,cpuset") == 0u &&
+           gbl_runner_hle_mask_from_provider(NULL) == 0u;
+}
+
+static bool gbl_test_runner_hle_dispatch(const char *fixture_directory,
+                                         const char *scratch_directory)
+{
+    char directory[GBL_RUNNER_TEST_PATH_CAPACITY];
+    char rom_path[GBL_RUNNER_TEST_PATH_CAPACITY];
+    char cpuset_path[GBL_RUNNER_TEST_PATH_CAPACITY];
+    char unknown_path[GBL_RUNNER_TEST_PATH_CAPACITY];
+    gbl_runner_result result;
+    bool okay;
+
+    if (!gbl_test_path(directory, sizeof directory, scratch_directory,
+                       "hle-dispatch") ||
+        (mkdir(directory, 0700) != 0 && errno != EEXIST) ||
+        !gbl_test_path(rom_path, sizeof rom_path, fixture_directory,
+                       "owned-arm-swi.gba") ||
+        !gbl_test_write_profile_text(
+            directory, "hle-cpuset.json",
+            "{\"bios_provider\":\"hle:cpuset\"}") ||
+        !gbl_test_write_profile_text(
+            directory, "hle-unknown.json",
+            "{\"bios_provider\":\"hle:unknown\"}") ||
+        !gbl_test_path(cpuset_path, sizeof cpuset_path, directory,
+                       "hle-cpuset.json") ||
+        !gbl_test_path(unknown_path, sizeof unknown_path, directory,
+                       "hle-unknown.json")) {
+        return false;
+    }
+
+    /* hle:cpuset installs the mask; ARM SWI #0x42 (service 0) is not in the
+     * registry, so dispatch reaches the observable terminal stop. A NULL
+     * fixture id keeps the ROM unregistered, so no mailbox claim applies. */
+    memset(&result, 0, sizeof result);
+    okay = gbl_test_profile_execute(rom_path, NULL, cpuset_path, &result) ==
+               GBL_RUNNER_GUEST_STOP &&
+           result.status == GBL_RUNNER_GUEST_STOP && result.ran &&
+           strcmp(result.reason, "unsupported-hle-swi") == 0 &&
+           strcmp(result.termination, "unsupported-hle-swi") == 0;
+    gbl_runner_result_dispose(&result);
+
+    /* hle:unknown maps to a zero mask: HLE stays off and the same ROM stops on
+     * the unchanged no-BIOS path. */
+    memset(&result, 0, sizeof result);
+    okay = okay &&
+           gbl_test_profile_execute(rom_path, NULL, unknown_path, &result) ==
+               GBL_RUNNER_GUEST_STOP &&
+           result.status == GBL_RUNNER_GUEST_STOP && result.ran &&
+           strcmp(result.reason, "no-bios-swi") == 0 &&
+           strcmp(result.termination, "no-bios-swi") == 0;
+    gbl_runner_result_dispose(&result);
+
+    return okay;
+}
+
+static bool gbl_test_runner_hle_cpuset(const char *fixture_directory,
+                                       const char *scratch_directory)
+{
+    char rom_path[GBL_RUNNER_TEST_PATH_CAPACITY];
+    gbl_runner_result result;
+    bool okay;
+
+    (void)scratch_directory;
+    if (!gbl_test_path(rom_path, sizeof rom_path, fixture_directory,
+                       "owned-hle-cpuset.gba")) {
+        return false;
+    }
+
+    /* The owned ARM EF0B0000 ROM performs a 32-bit copy and fill, verifies
+     * both destination words in-guest, and writes the five-word PASS mailbox.
+     * Under agb-hle with control metadata it is a real PASS carrying the
+     * hle:cpuset provider claim. */
+    memset(&result, 0, sizeof result);
+    okay = gbl_test_profile_execute(rom_path, "synthetic-control-hle-cpuset",
+                                    GBL_RUNNER_TEST_AGB_HLE_PROFILE,
+                                    &result) == GBL_RUNNER_PASS &&
+           result.status == GBL_RUNNER_PASS && result.ran &&
+           strcmp(result.reason, "guest-mailbox-pass") == 0 &&
+           result.semantic.status == GBL_MAILBOX_PASS &&
+           result.semantic.case_id == UINT32_C(4801) &&
+           strcmp(result.bios_provider, "hle:cpuset") == 0;
+    gbl_runner_result_dispose(&result);
+
+    /* Without the HLE profile the same ROM's SWI 0x0B stays the no-BIOS stop
+     * and no PASS mailbox is recorded. */
+    memset(&result, 0, sizeof result);
+    okay = okay &&
+           gbl_test_profile_execute(rom_path, NULL, NULL, &result) ==
+               GBL_RUNNER_GUEST_STOP &&
+           result.ran && strcmp(result.reason, "no-bios-swi") == 0 &&
+           result.semantic.status != GBL_MAILBOX_PASS;
+    gbl_runner_result_dispose(&result);
+
+    return okay;
+}
+
+static bool gbl_test_runner_profile(const char *fixture_directory,
+                                    const char *scratch_directory)
+{
+    static const struct {
+        const char *file;
+        const char *provider;
+    } valid[] = {
+        { "valid-none.json", "none" },
+        { "valid-project-stub.json", "project-stub" },
+        { "valid-hle.json", "hle:cpuset" },
+        { "valid-hle-escaped.json", "hle:cpuset" },
+        { "valid-nested-provider.json", "none" },
+        { "valid-escaped-key.json", "none" },
+        { "valid-replacement.json",
+          "replacement:x@0123456789abcdef0123456789abcdef01234567" },
+        { "valid-user-official.json",
+          "user-official@0123456789abcdef0123456789abcdef"
+          "0123456789abcdef0123456789abcdef" }
+    };
+    static const char *const invalid[] = {
+        "invalid-hle-empty.json", "invalid-hle-empty-member.json",
+        "invalid-hle-trailing-comma.json", "invalid-m0.json",
+        "invalid-uppercase.json", "duplicate.json", "nested.json",
+        "escaped.json", "invalid-escape.json", "nul.json", "nonutf8.json",
+        "trailing.json"
+    };
+    char directory[GBL_RUNNER_TEST_PATH_CAPACITY];
+    char rom_path[GBL_RUNNER_TEST_PATH_CAPACITY];
+    char profile_path[GBL_RUNNER_TEST_PATH_CAPACITY];
+    gbl_runner_result result;
+    bool okay = true;
+    size_t index;
+
+    if (!gbl_test_path(directory, sizeof directory, scratch_directory,
+                       "profile-inputs") ||
+        (mkdir(directory, 0700) != 0 && errno != EEXIST) ||
+        !gbl_test_path(rom_path, sizeof rom_path, fixture_directory,
+                       "owned-arm-pass.gba") ||
+        !gbl_test_write_profile_inputs(directory)) {
+        return false;
+    }
+
+    memset(&result, 0, sizeof result);
+    okay = gbl_test_profile_execute(rom_path, "synthetic-control-pass", NULL,
+                                    &result) ==
+               GBL_RUNNER_PASS &&
+           result.bios_provider[0] == '\0' &&
+           gbl_test_profile_json_claim(&result, "none");
+    gbl_runner_result_dispose(&result);
+
+    for (index = 0u; okay && index < sizeof valid / sizeof valid[0];
+         ++index) {
+        memset(&result, 0, sizeof result);
+        okay = gbl_test_path(profile_path, sizeof profile_path, directory,
+                             valid[index].file) &&
+               gbl_test_profile_execute(rom_path, "synthetic-control-pass",
+                                        profile_path, &result) ==
+                   GBL_RUNNER_PASS &&
+               strcmp(result.bios_provider, valid[index].provider) == 0 &&
+               gbl_test_profile_json_claim(&result, valid[index].provider);
+        gbl_runner_result_dispose(&result);
+    }
+    for (index = 0u; okay && index < sizeof invalid / sizeof invalid[0];
+         ++index) {
+        memset(&result, 0, sizeof result);
+        okay = gbl_test_path(profile_path, sizeof profile_path, directory,
+                             invalid[index]) &&
+               gbl_test_profile_refused(rom_path, profile_path, &result,
+                                        "bad-bios-provider");
+        gbl_runner_result_dispose(&result);
+    }
+    if (okay) {
+        memset(&result, 0, sizeof result);
+        okay = gbl_test_path(profile_path, sizeof profile_path, directory,
+                             "does-not-exist.json");
+        if (okay) {
+            (void)remove(profile_path);
+            okay = gbl_test_profile_refused(rom_path, profile_path, &result,
+                                            "profile-missing");
+        }
+        gbl_runner_result_dispose(&result);
+    }
+    if (okay) {
+        char unreadable[GBL_RUNNER_TEST_PATH_CAPACITY];
+
+        memset(&result, 0, sizeof result);
+        okay = gbl_test_path(unreadable, sizeof unreadable, directory,
+                             "unreadable.json") &&
+               chmod(unreadable, 0) == 0 &&
+               gbl_test_profile_refused(rom_path, unreadable, &result,
+                                        "profile-unreadable");
+        gbl_runner_result_dispose(&result);
+        (void)chmod(unreadable, 0600);
+    }
+    if (okay) {
+        memset(&result, 0, sizeof result);
+        okay = gbl_test_path(profile_path, sizeof profile_path, directory,
+                             "oversize.json") &&
+               gbl_test_profile_refused(rom_path, profile_path, &result,
+                                        "profile-unreadable");
+        gbl_runner_result_dispose(&result);
+    }
+    return okay;
+}
+
 static bool gbl_test_execute_all(const char *fixture_directory,
                                  const char *scratch_directory,
                                  const char *runner_path)
@@ -5834,6 +6272,19 @@ static bool gbl_test_execute_all(const char *fixture_directory,
     (void)fclose(stream);
     gbl_test_case(okay, "JSON output escapes control bytes and does not expose host paths");
 
+    gbl_test_case(
+        gbl_test_runner_profile(fixture_directory, scratch_directory),
+        "profile reader validates only bios_provider and refuses malformed, missing, unreadable, and oversized inputs");
+    gbl_test_case(
+        gbl_test_hle_mask_mapping(),
+        "exact hle:cpuset provider enables only the cpuset mask bit");
+    gbl_test_case(
+        gbl_test_runner_hle_dispatch(fixture_directory, scratch_directory),
+        "hle:cpuset reaches unsupported-hle-swi while hle:unknown stays no-bios-swi");
+    gbl_test_case(
+        gbl_test_runner_hle_cpuset(fixture_directory, scratch_directory),
+        "owned ARM EF0B0000 CpuSet copy+fill passes under hle:cpuset and stops no-bios-swi without a profile");
+
     return true;
 }
 
@@ -6017,10 +6468,20 @@ int main(int argc, char **argv)
         }
         return gbl_test_failures == 0u && gbl_test_number == 10u ? 0 : 1;
     }
+    if (argc == 3 && strcmp(argv[1], "profile-inputs") == 0 &&
+        argv[2][0] != '\0') {
+        if (mkdir(argv[2], 0700) != 0 && errno != EEXIST) {
+            fputs("runner_test: profile inputs scratch setup failed\n",
+                  stderr);
+            return 2;
+        }
+        return gbl_test_write_profile_inputs(argv[2]) ? 0 : 1;
+    }
     if (argc != 5 || strcmp(argv[1], "all") != 0 ||
         argv[2][0] == '\0' || argv[3][0] == '\0' || argv[4][0] == '\0') {
         fputs("usage: runner_test all FIXTURE_DIR SCRATCH_DIR RUNNER_PATH | "
-              "runner_test prepare DIR | runner_test dma SCRATCH_DIR | "
+              "runner_test prepare DIR | runner_test profile-inputs DIR | "
+              "runner_test dma SCRATCH_DIR | "
               "runner_test playable0 {verify|control} SCRATCH_DIR | "
               "runner_test ppu.observation SCRATCH_DIR | "
               "runner_test ppu.output SCRATCH_DIR | "

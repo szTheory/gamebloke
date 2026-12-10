@@ -69,6 +69,8 @@ cpu.dma.refusal core,cpu,unit
 cpu.dma.tracer core,cpu,unit
 cpu.dma.waitcnt core,cpu,unit
 cpu.exceptions core,cpu,unit
+cpu.hle core,cpu,unit
+cpu.hle.determinism core,cpu,unit
 cpu.irq.boundary core,cpu,unit
 cpu.irq.refusal core,cpu,unit
 cpu.isa_classification core,cpu,unit
@@ -890,6 +892,8 @@ dma.registers core,dma,unit
 dma.sound_arbitration core,dma,unit
 dma.sound_refill core,dma,unit
 dma.sound_refusal core,dma,unit
+hle.determinism determinism,gate,integration
+hle.runner.cpuset gate,hle,integration,runner
 inventory.junit post
 keypad.condition core,time,timer,unit
 keypad.refusal core,time,timer,unit
@@ -984,6 +988,8 @@ runner.ppu.output integration,ppu,runner
 runner.ppu.output-controls integration,ppu,runner
 runner.ppu.production integration,ppu,runner
 runner.ppu.production-controls integration,ppu,runner
+runner.profile gate,integration,runner
+runner.profile.refusal gate,integration,runner
 runner.relocation gate,integration,runner
 runner.relocation_admitted diagnostics,gate,integration,runner skip-ok
 runner.relocation_control control,runner

@@ -59,10 +59,17 @@ The accepted `bios_provider` forms (the R1 grammar) are:
 - `user-official`, then an at-sign and a 64-character lowercase hex SHA-256 (shape
   `user-official@<sha256>`)
 
-Names inside an `hle:` list are not checked against a table of BIOS calls. The older
-milestone labels (M0, M1, M1b, M2) are retired and match none of the forms. The one
-function that decides this is `gbl_bios_provider_valid` in `cmake/CheckContract.cmake`;
-the profile validator and the result validator both call it.
+The whole value is at most 255 bytes, the stored-provider bound the runner's
+claim buffer can carry. A longer value fails the grammar even when its form
+matches, so the profile validator and the runner accept the same language.
+
+Names inside an `hle:` list are grammar-only in the result validator. Profile
+validation checks them against the closed registry in `contracts/hle-services.json`
+and reports `bad-hle-service` for an unknown, misspelled, duplicate, or empty name.
+The older milestone labels (M0, M1, M1b, M2) are retired and match none of the
+forms. The one function that decides the grammar is `gbl_bios_provider_valid` in
+`cmake/CheckContract.cmake`; the profile validator and the result validator both
+call it, and it stays registry-unaware.
 
 ## Result states
 
@@ -474,8 +481,14 @@ and the current Phase 5 final-check record for their exact status. Unpredictable
 stops, recognized later extensions, reserved UND and absent-coprocessor UND have
 separate causes. Explicit executing project policies and static target refusals
 are listed in the profile. Public unsupported values remain compatible without
-inventing a legal unimplemented instruction. There is no BIOS execution/HLE,
-physical-controller discovery or host presentation. Audio has a fixed-grid software PCM
+inventing a legal unimplemented instruction. Authored, specification-based HLE
+dispatch and `cpuset` copy/fill run deterministically without fetching a BIOS
+vector; no Nintendo BIOS bytes are executed, and the service identity and the
+unmeasured register, unaligned, overlap and cycle behaviors are
+secondary-source-qualified or project-selected, not hardware-qualified.
+The exact v14.0 evidence ceiling and its explicit non-claims are recorded in
+[v14.0-evidence-ceiling.md](v14.0-evidence-ceiling.md).
+Physical-controller discovery and host presentation remain unsupported. Audio has a fixed-grid software PCM
 model for four PSG channels and two Direct Sound latches, with source routing and gains
 recorded in the profile. PWM carrier behavior, SOUNDBIAS quantization, analog output, host
 resampling, and playback are unsupported. PCM modeling and independent semantic tests do not

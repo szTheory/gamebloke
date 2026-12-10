@@ -83,6 +83,20 @@ function(doc_copy out variant)
   set(${out} "${path}" PARENT_SCOPE)
 endfunction()
 
+# profile_copy_hle/doc_copy_hle: fresh sandbox copies of the agb-hle authority and
+# its narrative, used by the closure positive control.
+function(profile_copy_hle out variant)
+  set(path "${dir}/profile_${variant}.json")
+  file(COPY_FILE "${SRC}/profiles/agb-hle.json" "${path}")
+  set(${out} "${path}" PARENT_SCOPE)
+endfunction()
+
+function(doc_copy_hle out variant)
+  set(path "${dir}/doc_${variant}.md")
+  file(COPY_FILE "${SRC}/docs/profile-agb-hle.md" "${path}")
+  set(${out} "${path}" PARENT_SCOPE)
+endfunction()
+
 # doc_drop_row(<file> <id>): delete the table row whose first backticked token is
 # <id>; a stale anchor fails with `mutate: no-match`.
 function(doc_drop_row file id)
@@ -98,7 +112,8 @@ endfunction()
 function(check_command out profile doc)
   set(${out}
     "${CMAKE_COMMAND}" "-DPROFILE=${profile}" "-DDOC=${doc}"
-    "-DREGISTRY=${REGISTRY_COPY}" "-DVOCAB=${VOCAB_COPY}" -P "${CHECK}"
+    "-DREGISTRY=${REGISTRY_COPY}" "-DVOCAB=${VOCAB_COPY}"
+    "-DHLE=${SRC}/contracts/hle-services.json" -P "${CHECK}"
     PARENT_SCOPE)
 endfunction()
 
@@ -107,6 +122,7 @@ function(check_required_fields_command out profile)
     "${CMAKE_COMMAND}" "-DPROFILE=${profile}"
     "-DDOC=${SRC}/docs/profile-agb.md"
     "-DREGISTRY=${REGISTRY_COPY}" "-DVOCAB=${VOCAB_COPY}"
+    "-DHLE=${SRC}/contracts/hle-services.json"
     -DGBL_PROFILE_REQUIRED_FIELDS_ONLY=ON -P "${CHECK}"
     PARENT_SCOPE)
 endfunction()
@@ -1981,6 +1997,22 @@ elseif(CASE STREQUAL "bad_bios_provider")
     math(EXPR i "${i}+1")
   endforeach()
 
+  # The grammar shares the runner's 255-byte stored-provider bound. A longer
+  # value must be refused, and the exact boundary must still be accepted, so
+  # profile.lint cannot accept a provider the runner would refuse (WR-02).
+  string(REPEAT "a" 252 overlong_name)
+  set(overlong "hle:${overlong_name}")
+  gbl_bios_provider_valid(provider_valid "${overlong}")
+  if(provider_valid)
+    message(FATAL_ERROR "profile-case: overlong BIOS provider accepted")
+  endif()
+  string(REPEAT "a" 251 boundary_name)
+  set(boundary "hle:${boundary_name}")
+  gbl_bios_provider_valid(provider_valid "${boundary}")
+  if(NOT provider_valid)
+    message(FATAL_ERROR "profile-case: boundary BIOS provider refused")
+  endif()
+
 elseif(CASE STREQUAL "bad_cart")
   profile_copy(p kind)
   gbl_json_mutate_set("${p}" "\"flash\"" cart kind)
@@ -2166,6 +2198,18 @@ elseif(CASE STREQUAL "doc_version_mismatch")
   expect_doc_version_detail(doc-version-mismatch
     "expected exactly one profile_version line, found 2" "${p}" "${d}")
 
+  # The agb-hle lineage also carries contract_version; its narrative must match
+  # the authority on that field too (WR-05).
+  file(READ "${SRC}/profiles/agb-hle.json" hle_profile_text)
+  string(JSON HLE_CONTRACT_VERSION GET "${hle_profile_text}" contract_version)
+  math(EXPR NEXT_HLE_CONTRACT_VERSION "${HLE_CONTRACT_VERSION}+1")
+  profile_copy_hle(p contract_bumped)
+  doc_copy_hle(d contract_bumped)
+  gbl_text_mutate("${d}" "\ncontract_version: ${HLE_CONTRACT_VERSION}\n"
+    "\ncontract_version: ${NEXT_HLE_CONTRACT_VERSION}\n")
+  check_command(contract_cmd "${p}" "${d}")
+  gbl_expect_fail(COMMAND ${contract_cmd} REGEX "profile: doc-version-mismatch")
+
 elseif(CASE STREQUAL "doc_no_section")
   # A renamed heading, then the right heading with every table row removed: an
   # empty parse is a failure, not a pass.
@@ -2244,6 +2288,90 @@ elseif(CASE STREQUAL "irq_policy")
   expect_detail(irq-policy-value
     "irq_input_power_policy.sample_boundary: expected completed-instruction-effects-and-events-before-next-instruction"
     "${p}" "${d}")
+
+elseif(CASE STREQUAL "agb_hle")
+  # The opt-in profile plus its narrative, with the registry closure running.
+  profile_copy_hle(p agb_hle)
+  doc_copy_hle(d agb_hle)
+  check_command(cmd "${p}" "${d}")
+  gbl_expect_pass(COMMAND ${cmd} REGEX "profile: ok \\(agb v1,")
+
+  # An escaped provider spelling and a nested bios_provider are the same
+  # language to the loader and the runner (WR-02). Mutate the text so the
+  # escape reaches the loader undecoded.
+  profile_copy_hle(p agb_hle_escaped)
+  doc_copy_hle(d agb_hle_escaped)
+  gbl_text_mutate("${p}"
+    "\"bios_provider\": \"hle:cpuset\""
+    "\"bios_provider\": \"hle:\\u0063puset\"")
+  check_command(escaped_cmd "${p}" "${d}")
+  gbl_expect_pass(COMMAND ${escaped_cmd} REGEX "profile: ok \\(agb v1,")
+
+  profile_copy_hle(p agb_hle_nested)
+  doc_copy_hle(d agb_hle_nested)
+  gbl_json_mutate_set("${p}"
+    "{\"bios_provider\":\"hle:cpuset\"}" nested)
+  check_command(nested_cmd "${p}" "${d}")
+  gbl_expect_pass(COMMAND ${nested_cmd} REGEX "profile: ok \\(agb v1,")
+
+elseif(CASE STREQUAL "bad_hle_service")
+  # One mutation per boundary; the required-fields-only path runs the closure
+  # without repeating the document synchronization.
+  profile_copy_hle(p mismatch)
+  gbl_json_mutate_set("${p}" "\"hle:cpuset,other\"" bios_provider)
+  expect_required_code(bad-hle-service "${p}")
+
+  profile_copy_hle(p duplicate)
+  file(READ "${p}" before_duplicate)
+  string(JSON first_service GET "${before_duplicate}" hle services 0)
+  gbl_json_mutate_set("${p}" "\"${first_service}\"" hle services 1)
+  expect_required_code(bad-hle-service "${p}")
+
+  profile_copy_hle(p empty)
+  gbl_json_mutate_set("${p}" "\"\"" hle services 0)
+  expect_required_code(bad-hle-service "${p}")
+
+  profile_copy_hle(p unknown)
+  gbl_json_mutate_set("${p}" "\"cpusett\"" hle services 0)
+  expect_required_code(bad-hle-service "${p}")
+
+  profile_copy_hle(p removed)
+  gbl_json_mutate_remove("${p}" hle services)
+  expect_required_code(bad-hle-service "${p}")
+
+  profile_copy_hle(p no_provider)
+  gbl_json_mutate_set("${p}" "\"none\"" bios_provider)
+  expect_required_code(bad-hle-service "${p}")
+
+  # The hle object shape is validated for every provider form, so a non-array
+  # or empty services list cannot hide behind a non-hle: provider (WR-03).
+  profile_copy_hle(p none_string)
+  gbl_json_mutate_set("${p}" "\"none\"" bios_provider)
+  gbl_json_mutate_set("${p}" "\"cpuset\"" hle services)
+  expect_required_code(bad-hle-service "${p}")
+
+  profile_copy_hle(p none_empty)
+  gbl_json_mutate_set("${p}" "\"none\"" bios_provider)
+  gbl_json_mutate_remove("${p}" hle services 0)
+  expect_required_code(bad-hle-service "${p}")
+
+  # The narrative must name the same service set as the authority (WR-05).
+  profile_copy_hle(p hle_names)
+  doc_copy_hle(d hle_names)
+  gbl_text_mutate("${d}" "list names `cpuset`" "list names `other`")
+  check_command(hle_names_cmd "${p}" "${d}")
+  gbl_expect_fail(COMMAND ${hle_names_cmd} REGEX "profile: doc-hle-mismatch")
+
+  # An extra backticked name appended to the pinned sentence is a mismatch,
+  # not a substring hit (WR-03 residual).
+  profile_copy_hle(p hle_extra_name)
+  doc_copy_hle(d hle_extra_name)
+  gbl_text_mutate("${d}"
+    "list names `cpuset`, whose"
+    "list names `cpuset`, `other`, whose")
+  check_command(hle_extra_name_cmd "${p}" "${d}")
+  gbl_expect_fail(COMMAND ${hle_extra_name_cmd}
+    REGEX "profile: doc-hle-mismatch")
 
 else()
   message(FATAL_ERROR "profile-case: unknown case: ${CASE}")
