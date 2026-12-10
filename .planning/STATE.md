@@ -5,16 +5,16 @@ milestone_name: First Visible Session
 current_phase: 50
 current_phase_name: Contract, Registry, Profile, and HLE Boot State
 status: executing
-stopped_at: Completed 50-04-PLAN.md
-last_updated: "2026-12-10T06:50:43.724Z"
+stopped_at: Completed 50-05-PLAN.md
+last_updated: "2026-12-10T06:59:53.515Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 50 execution started
-state_head: d81db7e56172c52fc32ff0c8bed7cb19965fab2b
+state_head: 15139022d8e987f78c5f530959cbcdebe92fcb11
 progress:
   total_phases: 6
   completed_phases: 0
   total_plans: 6
-  completed_plans: 4
+  completed_plans: 5
 ---
 
 # Project State
@@ -31,7 +31,7 @@ behavior — and every result says exactly what it proves and what it does not.
 ## Current Position
 
 Phase: 50 (Contract, Registry, Profile, and HLE Boot State) — EXECUTING
-Plan: 5 of 6
+Plan: 6 of 6
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 50 execution started
 
@@ -63,6 +63,7 @@ Progress: [░░░░░░░░░░] 0% (0/6 phases, 0 plans)
 | Phase 50 P02 | 9min | 2 tasks | 9 files |
 | Phase 50 P03 | 6min | 3 tasks | 5 files |
 | Phase 50 P04 | 7min | 2 tasks | 8 files |
+| Phase 50 P05 | 6 min | 1 tasks | 5 files |
 
 ## Blockers/Concerns
 
@@ -137,6 +138,9 @@ Progress: [░░░░░░░░░░] 0% (0/6 phases, 0 plans)
 - [Phase 50]: profile_version becomes 2 while contract_version stays 16, preserving the cloned v16 policy minimum-version checks
 - [Phase 50]: bios_boot_state carries project-selected, UNKNOWN, and not-nintendo-bios-equivalent labels so the profile cannot imply BIOS equivalence
 - [Phase 50]: the provider and hle.services arrays name the same six services in the same order, at the runner's six-token bound
+- [Phase 50]: The boot-state value check runs from gbl__profile_required_fields and is gated on a non-empty hle.services array, so agb v16 skips it and the required-fields-only negatives still reach it.
+- [Phase 50]: The equivalence label gets its own reason code so an unnegated Nintendo BIOS claim is reported as bad-bios-boot-state-equivalence, not a generic value mismatch.
+- [Phase 50]: The doc sync compares the whole pinned ## BIOS boot state table exactly, so a stale value, a missing section, or an extra row all report doc-bios-boot-state-mismatch.
 
 ### Pending Todos
 
@@ -144,8 +148,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T06:50:38.256Z
-Stopped at: Completed 50-04-PLAN.md
+Last session: 2026-12-10T06:59:53.494Z
+Stopped at: Completed 50-05-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
