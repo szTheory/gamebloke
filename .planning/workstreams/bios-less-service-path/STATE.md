@@ -4,17 +4,17 @@ milestone: v15.0
 milestone_name: First Visible Session
 current_phase: 52
 current_phase_name: Halt and IntrWait/VBlankIntrWait
-status: executing
-stopped_at: Completed 52-03-PLAN.md
-last_updated: "2026-12-10T12:37:25.524Z"
+status: verifying
+stopped_at: Completed 52-04-PLAN.md
+last_updated: "2026-12-10T12:51:18.463Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 52 execution started
-state_head: f0e44fba8dd8a19823079a5a53fb6e39cdab96b4
+state_head: fe0cc31f7ee6e498b6deb565a9798d8b2545e053
 progress:
   total_phases: 6
   completed_phases: 2
   total_plans: 14
-  completed_plans: 13
+  completed_plans: 14
 ---
 
 # Project State
@@ -32,7 +32,7 @@ behavior — and every result says exactly what it proves and what it does not.
 
 Phase: 52 (Halt and IntrWait/VBlankIntrWait) — EXECUTING
 Plan: 4 of 4
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-10 — Phase 52 execution started
 
 Progress: [███░░░░░░░] 33% (0/6 phases, 0 plans)
@@ -66,6 +66,7 @@ Progress: [███░░░░░░░] 33% (0/6 phases, 0 plans)
 | Phase 52 P01 | 5 min | 2 tasks | 6 files |
 | Phase 52 P02 | 4 min | 2 tasks | 4 files |
 | Phase 52 P03 | 1 min | 2 tasks | 3 files |
+| Phase 52 P04 | 10 min | 2 tasks | 2 files |
 
 ## Blockers/Concerns
 
@@ -147,6 +148,8 @@ Progress: [███░░░░░░░] 33% (0/6 phases, 0 plans)
 - [Phase 52]: IME=1 is committed through a 16-bit data slot so the time preview agrees; the HALT wait is gated on IntrWait serviceability (CPSR.I, IME, pipeline) to reach WAIT_TIMEOUT instead of spinning
 - [Phase 52]: test_hle_wait_state_helpers uses two assertions: a fresh load must be direct-start, and a wait-state change must break direct-start, canonical equality, and the digest at once
 - [Phase 52]: The parity gate fixes a planner mismatch by correcting the registry tag, never by relaxing the gate
+- [Phase 52]: Contract return text records only implemented wait behavior; evidence ceiling, identity, encodings, kind, and SWI numbers stay unchanged
+- [Phase 52]: Profile narrative keeps the six-token provider list and pinned BIOS boot state table, naming cpufastset as the sole remaining registered-but-unimplemented service
 
 ### Pending Todos
 
@@ -154,8 +157,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T12:37:25.433Z
-Stopped at: Completed 52-03-PLAN.md
+Last session: 2026-12-10T12:51:18.372Z
+Stopped at: Completed 52-04-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

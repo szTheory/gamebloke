@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 9
+open_count: 10
 waived_count: 0
 fixed_count: 35
-total_count: 44
-last_updated: 2026-11-25T10:29:12.832Z
+total_count: 45
+last_updated: 2026-12-10T12:51:29.996Z
 ---
 
 # Broken Windows Ledger
@@ -59,6 +59,7 @@ last_updated: 2026-11-25T10:29:12.832Z
 | 42 | 23 | deviation | examples/phase23-host-session/consumer.c |  | Consumer checks were aligned with the public API's ABSENT pre-marker mailbox, per-call versus cumulative retirement, and unit-limit completion semantics. | fixed |  | 2026-11-25T10:28:55.880Z | 2026-11-25T10:29:08.078Z |
 | 43 | 23 | deviation | scripts/check-phase23-host-session.sh |  | Expected negative-control failures run in subshells, and the missing-package check receives explicit local CMake tool paths. | fixed |  | 2026-11-25T10:28:59.988Z | 2026-11-25T10:29:10.319Z |
 | 44 | 23 | deviation | examples/phase23-host-session/consumer.c |  | Corrected retry equivalence now compares every advance-result field and complete nested observations, trace, and media. | fixed |  | 2026-11-25T10:29:02.914Z | 2026-11-25T10:29:12.832Z |
+| 45 | 52 | unrun-verify | .planning/workstreams/bios-less-service-path/phases/52-halt-and-intrwait-vblankintrwait/52-PATTERNS.md | 7 | Canonical lane cmake --workflow --preset ci fails at hygiene.tree on pre-existing absolute home paths in 51-VERIFICATION.md:57 and 52-PATTERNS.md:7; plan 52-04 focused gates pass | open |  | 2026-12-10T12:51:29.996Z |  |
 
 ````json
 [
@@ -633,6 +634,19 @@ last_updated: 2026-11-25T10:29:12.832Z
     "recorded_at": "2026-11-25T10:29:02.914Z",
     "resolved_at": "2026-11-25T10:29:12.832Z",
     "milestone": "v6.0"
+  },
+  {
+    "id": 45,
+    "kind": "unrun-verify",
+    "phase": "52",
+    "file": ".planning/workstreams/bios-less-service-path/phases/52-halt-and-intrwait-vblankintrwait/52-PATTERNS.md",
+    "line": 7,
+    "description": "Canonical lane cmake --workflow --preset ci fails at hygiene.tree on pre-existing absolute home paths in 51-VERIFICATION.md:57 and 52-PATTERNS.md:7; plan 52-04 focused gates pass",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-12-10T12:51:29.996Z",
+    "resolved_at": null,
+    "milestone": "v15.0"
   }
 ]
 ````

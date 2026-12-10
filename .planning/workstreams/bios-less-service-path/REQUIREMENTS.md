@@ -41,14 +41,14 @@ where every result says exactly what it proves and what it does not.
 
 ### Wait services
 
-- [ ] **HLE-18**: `Halt` maps to the existing HALTED state, wakes on
+- [x] **HLE-18**: `Halt` maps to the existing HALTED state, wakes on
   `(IE & IF) != 0` independent of `IME` and `CPSR.I`, returns immediately when an
   interrupt is already pending, and does not clear `IF`.
-- [ ] **HLE-19**: `IntrWait` preserves the caller's `CPSR.I`, does not set `IE`,
+- [x] **HLE-19**: `IntrWait` preserves the caller's `CPSR.I`, does not set `IE`,
   forces `IME=1`, waits on the 16-bit flag word at `0x03007FF8` while the guest
   handler runs, clears matched bits on return, and completes the `r0=0`
   immediate case; `VBlankIntrWait` is `IntrWait(1,1)`.
-- [ ] **HLE-20**: Per-service SWI planner dispatch replaces the hardcoded CpuSet
+- [x] **HLE-20**: Per-service SWI planner dispatch replaces the hardcoded CpuSet
   planner; tests prove each service gets its own plan/executor and `cpuset`
   stays byte-identical.
 
@@ -130,9 +130,9 @@ Deferred; not in the current roadmap.
 | HLE-15 | Phase 51 | Complete |
 | HLE-16 | Phase 51 | Complete |
 | HLE-17 | Phase 51 | Complete |
-| HLE-18 | Phase 52 | Pending |
-| HLE-19 | Phase 52 | Pending |
-| HLE-20 | Phase 52 | Pending |
+| HLE-18 | Phase 52 | Complete |
+| HLE-19 | Phase 52 | Complete |
+| HLE-20 | Phase 52 | Complete |
 | HLE-21 | Phase 53 | Pending |
 | HLE-22 | Phase 53 | Pending |
 | HLE-23 | Phase 54 | Pending |
