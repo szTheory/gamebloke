@@ -16,7 +16,7 @@
 - [x] **Phase 46: HLE Dispatch and CpuSet** - ARM/Thumb SWI dispatch and the `hle:cpuset` handler with guard/register/mode behavior, unit matrix, and determinism (completed 2026-12-09)
 - [x] **Phase 47: Profile/Runner/Consumer Integration** - Owned synthetic HLE-SWI ROM, installed-consumer/relocation gate, and public-CI inventory over the result contract (completed 2026-12-09)
 - [x] **Phase 48: Golden Sun Route Replay (local/private)** - Fresh-state timed-input replay under `agb-hle` that advances past SWI 0x0B to the next named stop (completed 2026-12-09)
-- [ ] **Phase 49: Evidence, CI, and Close-out** - Docs, ceiling, hygiene, diagnostics, audit, and the separate timeout-recalibration PR
+- [x] **Phase 49: Evidence, CI, and Close-out** - Docs, ceiling, hygiene, diagnostics, audit, and the separate timeout-recalibration PR (completed 2026-12-09)
 
 ## Phase Details
 
@@ -110,7 +110,7 @@ Plans:
   2. The `agb` v16 evidence is preserved, and the record claims no Nintendo BIOS equivalence, compatibility, accuracy, playability, real-time behavior, or presentation.
   3. Gate, hygiene, and diagnostic checks pass, and the `gates.phase44.trace.unit` timeout recalibration lands in a separate PR rather than mixed with HLE behavior.
   4. The milestone close-out produces no tag and no release, and the audit records the ceiling and the open owner gates (presentation/playability/real-time remain `blocking-human`).
-**Plans**: 3/3 plans executed
+**Plans**: 3/3 plans complete
 
 Plans:
 **Wave 1**
@@ -128,7 +128,7 @@ Plans:
 | 46. HLE Dispatch and CpuSet | 4/4 | Complete    | 2026-12-09 |
 | 47. Profile/Runner/Consumer Integration | 3/3 | Complete    | 2026-12-09 |
 | 48. Golden Sun Route Replay (local/private) | 1/1 | Complete    | 2026-12-09 |
-| 49. Evidence, CI, and Close-out | 3/3 | In Progress | - |
+| 49. Evidence, CI, and Close-out | 3/3 | Complete    | 2026-12-09 |
 
 ## Rolling Horizon
 
