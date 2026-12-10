@@ -17842,6 +17842,154 @@ static void test_hle_setter_refusal(void)
     gbl_machine_dispose(&machine);
 }
 
+static void test_hle_boot_state_apply(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    uint8_t flag_low = 0xFFu;
+    uint8_t flag_high = 0xFFu;
+    uint8_t handler_low = 0xFFu;
+    uint8_t handler_high = 0xFFu;
+    bool loaded;
+    bool peeked;
+
+    make_empty_image(image);
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "boot-state apply test image loads");
+    if (!loaded) {
+        return;
+    }
+    test_case(gbl_machine_apply_hle_boot_state(&machine) ==
+                  GBL_TIME_STATUS_OK,
+              "boot-state apply succeeds on a freshly loaded machine");
+    peeked = gbl_machine_peek(&machine, GBL_HLE_BOOT_FLAG_WORD_ADDRESS,
+                              &flag_low, 1u) == GBL_PEEK_STATUS_OK &&
+             gbl_machine_peek(&machine,
+                              GBL_HLE_BOOT_FLAG_WORD_ADDRESS + 1u,
+                              &flag_high, 1u) == GBL_PEEK_STATUS_OK &&
+             gbl_machine_peek(&machine,
+                              GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS,
+                              &handler_low, 1u) == GBL_PEEK_STATUS_OK &&
+             gbl_machine_peek(&machine,
+                              GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS + 1u,
+                              &handler_high, 1u) == GBL_PEEK_STATUS_OK;
+    test_case(machine.cpu.usr_r8_14[5] == GBL_HLE_BOOT_SP_USR &&
+                  machine.cpu.irq_r13_14[0] == GBL_HLE_BOOT_SP_IRQ &&
+                  machine.cpu.svc_r13_14[0] == GBL_HLE_BOOT_SP_SVC,
+              "boot-state apply writes the User, IRQ, and SVC stack pointers");
+    test_case(peeked && flag_low == 0u && flag_high == 0u &&
+                  handler_low == 0u && handler_high == 0u,
+              "boot-state apply zeroes the flag word and handler pointer");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_boot_state_guard(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_machine uninitialized = { 0 };
+    bool loaded;
+
+    make_empty_image(image);
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "boot-state guard test image loads");
+    if (!loaded) {
+        return;
+    }
+    test_case(gbl_machine_apply_hle_boot_state(NULL) ==
+                  GBL_TIME_STATUS_INVALID_ARGUMENT,
+              "boot-state apply refuses a null machine");
+    test_case(gbl_machine_apply_hle_boot_state(&uninitialized) ==
+                  GBL_TIME_STATUS_INVALID_ARGUMENT,
+              "boot-state apply refuses an uninitialized machine");
+
+    machine.cpu.usr_r8_14[5] = UINT32_C(0x11111111);
+    machine.cpu.irq_r13_14[0] = UINT32_C(0x22222222);
+    machine.cpu.svc_r13_14[0] = UINT32_C(0x33333333);
+    machine.master_cycles = UINT64_C(1);
+    test_case(gbl_machine_apply_hle_boot_state(&machine) ==
+                  GBL_TIME_STATUS_INVALID_ARGUMENT &&
+                  machine.cpu.usr_r8_14[5] == UINT32_C(0x11111111) &&
+                  machine.cpu.irq_r13_14[0] == UINT32_C(0x22222222) &&
+                  machine.cpu.svc_r13_14[0] == UINT32_C(0x33333333),
+              "boot-state apply refuses a clocked machine without mutation");
+
+    machine.master_cycles = UINT64_C(0);
+    machine.cpu.retired_instructions = UINT64_C(1);
+    test_case(gbl_machine_apply_hle_boot_state(&machine) ==
+                  GBL_TIME_STATUS_INVALID_ARGUMENT &&
+                  machine.cpu.usr_r8_14[5] == UINT32_C(0x11111111) &&
+                  machine.cpu.irq_r13_14[0] == UINT32_C(0x22222222) &&
+                  machine.cpu.svc_r13_14[0] == UINT32_C(0x33333333),
+              "boot-state apply refuses a retired machine without mutation");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_boot_state_reset_reapply(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    bool loaded;
+
+    make_empty_image(image);
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "boot-state reset test image loads");
+    if (!loaded) {
+        return;
+    }
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_MASK_ALL) ==
+                  GBL_TIME_STATUS_OK &&
+                  gbl_machine_apply_hle_boot_state(&machine) ==
+                      GBL_TIME_STATUS_OK,
+              "boot-state reset test applies the mask and boot state");
+    gbl_machine_reset(&machine);
+    test_case(machine.hle_service_mask == 0u &&
+                  machine.cpu.irq_r13_14[0] == 0u &&
+                  machine.cpu.svc_r13_14[0] == 0u &&
+                  machine.cpu.usr_r8_14[5] == 0u,
+              "reset clears the mask and every boot-state register");
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_MASK_ALL) ==
+                  GBL_TIME_STATUS_OK &&
+                  gbl_machine_apply_hle_boot_state(&machine) ==
+                      GBL_TIME_STATUS_OK &&
+                  machine.cpu.usr_r8_14[5] == GBL_HLE_BOOT_SP_USR &&
+                  machine.cpu.irq_r13_14[0] == GBL_HLE_BOOT_SP_IRQ &&
+                  machine.cpu.svc_r13_14[0] == GBL_HLE_BOOT_SP_SVC,
+              "reset, set-mask, apply restores the boot state");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_boot_state_mailbox(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    uint8_t mailbox_start = 0u;
+    uint8_t mailbox_end = 0u;
+    bool loaded;
+
+    make_empty_image(image);
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "boot-state mailbox test image loads");
+    if (!loaded) {
+        return;
+    }
+    machine.iwram[0x7FC0] = UINT8_C(0xA5);
+    machine.iwram[0x7FD3] = UINT8_C(0x5A);
+    test_case(gbl_machine_apply_hle_boot_state(&machine) ==
+                  GBL_TIME_STATUS_OK,
+              "boot-state apply succeeds before the mailbox check");
+    test_case(gbl_machine_peek(&machine, GBL_MAILBOX_ADDRESS,
+                               &mailbox_start, 1u) == GBL_PEEK_STATUS_OK &&
+                  gbl_machine_peek(&machine, GBL_MAILBOX_ADDRESS + 0x13u,
+                                   &mailbox_end, 1u) == GBL_PEEK_STATUS_OK &&
+                  mailbox_start == UINT8_C(0xA5) &&
+                  mailbox_end == UINT8_C(0x5A),
+              "boot-state apply leaves the guest mailbox bytes unchanged");
+    gbl_machine_dispose(&machine);
+}
+
 static void test_hle_thumb_cpuset_copy(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
@@ -19194,6 +19342,12 @@ static const cpu_test_function ppu_access_controls_functions[] = {
 static const cpu_test_function power_boundary_functions[] = {
     test_power_boundary
 };
+static const cpu_test_function hle_boot_state_functions[] = {
+    test_hle_boot_state_apply,
+    test_hle_boot_state_guard,
+    test_hle_boot_state_reset_reapply,
+    test_hle_boot_state_mailbox
+};
 static const cpu_test_function hle_functions[] = {
     test_hle_setter_refusal,
     test_hle_thumb_cpuset_copy,
@@ -19286,6 +19440,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
     CPU_TEST_GROUP("hle", 95u, hle_functions),
+    CPU_TEST_GROUP("boot_state", 16u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
                    hle_determinism_mutated_functions)

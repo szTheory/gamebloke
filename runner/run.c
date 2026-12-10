@@ -2470,6 +2470,19 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
                                           (size_t)GBL_RUNNER_ROM_SENTINEL_BYTES);
             return result->status;
         }
+        if (hle_mask != 0u &&
+            gbl_machine_apply_hle_boot_state(machine) != GBL_TIME_STATUS_OK) {
+            result->status = GBL_RUNNER_HARNESS_FAIL;
+            gbl_runner_set_reason(result, "hle-boot-state-refused");
+            gbl_runner_set_termination(result, "not-started");
+            gbl_machine_dispose(machine);
+            result->allocator.release(result->allocator.context, machine,
+                                      sizeof *machine);
+            result->allocator.release(result->allocator.context, rom_bytes,
+                                      GBL_RUNNER_MAX_ROM_BYTES +
+                                          (size_t)GBL_RUNNER_ROM_SENTINEL_BYTES);
+            return result->status;
+        }
     }
     if (result->audio.requested) {
         if (!gbl_runner_audio_buffers_allocate(result, options, rom_bytes,
