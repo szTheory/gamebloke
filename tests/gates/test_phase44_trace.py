@@ -852,7 +852,16 @@ INVENTORY_ROW = TEST_NAME + " gate,unit"
 ROW_BEFORE = "gates." + P43 + ".profile.unit gate,unit"
 ROW_AFTER = "gates.phase45.records.routing gate,hygiene"
 SCRIPT_PATH = GATES / (P44 + "_trace.py")
-ALLOWED_TIMEOUTS = ("60", "90", "120")
+ALLOWED_TIMEOUTS = ("45", "60", "90", "120")
+
+
+def current_timeout(text: str) -> str:
+    """Return the registered TIMEOUT value for the Phase 44 trace gate."""
+    found = re.findall(r"set_tests_properties\(" + re.escape(TEST_NAME) +
+                       r" PROPERTIES TIMEOUT ([0-9]+)\)", text)
+    if len(found) != 1:
+        raise AssertionError("expected one registered timeout for " + TEST_NAME)
+    return found[0]
 
 
 def check_inventory(text: str) -> Optional[str]:
@@ -971,7 +980,8 @@ class RegistrationTests(unittest.TestCase):
 
     def test_registration_mutations_are_refused(self) -> None:
         text = self.registration()
-        props = "set_tests_properties(%s PROPERTIES TIMEOUT 60)" % TEST_NAME
+        base = current_timeout(text)
+        props = "set_tests_properties(%s PROPERTIES TIMEOUT %s)" % (TEST_NAME, base)
         module = "-m unittest -v test_" + P44 + "_trace"
         cases = (
             ("renamed", text.replace("NAME " + TEST_NAME, "NAME gates." + P44 + ".renamed"),
@@ -981,8 +991,8 @@ class RegistrationTests(unittest.TestCase):
             ("wrong labels", text.replace("NAME %s\n    LABELS gate unit" % TEST_NAME,
                                           "NAME %s\n    LABELS gate" % TEST_NAME),
              "missing-labels"),
-            ("timeout 600", text.replace(props, props.replace("60", "600")), "timeout"),
-            ("timeout 61", text.replace(props, props.replace("60", "61")), "timeout"),
+            ("timeout 600", text.replace(props, props.replace(base, "600")), "timeout"),
+            ("timeout 61", text.replace(props, props.replace(base, "61")), "timeout"),
             ("second test", text + "\ngbl_add_test(NAME gates." + P44 + ".speed.unit)\n",
              "name-count"),
         )
@@ -993,9 +1003,10 @@ class RegistrationTests(unittest.TestCase):
 
     def test_allowed_timeouts_pass_and_others_are_refused(self) -> None:
         text = self.registration()
-        props = "set_tests_properties(%s PROPERTIES TIMEOUT 60)" % TEST_NAME
+        base = current_timeout(text)
+        props = "set_tests_properties(%s PROPERTIES TIMEOUT %s)" % (TEST_NAME, base)
         for value in range(1, 700):
-            mutated = text.replace(props, props.replace("60", str(value)))
+            mutated = text.replace(props, props.replace(base, str(value)))
             expected = None if str(value) in ALLOWED_TIMEOUTS else "timeout"
             self.assertEqual(check_registration(mutated), expected, value)
 
@@ -1057,7 +1068,9 @@ class NoThresholdTests(unittest.TestCase):
         self.assertIsNotNone(timeout)
         assert timeout is not None
         self.assertIn(timeout.group(1), ALLOWED_TIMEOUTS)
-        mutated = text.replace("PROPERTIES TIMEOUT 60)", "PROPERTIES ENVIRONMENT X=1 TIMEOUT 60)")
+        base = current_timeout(text)
+        mutated = text.replace("PROPERTIES TIMEOUT %s)" % base,
+                               "PROPERTIES ENVIRONMENT X=1 TIMEOUT %s)" % base)
         self.assertTrue(mutated != text)
         self.assertEqual(check_registration(mutated), "timeout")
         self.assertEqual(check_registration(text), None)

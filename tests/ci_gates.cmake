@@ -275,7 +275,7 @@ if(GBL_LANE STREQUAL "ci")
     LABELS gate unit
     COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase44_trace
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
-  set_tests_properties(gates.phase44.trace.unit PROPERTIES TIMEOUT 60)
+  set_tests_properties(gates.phase44.trace.unit PROPERTIES TIMEOUT 45)
 
   # Phase 48 local/private replay record gate: hermetic over the tracked
   # 48-REPLAY.md (no private evidence, Docker, host runner or network). It runs
