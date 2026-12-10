@@ -901,6 +901,107 @@ It does not establish playability, audible output, correct audio content, how
 RetroArch or any other frontend paces or presents frames, per-run capture
 completeness, or compatibility beyond this fixture and profile.
 
+## HLE Libretro session report
+
+Subject: the built `gamebloke_libretro` module, driven by the headless consumer
+`tests/libretro_hle_session.c`, running owned synthetic fixtures
+(`owned-hle-cpuset.gba`, `owned-hle-input.gba`,
+`owned-hle-input-disabled.gba`, and `owned-arm-swi.gba`) on one host with one
+build. The consumer supplies a real frontend environment, drives the module
+through load, run, and an optional reset, and records what crosses the Libretro
+callback boundary.
+
+This is not a playability, audible-output, or RetroArch frontend-qualification claim.
+
+### Core option and install seam
+
+The adapter registers the `gamebloke_hle` option with the values `none` (the
+default) and `agb-hle`. It queries
+`RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION` and registers through
+`RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2` when the frontend reports version 2 or
+later; a v0 frontend registers through `RETRO_ENVIRONMENT_SET_VARIABLES`, and
+the report records the registration kind as `v0` or `v2`.
+
+`retro_load_game` reads the option after the ROM load and installs the selected
+mask: `none` installs mask `0x00000000` and applies no boot state, while
+`agb-hle` installs the full project service mask and applies the
+project-selected boot state. Any other non-empty value refuses the load with the
+fixed text `Gamebloke refused load: gamebloke_hle value is not none or agb-hle.`
+`retro_reset` re-applies the cached mask and boot state from the cached
+selection, and the guest runs to a second PASS after the reset.
+
+### Freshness and the capture epoch
+
+`capture_epoch` is the published-capture count: it advances once for each
+complete 160-row frame publish and is zero on fresh or reset state. The adapter
+records the epoch before each `retro_run` and publishes a `frame-observation`
+marker after it. A run is fresh only under the exact rule
+
+```text
+end_epoch > start_epoch && capture_state == VALID && captured_rows == 160
+```
+
+A video callback is not sufficient evidence of freshness: the adapter delivers
+pixels on every run, and when capture is incomplete it delivers the previous
+pixels. The separate `frame_epoch` field is also not sufficient, because it
+tracks publish activity rather than the per-run capture epoch that this rule
+compares. The `mask0` and `stale` scenarios therefore report non-fresh runs from
+a named run onward, and the judge reads only the marker, never a video callback.
+
+### Report shape and counters
+
+The consumer prints one JSON object with schema
+`gamebloke.libretro-hle-session/1`. The `build`, `fixture`, and `core_option`
+sections describe the module, the fixture image, and the registered option. The
+`load` section records `accepted` and the refusal text. The `hle` section
+records the installed `mask`, the `boot_state`, and whether the adapter's
+`hle-option` marker was seen. Each `runs` entry carries `epoch_start`,
+`epoch_end`, `capture_state`, `captured_rows`, `fresh`, and the final frame
+`frame_sha256`. The `reset` section records whether the reset happened, the
+reset marker, the re-applied mask and boot state, and the post-reset PASS. The
+`mailbox` section reads the guest mailbox from `RETRO_MEMORY_SYSTEM_RAM` and
+reports its magic, version, state, case, raw `keyinput`, and `boot_sp_usr`. The
+`memory` section reports the SYSTEM_RAM and SAVE_RAM sizes; the owned fixtures
+present no save RAM.
+
+### Owned input proof
+
+`owned-hle-input.gba` writes the raw active-low KEYINPUT halfword to the
+mailbox and draws a marker that changes while A is held.
+`owned-hle-input-disabled.gba` writes the same raw key but always draws neutral.
+The gate compares the enabled no-input and held runs: the raw KEYINPUT word and
+the final frame hash must both change. It also compares the input-disabled runs:
+the raw KEYINPUT word still changes, but the final frame hash must not. This is
+a guest-visible response to a held input on an owned synthetic fixture; it is
+not a statement about any other content.
+
+### Controls
+
+`hle.libretro-session` runs the scenarios `hle-pass`, `hle-reset`, `mask0`,
+`invalid-option`, `fallback-v0`, `input-none`, `input-held`,
+`input-disabled-none`, `input-disabled-held`, `boot-sp`, and `stale`. Each
+negative report mutation must fail with its own stable judge reason. The offline
+twin `hle.libretro-session-controls` needs only `-DSRC`, mutates one field per
+judge rule, and proves every rule can fail on synthetic input.
+
+### Running it locally
+
+```sh
+cmake --preset ci
+cmake --build build/ci
+ctest --test-dir build/ci -R '^hle\.libretro-session' --output-on-failure
+```
+
+The session gate carries labels `gate hle integration libretro` and the controls
+twin carries `control hle libretro`; both are in the ci lane.
+
+### What the report does not establish
+
+It does not establish presentation, playability, audible output, real-time
+speed, or frontend qualification. Presentation and playability remain
+`blocking-human`. This section makes no compatibility, accuracy, real-time,
+presentation, or Nintendo BIOS equivalence claim.
+
 ## When the core runs slower than real time
 
 This section is read from `adapters/libretro/gamebloke_libretro.c`. This is not a playability, audible-output, or RetroArch frontend-qualification claim.
