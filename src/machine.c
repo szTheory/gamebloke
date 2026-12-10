@@ -5976,9 +5976,13 @@ gbl_time_status gbl_machine_apply_hle_boot_state(gbl_machine *machine)
     machine->cpu.usr_r8_14[5] = GBL_HLE_BOOT_SP_USR;
     machine->cpu.irq_r13_14[0] = GBL_HLE_BOOT_SP_IRQ;
     machine->cpu.svc_r13_14[0] = GBL_HLE_BOOT_SP_SVC;
-    /* IWRAM is zero after reset; write explicitly to pin the policy. */
+    /* IWRAM is zero after reset; write explicitly to pin the policy. The flag
+     * word at 0x03007FF8 and the handler pointer at 0x03007FFC are 32-bit
+     * words, so clear all four bytes of each. */
     machine->iwram[0x7FF8] = 0u;
     machine->iwram[0x7FF9] = 0u;
+    machine->iwram[0x7FFA] = 0u;
+    machine->iwram[0x7FFB] = 0u;
     machine->iwram[0x7FFC] = 0u;
     machine->iwram[0x7FFD] = 0u;
     machine->iwram[0x7FFE] = 0u;

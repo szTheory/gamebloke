@@ -17846,12 +17846,12 @@ static void test_hle_boot_state_apply(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
     gbl_machine machine = { 0 };
-    uint8_t flag_low = 0xFFu;
-    uint8_t flag_high = 0xFFu;
-    uint8_t handler_low = 0xFFu;
-    uint8_t handler_high = 0xFFu;
+    uint8_t flag_bytes[4] = { 0xFFu, 0xFFu, 0xFFu, 0xFFu };
+    uint8_t handler_bytes[4] = { 0xFFu, 0xFFu, 0xFFu, 0xFFu };
     bool loaded;
-    bool peeked;
+    bool peeked = true;
+    bool seeded = true;
+    uint32_t index;
 
     make_empty_image(image);
     loaded = machine_load(&machine, image);
@@ -17859,27 +17859,41 @@ static void test_hle_boot_state_apply(void)
     if (!loaded) {
         return;
     }
+    /* Seed both 32-bit words so a partial clear is observable: a fresh machine
+     * already has zero IWRAM, which would hide a missing byte write. */
+    for (index = 0u; index < 4u; index++) {
+        machine.iwram[0x7FF8u + index] = 0xFFu;
+        machine.iwram[0x7FFCu + index] = 0xFFu;
+    }
+    for (index = 0u; index < 4u; index++) {
+        seeded = seeded && machine.iwram[0x7FF8u + index] == 0xFFu &&
+                 machine.iwram[0x7FFCu + index] == 0xFFu;
+    }
+    test_case(seeded, "boot-state apply test seeds all eight word bytes");
     test_case(gbl_machine_apply_hle_boot_state(&machine) ==
                   GBL_TIME_STATUS_OK,
               "boot-state apply succeeds on a freshly loaded machine");
-    peeked = gbl_machine_peek(&machine, GBL_HLE_BOOT_FLAG_WORD_ADDRESS,
-                              &flag_low, 1u) == GBL_PEEK_STATUS_OK &&
-             gbl_machine_peek(&machine,
-                              GBL_HLE_BOOT_FLAG_WORD_ADDRESS + 1u,
-                              &flag_high, 1u) == GBL_PEEK_STATUS_OK &&
-             gbl_machine_peek(&machine,
-                              GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS,
-                              &handler_low, 1u) == GBL_PEEK_STATUS_OK &&
-             gbl_machine_peek(&machine,
-                              GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS + 1u,
-                              &handler_high, 1u) == GBL_PEEK_STATUS_OK;
+    for (index = 0u; index < 4u; index++) {
+        peeked = peeked &&
+                 gbl_machine_peek(&machine,
+                                  GBL_HLE_BOOT_FLAG_WORD_ADDRESS + index,
+                                  &flag_bytes[index], 1u) ==
+                     GBL_PEEK_STATUS_OK &&
+                 gbl_machine_peek(&machine,
+                                  GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS + index,
+                                  &handler_bytes[index], 1u) ==
+                     GBL_PEEK_STATUS_OK;
+    }
     test_case(machine.cpu.usr_r8_14[5] == GBL_HLE_BOOT_SP_USR &&
                   machine.cpu.irq_r13_14[0] == GBL_HLE_BOOT_SP_IRQ &&
                   machine.cpu.svc_r13_14[0] == GBL_HLE_BOOT_SP_SVC,
               "boot-state apply writes the User, IRQ, and SVC stack pointers");
-    test_case(peeked && flag_low == 0u && flag_high == 0u &&
-                  handler_low == 0u && handler_high == 0u,
-              "boot-state apply zeroes the flag word and handler pointer");
+    test_case(peeked && flag_bytes[0] == 0u && flag_bytes[1] == 0u &&
+                  flag_bytes[2] == 0u && flag_bytes[3] == 0u &&
+                  handler_bytes[0] == 0u && handler_bytes[1] == 0u &&
+                  handler_bytes[2] == 0u && handler_bytes[3] == 0u,
+              "boot-state apply zeroes all four bytes of the flag word and "
+              "handler pointer");
     gbl_machine_dispose(&machine);
 }
 
@@ -19440,7 +19454,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
     CPU_TEST_GROUP("hle", 95u, hle_functions),
-    CPU_TEST_GROUP("boot_state", 16u, hle_boot_state_functions),
+    CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
                    hle_determinism_mutated_functions)
