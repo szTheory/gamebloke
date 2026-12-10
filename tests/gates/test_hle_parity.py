@@ -3,9 +3,11 @@
 The hand-maintained C table in ``src/hle_services.h`` is a mirror of the
 authority in ``contracts/hle-services.json``. This gate parses both and fails on
 any drift: a missing service, an extra service, a wrong kind, a wrong SWI
-number, a wrong mask bit, a wrong planner tag, or a malformed table row. No
-build tree, Docker, host runner, network or private evidence is needed; negative
-cases mutate in-memory copies, never the tracked files.
+number, a wrong mask bit, a wrong planner tag, or a malformed table row. It also
+pins the ``GBL_HLE_BOOT_*`` constants to the ``bios_boot_state`` object in
+``profiles/agb-hle.json``. No build tree, Docker, host runner, network or private
+evidence is needed; negative cases mutate in-memory copies, never the tracked
+files.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ HEADER = REPO_ROOT / "src" / "hle_services.h"
 CONTRACT = REPO_ROOT / "contracts" / "hle-services.json"
 MASK_HEADER = REPO_ROOT / "include" / "gamebloke" / "gamebloke.h"
 CPU_SOURCE = REPO_ROOT / "src" / "cpu.c"
+PROFILE = REPO_ROOT / "profiles" / "agb-hle.json"
 
 TABLE_RE = re.compile(
     r"#define\s+GBL_HLE_SERVICE_TABLE\(X\)(.*?)(?=\n#|\Z)", re.DOTALL)
@@ -36,6 +39,20 @@ R3_DEF_RE = re.compile(
 R3_EFFECT_RE = re.compile(
     r"gbl_cpu_add_literal_register_effect\(\s*unit,\s*\(uint8_t\)3u,"
     r"[^;]*GBL_HLE_CPUSET_R3_RESULT")
+
+BOOT_DEF_RE = re.compile(
+    r"#define\s+(GBL_HLE_BOOT_[A-Z0-9_]+)\s+"
+    r"UINT32_C\(\s*(0[xX][0-9A-Fa-f]+|\d+)[uUlL]*\s*\)")
+# The five C boot-state constants and the profile key each must equal.
+BOOT_FIELDS = {
+    "GBL_HLE_BOOT_SP_IRQ": "sp_irq",
+    "GBL_HLE_BOOT_SP_SVC": "sp_svc",
+    "GBL_HLE_BOOT_SP_USR": "sp_usr",
+    "GBL_HLE_BOOT_FLAG_WORD_ADDRESS": "flag_word_address",
+    "GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS": "handler_pointer_address",
+}
+# Both profile word values are the "no handler installed" zero policy.
+BOOT_ZERO_FIELDS = ("flag_word_value", "handler_pointer_value")
 
 # The mask bit every service is pinned to, in registry order. A new service must
 # add its bit here in the same change that adds the C macro.
@@ -223,11 +240,122 @@ def check_parity(table_text: str, contract_text: str, mask_text: str,
     return findings
 
 
+def parse_boot_constants(mask_text: str) -> Dict[str, int]:
+    """Return the ``GBL_HLE_BOOT_*`` C constants keyed by macro name."""
+    return {
+        match.group(1): int(match.group(2), 0)
+        for match in BOOT_DEF_RE.finditer(mask_text)
+    }
+
+
+def profile_int(value: object) -> int:
+    if isinstance(value, bool):
+        raise TypeError("boolean is not an integer value")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        return int(value.strip(), 0)
+    raise TypeError("value is neither an integer nor a numeric string")
+
+
+def check_boot_state_parity(mask_text: str,
+                            profile_text: str) -> List[str]:
+    """Every finding for the C boot-state constants vs the profile object."""
+    findings: List[str] = []
+    constants = parse_boot_constants(mask_text)
+    for c_name in BOOT_FIELDS:
+        if c_name not in constants:
+            findings.append("boot: %s definition is missing" % c_name)
+
+    try:
+        profile = json.loads(profile_text)
+        boot = profile["bios_boot_state"]
+        if not isinstance(boot, dict):
+            raise TypeError("bios_boot_state is not an object")
+    except (ValueError, KeyError, TypeError) as exc:
+        return findings + ["profile: cannot parse bios_boot_state: %s" % exc]
+
+    for c_name, p_key in BOOT_FIELDS.items():
+        if c_name not in constants:
+            continue
+        if p_key not in boot:
+            findings.append(
+                "profile: bios_boot_state.%s is missing" % p_key)
+            continue
+        try:
+            p_value = profile_int(boot[p_key])
+        except (ValueError, TypeError):
+            findings.append(
+                "profile: bios_boot_state.%s is not an integer" % p_key)
+            continue
+        if constants[c_name] != p_value:
+            findings.append(
+                "boot: %s is %s, profile bios_boot_state.%s is %s"
+                % (c_name, format(constants[c_name], "#x"), p_key,
+                   format(p_value, "#x")))
+
+    for p_key in BOOT_ZERO_FIELDS:
+        if p_key not in boot:
+            findings.append(
+                "profile: bios_boot_state.%s is missing" % p_key)
+            continue
+        try:
+            p_value = profile_int(boot[p_key])
+        except (ValueError, TypeError):
+            findings.append(
+                "profile: bios_boot_state.%s is not an integer" % p_key)
+            continue
+        if p_value != 0:
+            findings.append(
+                "profile: bios_boot_state.%s must be 0, got %s"
+                % (p_key, format(p_value, "#x")))
+
+    return findings
+
+
 class HleParityTests(unittest.TestCase):
     def test_real_table_matches_contract(self) -> None:
         self.assertEqual(
             check_parity(real(HEADER), real(CONTRACT), real(MASK_HEADER),
                          real(CPU_SOURCE)), [])
+
+    def test_real_boot_state_matches_profile(self) -> None:
+        self.assertEqual(
+            check_boot_state_parity(real(MASK_HEADER), real(PROFILE)), [])
+
+    def test_boot_constant_drift_fails(self) -> None:
+        mask = edit(real(MASK_HEADER), "UINT32_C(0x03007FA0)",
+                    "UINT32_C(0x03007FA1)")
+        findings = check_boot_state_parity(mask, real(PROFILE))
+        self.assertTrue(any("GBL_HLE_BOOT_SP_IRQ is 0x3007fa1" in finding
+                            for finding in findings), findings)
+
+    def test_boot_profile_value_drift_fails(self) -> None:
+        profile = edit(real(PROFILE), '"sp_usr": "0x03007F00"',
+                       '"sp_usr": "0x03007F04"')
+        findings = check_boot_state_parity(real(MASK_HEADER), profile)
+        self.assertTrue(any("bios_boot_state.sp_usr" in finding
+                            for finding in findings), findings)
+
+    def test_boot_flag_word_nonzero_fails(self) -> None:
+        profile = edit(real(PROFILE), '"flag_word_value": 0',
+                       '"flag_word_value": 1')
+        findings = check_boot_state_parity(real(MASK_HEADER), profile)
+        self.assertTrue(any("flag_word_value must be 0" in finding
+                            for finding in findings), findings)
+
+    def test_boot_handler_pointer_nonzero_fails(self) -> None:
+        profile = edit(real(PROFILE), '"handler_pointer_value": 0',
+                       '"handler_pointer_value": 1')
+        findings = check_boot_state_parity(real(MASK_HEADER), profile)
+        self.assertTrue(any("handler_pointer_value must be 0" in finding
+                            for finding in findings), findings)
+
+    def test_boot_constant_missing_fails(self) -> None:
+        mask = drop_line(real(MASK_HEADER), "#define GBL_HLE_BOOT_SP_SVC")
+        findings = check_boot_state_parity(mask, real(PROFILE))
+        self.assertTrue(any("GBL_HLE_BOOT_SP_SVC definition is missing" in finding
+                            for finding in findings), findings)
 
     def test_missing_service_fails(self) -> None:
         table = drop_line(real(HEADER), "    X(cpuset")
