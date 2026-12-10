@@ -3,10 +3,10 @@ gsd_state_version: "1.0"
 milestone: v15.0
 milestone_name: First Visible Session
 status: planning
-last_updated: "2026-12-10T03:52:04.335Z"
+last_updated: "2026-12-10T04:20:00.000Z"
 last_activity: 2026-12-09
 progress:
-  total_phases: 0
+  total_phases: 6
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -28,10 +28,12 @@ and input response. Performance stays characterization-only; no real-time target
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Phase: 50 of 55 (Contract, Registry, Profile, and HLE Boot State)
 Plan: —
-Status: Defining requirements
-Last activity: 2026-12-09 — Milestone v15.0 started
+Status: Ready to plan
+Last activity: 2026-12-09 — v15.0 roadmap created (6 phases, 20/20 requirements mapped)
+
+Progress: [░░░░░░░░░░] 0% (0/6 phases, 0 plans)
 
 
 ## Performance Metrics
@@ -77,6 +79,11 @@ Last activity: 2026-12-09 — Milestone v15.0 started
 
 ### Decisions
 
+- v15.0 roadmap: six phases (50-55) mapping HLE-11 through HLE-30 with 100%
+  coverage; Phase 53 depends only on Phase 50 and may run parallel with Phase
+  52; performance stays characterization-only; presentation/playability and the
+  Golden Sun replay keep their existing `blocking-human`/local gates. See
+  `ROADMAP.md` and `.planning/research/v15.0-first-visible-session/SUMMARY.md`.
 - v14.0 scope: opt-in `agb-hle` profile, closed specification-based HLE registry
   (`cpuset` first), semantic and refusal tests in public CI, one owner-authorized
   local Golden Sun replay advancing past SWI 0x0B. See
@@ -119,12 +126,14 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T01:42:38.885Z
-Stopped at: Phase 49 complete — all phases complete
+Last session: 2026-12-09
+Stopped at: v15.0 roadmap created; Phase 50 ready to plan
 Resume file: None
 
 ## Operator Next Steps
 
-- Owner: confirm a real-time target and regression bar; merge PR #27 and #26.
-- Then start the next milestone with /gsd-new-milestone (proposed v15.0 First
-  Visible Session; see `ROADMAP.md`).
+- Owner: confirm a real-time target and regression bar (open gate; not required
+  for v15.0, which stays characterization-only).
+- Next: `/gsd-plan-phase 50` (Contract, Registry, Profile, and HLE Boot State).
+- Later owner gates: presentation/playability/real-time (Phase 54), libfuturo
+  extension-request filing (Phase 55), license/publication.
