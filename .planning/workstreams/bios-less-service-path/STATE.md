@@ -5,16 +5,16 @@ milestone_name: First Visible Session
 current_phase: 55
 current_phase_name: Re-profile, jsmolka, libfuturo, and Close-out
 status: executing
-stopped_at: Completed 55-01-PLAN.md
-last_updated: "2026-12-10T20:55:05.717Z"
+stopped_at: Completed 55-02-PLAN.md
+last_updated: "2026-12-10T21:02:40.590Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 55 execution started
-state_head: cae1416c6d84cfaaf0824c9222fa76c8eaa8a3da
+state_head: be3289714727cfe3a2e7b47c675a9968f4d5ae49
 progress:
   total_phases: 6
   completed_phases: 4
   total_plans: 30
-  completed_plans: 25
+  completed_plans: 26
 ---
 
 # Project State
@@ -31,7 +31,7 @@ behavior — and every result says exactly what it proves and what it does not.
 ## Current Position
 
 Phase: 55 (Re-profile, jsmolka, libfuturo, and Close-out) — EXECUTING
-Plan: 2 of 6
+Plan: 3 of 6
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 55 execution started
 
@@ -78,6 +78,7 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 | Phase 54 P04 | 6min | 2 tasks | 8 files |
 | Phase 54 P06 | 2min | 2 tasks | 3 files |
 | Phase 55 P01 | 7min | 2 tasks | 5 files |
+| Phase 55 P02 | 6min | 2 tasks | 4 files |
 
 ## Blockers/Concerns
 
@@ -187,6 +188,8 @@ Progress: [███████░░░] 67% (0/6 phases, 0 plans)
 - [Phase 55]: Header rate summary uses the plain core variant of the core-pcm series; the body table reports every measured variant
 - [Phase 55]: Report the exact derived 59.7275 Hz and name 59.737 Hz nominal; keep characterization-only with no threshold or cross-workload delta
 - [Phase 55]: Added the missing diagnostics.native.boot_state row to all three diagnostics inventories as a Rule 3 blocking fix
+- [Phase 55]: jsmolka: reported ARM 91 / Thumb 102 / Memory 13 as passed before a named profile stop at revision a7113b67e63f83a9b321696ddd7042ccfad6c881; not a full-suite pass, not a CI gate
+- [Phase 55]: jsmolka: raised the local-only startup probe budget from 50 to 100 cycles because the bootstrap stack push completes at guest cycle 57 (Rule 3 blocking fix; no suite test, stop, or count changed)
 
 ### Pending Todos
 
@@ -194,8 +197,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T20:55:05.431Z
-Stopped at: Completed 55-01-PLAN.md
+Last session: 2026-12-10T21:02:40.304Z
+Stopped at: Completed 55-02-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

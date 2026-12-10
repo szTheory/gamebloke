@@ -82,7 +82,7 @@ where every result says exactly what it proves and what it does not.
 - [x] **HLE-27**: A post-fix re-profile reuses the existing harnesses and reports
   the measured rate against 59.737 Hz, bound to the exact fixture, build,
   profile, and guest-work counters; there is no speed threshold.
-- [ ] **HLE-28**: A jsmolka local lane reports pass counts derived from a
+- [x] **HLE-28**: A jsmolka local lane reports pass counts derived from a
   source-bound table ("passed before a named profile stop"), not a full-suite
   pass, and is not a CI gate.
 - [ ] **HLE-29**: A thin libfuturo adapter prototype converts BGR555LE to RGB24
@@ -140,7 +140,7 @@ Deferred; not in the current roadmap.
 | HLE-25 | Phase 54 | Pending |
 | HLE-26 | Phase 54 | Complete |
 | HLE-27 | Phase 55 | Complete |
-| HLE-28 | Phase 55 | Pending |
+| HLE-28 | Phase 55 | Complete |
 | HLE-29 | Phase 55 | Pending |
 | HLE-30 | Phase 55 | Pending |
 

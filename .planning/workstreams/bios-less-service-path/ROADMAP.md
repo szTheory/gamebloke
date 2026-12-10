@@ -130,11 +130,11 @@ Plans:
   2. A jsmolka local lane reports pass counts derived from a source-bound table ("passed before a named profile stop"), not a full-suite pass, and is not a CI gate.
   3. A thin libfuturo adapter prototype converts BGR555LE to RGB24 (stride 720, extent 115,200) and validates against the archived Phase 21 literals after restoring the archive, with no link, vendored header, GBA profile, or extension-request filing.
   4. Docs and the milestone record state the exact evidence ceiling, keep the `agb` v16 evidence, and claim no Nintendo BIOS equivalence, compatibility, accuracy, playability, real-time behavior, or presentation.
-**Plans**: 1/6 plans executed
+**Plans**: 2/6 plans executed
 Plans:
 **Wave 1**
 - [x] 55-01-PLAN.md — Post-fix re-profile lane: source-bound record and docs table (HLE-27)
-- [ ] 55-02-PLAN.md — jsmolka pass-count lane: source-bound table and record (HLE-28)
+- [x] 55-02-PLAN.md — jsmolka pass-count lane: source-bound table and record (HLE-28)
 - [ ] 55-03-PLAN.md — libfuturo BGR555LE→RGB24 conversion and owned-synthetic test (HLE-29)
 
 **Wave 2** *(blocked on Wave 1 completion)*
@@ -183,4 +183,4 @@ Phases execute in numeric order: 50 → 51 → 52 → 53 → 54 → 55
 | 52. Halt and IntrWait/VBlankIntrWait | 4/4 | Complete    | 2026-12-10 |
 | 53. CpuFastSet and Runner/Result/Evidence Integration | 4/4 | Complete    | 2026-12-10 |
 | 54. Visible RetroArch Session and Golden Sun Replay | 6/6 | In Progress | - |
-| 55. Re-profile, jsmolka, libfuturo, and Close-out | 1/6 | In Progress | - |
+| 55. Re-profile, jsmolka, libfuturo, and Close-out | 2/6 | In Progress | - |
