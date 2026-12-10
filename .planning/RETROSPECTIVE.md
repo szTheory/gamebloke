@@ -496,6 +496,43 @@ private evidence behind them.
 
 ---
 
+## Milestone: v15.0 — First Visible Session
+
+**Shipped:** 2026-12-10 (override closeout: HLE-25 owner session deferred)
+**Phases:** 6 | **Plans:** 30 | **Tasks:** 61
+
+### What Was Built
+- A closed six-service HLE registry with explicit `kind`, a bounded provider-list parser, `agb-hle` v2, and a project-selected BIOS boot state.
+- An asynchronous IRQ trampoline with a validated handler pointer, four return forms, named stops, and a mask-0 byte-identical control.
+- `Halt`/`IntrWait`/`VBlankIntrWait` through per-service planners, with the guest-owned flag word and IME handling.
+- A dedicated `CpuFastSet` decode plus owned synthetic ROMs, evidence rows, and the installed-consumer relocation check.
+- The `gamebloke_hle` Libretro core option, `capture_epoch` freshness, a real-frontend session gate, and an input-response differential.
+- A post-fix re-profile (20.37–23.86 guest FPS), jsmolka pass counts, a libfuturo BGR555LE→RGB24 prototype, and the v15.0 evidence ceiling.
+- The first public software prerelease: Linux x86_64 core, `.info`, `SHA256SUMS`, `BUILD-INFO.txt` (`v0.1.0-alpha.1`).
+
+### What Worked
+- Binding every claim to a gate (session, replay, ceiling) kept the evidence ceiling intact while the feature surface grew.
+- Re-running the phase verifiers after shared-file changes made the milestone manager's readiness signal trustworthy.
+- Tag-driven release packaging turned "ship a fix" into one tag push.
+
+### What Was Inefficient
+- Verification staleness cascaded: each later phase touched shared contracts/docs and re-staled earlier phases, forcing a final re-verification sweep.
+- The release workflow initially used `v*`, which would have published the GSD milestone tag `v15.0` as a core release.
+- A direct `ctest` run on a stale `build/ci` produced ~740 false diagnostics failures before the canonical workflow reconfigure.
+- `hle.libretro-session` TIMEOUT 5 has only ~1.2x headroom and timed out once under load.
+
+### Patterns Established
+- Milestone close = green canonical lane → fresh phase verifications → audit → override or verified closeout → tag → release.
+- Release tags are three-component semver; GSD milestone tags are two-component and must not trigger packaging.
+- The diagnostics lane pins the reviewed HEAD, so any commit after setup requires a workflow reconfigure, not a bare `ctest`.
+
+### Key Lessons
+- Re-run verification only after the last covered-file edit; bookkeeping commits count.
+- Narrow release triggers before creating milestone tags.
+- Treat test timeout headroom as a gate: 1.5x observed, not "close enough".
+
+---
+
 ## Cross-Milestone Trends
 
 Ten milestone entries are recorded in this retrospective. Each established that evidence must be bound to the exact claim and that missing observations stay open instead of being inferred from adjacent results.
@@ -528,6 +565,7 @@ Ten milestone entries are recorded in this retrospective. Each established that 
 | v6.0 | See archived audit: 551 ran; 726 allowed skips; zero failures | 6/6 requirements; 2/2 phase verifications; 2/2 E2E flows | None |
 | v7.0 | 551 ran; 726 allowed skips; zero failures; plus 30 generated Phase 24 controls | 6/6 requirements; 2/2 phase verifications; 2/2 local flows; 2/2 Nyquist-compliant | None |
 | v10.0 | Existing bounded Phase 31 route; no new fixture case in Phases 32–34 | 6/6 requirements; 4/4 phase verifications; 3/3 handoffs | None |
+| v15.0 | 1,338 expected; 1,337 ran; 1 allowed skip; zero failures | 19/20 requirements; 5/6 phase verifications passed, 1 human_needed (HLE-25 deferred); 11/11 integration flows | None |
 
 ### Top Lessons (Verified Across Milestones)
 

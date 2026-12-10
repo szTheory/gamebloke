@@ -3,7 +3,7 @@ gsd_state_version: "1.0"
 milestone: v15.0
 milestone_name: First Visible Session
 status: Awaiting next milestone
-stopped_at: Phase 55 complete, ready to verify Phase 54
+stopped_at: Milestone v15.0 complete and archived; HLE-25 remains blocking-human
 last_updated: "2026-12-10T23:25:40.743Z"
 last_activity: 2026-12-10
 last_activity_desc: Milestone v15.0 completed and archived
@@ -26,7 +26,8 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 **Core value:** A fresh Gamebloke instance, given a named GBA profile, content, and
 timed logical input, produces deterministic, observable, evidence-backed machine
 behavior — and every result says exactly what it proves and what it does not.
-**Current focus:** Phase 55 — Re-profile, jsmolka, libfuturo, and Close-out
+**Current focus:** Planning the next milestone; HLE-25 (owner RetroArch session)
+remains the open `blocking-human` gate carried forward from v15.0.
 
 ## Current Position
 
