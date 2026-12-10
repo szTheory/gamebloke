@@ -435,6 +435,67 @@
 
 ---
 
+## Owner-Supplied Cross-Project Advice — 2026-12-09
+
+**Provenance:** owner-supplied cross-project advice dated 2026-12-09, from a
+read-only meta-analysis of sibling emulator projects (their planning records,
+docs and git history; nothing was built or run). Verified against this
+repository on 2026-12-09 by six read-only lenses: tests/oracles, process cost,
+visible result, libfuturo fit, repository hygiene, and performance. This is the
+distilled, verified result; the source text is not reproduced here.
+
+**Checked:** current tree, tests, CI inventory, pins, git history, planning
+records, the public `gbl_v1_*` API, and the libfuturo public header (its
+SHA-256 matched the archived fit record). **Not checked:** sibling-project
+claims about other emulators, the owner's subjective play observations, and
+private evidence behind them.
+
+### Adopted
+
+| Takeaway | Evidence here | Action |
+|---|---|---|
+| End every milestone with a human-visible result. | The RetroArch core renders 240x160 frames and plays audio, but the v12-v14 end-of-milestone artifacts are headless JSON/trace only; no tracked png/wav/mp4. The owner's only sensory evidence is the v8 diagnostic marker and tone. | Make the next milestone exit on a real host session (valid frame, input response), not only headless output. |
+| Add an external-oracle lane at the seams. | 729/737 manifest rows are project-authored; jsmolka is pinned (`pins.txt:16-18`) but local-only (`scripts/run-local-cpu-suites.sh:49-57`) and never gates CI. | Run jsmolka locally and report pass counts; keep the self-authored gates for privacy and evidence. |
+| Batch HLE instead of one service per milestone. | The next Golden Sun stop is `no-bios-irq` (PC 0x08006866, 198,573 cycles), outside the `cpuset` subset; no IRQ service exists. | Next HLE phase covers the IRQ trampoline plus common SWIs (VBlankIntrWait/IntrWait, Halt, CpuFastSet) with semantic and refusal controls. |
+| Treat performance as a human correctness bar; set the target as an owner decision. | ~7 FPS against 59.7 Hz (0.10-0.13x); no real-time target and no speed gate. The measured bottleneck is `_platform_memmove`/`__bzero` in the per-operation time-preview copy/zero path (`docs/verification.md:610-760`), not CPU decode. | Add a post-fix re-profile and a hosted-variance study before any gate; ask the owner for the target. |
+| Add process brakes against ceremony. | v14.0 was 58.2% planning-only commits; gate/verification code is ~87k lines against ~17.6k source lines; `runner_test.c` is 6,510 lines; two plan-creation commits per phase. | Cap new planning-document gates; require a behavior test with each new gate; keep STATE short; stop adding prerequisite plans for bookkeeping. |
+| Fix stale live state. | STATE says "Current focus: Phase 46" and "No plans completed yet"; PROJECT says the latest milestone is v10.0 and v14 Phase 45 is gated; ROADMAP says shipped while PR #27 is open; the branch says phase-46. | Correct the live records; distinguish "complete/archived" from "merged". |
+| Push and merge branches; prune. | Local `main` is 43 commits ahead of origin/main; 30 local branches; a 22 GB build directory; a prunable `/tmp` worktree. | Merge PR #27 and #26, reset local main to origin/main, prune stale branches/worktree/build. |
+| Prototype a thin libfuturo adapter. | No adapter exists. libfuturo has no 16-bit video format and samples one input mask at advance start; Gamebloke exposes BGR555_LE video and a cycle-stamped input timeline. | Host-side shim for the no-BIOS diagnostic with BGR555 to RGB24; validate against archived Phase 21 proof bytes; file extension requests only with owner approval. |
+
+### Adapted
+
+- "Set a real-time target before more correctness" becomes measure and set the
+  target in parallel. The immediate visible blocker is the `no-bios-irq` stop,
+  not throughput; the earlier "do not chase speed now" research stays true until
+  a target exists.
+- "Stop gate-hardening plans for planning documents" keeps the privacy and
+  evidence gates that enforce rights and claim ceilings; stop adding gates that
+  only police planning prose. Phase 47 also fixed real runner/fixture behavior,
+  so the blanket framing overstates the problem.
+- "File libfuturo extension requests" becomes draft them; filing is an
+  external-publication owner gate.
+
+### Rejected / not applicable
+
+- "Phase 1 should have shipped a ROM-free test card and release pipeline":
+  phase 1 explicitly forbids a release or tag; that is a standing owner gate.
+  Adding a test card is new scope, not a correction.
+- "Add a claim ladder / over-claim column": no ladder exists, but the evidence
+  contract already has a six-field claim tuple and the v14 ceiling has enforced
+  non-claims. A second structure would create two authorities.
+- Sibling-specific findings (NES, SNES, PS1, N64 and others) do not transfer.
+
+### What this does not establish
+
+- It does not establish that the sibling projects' diagnoses apply here.
+- It does not establish a real-time target, compatibility, playability,
+  presentation, or hardware accuracy.
+- The libfuturo fit was verified against the public header only; no adapter was
+  built or run.
+
+---
+
 ## Cross-Milestone Trends
 
 Ten milestone entries are recorded in this retrospective. Each established that evidence must be bound to the exact claim and that missing observations stay open instead of being inferred from adjacent results.

@@ -30,9 +30,9 @@
     }
   ],
   "next": {
-    "command": "/gsd-progress",
-    "label": "Show progress",
-    "reason": "Unsure of state — showing progress"
+    "command": "/gsd-new-milestone",
+    "label": "Start next milestone",
+    "reason": "v14.0 complete; owner decision needed on a real-time target"
   },
-  "updated_at": "2026-12-10T02:19:09.295Z"
+  "updated_at": "2026-12-10T03:05:00.000Z"
 }
