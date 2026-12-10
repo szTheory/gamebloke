@@ -102,7 +102,7 @@ Plans:
   2. A per-run frame epoch and capture-completeness observation distinguishes a fresh valid 160-row frame from stale pixels, and a no-input control plus a held-input session prove a guest-visible input response.
   3. An owner-run RetroArch session on a permitted host records a fresh valid frame and input response; presentation and playability are not claimed from the automated proof.
   4. A local/private Golden Sun replay under `agb-hle` records loader admission, the next stop, frame validity, save access, and presentation separately, making no compatibility, accuracy, or playability claim.
-**Plans**: 4/6 plans executed
+**Plans**: 5/6 plans executed
 Plans:
 **Wave 1**
 - [x] 54-01-PLAN.md — Published-capture epoch: `capture_epoch` field, publish transition, equality/digest, mutation test
@@ -115,7 +115,7 @@ Plans:
 - [x] 54-03-PLAN.md — Owned input fixtures, `libretro_hle_session` consumer, `hle.libretro-session` gate and controls
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 54-04-PLAN.md — Owner runbook/launcher/record, `gates.phase54.owner-session.unit`, blocking-human session
+- [x] 54-04-PLAN.md — Owner runbook/launcher/record, `gates.phase54.owner-session.unit`, blocking-human session
 
 **Wave 5** *(blocked on Wave 4 completion)*
 - [ ] 54-06-PLAN.md — HLE session report/gates docs and machine-checked evidence ceiling
@@ -165,5 +165,5 @@ Phases execute in numeric order: 50 → 51 → 52 → 53 → 54 → 55
 | 51. IRQ Trampoline | 4/4 | Complete    | 2026-12-10 |
 | 52. Halt and IntrWait/VBlankIntrWait | 4/4 | Complete    | 2026-12-10 |
 | 53. CpuFastSet and Runner/Result/Evidence Integration | 4/4 | Complete    | 2026-12-10 |
-| 54. Visible RetroArch Session and Golden Sun Replay | 4/6 | In Progress | - |
+| 54. Visible RetroArch Session and Golden Sun Replay | 5/6 | In Progress | - |
 | 55. Re-profile, jsmolka, libfuturo, and Close-out | 0/TBD | Not started | - |
