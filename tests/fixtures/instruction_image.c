@@ -235,9 +235,9 @@ static bool write_image_sized(const char *directory, const char *name,
     return okay;
 }
 
-static bool make_playable0_image(uint8_t image[PLAYABLE0_IMAGE_SIZE],
-                                bool input_disabled, bool wrong_color,
-                                bool wrong_address, bool continuous)
+static bool make_playable0_image_with_boot_sp(
+    uint8_t image[PLAYABLE0_IMAGE_SIZE], bool input_disabled, bool wrong_color,
+    bool wrong_address, bool continuous, bool record_boot_sp)
 {
     arm_image_builder builder = { 0 };
     const uint32_t neutral_color = wrong_color ? UINT32_C(0x001F) :
@@ -258,6 +258,11 @@ static bool make_playable0_image(uint8_t image[PLAYABLE0_IMAGE_SIZE],
     arm_load_literal(&builder, 3u, UINT32_C(0x1084), ARM_CONDITION_AL);
     arm_load_literal(&builder, 7u, UINT32_C(0x06000000), ARM_CONDITION_AL);
     arm_load_literal(&builder, 12u, MAILBOX_ADDRESS, ARM_CONDITION_AL);
+    if (record_boot_sp) {
+        /* Record the System-mode stack pointer once, before the frame loop. */
+        arm_emit(&builder, UINT32_C(0xE1A0000D)); /* MOV r0, sp */
+        arm_emit(&builder, UINT32_C(0xE58C0024)); /* STR r0, [r12, #0x24] */
+    }
     arm_load_literal(&builder, 5u, UINT32_C(0x04000006), ARM_CONDITION_AL);
     arm_load_literal(&builder, 6u, UINT32_C(0x04000130), ARM_CONDITION_AL);
 
@@ -423,6 +428,15 @@ static bool make_playable0_image(uint8_t image[PLAYABLE0_IMAGE_SIZE],
     arm_emit(&builder, UINT32_C(0xE12FFF1E));
 
     return arm_finish(&builder);
+}
+
+/* Five-argument wrapper keeps every existing call site and digest unchanged. */
+static bool make_playable0_image(uint8_t image[PLAYABLE0_IMAGE_SIZE],
+                                bool input_disabled, bool wrong_color,
+                                bool wrong_address, bool continuous)
+{
+    return make_playable0_image_with_boot_sp(image, input_disabled, wrong_color,
+                                             wrong_address, continuous, false);
 }
 
 static void put_u16(uint8_t *image, size_t offset, uint16_t value)
@@ -864,6 +878,28 @@ static bool generate_all(const char *directory, bool include_local_timer0,
         return false;
     }
     okay = write_image(directory, "owned-hle-cpufastset.gba", image) && okay;
+
+    /* Owned input-proof guests: the enabled image draws the sampled key state,
+     * the disabled control writes the raw key but always draws neutral. Both
+     * record the System-mode boot stack pointer once for the HLE proof. */
+    if (!make_playable0_image_with_boot_sp(playable0_image, false, false, false,
+                                           true, true)) {
+        fputs("instruction-image: could not assemble HLE input guest\n",
+              stderr);
+        return false;
+    }
+    okay = write_image_sized(directory, "owned-hle-input.gba", playable0_image,
+                             PLAYABLE0_IMAGE_SIZE) &&
+           okay;
+    if (!make_playable0_image_with_boot_sp(playable0_image, true, false, false,
+                                           true, true)) {
+        fputs("instruction-image: could not assemble input-disabled HLE control\n",
+              stderr);
+        return false;
+    }
+    okay = write_image_sized(directory, "owned-hle-input-disabled.gba",
+                             playable0_image, PLAYABLE0_IMAGE_SIZE) &&
+           okay;
 
     make_exception_image(image, UINT32_C(0xE7F000F0));
     /* ARM ARM DDI0100I A3.16.5: architecturally undefined encoding. */

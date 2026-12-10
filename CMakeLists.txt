@@ -415,6 +415,8 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
       owned-arm-swi.gba
       owned-hle-cpuset.gba
       owned-hle-cpufastset.gba
+      owned-hle-input.gba
+      owned-hle-input-disabled.gba
       owned-arm-undefined.gba
       owned-arm-coprocessor.gba
       owned-register-arm-zero.gba
@@ -451,6 +453,20 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
       VERBATIM)
     add_custom_target(gbl_owned_instruction_images
       DEPENDS ${GBL_OWNED_FIXTURE_FILES})
+
+    # HLE session consumer: exercises the built module through a real frontend
+    # environment (v2/v0 core options), parses the adapter markers, reads
+    # SYSTEM_RAM, and hashes delivered XRGB8888 frames. Defined after the
+    # fixture target so the dependency edge is valid.
+    add_executable(libretro_hle_session
+      tests/libretro_hle_session.c
+      runner/sha256.c)
+    target_include_directories(libretro_hle_session PRIVATE
+      runner third_party/libretro)
+    target_link_libraries(libretro_hle_session PRIVATE
+      gbl_warnings ${CMAKE_DL_LIBS})
+    add_dependencies(libretro_hle_session
+      gbl_owned_instruction_images gamebloke_libretro)
 
     set(GBL_DIAGNOSTIC_INDEX_DEPENDS "")
     set(GBL_DIAGNOSTIC_INDEX_EXTRA_OUTPUTS "")

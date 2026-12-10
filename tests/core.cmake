@@ -136,6 +136,17 @@ if(GBL_LANE STREQUAL "ci")
       "-DBUILD_MODULE=$<TARGET_FILE:gamebloke_libretro>"
       "-DMETADATA_SOURCE=${CMAKE_SOURCE_DIR}/adapters/libretro/gamebloke_libretro.info"
       -P "${CMAKE_SOURCE_DIR}/tests/gates/libretro_package.cmake")
+
+  gbl_add_test(
+    NAME hle.libretro-session
+    LABELS gate hle integration libretro
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+      "-DMODULE=$<TARGET_FILE:gamebloke_libretro>"
+      "-DCONSUMER=$<TARGET_FILE:libretro_hle_session>"
+      "-DFIXTURES=${GBL_FIXTURE_DIR}"
+      -P "${CMAKE_SOURCE_DIR}/tests/gates/libretro_hle_session.cmake")
+  set_tests_properties(hle.libretro-session PROPERTIES TIMEOUT 60)
 endif()
 
 add_executable(version_test tests/version_test.c)
