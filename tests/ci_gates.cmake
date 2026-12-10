@@ -81,6 +81,18 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
     COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase54_replay
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase54.replay.unit PROPERTIES TIMEOUT 60)
+
+  # The Phase 54 owner-session record gate reads the tracked 54-OWNER-SESSION.md
+  # and needs no build tree. It accepts the unfilled blocking-human template and
+  # rejects any presentation/playability/real-time overclaim, so a .planning/-only
+  # pull request still runs it; the `records` label keeps the hygiene preset
+  # selecting it.
+  gbl_add_test(
+    NAME gates.phase54.owner-session.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase54_owner_session
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase54.owner-session.unit PROPERTIES TIMEOUT 60)
 endif()
 
 # hygiene-safe: the Phase 46 HLE registry parity gate compares the hand-maintained
