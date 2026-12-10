@@ -24,6 +24,7 @@
     "cpu.hle.wait",
     "gates.hle.parity.unit",
     "hle.determinism",
+    "hle.libretro-session",
     "hle.lint",
     "hle.runner.cpufastset",
     "hle.runner.cpuset",
