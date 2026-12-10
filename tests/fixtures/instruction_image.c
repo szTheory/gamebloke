@@ -237,7 +237,8 @@ static bool write_image_sized(const char *directory, const char *name,
 
 static bool make_playable0_image_with_boot_sp(
     uint8_t image[PLAYABLE0_IMAGE_SIZE], bool input_disabled, bool wrong_color,
-    bool wrong_address, bool continuous, bool record_boot_sp)
+    bool wrong_address, bool continuous, bool record_boot_sp,
+    bool stop_after_first_frame)
 {
     arm_image_builder builder = { 0 };
     const uint32_t neutral_color = wrong_color ? UINT32_C(0x001F) :
@@ -312,6 +313,16 @@ static bool make_playable0_image_with_boot_sp(
     arm_emit(&builder, UINT32_C(0xE35000A0));
     arm_branch(&builder, ARM_CONDITION_NE,
                ARM_LABEL_INITIAL_WAIT_VBLANK, false);
+
+    if (stop_after_first_frame) {
+        /* One complete frame has published by the time VCOUNT reads 160.
+         * Stop deterministically on the no-BIOS path so later runs retain a
+         * valid capture without publishing, exercising the capture_epoch
+         * discriminator rather than only capture_state. */
+        arm_emit(&builder, UINT32_C(0xEF000042)); /* SWI #0x42 */
+        arm_emit(&builder, UINT32_C(0xEAFFFFFE)); /* B . (not reached) */
+        return arm_finish(&builder);
+    }
 
     arm_set_label(&builder, ARM_LABEL_INPUT_FRAME);
     arm_load_literal(&builder, 6u, UINT32_C(0x04000130), ARM_CONDITION_AL);
@@ -436,7 +447,8 @@ static bool make_playable0_image(uint8_t image[PLAYABLE0_IMAGE_SIZE],
                                 bool wrong_address, bool continuous)
 {
     return make_playable0_image_with_boot_sp(image, input_disabled, wrong_color,
-                                             wrong_address, continuous, false);
+                                             wrong_address, continuous, false,
+                                             false);
 }
 
 static void put_u16(uint8_t *image, size_t offset, uint16_t value)
@@ -883,7 +895,7 @@ static bool generate_all(const char *directory, bool include_local_timer0,
      * the disabled control writes the raw key but always draws neutral. Both
      * record the System-mode boot stack pointer once for the HLE proof. */
     if (!make_playable0_image_with_boot_sp(playable0_image, false, false, false,
-                                           true, true)) {
+                                           true, true, false)) {
         fputs("instruction-image: could not assemble HLE input guest\n",
               stderr);
         return false;
@@ -892,12 +904,28 @@ static bool generate_all(const char *directory, bool include_local_timer0,
                              PLAYABLE0_IMAGE_SIZE) &&
            okay;
     if (!make_playable0_image_with_boot_sp(playable0_image, true, false, false,
-                                           true, true)) {
+                                           true, true, false)) {
         fputs("instruction-image: could not assemble input-disabled HLE control\n",
               stderr);
         return false;
     }
     okay = write_image_sized(directory, "owned-hle-input-disabled.gba",
+                             playable0_image, PLAYABLE0_IMAGE_SIZE) &&
+           okay;
+
+    /* Owned capture-epoch guest: draw the full background, wait for the VBlank
+     * edge, then stop on the no-BIOS path. Runs before the stop publish a
+     * complete frame and are fresh; later stopped runs retain
+     * capture_state=VALID/captured_rows=160 but must not be fresh, so the
+     * adapter's capture_epoch advance clause is exercised, not just
+     * capture_state. */
+    if (!make_playable0_image_with_boot_sp(playable0_image, false, false, false,
+                                           false, false, true)) {
+        fputs("instruction-image: could not assemble HLE frame-stop guest\n",
+              stderr);
+        return false;
+    }
+    okay = write_image_sized(directory, "owned-hle-frame-stop.gba",
                              playable0_image, PLAYABLE0_IMAGE_SIZE) &&
            okay;
 

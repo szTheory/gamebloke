@@ -10,7 +10,7 @@ get_filename_component(repo "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 include("${CMAKE_CURRENT_LIST_DIR}/libretro_hle_session_oracle.cmake")
 
 set(stage admission)
-set(checks_remaining admission hle-pass reset mask0 invalid v0 stale boot-sp input controls)
+set(checks_remaining admission hle-pass reset mask0 invalid v0 stale epoch boot-sp input controls)
 
 function(session_fail reason)
   list(REMOVE_ITEM checks_remaining "${stage}")
@@ -207,6 +207,67 @@ session_expect(stale_expect "${stale_expect}" mailbox_present false)
 session_expect(stale_expect "${stale_expect}" frame_equal true)
 session_require_pass(stale "${stale_report}" "${stale_expect}")
 list(REMOVE_ITEM checks_remaining stale)
+
+# --- epoch advance: only publishing runs are fresh ---------------------------
+# The frame-stop guest draws the full background, waits for the VBlank edge, then
+# stops on the no-BIOS path. Runs before the stop publish a complete 160-row
+# capture and are fresh; once stopped, later runs retain capture_state=VALID and
+# captured_rows=160 with an unchanged epoch but must not be fresh. Without the
+# adapter's `capture_epoch > run_start_epoch` clause a regression that kept only
+# the capture_state/rows test would mark those retained runs fresh.
+set(stage epoch)
+session_run(epoch_report epoch owned-hle-frame-stop.gba 12 --option none)
+set(epoch_expect "{}")
+session_expect(epoch_expect "${epoch_expect}" fixture_sha "\"${epoch_report_sha}\"")
+session_expect(epoch_expect "${epoch_expect}" registration "\"v2\"")
+session_expect(epoch_expect "${epoch_expect}" load_accepted true)
+session_expect(epoch_expect "${epoch_expect}" mask "\"0x00000000\"")
+session_expect(epoch_expect "${epoch_expect}" boot_state "\"not-applied\"")
+session_expect(epoch_expect "${epoch_expect}" runs 12)
+session_require_pass(epoch "${epoch_report}" "${epoch_expect}")
+string(JSON epoch_run_count LENGTH "${epoch_report}" runs)
+math(EXPR epoch_last_index "${epoch_run_count} - 1")
+set(epoch_last_fresh -1)
+set(epoch_last_fresh_end "")
+foreach(index RANGE 0 ${epoch_last_index})
+  string(JSON epoch_fresh GET "${epoch_report}" runs ${index} fresh)
+  if(epoch_fresh STREQUAL "ON")
+    math(EXPR run_number "${index} + 1")
+    string(JSON epoch_start GET "${epoch_report}" runs ${index} epoch_start)
+    string(JSON epoch_end GET "${epoch_report}" runs ${index} epoch_end)
+    if(NOT epoch_end GREATER epoch_start)
+      session_fail("epoch-fresh-without-publish: run=${run_number} start=${epoch_start} end=${epoch_end}")
+    endif()
+    set(epoch_last_fresh ${index})
+    set(epoch_last_fresh_end "${epoch_end}")
+  endif()
+endforeach()
+if(epoch_last_fresh LESS 0)
+  session_fail("epoch-publish-missing: no fresh run")
+endif()
+math(EXPR epoch_first_stale "${epoch_last_fresh} + 1")
+if(epoch_first_stale GREATER_EQUAL epoch_run_count)
+  session_fail("epoch-stop-missing: every run was fresh")
+endif()
+string(JSON epoch_publish_state GET "${epoch_report}" runs ${epoch_last_fresh}
+  capture_state)
+string(JSON epoch_publish_rows GET "${epoch_report}" runs ${epoch_last_fresh}
+  captured_rows)
+if(NOT epoch_publish_state EQUAL 2 OR NOT epoch_publish_rows EQUAL 160)
+  session_fail("epoch-publish-incomplete: state=${epoch_publish_state} rows=${epoch_publish_rows}")
+endif()
+foreach(index RANGE ${epoch_first_stale} ${epoch_last_index})
+  math(EXPR run_number "${index} + 1")
+  string(JSON epoch_fresh GET "${epoch_report}" runs ${index} fresh)
+  string(JSON epoch_state GET "${epoch_report}" runs ${index} capture_state)
+  string(JSON epoch_rows GET "${epoch_report}" runs ${index} captured_rows)
+  string(JSON epoch_end GET "${epoch_report}" runs ${index} epoch_end)
+  if(NOT epoch_fresh STREQUAL "OFF" OR NOT epoch_state EQUAL 2 OR
+     NOT epoch_rows EQUAL 160 OR NOT epoch_end EQUAL epoch_last_fresh_end)
+    session_fail("epoch-retained-stale-wrong: run=${run_number} fresh=${epoch_fresh} state=${epoch_state} rows=${epoch_rows} end=${epoch_end} publish_end=${epoch_last_fresh_end}")
+  endif()
+endforeach()
+list(REMOVE_ITEM checks_remaining epoch)
 
 # --- boot SP -----------------------------------------------------------------
 set(stage boot-sp)

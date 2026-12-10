@@ -906,10 +906,10 @@ completeness, or compatibility beyond this fixture and profile.
 Subject: the built `gamebloke_libretro` module, driven by the headless consumer
 `tests/libretro_hle_session.c`, running owned synthetic fixtures
 (`owned-hle-cpuset.gba`, `owned-hle-input.gba`,
-`owned-hle-input-disabled.gba`, and `owned-arm-swi.gba`) on one host with one
-build. The consumer supplies a real frontend environment, drives the module
-through load, run, and an optional reset, and records what crosses the Libretro
-callback boundary.
+`owned-hle-input-disabled.gba`, `owned-hle-frame-stop.gba`, and
+`owned-arm-swi.gba`) on one host with one build. The consumer supplies a real
+frontend environment, drives the module through load, run, and an optional
+reset, and records what crosses the Libretro callback boundary.
 
 This is not a playability, audible-output, or RetroArch frontend-qualification claim.
 
@@ -947,6 +947,11 @@ pixels. The separate `frame_epoch` field is also not sufficient, because it
 tracks publish activity rather than the per-run capture epoch that this rule
 compares. The `mask0` and `stale` scenarios therefore report non-fresh runs from
 a named run onward, and the judge reads only the marker, never a video callback.
+The `epoch` scenario exercises the epoch clause directly: `owned-hle-frame-stop.gba`
+publishes complete frames while it runs, then stops on the no-BIOS path, so the
+stopped runs retain `capture_state=VALID` and `captured_rows=160` with an
+unchanged epoch but must not be fresh. Dropping the `end_epoch > start_epoch`
+clause makes those retained runs fresh and fails the gate.
 
 ### Report shape and counters
 
@@ -979,7 +984,8 @@ not a statement about any other content.
 
 `hle.libretro-session` runs the scenarios `hle-pass`, `hle-reset`, `mask0`,
 `invalid-option`, `fallback-v0`, `input-none`, `input-held`,
-`input-disabled-none`, `input-disabled-held`, `boot-sp`, and `stale`. Each
+`input-disabled-none`, `input-disabled-held`, `boot-sp`, `stale`, and `epoch`.
+Each
 negative report mutation must fail with its own stable judge reason. The offline
 twin `hle.libretro-session-controls` needs only `-DSRC`, mutates one field per
 judge rule, and proves every rule can fail on synthetic input.
