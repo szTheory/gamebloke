@@ -62,6 +62,7 @@ cpu.arm_shifts_conditions core,cpu,unit
 cpu.arm_subword core,cpu,unit
 cpu.arm_subword_alignment core,cpu,unit
 cpu.arm_transfer core,cpu,unit
+cpu.boot_state core,cpu,unit
 cpu.budget core,cpu,unit
 cpu.decode core,cpu,unit
 cpu.dma.cpu core,cpu,unit
@@ -71,6 +72,8 @@ cpu.dma.waitcnt core,cpu,unit
 cpu.exceptions core,cpu,unit
 cpu.hle core,cpu,unit
 cpu.hle.determinism core,cpu,unit
+cpu.hle.irq core,cpu,unit
+cpu.hle.wait core,cpu,unit
 cpu.irq.boundary core,cpu,unit
 cpu.irq.refusal core,cpu,unit
 cpu.isa_classification core,cpu,unit
