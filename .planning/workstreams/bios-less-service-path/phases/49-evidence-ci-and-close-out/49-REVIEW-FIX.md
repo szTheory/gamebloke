@@ -22,7 +22,7 @@ status: partial
 
 **Verification note:** `workflow.use_worktrees` is `false`, so all edits, tests
 and commits ran in the main checkout at
-`/Users/jon/projects/gamebloke` on branch
+`<home>/projects/gamebloke` on branch
 `gsd/phase-46-hle-dispatch-and-cpuset`. `python3 -B -m unittest -v
 test_phase49_evidence` runs 38 tests (all pass) and `python3 -B
 phase49_evidence.py` exits 0 on the real record, profile and docs.
