@@ -825,33 +825,35 @@ gbl_add_test(
 | A5 | The evidence manifest keeps its single `fixture` object; the new ROM is named by the gate, not the manifest artifact pin. | Evidence registration chain | If explicit per-ROM artifact coverage is required, the manifest schema and evidence gate must change. |
 | A6 | The ROM uses a non-multiple-of-8 count (e.g., 1) to exercise rounding end-to-end. | Evidence registration chain | If the builder cannot fit eight data words + literals in `0x240` bytes, use count 8 and rely on unit tests for rounding. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Count-0 mechanism (terminal stop vs continuing no-op).**
+All four questions were resolved before planning; the answers below match
+53-CONTEXT.md and the Phase 53 plans.
+
+1. **Count-0 mechanism (terminal stop vs continuing no-op). — RESOLVED: named terminal guard stop.**
    - What we know: the BIOS Reference says count 0 is "aborted by the guard, nothing
      written"; CpuSet's project model uses a continuing no-op for count 0.
-   - What's unclear: whether the requirement's "aborts" means a terminal HLE stop.
-   - Recommendation: use a named terminal guard stop for evidence clarity and
-     consistency with "named terminal stops; the guard writes nothing on refusal";
-     record the choice in the plan and contract. If the owner prefers hardware
-     fidelity, use a continuing no-op that charges the dispatch.
+   - Resolution: use a named terminal guard stop (`GBL_CPU_STOP_HLE_CPUFASTSET_GUARD`,
+     runner token `hle-cpufastset-guard`) that sets `Z` and writes nothing, matching
+     CONTEXT.md "Abort on count 0" and the established "named terminal stops; the guard
+     writes nothing on refusal" pattern. Plans 01-03 implement, test, and evidence it.
 
-2. **Guard `Z` flag.**
+2. **Guard `Z` flag. — RESOLVED: set `Z`.**
    - What we know: CpuSet's guard sets `Z`.
-   - What's unclear: whether CpuFastSet's guard should.
-   - Recommendation: set `Z` for consistency, or explicitly record "no flag effect"
-     in the contract; do not leave it implicit.
+   - Resolution: CpuFastSet's guard also sets `Z` for consistency. Plan 01 asserts it and
+     extends the run-loop guard-commit condition to include the new reason.
 
-3. **`r3` on success.**
-   - What we know: the hardware audit observed garbage (`0x0F080000`), and the
-     context says "unspecified (do not pin)".
-   - Recommendation: emit no `r3` effect and document "unspecified; not pinned".
+3. **`r3` on success. — RESOLVED: unspecified; not pinned.**
+   - What we know: the hardware audit observed garbage (`0x0F080000`), and the context
+     says "unspecified (do not pin)".
+   - Resolution: emit no `r3` effect; the contract documents "unspecified; not pinned",
+     and the tests assert `r3` is unchanged from its seeded value.
 
-4. **Manifest artifact coverage.**
-   - What we know: the manifest pins one `fixture.artifact` and the evidence gate
-     requires exactly that key set.
-   - Recommendation: add the check ids only; if explicit coverage is wanted, extend
-     the manifest schema and gate deliberately.
+4. **Manifest artifact coverage. — RESOLVED: check ids only; no schema change.**
+   - What we know: the manifest pins one `fixture.artifact` and the evidence gate requires
+     exactly that key set.
+   - Resolution: add the `cpu.hle.cpufastset` and `hle.runner.cpufastset` check ids only,
+     keeping the single fixture object and pinned profiles; no manifest schema or gate change.
 
 ## Environment Availability
 
