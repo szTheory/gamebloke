@@ -38,10 +38,10 @@ Full detail: `milestones/v14.0-ROADMAP.md`
   2. The runner accepts a bounded comma-separated provider list and maps it to the HLE mask; an unknown or malformed token refuses the run with a stable result, and the mask-0 no-BIOS path stays byte-identical.
   3. The `agb-hle` v2 profile declares the full provider/service list and the project-selected BIOS boot state (`SP_irq=0x03007FA0`, `SP_svc=0x03007FE0`, `SP_usr=0x03007F00`, `0x03007FF8=0`, `0x03007FFC=0`), applied once after reset and ROM load and re-applied after every reset, and labeled project-selected rather than BIOS equivalence.
   4. The `agb` v16 profile and its pins remain unchanged, and the profile/registry parity gate plus its negative controls pass.
-**Plans**: 6 plans
+**Plans**: 1/6 plans executed
 Plans:
 **Wave 1**
-- [ ] 50-01-PLAN.md — Registry v2 tracer: cpufastset registration and named unimplemented-service stop
+- [x] 50-01-PLAN.md — Registry v2 tracer: cpufastset registration and named unimplemented-service stop
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 50-02-PLAN.md — Six-service registry expansion and parity gate
@@ -143,7 +143,7 @@ Phases execute in numeric order: 50 → 51 → 52 → 53 → 54 → 55
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 50. Contract, Registry, Profile, and HLE Boot State | 0/4 | Not started | - |
+| 50. Contract, Registry, Profile, and HLE Boot State | 1/6 | In Progress | - |
 | 51. IRQ Trampoline | 0/TBD | Not started | - |
 | 52. Halt and IntrWait/VBlankIntrWait | 0/TBD | Not started | - |
 | 53. CpuFastSet and Runner/Result/Evidence Integration | 0/TBD | Not started | - |

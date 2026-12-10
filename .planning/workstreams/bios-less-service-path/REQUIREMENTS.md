@@ -8,7 +8,7 @@ where every result says exactly what it proves and what it does not.
 
 ### Contract, registry, and boot state
 
-- [ ] **HLE-11**: The closed HLE registry gains an explicit `kind` (`swi` |
+- [x] **HLE-11**: The closed HLE registry gains an explicit `kind` (`swi` |
   `irq`) and the named services `cpufastset`, `halt`, `intrwait`,
   `vblankintrwait`, and `irq`; unknown, empty, duplicate, or misspelled names
   are refused at profile time; the `agb` v16 profile and its pins remain
@@ -123,7 +123,7 @@ Deferred; not in the current roadmap.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| HLE-11 | Phase 50 | Pending |
+| HLE-11 | Phase 50 | Complete |
 | HLE-12 | Phase 50 | Pending |
 | HLE-13 | Phase 50 | Pending |
 | HLE-14 | Phase 51 | Pending |
