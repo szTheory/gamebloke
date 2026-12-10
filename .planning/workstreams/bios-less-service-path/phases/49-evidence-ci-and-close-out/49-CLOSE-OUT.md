@@ -77,8 +77,11 @@ It is a record of commands run locally; it creates no tag and no release.
 
 - `profile_version`: 16 (`profiles/agb.json`).
 - SHA-256: `13173b1bd1df6daae9a21d1f6eda122f3214547ccd47eb04b6afe0fd500fd12d`.
-- `git diff --exit-code -- profiles/` is clean; `profiles/agb.json` and
-  `profiles/agb-hle.json` are unmodified.
+- `git diff --stat 6c6a3b47..HEAD -- profiles/` is empty: no Phase 49 commit
+  changed `profiles/`. `git log --oneline -- profiles/agb.json` last changed it
+  at `fb017b0d` (before this milestone), and `profiles/agb-hle.json` only at
+  `32f9ef03` (Phase 45), so neither changed in Phases 46–49. The `agb.json`
+  SHA-256 pin above independently fixes its bytes.
 
 ## Open owner gates
 
