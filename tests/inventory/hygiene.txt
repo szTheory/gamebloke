@@ -47,6 +47,7 @@ gates.phase45.records.routing gate,hygiene
 gates.phase45.records.unit gate,records,unit
 gates.phase48.replay.unit gate,records,unit
 gates.phase49.evidence.unit gate,records,unit
+gates.phase54.replay.unit gate,records,unit
 hle.lint gate,hle
 hle.nc.bad_encoding control,hle
 hle.nc.bad_evidence_ceiling control,hle
