@@ -1,0 +1,45 @@
+# Releasing Gamebloke
+
+The Libretro core is packaged and published by `.github/workflows/release.yml`
+on a `v*` tag push (or by a manual `workflow_dispatch` with a tag input). The
+workflow builds on the `ubuntu-26.04` GitHub runner, so the artifact is a Linux
+**x86_64** `gamebloke_libretro.so` suitable for a Steam Deck.
+
+## Cut a release
+
+1. Make sure the branch is green (`cmake --workflow --preset ci`).
+2. Bump `PROJECT_VERSION` in `CMakeLists.txt` and `tests/version_test.c` when
+   the release line changes.
+3. Commit, then tag and push:
+
+   ```sh
+   git tag v0.1.0-alpha.1
+   git push origin v0.1.0-alpha.1
+   ```
+
+4. The release workflow builds the core, packages
+   `gamebloke_libretro.so`, `gamebloke_libretro.info`, `SHA256SUMS`, and
+   `BUILD-INFO.txt`, verifies the ELF is x86-64, and publishes a GitHub
+   prerelease with the source revision and known limitations in the notes.
+
+## Local packaging
+
+`scripts/package-libretro-release.sh` packages an existing Linux build:
+
+```sh
+cmake --preset ci
+cmake --build build/ci --target gamebloke_libretro
+sh scripts/package-libretro-release.sh build/ci dist v0.1.0-alpha.1
+```
+
+The script writes `gamebloke_libretro.so`, `gamebloke_libretro.info`,
+`SHA256SUMS`, and `BUILD-INFO.txt` (version + source revision). It refuses a
+missing module or metadata file and never includes ROMs, BIOS, saves, or other
+private content.
+
+## Versioning
+
+GSD milestone numbers (v15.0) are separate from software versions (0.1.0).
+Prereleases use a semver tag with a hyphen, such as `v0.1.0-alpha.1`; GitHub
+marks them as prereleases. Fixes can be released frequently by tagging the
+next prerelease.
