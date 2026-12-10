@@ -496,8 +496,10 @@ static bool gbl_runner_hle_service_lookup(const char *token, size_t length,
  * services. The scan is two passes over the same bounded bytes: the first
  * validates every token's shape and counts tokens (so an over-long list is
  * TOO_MANY even when a name is unknown), and the second resolves each token in
- * the closed registry and ORs its bit. Duplicate tokens are idempotent. No
- * allocation, and no read past the 255-byte stored-provider bound. */
+ * the closed registry and ORs its bit. Duplicate tokens are idempotent while
+ * the raw list stays within the token cap; the cap itself counts raw tokens, so
+ * a duplicate can push a set-complete list over it. No allocation, and no read
+ * past the 255-byte stored-provider bound. */
 gbl_runner_hle_provider_status gbl_runner_hle_mask_from_provider(
     const char *provider, uint32_t *mask_out)
 {
@@ -2429,10 +2431,11 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
     }
 
     /* Parse the profile-derived provider list after the machine and copied ROM
-     * are established and verified, before the run loop. A malformed or
-     * unknown token refuses the run before the guest executes; a zero mask (no
-     * profile, none, project-stub, or any non-HLE provider) restores the exact
-     * no-BIOS path. A setter refusal is a harness failure, never a guest run. */
+     * are established and verified, before the run loop. A malformed, unknown,
+     * or over-long provider refuses the run before the guest executes; a zero
+     * mask (no profile, none, project-stub, or any non-HLE provider) restores
+     * the exact no-BIOS path. A setter refusal is a harness failure, never a
+     * guest run. */
     {
         uint32_t hle_mask = 0u;
         const gbl_runner_hle_provider_status provider_status =
@@ -2440,10 +2443,16 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
                                               &hle_mask);
 
         if (provider_status != GBL_RUNNER_HLE_PROVIDER_OK) {
-            const char *code =
-                provider_status == GBL_RUNNER_HLE_PROVIDER_MALFORMED
-                    ? "malformed-hle-provider"
-                    : "unknown-hle-service";
+            const char *code;
+
+            if (provider_status == GBL_RUNNER_HLE_PROVIDER_MALFORMED) {
+                code = "malformed-hle-provider";
+            } else if (provider_status ==
+                       GBL_RUNNER_HLE_PROVIDER_TOO_MANY) {
+                code = "too-many-hle-services";
+            } else {
+                code = "unknown-hle-service";
+            }
 
             result->status = GBL_RUNNER_REFUSED;
             gbl_runner_set_reason(result, code);
