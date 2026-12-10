@@ -132,12 +132,22 @@ Plans:
   4. Docs and the milestone record state the exact evidence ceiling, keep the `agb` v16 evidence, and claim no Nintendo BIOS equivalence, compatibility, accuracy, playability, real-time behavior, or presentation.
 **Plans**: 6 plans
 Plans:
+**Wave 1**
 - [ ] 55-01-PLAN.md — Post-fix re-profile lane: source-bound record and docs table (HLE-27)
 - [ ] 55-02-PLAN.md — jsmolka pass-count lane: source-bound table and record (HLE-28)
 - [ ] 55-03-PLAN.md — libfuturo BGR555LE→RGB24 conversion and owned-synthetic test (HLE-29)
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 55-04-PLAN.md — libfuturo archive restore, local driver, and prototype record (HLE-29)
+
+**Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 55-05-PLAN.md — v15.0 evidence ceiling and hermetic gate (HLE-30)
+
+**Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 55-06-PLAN.md — v15.0 close-out docs and state (HLE-30)
+
+**Cross-cutting constraints:** <!-- gsd:generated -->
+- No tag, release, or publication is created, and `profiles/agb.json` remains unchanged at the v16 pin.
 
 ## Rolling Horizon
 
