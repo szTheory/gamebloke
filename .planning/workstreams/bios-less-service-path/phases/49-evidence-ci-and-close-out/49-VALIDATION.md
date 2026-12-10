@@ -1,9 +1,9 @@
 ---
 phase: "49"
 slug: "evidence-ci-and-close-out"
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: validated
+nyquist_compliant: true
+wave_0_complete: true
 created: "2026-12-09"
 ---
 
@@ -38,9 +38,9 @@ created: "2026-12-09"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 49-01-01 | 01 | 1 | HLE-10 | Repudiation | The evidence record states the exact ceiling, non-claims, and preserved `agb` v16 evidence | gate | `ctest --test-dir build/ci -R '^gates\.phase49\.evidence\.unit$'` | ❌ W0 | ⬜ pending |
-| 49-02-01 | 02 | 2 | HLE-10 | — | Full ci + hygiene + diagnostics pass or record a toolchain skip; no tag/release | workflow | `cmake --workflow --preset ci && cmake --workflow --preset hygiene` | ✅ existing | ⬜ pending |
-| 49-03-01 | 03 | 2 | HLE-10 | — | Timeout recalibration is isolated on a separate branch and PR | PR check | `gh pr view <branch>` + diff contains only the timeout line | ❌ W0 | ⬜ pending |
+| 49-01-01 | 01 | 1 | HLE-10 | Repudiation | The evidence record states the exact ceiling, non-claims, and preserved `agb` v16 evidence | gate | `ctest --test-dir build/ci -R '^gates\.phase49\.evidence\.unit$'` | ✅ | ✅ green |
+| 49-02-01 | 02 | 2 | HLE-10 | — | Full ci + hygiene + diagnostics pass or record a toolchain skip; no tag/release | workflow | `cmake --workflow --preset ci && cmake --workflow --preset hygiene` | ✅ existing | ✅ green |
+| 49-03-01 | 03 | 2 | HLE-10 | — | Timeout recalibration is isolated on a separate branch and PR | PR check | `gh pr view <branch>` + diff contains only the timeout line | ✅ | ✅ green |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -48,10 +48,10 @@ created: "2026-12-09"
 
 ## Wave 0 Requirements
 
-- [ ] `docs/v14.0-evidence-ceiling.md` — milestone evidence record.
-- [ ] `tests/gates/test_phase49_evidence.py` + registration — hermetic ceiling/non-claim/pin gate.
-- [ ] Targeted updates to `docs/evidence-contract.md` / `docs/profile-agb-hle.md`.
-- [ ] Separate timeout branch/PR.
+- [x] `docs/v14.0-evidence-ceiling.md` — milestone evidence record.
+- [x] `tests/gates/test_phase49_evidence.py` + registration — hermetic ceiling/non-claim/pin gate.
+- [x] Targeted updates to `docs/evidence-contract.md` / `docs/profile-agb-hle.md`.
+- [x] Separate timeout branch/PR.
 
 ---
 
@@ -68,11 +68,11 @@ created: "2026-12-09"
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 600s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references
+- [x] No watch-mode flags
+- [x] Feedback latency < 600s
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending
+**Approval:** 2026-12-09 — gate green in ci+hygiene; PR #26 open; no tag/release
