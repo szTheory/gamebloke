@@ -1,38 +1,12 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v14.0 — BIOS-Less Service Path",
-  "phases": [
-    {
-      "number": "45",
-      "name": "Authority, Service Identity, and Profile Contract",
-      "status": "complete"
-    },
-    {
-      "number": "46",
-      "name": "HLE Dispatch and CpuSet",
-      "status": "complete"
-    },
-    {
-      "number": "47",
-      "name": "Profile/Runner/Consumer Integration",
-      "status": "complete"
-    },
-    {
-      "number": "48",
-      "name": "Golden Sun Route Replay (local/private)",
-      "status": "complete"
-    },
-    {
-      "number": "49",
-      "name": "Evidence, CI, and Close-out",
-      "status": "complete"
-    }
-  ],
+  "milestone": "v15.0",
+  "phases": [],
   "next": {
-    "command": "/gsd-new-milestone",
-    "label": "Start next milestone",
-    "reason": "v14.0 complete; owner decision needed on a real-time target"
+    "command": "/gsd-discuss-phase",
+    "label": "Discuss the first phase",
+    "reason": "Project initialized — plan your first phase"
   },
-  "updated_at": "2026-12-10T03:05:00.000Z"
+  "updated_at": "2026-12-10T03:52:04.340Z"
 }

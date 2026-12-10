@@ -22,12 +22,16 @@ says exactly what it proves and what it does not.
 
 The latest completed internal milestone is v14.0 BIOS-Less Service Path,
 completed and archived 2026-12-09. Its audit passed 5/5 phases and 10/10
-requirements; the integration PR (#27) is open and unmerged. Its evidence
+requirements; the integration PRs (#26, #27) are merged. Its evidence
 ceiling is the named `hle:cpuset` subset executing deterministically for owned
 synthetic ROMs, plus one local Golden Sun replay that advanced past SWI 0x0B to
 `no-bios-irq` (PC 0x08006866, 198,573 cycles) on one build/host. It establishes
 no BIOS equivalence, compatibility, accuracy, playability, real-time behavior,
 or presentation ([v14 audit](workstreams/bios-less-service-path/milestones/v14.0-MILESTONE-AUDIT.md)).
+
+The active milestone is v15.0 First Visible Session (started 2026-12-09). The
+owner chose full recommended scope with performance characterization-only and
+research before requirements; no real-time target is set.
 
 v11.0 GBA Runtime Performance shipped 2026-12-05 (merged as 6af8857, no tag;
 [v11 roadmap](workstreams/gba-runtime-performance/ROADMAP.md)). On the exact
@@ -44,8 +48,8 @@ threshold.
 v12.0 Arkanoid Gameplay Witness shipped 2026-12-05 and v13.0 Session Measurement
 and In-Game Throughput shipped 2026-12-06 (see below). The v14.0 G4 decision
 (S1, authored HLE for `cpuset`) was recorded 2026-12-08; v14.0 completed
-2026-12-09. The next owner decision is a real-time target; without it,
-performance stays characterization-only.
+2026-12-09. For v15.0 the owner kept performance characterization-only; a
+real-time target remains an open owner decision for a later milestone.
 
 v9.0 Drill Dozer was closed/rescoped at the prelaunch boundary with
 `gaps_found`, not completed. No Drill Dozer load, guest progress or stop reason,
@@ -104,21 +108,32 @@ This is a GSD milestone closeout, not a software release. The observation does
 not establish menu enumeration, `.info`-only field rendering, audio quality,
 commercial compatibility, physical-controller behavior, or hardware accuracy.
 
-## Next Milestone Goals
+## Current Milestone: v15.0 First Visible Session
 
-The active [v14.0 rolling horizon](workstreams/bios-less-service-path/ROADMAP.md)
-sets the next decisions (refreshed 2026-12-09 with verified owner-supplied
-cross-project advice; see `RETROSPECTIVE.md`):
+**Goal:** Advance the owner-authorized Golden Sun route past `no-bios-irq` with
+one bounded, specification-based HLE batch, then end the milestone on a real
+RetroArch session with a valid frame and input response — a human-visible
+result, not only headless JSON.
 
-- **Immediate owner decision:** State a real-time target and regression bar.
-  Without one, performance stays characterization-only. The measured rate is
-  ~7 FPS against 59.7 Hz (0.10-0.13x) on the patched Arkanoid fixture.
-- **Immediate recommendation (v15.0 First Visible Session):** Batch the next
-  HLE work (IRQ trampoline plus VBlankIntrWait/IntrWait, Halt, CpuFastSet) to
-  advance Golden Sun past `no-bios-irq`; end the milestone on a real RetroArch
-  session with a valid frame and input response, not only headless JSON. Add a
-  post-fix re-profile, a jsmolka local lane with pass counts, and a thin
-  libfuturo adapter prototype.
+**Target features:**
+- **HLE batch:** the BIOS IRQ trampoline plus `VBlankIntrWait`/`IntrWait`,
+  `Halt`, and `CpuFastSet`, behind the closed `agb-hle` registry with semantic
+  and refusal controls.
+- **Visible session:** a real RetroArch session with a valid frame and input
+  response; presentation, playability, and real-time stay `blocking-human`.
+- **Post-fix re-profile:** characterization only; no speed gate.
+- **jsmolka external-oracle local lane:** report pass counts; not a CI gate.
+- **libfuturo adapter prototype:** thin BGR555-to-RGB24 shim validated against
+  the archived Phase 21 proof bytes; no extension-request filing.
+
+**Key context:** Performance stays characterization-only; the owner has not set
+a real-time target, so the measured ~7 FPS against 59.737 Hz remains an
+observation, not a gate. Research runs before requirements. The Golden Sun
+replay stays local/private under the existing authorization. The rolling
+horizon is refreshed in
+[the v15.0 roadmap](workstreams/bios-less-service-path/ROADMAP.md).
+
+**After v15.0:**
 - **Near term:** Process brakes: cap planning-document gates, require a behavior
   test with each new gate, keep STATE short, one squash PR per phase, and prune
   stale branches, the worktree and the build directory.
@@ -281,6 +296,11 @@ option; v8.0 now covers the independent first-launch boundary.
 - **PERF-01–PERF-05:** v11.0 fixture-specific Release measurement, timing
   separation, profile-confirmed bottleneck attribution and improvement, and a
   measured CI disposition. Full wording is in the [v11 requirements](workstreams/gba-runtime-performance/REQUIREMENTS.md).
+- **v15.0 HLE batch and visible session:** a closed-registry HLE batch (IRQ
+  trampoline, `VBlankIntrWait`/`IntrWait`, `Halt`, `CpuFastSet`), a real
+  RetroArch session with a valid frame and input response, a characterization
+  re-profile, a jsmolka local pass-count lane, and a thin libfuturo adapter
+  prototype. Full wording will be in the v15.0 requirements.
 
 The v9.0 **DRILL-01–DRILL-07** route requirements remain incomplete and
 deferred after its `gaps_found` closeout: the audit found none fully satisfied,
@@ -424,13 +444,12 @@ These are deferred, not abandoned. Each records what evidence would promote it.
 ## Evolution
 
 This document evolves at phase transitions and milestone boundaries. The
-project core value and product description remain accurate. v10.0 remains the
-latest completed internal milestone, v11.0 GBA Runtime Performance is active at
-Phase 37, and v9.0 is closed with gaps at the prelaunch boundary. The rolling
-roadmap keeps the matched fixture-specific improvement and CI decision first,
-then gameplay, RetroArch/retail, LibFuturo/Playstead, BIOS, save, publication,
-and physical qualification behind their stated evidence and owner-authority
-gates.
+project core value and product description remain accurate. v14.0 BIOS-Less
+Service Path is the latest completed internal milestone, v15.0 First Visible
+Session is active, and v9.0 is closed with gaps at the prelaunch boundary. The
+rolling roadmap keeps the bounded HLE batch and the first human-visible session
+first, then RetroArch/retail, LibFuturo/Playstead, BIOS, save, publication, and
+physical qualification behind their stated evidence and owner-authority gates.
 
 **After each phase transition** (via `/gsd-transition`):
 1. Requirements invalidated? → Move to Out of Scope with reason
@@ -446,4 +465,4 @@ gates.
 4. Update Context with current state
 
 ---
-*Last updated 2026-12-06 after completing v13.0; no software release or hardware qualification is claimed.*
+*Last updated 2026-12-09 after starting v15.0 First Visible Session; no software release or hardware qualification is claimed.*

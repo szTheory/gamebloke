@@ -1,28 +1,12 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v9.0 — Drill Dozer Startup Route",
-  "phases": [
-    {
-      "number": "28",
-      "name": "Drill Dozer Startup Diagnosis",
-      "status": "in_progress"
-    },
-    {
-      "number": "29",
-      "name": "Confirmed Blocker and Replay",
-      "status": "pending"
-    },
-    {
-      "number": "30",
-      "name": "Drill Dozer Interactive Checkpoint",
-      "status": "pending"
-    }
-  ],
+  "milestone": "v15.0",
+  "phases": [],
   "next": {
-    "command": "$gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 1 of 3 · 0% · executing"
+    "command": "/gsd-discuss-phase",
+    "label": "Discuss the first phase",
+    "reason": "Project initialized — plan your first phase"
   },
-  "updated_at": "2026-12-02T00:48:15.735Z"
+  "updated_at": "2026-12-10T03:52:04.340Z"
 }

@@ -1,40 +1,38 @@
 ---
 gsd_state_version: "1.0"
-milestone: v14.0
-status: Awaiting next milestone
-stopped_at: Phase 49 complete — all phases complete
-last_updated: "2026-12-10T02:53:51.742Z"
+milestone: v15.0
+milestone_name: First Visible Session
+status: planning
+last_updated: "2026-12-10T03:52:04.335Z"
 last_activity: 2026-12-09
-last_activity_desc: "Milestone v14.0 complete; PR #27 open; cross-project advice recorded"
-state_head: e2e181cbdc2aad0cfb5c72b11bd8e7a3c2b88cd3
 progress:
-  total_phases: 5
-  completed_phases: 5
-  total_plans: 15
-  completed_plans: 15
-  percent: 100
-milestone_name: BIOS-Less Service Path
-current_phase: 49
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-08)
+See: .planning/PROJECT.md (updated 2026-12-09)
 
 **Core value:** A fresh Gamebloke instance, given a named GBA profile, content, and
 timed logical input, produces deterministic, observable, evidence-backed machine
 behavior — and every result says exactly what it proves and what it does not.
-**Current focus:** Next milestone — v15.0 First Visible Session proposal; the
-next owner decision is a real-time target (see `ROADMAP.md` Rolling Horizon).
+**Current focus:** v15.0 First Visible Session — bounded HLE batch to advance
+Golden Sun past `no-bios-irq`, then a real RetroArch session with a valid frame
+and input response. Performance stays characterization-only; no real-time target.
 
 ## Current Position
 
-Phase: Milestone v14.0 complete
+Phase: Not started (defining requirements)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-12-09 -- Milestone v14.0 complete; PR #27 open; owner-supplied cross-project advice verified and recorded
+Status: Defining requirements
+Last activity: 2026-12-09 — Milestone v15.0 started
+
 
 ## Performance Metrics
 
@@ -68,9 +66,10 @@ Last activity: 2026-12-09 -- Milestone v14.0 complete; PR #27 open; owner-suppli
   identity as such, not primary-source-confirmed.
 - **Rights:** no Nintendo BIOS bytes, no BIOS file, no save access, and no
   private content in public CI. The Golden Sun replay stays local/private.
-- **Real-time target — OPEN owner gate:** no target or regression bar exists, so
-  performance stays characterization-only. The measured rate is ~7 FPS against
-  59.7 Hz (0.10-0.13x) on the patched Arkanoid fixture.
+- **Real-time target — OPEN owner gate (deferred for v15.0):** the owner chose
+  characterization-only for v15.0, so no target or regression bar applies this
+  milestone. The measured rate is ~7 FPS against 59.7 Hz (0.10-0.13x) on the
+  patched Arkanoid fixture; a target remains a decision for a later milestone.
 - **libfuturo extension requests — OPEN owner gate:** draft the 16-bit video and
   intra-advance input requests; filing them is external publication.
 
