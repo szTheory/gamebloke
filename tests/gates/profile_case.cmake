@@ -2373,6 +2373,31 @@ elseif(CASE STREQUAL "bad_hle_service")
   gbl_expect_fail(COMMAND ${hle_extra_name_cmd}
     REGEX "profile: doc-hle-mismatch")
 
+elseif(CASE STREQUAL "bad_bios_boot_state")
+  # The required-fields-only path runs the boot-state value validator without
+  # repeating the document synchronization.
+  profile_copy_hle(p bad_sp_irq)
+  gbl_json_mutate_set("${p}" "\"0x03007FB0\"" bios_boot_state sp_irq)
+  expect_required_code(bad-bios-boot-state "${p}")
+
+  profile_copy_hle(p bios_equivalent)
+  gbl_json_mutate_set("${p}" "\"nintendo-bios-equivalent\"" bios_boot_state equivalence)
+  expect_required_code(bad-bios-boot-state-equivalence "${p}")
+
+  profile_copy_hle(p removed_boot_state)
+  gbl_json_mutate_remove("${p}" bios_boot_state)
+  expect_required_code(bad-bios-boot-state "${p}")
+
+  # The full path pins the narrative table to the same values.
+  profile_copy_hle(p stale_boot_state_doc)
+  doc_copy_hle(d stale_boot_state_doc)
+  gbl_text_mutate("${d}"
+    "| `bios_boot_state.sp_irq` | 0x03007FA0 |"
+    "| `bios_boot_state.sp_irq` | 0x03007FB0 |")
+  check_command(stale_boot_state_doc_cmd "${p}" "${d}")
+  gbl_expect_fail(COMMAND ${stale_boot_state_doc_cmd}
+    REGEX "profile: doc-bios-boot-state-mismatch")
+
 else()
   message(FATAL_ERROR "profile-case: unknown case: ${CASE}")
 endif()

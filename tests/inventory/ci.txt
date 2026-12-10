@@ -1179,6 +1179,7 @@ profile.lint gate,profile
 profile.lint.agb-hle gate,profile
 profile.nc.audio_mix control,profile
 profile.nc.audio_policy control,profile
+profile.nc.bad_bios_boot_state control,profile
 profile.nc.bad_bios_provider control,profile
 profile.nc.bad_boot control,profile
 profile.nc.bad_cart control,profile
