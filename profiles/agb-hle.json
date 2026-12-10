@@ -1,13 +1,28 @@
 {
   "schema": "gamebloke.profile/1",
-  "profile_version": 1,
+  "profile_version": 2,
   "contract_version": 16,
   "id": "agb",
   "machine": "agb",
   "boot": "direct-start",
-  "bios_provider": "hle:cpuset",
+  "bios_provider": "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq",
   "hle": {
-    "services": ["cpuset"]
+    "services": ["cpuset", "cpufastset", "halt", "intrwait", "vblankintrwait", "irq"]
+  },
+  "bios_boot_state": {
+    "classification": "project-selected",
+    "hardware_qualification": "UNKNOWN",
+    "equivalence": "not-nintendo-bios-equivalent",
+    "sp_irq": "0x03007FA0",
+    "sp_svc": "0x03007FE0",
+    "sp_usr": "0x03007F00",
+    "flag_word_address": "0x03007FF8",
+    "flag_word_value": 0,
+    "handler_pointer_address": "0x03007FFC",
+    "handler_pointer_value": 0,
+    "zero_handler_policy": "no-handler-installed-named-stop; never jump to 0x0",
+    "apply": "once-after-reset-and-rom-load",
+    "reapply": "after-every-reset"
   },
   "cart": {
     "kind": "rom-only"

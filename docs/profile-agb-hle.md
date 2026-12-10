@@ -15,12 +15,13 @@ Synchronized tables require both outer pipes on every row, the documented
 headers and separators, and a blank line or heading after the table (or end of
 document). Every Unmodeled ID must occur exactly once.
 
-profile_version: 1
+profile_version: 2
 contract_version: 16
 
-`profile_version` is the `agb-hle` lineage's own revision, starting at 1;
-`contract_version` names the shared capability-policy contract its cloned
-v16 sections implement. Both are independent of the software package version.
+`profile_version` is the `agb-hle` lineage's own revision, starting at 1 and
+now at 2; `contract_version` names the shared capability-policy contract its
+cloned v16 sections implement. Both are independent of the software package
+version.
 
 Every timing constant carries exactly one source label: REF (a reference
 document), SRC (a secondary or community source), IMPL (another implementation),
@@ -41,16 +42,20 @@ running. No result may claim boot-ROM behavior.
 
 ## BIOS provider
 
-This profile declares `hle:cpuset` as its BIOS provider, so the claim names the
-authored HLE service instead of a BIOS. ARM and Thumb SWI dispatch and
-`hle:cpuset` copy/fill are implemented under the opt-in `agb-hle` profile: the
-core dispatches only the registered `cpuset` service and stops on an unsupported
-service or the source guard, without fetching a BIOS vector or entering SVC mode.
-The service identity is `secondary-source-qualified` and the cycle policy is
-project-selected, not hardware timing. The exact v14.0 evidence ceiling — one
-build/host for one owner-authorized local Golden Sun replay advanced past SWI
-0x0B, with no Nintendo BIOS equivalence, compatibility, accuracy, playability,
-real-time behavior, or presentation claim — is recorded in
+This profile declares `hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq`
+as its BIOS provider, so the claim names the authored HLE services instead of a
+BIOS. ARM and Thumb SWI dispatch and `hle:cpuset` copy/fill are implemented
+under the opt-in `agb-hle` profile; the remaining names are registered with the
+`swi` or `irq` kind their registry entries record. The core dispatches only a
+registered service that is implemented: a registered-but-unimplemented service
+takes the named `hle-service-not-implemented` stop, never the CpuSet planner,
+and the source guard stops as before, without fetching a BIOS vector or entering
+SVC mode. The runner accepts at most six provider tokens, so this v2 list is at
+the run-time bound. The service identity is `secondary-source-qualified` and the
+cycle policy is project-selected, not hardware timing. The exact v14.0 evidence
+ceiling — one build/host for one owner-authorized local Golden Sun replay
+advanced past SWI 0x0B, with no Nintendo BIOS equivalence, compatibility,
+accuracy, playability, real-time behavior, or presentation claim — is recorded in
 [v14.0-evidence-ceiling.md](v14.0-evidence-ceiling.md). The accepted provider
 forms are:
 
@@ -62,9 +67,37 @@ forms are:
 
 For profile validation, every name inside an `hle:` list is checked against the
 closed registry in `contracts/hle-services.json`; this profile's `hle.services`
-list names `cpuset`, whose SWI identity and evidence ceiling live in that
-registry. The grammar alone still accepts any `[A-Za-z0-9_]+` name. Older
-milestone labels for BIOS options are not accepted.
+list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`.
+Each name's SWI identity and evidence ceiling live in that registry. The grammar
+alone still accepts any `[A-Za-z0-9_]+` name. Older milestone labels for BIOS
+options are not accepted.
+
+## BIOS boot state
+
+The `bios_boot_state` object records the project-selected BIOS-boot emulation
+that later phases apply after reset and ROM load. It is project-selected
+BIOS-boot emulation, not BIOS equivalence: hardware qualification is `UNKNOWN`
+and the profile claims no Nintendo BIOS behavior.
+
+| Setting | Value |
+| --- | --- |
+| `bios_boot_state.classification` | project-selected |
+| `bios_boot_state.hardware_qualification` | UNKNOWN |
+| `bios_boot_state.equivalence` | not-nintendo-bios-equivalent |
+| `bios_boot_state.sp_irq` | 0x03007FA0 |
+| `bios_boot_state.sp_svc` | 0x03007FE0 |
+| `bios_boot_state.sp_usr` | 0x03007F00 |
+| `bios_boot_state.flag_word_address` | 0x03007FF8 |
+| `bios_boot_state.flag_word_value` | 0 |
+| `bios_boot_state.handler_pointer_address` | 0x03007FFC |
+| `bios_boot_state.handler_pointer_value` | 0 |
+| `bios_boot_state.zero_handler_policy` | no-handler-installed-named-stop; never jump to 0x0 |
+| `bios_boot_state.apply` | once-after-reset-and-rom-load |
+| `bios_boot_state.reapply` | after-every-reset |
+
+`0x03007FFC = 0` means no handler is installed, so an entry through the zero
+handler pointer is a named stop and never a jump to `0x0`. The state applies
+once after reset and ROM load, and it is re-applied after every reset.
 
 ## Cartridge
 

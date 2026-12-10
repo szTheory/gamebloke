@@ -2294,7 +2294,7 @@ elseif(CASE STREQUAL "agb_hle")
   profile_copy_hle(p agb_hle)
   doc_copy_hle(d agb_hle)
   check_command(cmd "${p}" "${d}")
-  gbl_expect_pass(COMMAND ${cmd} REGEX "profile: ok \\(agb v1,")
+  gbl_expect_pass(COMMAND ${cmd} REGEX "profile: ok \\(agb v2,")
 
   # An escaped provider spelling and a nested bios_provider are the same
   # language to the loader and the runner (WR-02). Mutate the text so the
@@ -2302,17 +2302,17 @@ elseif(CASE STREQUAL "agb_hle")
   profile_copy_hle(p agb_hle_escaped)
   doc_copy_hle(d agb_hle_escaped)
   gbl_text_mutate("${p}"
-    "\"bios_provider\": \"hle:cpuset\""
-    "\"bios_provider\": \"hle:\\u0063puset\"")
+    "\"bios_provider\": \"hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq\""
+    "\"bios_provider\": \"hle:\\u0063puset,cpufastset,halt,intrwait,vblankintrwait,irq\"")
   check_command(escaped_cmd "${p}" "${d}")
-  gbl_expect_pass(COMMAND ${escaped_cmd} REGEX "profile: ok \\(agb v1,")
+  gbl_expect_pass(COMMAND ${escaped_cmd} REGEX "profile: ok \\(agb v2,")
 
   profile_copy_hle(p agb_hle_nested)
   doc_copy_hle(d agb_hle_nested)
   gbl_json_mutate_set("${p}"
-    "{\"bios_provider\":\"hle:cpuset\"}" nested)
+    "{\"bios_provider\":\"hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq\"}" nested)
   check_command(nested_cmd "${p}" "${d}")
-  gbl_expect_pass(COMMAND ${nested_cmd} REGEX "profile: ok \\(agb v1,")
+  gbl_expect_pass(COMMAND ${nested_cmd} REGEX "profile: ok \\(agb v2,")
 
 elseif(CASE STREQUAL "bad_hle_service")
   # One mutation per boundary; the required-fields-only path runs the closure
