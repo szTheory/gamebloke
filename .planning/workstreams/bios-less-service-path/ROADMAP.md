@@ -102,7 +102,14 @@ Plans:
   2. A per-run frame epoch and capture-completeness observation distinguishes a fresh valid 160-row frame from stale pixels, and a no-input control plus a held-input session prove a guest-visible input response.
   3. An owner-run RetroArch session on a permitted host records a fresh valid frame and input response; presentation and playability are not claimed from the automated proof.
   4. A local/private Golden Sun replay under `agb-hle` records loader admission, the next stop, frame validity, save access, and presentation separately, making no compatibility, accuracy, or playability claim.
-**Plans**: TBD
+**Plans**: 6 plans
+Plans:
+- [ ] 54-01-PLAN.md — Published-capture epoch: `capture_epoch` field, publish transition, equality/digest, mutation test
+- [ ] 54-02-PLAN.md — Adapter `gamebloke_hle` option, mask/boot install and reset re-apply, frame-observation marker, `.info`
+- [ ] 54-03-PLAN.md — Owned input fixtures, `libretro_hle_session` consumer, `hle.libretro-session` gate and controls
+- [ ] 54-04-PLAN.md — Owner runbook/launcher/record, `gates.phase54.owner-session.unit`, blocking-human session
+- [ ] 54-05-PLAN.md — Local/private Golden Sun replay record and `gates.phase54.replay.unit`
+- [ ] 54-06-PLAN.md — HLE session report/gates docs and machine-checked evidence ceiling
 
 ### Phase 55: Re-profile, jsmolka, libfuturo, and Close-out
 **Goal**: The three local-only lanes report honest, source-bound results without blocking the critical path, and the milestone closes with an exact evidence ceiling: a characterization-only re-profile, a jsmolka pass-count lane, a thin libfuturo adapter prototype, and documentation that keeps the `agb` v16 evidence and claims nothing beyond it.
@@ -149,5 +156,5 @@ Phases execute in numeric order: 50 → 51 → 52 → 53 → 54 → 55
 | 51. IRQ Trampoline | 4/4 | Complete    | 2026-12-10 |
 | 52. Halt and IntrWait/VBlankIntrWait | 4/4 | Complete    | 2026-12-10 |
 | 53. CpuFastSet and Runner/Result/Evidence Integration | 4/4 | Complete    | 2026-12-10 |
-| 54. Visible RetroArch Session and Golden Sun Replay | 0/TBD | Not started | - |
+| 54. Visible RetroArch Session and Golden Sun Replay | 0/6 | Planned | - |
 | 55. Re-profile, jsmolka, libfuturo, and Close-out | 0/TBD | Not started | - |
