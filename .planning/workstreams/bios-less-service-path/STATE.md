@@ -4,17 +4,17 @@ milestone: v15.0
 milestone_name: First Visible Session
 current_phase: 51
 current_phase_name: IRQ Trampoline
-status: executing
-stopped_at: Completed 51-03-PLAN.md
-last_updated: "2026-12-10T09:57:31.266Z"
+status: verifying
+stopped_at: Completed 51-04-PLAN.md
+last_updated: "2026-12-10T10:10:29.095Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 51 execution started
-state_head: a97349a9ac5f56d048ec004b67e52d10e4b8d610
+state_head: 26a1d524712ad5682fe5c526b9ee721ca9ad6281
 progress:
   total_phases: 6
   completed_phases: 1
   total_plans: 10
-  completed_plans: 9
+  completed_plans: 10
 ---
 
 # Project State
@@ -32,7 +32,7 @@ behavior — and every result says exactly what it proves and what it does not.
 
 Phase: 51 (IRQ Trampoline) — EXECUTING
 Plan: 4 of 4
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-10 — Phase 51 execution started
 
 Progress: [██░░░░░░░░] 17% (0/6 phases, 0 plans)
@@ -62,6 +62,7 @@ Progress: [██░░░░░░░░] 17% (0/6 phases, 0 plans)
 | Phase 51 P01 | 11min | 2 tasks | 7 files |
 | Phase 51 P02 | 10 min | 2 tasks | 7 files |
 | Phase 51 P03 | 8min | 2 tasks | 1 files |
+| Phase 51 P04 | 10min | 2 tasks | 4 files |
 
 ## Blockers/Concerns
 
@@ -132,6 +133,10 @@ Progress: [██░░░░░░░░] 17% (0/6 phases, 0 plans)
 - [Phase 51]: A re-entrant IRQ is refused with hle-irq-nested before the pointer read or stack touch, preserving SPSR_irq, LR_irq, and the frame.
 - [Phase 51]: Plan 51-03 needed no src/cpu.c change: the plan-01 sentinel gate and epilogue advance already satisfy all four documented return forms, so the work is evidence-only
 - [Phase 51]: The must-not flag-word no-write proof is a nonzero before/after capture at 0x03007FF8, not a trace-address assertion, because the BX LR sentinel refill reads that word and a trace record carries no direction
+- [Phase 51]: The registry tag change is the only production-data change: src/cpu.c already dispatches the irq planner from the boundary sampler, so the tag names implemented behavior without touching any mask-0 path
+- [Phase 51]: The parity gate maps planner tags with an explicit cpuset/irq dict plus a default none, and test_irq_planner_tag_fails fails if the irq row drifts back to none
+- [Phase 51]: The contract return text and profile narrative describe the same frame, sentinel, return forms, pointer classes, and nested refusal; the evidence ceiling stays verbatim
+- [Phase 51]: No new profile field records the sentinel; it stays in the phase record and GBL_HLE_IRQ_RETURN_SENTINEL
 
 ### Pending Todos
 
@@ -139,8 +144,8 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-10T09:57:31.215Z
-Stopped at: Completed 51-03-PLAN.md
+Last session: 2026-12-10T10:10:29.043Z
+Stopped at: Completed 51-04-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

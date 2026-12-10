@@ -24,18 +24,18 @@ where every result says exactly what it proves and what it does not.
 
 ### IRQ trampoline
 
-- [ ] **HLE-14**: When the IRQ HLE bit is set and a boundary IRQ is accepted, the
+- [x] **HLE-14**: When the IRQ HLE bit is set and a boundary IRQ is accepted, the
   machine enters IRQ mode, pushes `{r0-r3,r12,lr}` to the IRQ stack, loads the
   ARM handler at `0x03007FFC`, and returns through a sentinel; with the bit
   clear, the `no-bios-irq` stop remains byte-identical.
 - [x] **HLE-15**: The trampoline does not acknowledge `IF`, does not write
   `0x03007FF8`, does not set `IME` or `IE`, and does not install a default
   handler; the guest handler owns those effects.
-- [ ] **HLE-16**: Handler pointers that are zero, in BIOS/unused/I-O space,
+- [x] **HLE-16**: Handler pointers that are zero, in BIOS/unused/I-O space,
   unaligned, or unmapped produce a named terminal HLE stop with a distinct
   reason; all four documented return forms are intercepted; a nested entry is
   refused or bounded with a named stop.
-- [ ] **HLE-17**: Unit tests cover the trampoline matrix (four return forms,
+- [x] **HLE-17**: Unit tests cover the trampoline matrix (four return forms,
   pointer classes, Thumb bit, nested policy) and a mask-0 negative control; trace
   and instruction counts remain stable.
 
@@ -126,10 +126,10 @@ Deferred; not in the current roadmap.
 | HLE-11 | Phase 50 | Complete |
 | HLE-12 | Phase 50 | Complete |
 | HLE-13 | Phase 50 | Complete |
-| HLE-14 | Phase 51 | Pending |
+| HLE-14 | Phase 51 | Complete |
 | HLE-15 | Phase 51 | Complete |
-| HLE-16 | Phase 51 | Pending |
-| HLE-17 | Phase 51 | Pending |
+| HLE-16 | Phase 51 | Complete |
+| HLE-17 | Phase 51 | Complete |
 | HLE-18 | Phase 52 | Pending |
 | HLE-19 | Phase 52 | Pending |
 | HLE-20 | Phase 52 | Pending |
