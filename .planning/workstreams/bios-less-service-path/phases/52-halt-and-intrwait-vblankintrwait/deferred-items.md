@@ -20,3 +20,4 @@ executor scope boundary, these were not fixed here.
   repo-relative paths in the two planning artifacts, then re-run the canonical lane.
   `51-VERIFICATION.md` is a historical verification record, so its edit should be
   made deliberately by whoever owns that record.
+  status: acknowledged

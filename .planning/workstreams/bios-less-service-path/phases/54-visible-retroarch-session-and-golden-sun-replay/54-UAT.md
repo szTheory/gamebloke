@@ -4,6 +4,10 @@ phase: 54-visible-retroarch-session-and-golden-sun-replay
 source: [54-VERIFICATION.md]
 started: 2026-12-10T19:43:11Z
 updated: 2026-12-10T19:43:11Z
+audit_acknowledged:
+  milestone: v15.0
+  at: 2026-12-10
+  gap_snapshot: "testing::scenarios=1"
 ---
 
 ## Current Test

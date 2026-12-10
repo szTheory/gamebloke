@@ -57,6 +57,10 @@ human_verification:
   - test: "On a permitted macOS host with RetroArch 1.22.2, build the `local-playable0` tree, run `sh scripts/play-hle-session-local.sh --check` and `--smoke`, then launch interactively with no input and again holding A (and Right). Fill `host`, `retroarch_version`, `core_version`, `frame_observation`, `input_response`, `save_evidence`, and `presentation` in `54-OWNER-SESSION.md` and set `status: observed`."
     expected: "The log contains `Gamebloke local BIOS-free .gba content loaded`, `Gamebloke marker hle-option value=agb-hle mask=0x0000003f boot_state=applied`, and at least one `Gamebloke marker frame-observation ... capture_state=2 captured_rows=160 fresh=1`; `saves/` and `states/` stay empty; the held-input marker visibly differs from the no-input marker; `presentation_claim` stays `blocking-human` and `playability`/`real_time` stay `not-claimed`."
     why_human: "Presentation and playability are subjective, authority-bearing judgments. The managed macOS host denies LaunchServices, so the agent must not launch RetroArch or bypass host policy; only the owner can record what a human saw on a permitted host."
+audit_acknowledged:
+  milestone: v15.0
+  at: 2026-12-10
+  status: human_needed
 ---
 
 # Phase 54: Visible RetroArch Session and Golden Sun Replay — Verification Report
