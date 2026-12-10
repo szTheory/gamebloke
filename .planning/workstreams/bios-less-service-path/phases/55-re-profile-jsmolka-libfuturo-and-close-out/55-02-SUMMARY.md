@@ -131,3 +131,8 @@ None - no external service configuration required.
 ---
 *Phase: 55-re-profile-jsmolka-libfuturo-and-close-out*
 *Completed: 2026-12-10*
+
+## Self-Check: PASSED
+
+- All created/modified files exist.
+- Task commits `a8b63fcf` and `be328971` and the metadata commit `5d17e577` are ancestors of HEAD.
