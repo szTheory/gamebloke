@@ -47,7 +47,12 @@ authored HLE service instead of a BIOS. ARM and Thumb SWI dispatch and
 core dispatches only the registered `cpuset` service and stops on an unsupported
 service or the source guard, without fetching a BIOS vector or entering SVC mode.
 The service identity is `secondary-source-qualified` and the cycle policy is
-project-selected, not hardware timing. The accepted provider forms are:
+project-selected, not hardware timing. The exact v14.0 evidence ceiling — one
+build/host for one owner-authorized local Golden Sun replay advanced past SWI
+0x0B, with no Nintendo BIOS equivalence, compatibility, accuracy, playability,
+real-time behavior, or presentation claim — is recorded in
+[v14.0-evidence-ceiling.md](v14.0-evidence-ceiling.md). The accepted provider
+forms are:
 
 - `none`
 - `project-stub`
