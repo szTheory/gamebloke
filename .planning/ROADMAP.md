@@ -4,7 +4,9 @@
 
 - ✅ **v14.0 BIOS-Less Service Path** — Phases 45-49 (shipped 2026-12-09)
 - ✅ **v15.0 First Visible Session** — Phases 50-55 (shipped 2026-12-10; HLE-25 owner session deferred)
-- 🚧 **v16.0** — scoping in progress
+- 🚧 **v16.0 First Playable Boot** — scoping complete, awaiting milestone creation
+  (named stops end-to-end, visible stop messages + feedback bundle, DMA-to-I/O,
+  evidence-selected service batch, Deck baseline + one speed step, close-out)
 
 ## Phases
 
