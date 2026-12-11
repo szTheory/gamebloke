@@ -2,6 +2,9 @@
 # Publish planning commits before the public repository, so a pushed gitlink
 # never references a planning commit that exists only on this machine.
 set -eu
+# A hook inherits GIT_DIR/GIT_INDEX_FILE from the pushing repository; clear them
+# so the submodule commands use its own git directory and index.
+unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE
 root=$(git rev-parse --show-toplevel)
 planning="$root/.planning"
 [ -e "$planning/.git" ] || exit 0
