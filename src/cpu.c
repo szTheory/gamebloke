@@ -5786,6 +5786,22 @@ static gbl_run_reason gbl_cpu_time_refusal_reason(gbl_time_status status)
     return GBL_RUN_REASON_TIME_REFUSAL;
 }
 
+/* A DMA step refusal that is not itself a time refusal still needs a name on
+ * the stop line so the owner can tell the blocker classes apart. */
+static gbl_time_status gbl_cpu_dma_refusal_status(gbl_dma_status status)
+{
+    switch (status) {
+    case GBL_DMA_STATUS_UNSUPPORTED:
+        return GBL_TIME_STATUS_DMA_UNSUPPORTED;
+    case GBL_DMA_STATUS_EVENT_DISPATCH_LIMIT:
+        return GBL_TIME_STATUS_DMA_EVENT_DISPATCH_LIMIT;
+    case GBL_DMA_STATUS_INVALID_ARGUMENT:
+        return GBL_TIME_STATUS_DMA_INVALID_ARGUMENT;
+    default:
+        return GBL_TIME_STATUS_DMA_UNIT_REFUSAL;
+    }
+}
+
 static bool gbl_cpu_scheduler_event_live(const gbl_machine *machine,
                                          const gbl_event *event)
 {
@@ -5929,6 +5945,7 @@ static bool gbl_cpu_wait_halted(gbl_machine *machine, uint64_t remaining,
                           *event_work) {
         run_result->termination = GBL_RUN_STOPPED;
         run_result->reason = GBL_RUN_REASON_TIME_REFUSAL;
+        run_result->time_refusal_status = GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT;
         return false;
     }
     if (capture == NULL) {
@@ -6564,6 +6581,7 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                 size_t dma_observation_bytes = 0u;
                 gbl_run_reason trace_reason = GBL_RUN_REASON_NONE;
                 gbl_dma_status dma_status;
+                gbl_time_status dma_time_status = GBL_TIME_STATUS_OK;
                 uint64_t dma_bus_cycles;
                 uint64_t dma_cycles;
 
@@ -6616,6 +6634,8 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                         machine->allocator.release == NULL) {
                         run_result.termination = GBL_RUN_STOPPED;
                         run_result.reason = GBL_RUN_REASON_TIME_REFUSAL;
+                        run_result.time_refusal_status =
+                            GBL_TIME_STATUS_INVALID_ARGUMENT;
                         break;
                     }
                     dma_observations = machine->allocator.allocate(
@@ -6623,6 +6643,8 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                     if (dma_observations == NULL) {
                         run_result.termination = GBL_RUN_STOPPED;
                         run_result.reason = GBL_RUN_REASON_TIME_REFUSAL;
+                        run_result.time_refusal_status =
+                            GBL_TIME_STATUS_DMA_ALLOCATION;
                         break;
                     }
                     if (capture == NULL) {
@@ -6639,14 +6661,16 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                             &dma_step, dma_observations,
                             dma_observation_capacity,
                             &dma_observation_count, capture, staging,
-                            staging_capacity, capture_end_cycle);
+                            staging_capacity, capture_end_cycle,
+                            &dma_time_status);
                     }
                 } else if (capture != NULL) {
                     dma_status = gbl_machine_dma_step_observed_audio(
                         machine,
                         run_options.cycle_budget - run_result.cycles,
                         &dma_step, NULL, 0u, NULL, capture, staging,
-                        staging_capacity, capture_end_cycle);
+                        staging_capacity, capture_end_cycle,
+                        &dma_time_status);
                 } else {
                     dma_status = gbl_machine_dma_step(
                         machine,
@@ -6673,6 +6697,12 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                                                 GBL_DMA_STATUS_TIME_OVERFLOW
                                             ? GBL_RUN_REASON_COUNTER_OVERFLOW
                                             : GBL_RUN_REASON_TIME_REFUSAL;
+                    run_result.time_refusal_status =
+                        dma_time_status != GBL_TIME_STATUS_OK
+                            ? dma_time_status
+                            : dma_step.time_status != GBL_TIME_STATUS_OK
+                                ? dma_step.time_status
+                                : gbl_cpu_dma_refusal_status(dma_status);
                     gbl_cpu_release_dma_observations(
                         machine, dma_observations, dma_observation_bytes);
                     break;

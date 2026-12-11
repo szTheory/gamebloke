@@ -1077,6 +1077,9 @@ gbl_dma_status gbl_bus_dma_transfer_unit(
 
     if (machine == NULL || result == NULL || !machine->initialized ||
         channel >= GBL_DMA_CHANNEL_COUNT) {
+        if (result != NULL) {
+            result->time_status = GBL_TIME_STATUS_DMA_INVALID_ARGUMENT;
+        }
         return GBL_DMA_STATUS_INVALID_ARGUMENT;
     }
     dma = &machine->dma_channels[channel];
@@ -1125,6 +1128,7 @@ gbl_dma_status gbl_bus_dma_transfer_unit(
                        &destination_cost) ||
         source_cost.cycles > UINT64_MAX - destination_cost.cycles) {
         result->status = GBL_DMA_STATUS_UNIT_REFUSAL;
+        result->time_status = GBL_TIME_STATUS_DMA_UNIT_REFUSAL;
         return result->status;
     }
     if (source_cost.cycles + destination_cost.cycles > cycle_budget) {
@@ -1144,6 +1148,7 @@ gbl_dma_status gbl_bus_dma_transfer_unit(
                                        GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT
                                    ? GBL_DMA_STATUS_EVENT_DISPATCH_LIMIT
                                    : GBL_DMA_STATUS_UNIT_REFUSAL;
+        result->time_status = time_status;
         return result->status;
     }
     for (lane = 0u; lane < width; ++lane) {
@@ -1172,6 +1177,7 @@ gbl_dma_status gbl_bus_dma_transfer_unit(
                                        GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT
                                    ? GBL_DMA_STATUS_EVENT_DISPATCH_LIMIT
                                    : GBL_DMA_STATUS_UNIT_REFUSAL;
+        result->time_status = time_status;
         return result->status;
     }
 

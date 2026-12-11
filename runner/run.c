@@ -1962,6 +1962,12 @@ static const char *gbl_runner_time_status_name(gbl_time_status status)
     case GBL_TIME_STATUS_INPUT_OVERLAP: return "input-overlap";
     case GBL_TIME_STATUS_INPUT_MASK: return "input-mask";
     case GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT: return "audio-capture-limit";
+    case GBL_TIME_STATUS_DMA_UNIT_REFUSAL: return "dma-unit-refusal";
+    case GBL_TIME_STATUS_DMA_UNSUPPORTED: return "dma-unsupported";
+    case GBL_TIME_STATUS_DMA_EVENT_DISPATCH_LIMIT:
+        return "dma-event-dispatch-limit";
+    case GBL_TIME_STATUS_DMA_INVALID_ARGUMENT: return "dma-invalid-argument";
+    case GBL_TIME_STATUS_DMA_ALLOCATION: return "dma-allocation";
     default: return "unknown";
     }
 }
