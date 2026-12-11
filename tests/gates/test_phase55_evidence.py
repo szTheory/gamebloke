@@ -20,7 +20,9 @@ import phase55_evidence as gate
 
 import planning_guard
 
-planning_guard.require_planning()
+
+def setUpModule() -> None:
+    planning_guard.require_planning()
 
 RECORD_PATH = gate.DEFAULT_RECORD_PATH
 PROFILE_PATH = gate.DEFAULT_PROFILE_PATH

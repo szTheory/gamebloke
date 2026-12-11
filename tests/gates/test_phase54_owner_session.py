@@ -20,7 +20,9 @@ import phase54_owner_session as owner
 
 import planning_guard
 
-planning_guard.require_planning()
+
+def setUpModule() -> None:
+    planning_guard.require_planning()
 
 RECORD_PATH = owner.DEFAULT_RECORD_PATH
 

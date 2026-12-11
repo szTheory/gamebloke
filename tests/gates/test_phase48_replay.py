@@ -19,7 +19,9 @@ import phase48_replay as replay
 
 import planning_guard
 
-planning_guard.require_planning()
+
+def setUpModule() -> None:
+    planning_guard.require_planning()
 
 REPLAY_PATH = replay.DEFAULT_REPLAY_PATH
 

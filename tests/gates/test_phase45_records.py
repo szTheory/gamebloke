@@ -16,7 +16,9 @@ import phase45_records as records
 
 import planning_guard
 
-planning_guard.require_planning()
+
+def setUpModule() -> None:
+    planning_guard.require_planning()
 
 RECORDS_DIR = records.DEFAULT_RECORDS_DIR
 
