@@ -5,7 +5,7 @@ This is the first public prerelease: the core is functional for local,
 BIOS-free `.gba` content, but it is not yet a compatibility or accuracy claim.
 
 - **Core:** `gamebloke_libretro.so` (Linux x86_64), with `gamebloke_libretro.info`
-- **Release line:** `v0.2.8-alpha.1`
+- **Release line:** `v0.2.9-alpha.1`
 - **License:** Apache-2.0 (see `LICENSE`)
 
 ## Install (Steam Deck / ES-DE / RetroArch)
