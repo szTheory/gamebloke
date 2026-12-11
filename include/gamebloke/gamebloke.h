@@ -908,6 +908,9 @@ typedef struct gbl_run_result {
     uint64_t dma_destination_cycles;
     uint64_t dma_completed_units;
     uint64_t dma_pause_cycles;
+    /* Detailed cause when reason is GBL_RUN_REASON_TIME_REFUSAL; OK
+     * otherwise. Lets a caller name the refusing scheduler limit. */
+    gbl_time_status time_refusal_status;
 } gbl_run_result;
 
 typedef struct gbl_machine {

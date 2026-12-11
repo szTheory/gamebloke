@@ -5865,6 +5865,7 @@ static bool gbl_cpu_wait_halted(gbl_machine *machine, uint64_t remaining,
     if (time_status != GBL_TIME_STATUS_OK) {
         run_result->termination = GBL_RUN_STOPPED;
         run_result->reason = gbl_cpu_time_refusal_reason(time_status);
+        run_result->time_refusal_status = time_status;
         return false;
     }
     elapsed = target - machine->master_cycles;
@@ -6757,11 +6758,13 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             run_result.reason = time_status == GBL_TIME_STATUS_INVALID_ARGUMENT
                                     ? GBL_RUN_REASON_INVALID_CPU_STATE
                                     : gbl_cpu_time_refusal_reason(time_status);
+            run_result.time_refusal_status = time_status;
             break;
         }
         if (time_status != GBL_TIME_STATUS_OK) {
             run_result.termination = GBL_RUN_STOPPED;
             run_result.reason = gbl_cpu_time_refusal_reason(time_status);
+            run_result.time_refusal_status = time_status;
             break;
         }
         if (!gbl_cpu_preflight(machine, &unit,
@@ -6793,6 +6796,7 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                 run_result.termination = GBL_RUN_STOPPED;
                 run_result.reason =
                     gbl_cpu_time_refusal_reason(time_status);
+                run_result.time_refusal_status = time_status;
                 break;
             }
         }

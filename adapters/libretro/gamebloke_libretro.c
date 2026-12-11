@@ -98,6 +98,25 @@ static const char *gbl_retro_mode_name(uint32_t cpsr)
     }
 }
 
+static const char *gbl_retro_time_status_name(gbl_time_status status)
+{
+    switch (status) {
+    case GBL_TIME_STATUS_OK: return "ok";
+    case GBL_TIME_STATUS_INVALID_ARGUMENT: return "invalid-argument";
+    case GBL_TIME_STATUS_BACKWARD: return "backward";
+    case GBL_TIME_STATUS_CYCLE_OVERFLOW: return "cycle-overflow";
+    case GBL_TIME_STATUS_SEQUENCE_EXHAUSTED: return "sequence-exhausted";
+    case GBL_TIME_STATUS_GENERATION_EXHAUSTED: return "generation-exhausted";
+    case GBL_TIME_STATUS_EVENT_CAPACITY: return "event-capacity";
+    case GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT: return "event-dispatch-limit";
+    case GBL_TIME_STATUS_INPUT_CAPACITY: return "input-capacity";
+    case GBL_TIME_STATUS_INPUT_OVERLAP: return "input-overlap";
+    case GBL_TIME_STATUS_INPUT_MASK: return "input-mask";
+    case GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT: return "audio-capture-limit";
+    default: return "unknown";
+    }
+}
+
 static const char *gbl_retro_exception_name(gbl_exception_kind kind)
 {
     switch (kind) {
@@ -681,13 +700,15 @@ RETRO_API void retro_run(void)
                 gbl_retro_message(RETRO_LOG_ERROR,
                     "Gamebloke guest stopped (run=%u termination=%u reason=%u"
                     " stop=%u/%s mode=%s pc=0x%08" PRIX32
-                    " instruction=0x%08" PRIX32 " width=%u cycles=%" PRIu64 ").",
+                    " instruction=0x%08" PRIX32 " width=%u cycles=%" PRIu64
+                    " time_refusal=%s).",
                     (unsigned)run_status, (unsigned)result.termination,
                     (unsigned)result.reason, (unsigned)cpu->stop_reason,
                     gbl_retro_stop_name(cpu->stop_reason),
                     gbl_retro_mode_name(cpu->cpsr), cpu->execution_address,
                     head->valid ? head->opcode : UINT32_C(0),
-                    head->valid ? (unsigned)head->width : 0u, result.cycles);
+                    head->valid ? (unsigned)head->width : 0u, result.cycles,
+                    gbl_retro_time_status_name(result.time_refusal_status));
                 if (cpu->last_exception.kind != GBL_EXCEPTION_NONE) {
                     /* Re-read the faulting instruction from the stopped
                      * machine so a SWI names its service. This is diagnostic
@@ -750,7 +771,19 @@ RETRO_API void retro_run(void)
             if (budget_slack >= UINT64_C(512)) {
                 gbl_retro_terminal_reported = true;
                 gbl_retro_message(RETRO_LOG_ERROR,
-                                  "Gamebloke CPU made no progress at the frame deadline.");
+                    "Gamebloke CPU made no progress at the frame deadline"
+                    " (stop=%u/%s mode=%s pc=0x%08" PRIX32
+                    " instruction=0x%08" PRIX32 " width=%u).",
+                    (unsigned)gbl_retro_machine->cpu.stop_reason,
+                    gbl_retro_stop_name(gbl_retro_machine->cpu.stop_reason),
+                    gbl_retro_mode_name(gbl_retro_machine->cpu.cpsr),
+                    gbl_retro_machine->cpu.execution_address,
+                    gbl_retro_machine->cpu.pipeline[0].valid
+                        ? gbl_retro_machine->cpu.pipeline[0].opcode
+                        : UINT32_C(0),
+                    gbl_retro_machine->cpu.pipeline[0].valid
+                        ? (unsigned)gbl_retro_machine->cpu.pipeline[0].width
+                        : 0u);
                 goto deliver;
             }
             ++budget_slack;
