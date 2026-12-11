@@ -146,6 +146,28 @@
       "return": "r0 = floor(sqrt(r0)) in 0..0xFFFF; the observed caller-visible copies r1 = r0 and r3 = r0 are recorded; r2 and caller flags are preserved",
       "cycles": "fixed project-selected 98 internal cycles, not hardware timing",
       "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "lz77uncompvram",
+      "kind": "swi",
+      "swi": 18,
+      "encodings": {
+        "thumb": "DF12",
+        "arm": "EF120000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x12 LZ77UnCompVram"
+      ],
+      "parameters": {
+        "r0": "source pointer to the 4-byte compression header",
+        "r1": "halfword-aligned destination pointer"
+      },
+      "guard": "the source pointer after the header and the computed end must not lie in 0x00000000-0x01FFFFFF; the destination must be halfword-aligned; a refusal is the named hle-lz77-guard stop and writes nothing",
+      "return": "the 24-bit decompressed size is header bits 8-31 (byte 0 is the type nibble and is not examined); flags are read MSB-first; literals copy one byte, back-references copy 3-18 bytes at distance 1-4096; output is written as halfwords, so a trailing odd byte is never written and a back-reference into the pending halfword reads stale destination memory; r0 advances past the compressed stream, r1 = destination + size + 4, r3 = 0, r2 and caller flags are preserved",
+      "cycles": "fixed dispatch plus one per produced halfword, project-selected not hardware timing",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
     }
   ]
 }

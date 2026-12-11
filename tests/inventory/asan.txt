@@ -75,6 +75,7 @@ cpu.hle.cpufastset core,cpu,unit
 cpu.hle.determinism core,cpu,unit
 cpu.hle.div core,cpu,unit
 cpu.hle.irq core,cpu,unit
+cpu.hle.lz77 core,cpu,unit
 cpu.hle.sqrt core,cpu,unit
 cpu.hle.wait core,cpu,unit
 cpu.irq.boundary core,cpu,unit

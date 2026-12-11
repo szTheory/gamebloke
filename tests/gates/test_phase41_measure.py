@@ -552,7 +552,7 @@ def header_enum(name: str) -> Dict[int, str]:
 class HeaderTableTests(unittest.TestCase):
     def test_cpu_stop_table_equals_header(self):
         parsed = header_enum("gbl_cpu_stop_reason")
-        self.assertEqual(len(parsed), 29)
+        self.assertEqual(len(parsed), 30)
         self.assertEqual(measure.CPU_STOP, parsed)
 
     def test_bios_none_is_every_no_bios_member(self):

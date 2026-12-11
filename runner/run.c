@@ -2014,6 +2014,9 @@ void gbl_runner_classify_guest_stop(gbl_runner_result *result,
         case GBL_CPU_STOP_HLE_DIV_ZERO:
             name = "hle-div-zero";
             break;
+        case GBL_CPU_STOP_HLE_LZ77_GUARD:
+            name = "hle-lz77-guard";
+            break;
         case GBL_CPU_STOP_COPROCESSOR_NO_BIOS:
             name = "no-bios-coprocessor";
             break;

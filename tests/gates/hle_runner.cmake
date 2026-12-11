@@ -78,7 +78,7 @@ run_json(hle-pass 0 PASS guest-mailbox-pass
   --cycles 1000
   --profile "${profile}")
 expect_json_field("${HLE_JSON}"
-  "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt" claim bios_provider)
+  "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram" claim bios_provider)
 expect_json_field("${HLE_JSON}" "pass" semantic state)
 expect_json_field("${HLE_JSON}" "4801" semantic case_id)
 
@@ -109,7 +109,7 @@ expect_json_field("${HLE_JSON}" guest-not-executed refusal postcondition)
 # registered, so this cannot be mistaken for an unknown-name refusal.
 set(too_many_profile "${parser_dir}/too-many.json")
 file(WRITE "${too_many_profile}"
-  "{\"bios_provider\":\"hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,div,sqrt,div,sqrt,div\"}")
+  "{\"bios_provider\":\"hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,div,sqrt,div,sqrt,div\"}")
 run_json(hle-too-many 1 REFUSED too-many-hle-services
   --rom "${hle_rom}"
   --fixture synthetic-control-hle-cpuset

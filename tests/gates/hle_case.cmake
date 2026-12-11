@@ -52,7 +52,7 @@ if(CASE STREQUAL "copy")
   services_copy(f copy)
   gbl_expect_pass(
     COMMAND "${CMAKE_COMMAND}" "-DSERVICES=${f}" -P "${CHECK}"
-    REGEX "hle: ok \\(8 entries\\)")
+    REGEX "hle: ok \\(9 entries\\)")
   # A negation that attaches to the primary-source phrase is not a claim.
   services_copy(f safe_ceiling)
   gbl_json_mutate_set("${f}"
@@ -60,7 +60,7 @@ if(CASE STREQUAL "copy")
     services 0 evidence_ceiling)
   gbl_expect_pass(
     COMMAND "${CMAKE_COMMAND}" "-DSERVICES=${f}" -P "${CHECK}"
-    REGEX "hle: ok \\(8 entries\\)")
+    REGEX "hle: ok \\(9 entries\\)")
   # Every coordinated clause may carry its own negation.
   services_copy(f safe_coordinated_ceiling)
   gbl_json_mutate_set("${f}"
@@ -68,7 +68,7 @@ if(CASE STREQUAL "copy")
     services 0 evidence_ceiling)
   gbl_expect_pass(
     COMMAND "${CMAKE_COMMAND}" "-DSERVICES=${f}" -P "${CHECK}"
-    REGEX "hle: ok \\(8 entries\\)")
+    REGEX "hle: ok \\(9 entries\\)")
 
 elseif(CASE STREQUAL "bad_schema")
   services_copy(f schema)

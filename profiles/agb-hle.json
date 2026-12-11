@@ -1,11 +1,11 @@
 {
   "schema": "gamebloke.profile/1",
-  "profile_version": 3,
+  "profile_version": 4,
   "contract_version": 16,
   "id": "agb",
   "machine": "agb",
   "boot": "direct-start",
-  "bios_provider": "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt",
+  "bios_provider": "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram",
   "hle": {
     "services": [
       "cpuset",
@@ -15,7 +15,8 @@
       "vblankintrwait",
       "irq",
       "div",
-      "sqrt"
+      "sqrt",
+      "lz77uncompvram"
     ]
   },
   "bios_boot_state": {

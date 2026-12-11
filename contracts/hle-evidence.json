@@ -12,9 +12,9 @@
   },
   "agb_hle_profile": {
     "path": "profiles/agb-hle.json",
-    "profile_version": 3,
+    "profile_version": 4,
     "contract_version": 16,
-    "bios_provider": "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt"
+    "bios_provider": "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram"
   },
   "checks": [
     "cpu.hle",
@@ -22,6 +22,7 @@
     "cpu.hle.determinism",
     "cpu.hle.div",
     "cpu.hle.irq",
+    "cpu.hle.lz77",
     "cpu.hle.sqrt",
     "cpu.hle.wait",
     "gates.hle.parity.unit",

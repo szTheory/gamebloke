@@ -26,6 +26,7 @@
     X(vblankintrwait, swi, 5u, GBL_HLE_SERVICE_VBLANKINTRWAIT, vblankintrwait) \
     X(irq, irq, GBL_HLE_NO_SWI, GBL_HLE_SERVICE_IRQ, irq) \
     X(div, swi, 6u, GBL_HLE_SERVICE_DIV, div) \
-    X(sqrt, swi, 8u, GBL_HLE_SERVICE_SQRT, sqrt)
+    X(sqrt, swi, 8u, GBL_HLE_SERVICE_SQRT, sqrt) \
+    X(lz77uncompvram, swi, 18u, GBL_HLE_SERVICE_LZ77UNCOMPVRAM, lz77)
 
 #endif

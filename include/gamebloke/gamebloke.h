@@ -628,7 +628,8 @@ typedef enum gbl_cpu_stop_reason {
     GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED = 25,
     GBL_CPU_STOP_HLE_IRQ_NESTED = 26,
     GBL_CPU_STOP_HLE_CPUFASTSET_GUARD = 27,
-    GBL_CPU_STOP_HLE_DIV_ZERO = 28
+    GBL_CPU_STOP_HLE_DIV_ZERO = 28,
+    GBL_CPU_STOP_HLE_LZ77_GUARD = 29
 } gbl_cpu_stop_reason;
 
 /* HLE activation mask. One bit per registered service, in registry order:
@@ -644,11 +645,13 @@ typedef enum gbl_cpu_stop_reason {
 #define GBL_HLE_SERVICE_IRQ UINT32_C(1u << 5)
 #define GBL_HLE_SERVICE_DIV UINT32_C(1u << 6)
 #define GBL_HLE_SERVICE_SQRT UINT32_C(1u << 7)
+#define GBL_HLE_SERVICE_LZ77UNCOMPVRAM UINT32_C(1u << 8)
 #define GBL_HLE_SERVICE_MASK_ALL \
     (GBL_HLE_SERVICE_CPUSET | GBL_HLE_SERVICE_CPUFASTSET | \
      GBL_HLE_SERVICE_HALT | GBL_HLE_SERVICE_INTRWAIT | \
      GBL_HLE_SERVICE_VBLANKINTRWAIT | GBL_HLE_SERVICE_IRQ | \
-     GBL_HLE_SERVICE_DIV | GBL_HLE_SERVICE_SQRT)
+     GBL_HLE_SERVICE_DIV | GBL_HLE_SERVICE_SQRT | \
+     GBL_HLE_SERVICE_LZ77UNCOMPVRAM)
 
 /* Sentinel for a registry row with no SWI number (`irq` kind). */
 #define GBL_HLE_NO_SWI UINT32_MAX

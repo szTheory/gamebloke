@@ -18770,6 +18770,151 @@ static void test_hle_sqrt_floor(void)
     }
 }
 
+static bool hle_prepare_arm_lz77(gbl_machine *machine,
+                                 uint8_t image[TEST_IMAGE_SIZE],
+                                 uint32_t source, uint32_t destination)
+{
+    if (!hle_prepare_arm_swi(machine, image, UINT32_C(0xEF120000),
+                             GBL_HLE_SERVICE_LZ77UNCOMPVRAM, source,
+                             destination, TEST_CPSR_SYSTEM)) {
+        return false;
+    }
+    return true;
+}
+
+static void test_hle_lz77_literals(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_lz77(&machine, image, UINT32_C(0x02000100),
+                                    UINT32_C(0x02000200));
+    test_case(prepared, "LZ77 literal image prepares");
+    if (!prepared) {
+        return;
+    }
+    write_word(machine.ewram, 0x100u, UINT32_C(0x00000410));
+    machine.ewram[0x104u] = 0x00u; /* flags: four literals */
+    machine.ewram[0x105u] = 'A';
+    machine.ewram[0x106u] = 'B';
+    machine.ewram[0x107u] = 'C';
+    machine.ewram[0x108u] = 'D';
+    test_case(run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  machine.ewram[0x200u] == 'A' &&
+                  machine.ewram[0x201u] == 'B' &&
+                  machine.ewram[0x202u] == 'C' &&
+                  machine.ewram[0x203u] == 'D' &&
+                  machine.cpu.r0_7[0] == UINT32_C(0x02000109) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x02000208) &&
+                  machine.cpu.r0_7[3] == 0u &&
+                  machine.cpu.r0_7[2] == UINT32_C(0x12345678),
+              "LZ77 copies literals, advances r0/r1, and zeroes r3");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_lz77_back_reference(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_lz77(&machine, image, UINT32_C(0x02000100),
+                                    UINT32_C(0x02000200));
+    test_case(prepared, "LZ77 back-reference image prepares");
+    if (!prepared) {
+        return;
+    }
+    write_word(machine.ewram, 0x100u, UINT32_C(0x00000810));
+    machine.ewram[0x104u] = 0x20u; /* literal, literal, back-reference */
+    machine.ewram[0x105u] = 'A';
+    machine.ewram[0x106u] = 'B';
+    machine.ewram[0x107u] = 0x30u; /* length 6 */
+    machine.ewram[0x108u] = 0x01u; /* distance 2 */
+    test_case(run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  gbl_test_bytes_equal(&machine.ewram[0x200],
+                                       (const uint8_t *)"ABABABAB", 8u),
+              "LZ77 expands an overlapping back-reference byte-serially");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_lz77_odd_size_drops_last_byte(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_lz77(&machine, image, UINT32_C(0x02000100),
+                                    UINT32_C(0x02000200));
+    test_case(prepared, "LZ77 odd-size image prepares");
+    if (!prepared) {
+        return;
+    }
+    write_word(machine.ewram, 0x100u, UINT32_C(0x00000310));
+    machine.ewram[0x104u] = 0x00u;
+    machine.ewram[0x105u] = 'X';
+    machine.ewram[0x106u] = 'Y';
+    machine.ewram[0x107u] = 'Z';
+    machine.ewram[0x202u] = 0xA5u;
+    test_case(run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  machine.ewram[0x200u] == 'X' &&
+                  machine.ewram[0x201u] == 'Y' &&
+                  machine.ewram[0x202u] == 0xA5u,
+              "LZ77 leaves the trailing odd byte unwritten");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_lz77_guard_stops(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_lz77(&machine, image, UINT32_C(0x01000000),
+                                    UINT32_C(0x02000200));
+    test_case(prepared, "LZ77 BIOS-source image prepares");
+    if (!prepared) {
+        return;
+    }
+    test_case(run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_HLE_LZ77_GUARD,
+              "a BIOS-region source takes the named hle-lz77-guard stop");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_lz77_pending_halfword_is_stale(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+    static const uint8_t expected[8] = {
+        0x41u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+    };
+
+    prepared = hle_prepare_arm_lz77(&machine, image, UINT32_C(0x02000100),
+                                    UINT32_C(0x02000200));
+    test_case(prepared, "LZ77 distance-1 image prepares");
+    if (!prepared) {
+        return;
+    }
+    write_word(machine.ewram, 0x100u, UINT32_C(0x00000810));
+    machine.ewram[0x104u] = 0x40u; /* literal, then back-reference */
+    machine.ewram[0x105u] = 'A';
+    machine.ewram[0x106u] = 0x40u; /* length 7 */
+    machine.ewram[0x107u] = 0x00u; /* distance 1 */
+    test_case(run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  gbl_test_bytes_equal(&machine.ewram[0x200], expected, 8u),
+              "LZ77 distance-1 reads the stale pending halfword");
+    gbl_machine_dispose(&machine);
+}
+
 static void test_hle_cpuset_16bit_copy(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
@@ -21301,6 +21446,13 @@ static const cpu_test_function hle_div_functions[] = {
 static const cpu_test_function hle_sqrt_functions[] = {
     test_hle_sqrt_floor
 };
+static const cpu_test_function hle_lz77_functions[] = {
+    test_hle_lz77_literals,
+    test_hle_lz77_back_reference,
+    test_hle_lz77_odd_size_drops_last_byte,
+    test_hle_lz77_guard_stops,
+    test_hle_lz77_pending_halfword_is_stale
+};
 
 static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("unit_boundaries", 66u, unit_boundaries_functions),
@@ -21367,6 +21519,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("hle.wait", 30u, hle_wait_functions),
     CPU_TEST_GROUP("hle.div", 8u, hle_div_functions),
     CPU_TEST_GROUP("hle.sqrt", 4u, hle_sqrt_functions),
+    CPU_TEST_GROUP("hle.lz77", 10u, hle_lz77_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
