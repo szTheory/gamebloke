@@ -469,13 +469,86 @@ function(gbl_check_relocation_hle prefix out_ok out_reason out_detail)
   string(JSON case_id GET "${hle_json}" semantic case_id)
   if(NOT status STREQUAL "GUEST_STOP" OR
       NOT reason STREQUAL "unregistered-content" OR
-      NOT provider STREQUAL "hle:cpuset" OR
+      NOT provider STREQUAL "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq" OR
       NOT semantic_state STREQUAL "pass" OR
       NOT case_id STREQUAL "4801")
     set(${out_ok} FALSE PARENT_SCOPE)
     set(${out_reason} "installed-profile-observation-mismatch" PARENT_SCOPE)
     set(${out_detail}
       "status=${status}; reason=${reason}; provider=${provider}; semantic=${semantic_state}/${case_id}"
+      PARENT_SCOPE)
+    return()
+  endif()
+
+  # Second owned ROM: the CpuFastSet profile and claim must survive install.
+  set(cpufastset_fixture
+    "${BIN}/generated/fixtures/owned-hle-cpufastset.gba")
+  if(NOT EXISTS "${cpufastset_fixture}" OR IS_DIRECTORY "${cpufastset_fixture}")
+    set(${out_ok} FALSE PARENT_SCOPE)
+    set(${out_reason} "missing-cpufastset-image" PARENT_SCOPE)
+    set(${out_detail} "${cpufastset_fixture}" PARENT_SCOPE)
+    return()
+  endif()
+
+  execute_process(
+    COMMAND ${clean_env} "${installed_runner}" --rom "${cpufastset_fixture}"
+      --profile "${installed_profile}" --cycles 1000
+    WORKING_DIRECTORY "${cwd}"
+    RESULT_VARIABLE cpufastset_status
+    OUTPUT_VARIABLE cpufastset_json
+    ERROR_VARIABLE cpufastset_error)
+  if(NOT "${cpufastset_status}" STREQUAL "1" OR
+      NOT "${cpufastset_error}" STREQUAL "")
+    set(${out_ok} FALSE PARENT_SCOPE)
+    set(${out_reason} "installed-profile-run-failed" PARENT_SCOPE)
+    set(${out_detail}
+      "exit=${cpufastset_status}; stderr=${cpufastset_error}" PARENT_SCOPE)
+    return()
+  endif()
+  string(JSON cpufastset_run_status GET "${cpufastset_json}" status)
+  string(JSON cpufastset_reason GET "${cpufastset_json}" reason)
+  string(JSON cpufastset_provider GET "${cpufastset_json}" claim bios_provider)
+  string(JSON cpufastset_semantic_state GET "${cpufastset_json}" semantic state)
+  string(JSON cpufastset_case_id GET "${cpufastset_json}" semantic case_id)
+  if(NOT cpufastset_run_status STREQUAL "GUEST_STOP" OR
+      NOT cpufastset_reason STREQUAL "unregistered-content" OR
+      NOT cpufastset_provider STREQUAL "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq" OR
+      NOT cpufastset_semantic_state STREQUAL "pass" OR
+      NOT cpufastset_case_id STREQUAL "4802")
+    set(${out_ok} FALSE PARENT_SCOPE)
+    set(${out_reason} "installed-profile-observation-mismatch" PARENT_SCOPE)
+    set(${out_detail}
+      "status=${cpufastset_run_status}; reason=${cpufastset_reason}; provider=${cpufastset_provider}; semantic=${cpufastset_semantic_state}/${cpufastset_case_id}"
+      PARENT_SCOPE)
+    return()
+  endif()
+
+  # Mask-0 control: the same installed runner with no profile must stop on the
+  # no-BIOS SWI path, proving the installed profile, not the ROM, enables HLE.
+  execute_process(
+    COMMAND ${clean_env} "${installed_runner}" --rom "${cpufastset_fixture}"
+      --cycles 1000
+    WORKING_DIRECTORY "${cwd}"
+    RESULT_VARIABLE cpufastset_mask0_status
+    OUTPUT_VARIABLE cpufastset_mask0_json
+    ERROR_VARIABLE cpufastset_mask0_error)
+  if(NOT "${cpufastset_mask0_status}" STREQUAL "1" OR
+      NOT "${cpufastset_mask0_error}" STREQUAL "")
+    set(${out_ok} FALSE PARENT_SCOPE)
+    set(${out_reason} "installed-cpufastset-mask0-control-failed" PARENT_SCOPE)
+    set(${out_detail}
+      "exit=${cpufastset_mask0_status}; stderr=${cpufastset_mask0_error}"
+      PARENT_SCOPE)
+    return()
+  endif()
+  string(JSON cpufastset_mask0_run_status GET "${cpufastset_mask0_json}" status)
+  string(JSON cpufastset_mask0_reason GET "${cpufastset_mask0_json}" reason)
+  if(NOT cpufastset_mask0_run_status STREQUAL "GUEST_STOP" OR
+      NOT cpufastset_mask0_reason STREQUAL "no-bios-swi")
+    set(${out_ok} FALSE PARENT_SCOPE)
+    set(${out_reason} "installed-cpufastset-mask0-control-failed" PARENT_SCOPE)
+    set(${out_detail}
+      "status=${cpufastset_mask0_run_status}; reason=${cpufastset_mask0_reason}"
       PARENT_SCOPE)
     return()
   endif()
@@ -523,7 +596,8 @@ function(gbl_check_relocation_hle prefix out_ok out_reason out_detail)
 
   # Match gbl_check_relocation: neither HLE result may expose a host path.
   foreach(path IN ITEMS "${SRC}" "${BIN}" "${original_prefix}" "${moved_prefix}")
-    foreach(output IN ITEMS "${hle_json}" "${missing_profile_json}")
+    foreach(output IN ITEMS "${hle_json}" "${cpufastset_json}"
+        "${cpufastset_mask0_json}" "${missing_profile_json}")
       string(FIND "${output}" "${path}" hle_path_index)
       if(NOT hle_path_index EQUAL -1)
         set(${out_ok} FALSE PARENT_SCOPE)
@@ -537,7 +611,7 @@ function(gbl_check_relocation_hle prefix out_ok out_reason out_detail)
   set(${out_ok} TRUE PARENT_SCOPE)
   set(${out_reason} "" PARENT_SCOPE)
   set(${out_detail}
-    "${status}/${reason}; provider=${provider}; semantic=${semantic_state}/${case_id}; missing-profile=${missing_reason}"
+    "${status}/${reason}; provider=${provider}; semantic=${semantic_state}/${case_id}; cpufastset=${cpufastset_run_status}/${cpufastset_reason}/${cpufastset_case_id}; cpufastset-mask0=${cpufastset_mask0_run_status}/${cpufastset_mask0_reason}; missing-profile=${missing_reason}"
     PARENT_SCOPE)
 endfunction()
 

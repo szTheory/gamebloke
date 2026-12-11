@@ -2463,6 +2463,9 @@ static void gbl_ppu_publish_if_complete(
         return;
     }
     if (gbl_ppu_all_rows_captured(&preview->ppu)) {
+        if (preview->ppu.capture_state != GBL_VIDEO_CAPTURE_VALID) {
+            ++preview->ppu.capture_epoch;
+        }
         preview->ppu.capture_state = GBL_VIDEO_CAPTURE_VALID;
         preview->ppu.capture_reason = GBL_VIDEO_INVALID_REASON_NONE;
     } else {
@@ -5962,5 +5965,40 @@ gbl_time_status gbl_machine_set_hle_services(
         return GBL_TIME_STATUS_INVALID_ARGUMENT;
     }
     machine->hle_service_mask = service_mask;
+    return GBL_TIME_STATUS_OK;
+}
+
+/* Clear a 32-bit IWRAM word at an absolute 0x03000000-based boot-state address.
+ * The offset is derived from the caller's GBL_HLE_BOOT_* constant so the clear
+ * and the trampoline reader cannot drift apart; the parity gate pins both to
+ * the profile. */
+static void gbl_machine_clear_iwram_word(gbl_machine *machine, uint32_t address)
+{
+    const size_t offset = (size_t)(address - UINT32_C(0x03000000));
+
+    machine->iwram[offset] = 0u;
+    machine->iwram[offset + 1u] = 0u;
+    machine->iwram[offset + 2u] = 0u;
+    machine->iwram[offset + 3u] = 0u;
+}
+
+gbl_time_status gbl_machine_apply_hle_boot_state(gbl_machine *machine)
+{
+    if (machine == NULL || !machine->initialized ||
+        machine->cpu.retired_instructions != 0u ||
+        machine->master_cycles != 0u) {
+        return GBL_TIME_STATUS_INVALID_ARGUMENT;
+    }
+    /* r13 in User/System, IRQ, and SVC modes. */
+    machine->cpu.usr_r8_14[5] = GBL_HLE_BOOT_SP_USR;
+    machine->cpu.irq_r13_14[0] = GBL_HLE_BOOT_SP_IRQ;
+    machine->cpu.svc_r13_14[0] = GBL_HLE_BOOT_SP_SVC;
+    /* IWRAM is zero after reset; write explicitly to pin the policy. The flag
+     * word at 0x03007FF8 and the handler pointer at 0x03007FFC are 32-bit
+     * words, so clear all four bytes of each. Both offsets come from the pinned
+     * GBL_HLE_BOOT_* constants, matching the trampoline reader. */
+    gbl_machine_clear_iwram_word(machine, GBL_HLE_BOOT_FLAG_WORD_ADDRESS);
+    gbl_machine_clear_iwram_word(machine,
+                                 GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS);
     return GBL_TIME_STATUS_OK;
 }

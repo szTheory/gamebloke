@@ -1,0 +1,140 @@
+name: Release
+
+# Builds the Linux x86_64 Libretro core and publishes a GitHub prerelease.
+# Triggered by a v* tag push, or manually with a tag input. The ubuntu-26.04
+# runner is x86_64; the local macOS Docker lane is arm64 and is not used here.
+
+on:
+  push:
+    tags:
+      # Software releases are semver (v0.2.0-alpha.1). GSD milestone tags are
+      # two-component (v15.0) and must not trigger a core release.
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.2.0-alpha.1)'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux-x86_64:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - name: Configure and build the core
+        run: |
+          cmake --preset ci
+          cmake --build build/ci
+
+      - name: Verify the core
+        run: |
+          ctest --test-dir build/ci \
+            -R '^(libretro\.core\.identity|libretro\.package\.layout)$' \
+            --output-on-failure
+
+      - name: Package
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          sh scripts/package-libretro-release.sh build/ci dist "$TAG"
+
+      - name: Verify the Linux x86_64 artifact
+        run: |
+          file dist/gamebloke_libretro.so | tee /tmp/artifact.txt
+          grep -q 'ELF 64-bit.*x86-64' /tmp/artifact.txt
+          (cd dist && sha256sum -c SHA256SUMS)
+
+      - name: Write release notes
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          REVISION=$(git rev-parse HEAD)
+          cat > /tmp/release-notes.md <<EOF
+          # Gamebloke $TAG — experimental GBA Libretro core (Linux x86_64)
+
+          **Source revision:** $REVISION
+
+          First public prerelease of Gamebloke's GBA Libretro core. This is an
+          experimental, from-scratch emulator, not a compatibility or accuracy
+          claim.
+
+          ## Assets
+
+          - \`gamebloke_libretro.so\` — Linux x86_64 Libretro core
+          - \`gamebloke_libretro.info\` — matching core metadata
+          - \`SHA256SUMS\` — verify with \`sha256sum -c SHA256SUMS\`
+          - \`BUILD-INFO.txt\` — release version and source revision
+
+          ## Install (Steam Deck / ES-DE / RetroArch)
+
+          1. Verify the assets with \`sha256sum -c SHA256SUMS\`.
+          2. Copy \`gamebloke_libretro.so\` and \`gamebloke_libretro.info\` into the
+             RetroArch cores directory used by your frontend. On a Steam Deck
+             with the Flatpak RetroArch:
+             \`~/.var/app/org.libretro.RetroArch/config/retroarch/cores/\`
+          3. In ES-DE, select RetroArch as the GBA emulator and choose the
+             Gamebloke core; or load the core directly in RetroArch.
+          4. Optional: set the core option \`gamebloke_hle = agb-hle\` for the
+             experimental HLE path. The default \`none\` is the BIOS-free
+             mask-0 path.
+
+          ## Known limitations
+
+          - No Nintendo BIOS is included or required; BIOS-free content only.
+          - No cartridge saves, save states, or serialization.
+          - \`agb-hle\` is experimental: a bounded specification-based service
+            batch (CpuSet, CpuFastSet, Halt, IntrWait, VBlankIntrWait, IRQ
+            trampoline), not BIOS-equivalent.
+          - Performance is characterization-only (~20–24 guest FPS on the
+            patched homebrew Arkanoid fixture against a 59.7275 Hz derived
+            cadence); no speed target or regression bar.
+          - No compatibility, accuracy, playability, real-time, or presentation
+            claim. Steam Deck and ES-DE are not yet qualified.
+          - Use only content you are legally entitled to use. No ROMs, BIOS
+            bytes, saves, or commercial content are included.
+
+          ## License
+
+          Apache-2.0. See the repository \`LICENSE\`.
+
+          ## Feedback
+
+          Report the game title, region/revision, core option (\`none\` or
+          \`agb-hle\`), host/frontend, and the first visible failure or stop.
+          Keep fresh-frame, input-response, presentation, and playability
+          observations separate.
+          EOF
+
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/gamebloke_libretro.so \
+              dist/gamebloke_libretro.info dist/SHA256SUMS dist/BUILD-INFO.txt --clobber
+            gh release edit "$TAG" --notes-file /tmp/release-notes.md --prerelease
+          else
+            gh release create "$TAG" \
+              dist/gamebloke_libretro.so \
+              dist/gamebloke_libretro.info \
+              dist/SHA256SUMS \
+              dist/BUILD-INFO.txt \
+              --prerelease --title "Gamebloke $TAG" \
+              --notes-file /tmp/release-notes.md
+          fi

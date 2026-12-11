@@ -11,11 +11,23 @@ gbl_add_test(
   LABELS runner unit
   COMMAND $<TARGET_FILE:hash_test>)
 
+# The libfuturo RGB24 conversion test is owned-synthetic: convert.c plus a
+# known-answer test only. tests/core.cmake is included for the ci and asan
+# lanes, so both inventories list this row.
+add_executable(libfuturo_rgb24_test
+  tests/gates/libfuturo_rgb24_test.c examples/libfuturo-adapter/convert.c)
+target_include_directories(libfuturo_rgb24_test PRIVATE examples/libfuturo-adapter)
+target_link_libraries(libfuturo_rgb24_test PRIVATE gbl_warnings)
+gbl_add_test(
+  NAME libfuturo.rgb24
+  LABELS gate unit
+  COMMAND $<TARGET_FILE:libfuturo_rgb24_test>)
+
 gbl_add_test(
   NAME runner.version
   LABELS runner unit
   COMMAND "${CMAKE_COMMAND}" -DEXPECT=pass "-DCMD=$<TARGET_FILE:gamebloke-run>"
-    -DARGS=--version "-DREGEX=^gamebloke-run 0\\.0\\.0"
+    -DARGS=--version "-DREGEX=^gamebloke-run 0\\.2\\.0"
     -P "${CMAKE_SOURCE_DIR}/cmake/ExpectFail.cmake")
 
 gbl_add_test(
@@ -112,6 +124,12 @@ gbl_add_test(
   COMMAND "${CMAKE_COMMAND}"
     "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
     -P "${CMAKE_SOURCE_DIR}/tests/gates/hle_runner.cmake")
+gbl_add_test(
+  NAME hle.runner.cpufastset
+  LABELS gate hle integration runner
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+    -P "${CMAKE_SOURCE_DIR}/tests/gates/hle_runner_cpufastset.cmake")
 
 if(GBL_LANE STREQUAL "ci")
   find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
@@ -130,6 +148,26 @@ if(GBL_LANE STREQUAL "ci")
       "-DBUILD_MODULE=$<TARGET_FILE:gamebloke_libretro>"
       "-DMETADATA_SOURCE=${CMAKE_SOURCE_DIR}/adapters/libretro/gamebloke_libretro.info"
       -P "${CMAKE_SOURCE_DIR}/tests/gates/libretro_package.cmake")
+
+  gbl_add_test(
+    NAME hle.libretro-session
+    LABELS gate hle integration libretro
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+      "-DMODULE=$<TARGET_FILE:gamebloke_libretro>"
+      "-DCONSUMER=$<TARGET_FILE:libretro_hle_session>"
+      "-DFIXTURES=${GBL_FIXTURE_DIR}"
+      -P "${CMAKE_SOURCE_DIR}/tests/gates/libretro_hle_session.cmake")
+  # Observed 4.2-4.6 s locally; hosted runners timed out at 5 s. Keep >= 3x
+  # observed headroom (the project rule is 1.5x minimum).
+  set_tests_properties(hle.libretro-session PROPERTIES TIMEOUT 15)
+
+  gbl_add_test(
+    NAME hle.libretro-session-controls
+    LABELS control hle libretro
+    COMMAND "${CMAKE_COMMAND}" "-DSRC=${CMAKE_SOURCE_DIR}"
+      -P "${CMAKE_SOURCE_DIR}/tests/gates/libretro_hle_session_controls.cmake")
+  set_tests_properties(hle.libretro-session-controls PROPERTIES TIMEOUT 60)
 endif()
 
 add_executable(version_test tests/version_test.c)
@@ -432,7 +470,7 @@ gbl_add_test(
   LABELS cpu core unit
   COMMAND $<TARGET_FILE:cpu_test> budget)
 foreach(selector IN ITEMS arithmetic arm_alu arm_block arm_block_banks arm_block_bounds arm_block_edges arm_pc_return arm_shifts_conditions arm_transfer arm_subword arm_subword_alignment loaded_pc thumb thumb_alu thumb_bl thumb_control thumb_high thumb_multiple thumb_sp thumb_stack thumb_transfer decode alignment modes exceptions multiply_signed_timing multiply_unsigned
-    no_bios peek mailbox psr trace_capacity trace slots slots_bounds isa_classification unit_boundaries irq.boundary irq.refusal power.boundary hle)
+    no_bios peek mailbox psr trace_capacity trace slots slots_bounds isa_classification unit_boundaries irq.boundary irq.refusal power.boundary hle hle.cpufastset hle.irq hle.wait boot_state)
   gbl_add_test(
     NAME cpu.${selector}
     LABELS cpu core unit

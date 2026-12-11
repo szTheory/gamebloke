@@ -59,9 +59,9 @@ table above.
 
 ## Identify the loaded core build
 
-Gamebloke keeps the public API version at `0.0.0` during development, so that
+Gamebloke reports the public API version `0.2.0` for this public prerelease, so that
 value alone cannot distinguish local builds. The Libretro core now reports a
-build identity in RetroArch's Core Information: `0.0.0+g<revision>.s<fingerprint>`.
+build identity in RetroArch's Core Information: `0.2.0+g<revision>.s<fingerprint>`.
 The revision identifies the checkout; the fingerprint changes when the core,
 adapter, Libretro declarations, selected GBA profile, or their build rules
 change. The CI identity check loads the built module and verifies the reported

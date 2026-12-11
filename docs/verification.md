@@ -639,9 +639,34 @@ paired delta was -15.4 ms (six of six pairs negative), +3.3 ms (five of six
 positive) and -1.4 ms (three of six positive); the series is not separable and
 no verdict and no cause is claimed. The guest runs at roughly 13 percent of
 the real-time rate on the video-hash plain variant (a ratio of about 0.13
-against 16777216 cycles per second, context only). This table is the only place
-measured numbers are written into tracked documentation or code; the receipt
-holds them in the ignored tree.
+against 16777216 cycles per second, context only). For this Phase 41 dated
+characterization, this table is the only place the measured numbers are
+written; the receipt holds them in the ignored tree. The Phase 55 post-fix
+re-profile below is a separate, later characterization recorded in
+`55-REPROFILE.md`.
+
+#### Post-fix re-profile, 2026-12-10 (Phase 55)
+
+Dated 2026-12-10, Darwin arm64, Release build (`-O3 -DNDEBUG`), one host, one
+run (`run-20261210T205014Z-a464974d`, receipt
+`private/phase41-measurement/evidence/run-20261210T205014Z-a464974d/measurement.json`,
+accepted by `validate --kind measurement --require-files`): a characterization
+of this workload on this host after the two v13 fixes, not a performance claim.
+The window is 3006347 guest cycles (about 10.7 frames), 335358 retired
+instructions; the guest-work counters are recorded in `55-REPROFILE.md`. Guest
+FPS is frames of 280896 cycles per wall second.
+
+| Series and variant | Guest FPS median | Guest FPS min to max | Real-time ratio median | Real-time ratio min to max |
+| --- | --- | --- | --- | --- |
+| core-pcm, core | 23.68 | 23.58 to 23.85 | 0.3964 | 0.3948 to 0.3993 |
+| core-pcm, core-pcm | 20.48 | 20.37 to 20.64 | 0.3429 | 0.3411 to 0.3455 |
+| core-video-hash, core | 23.64 | 23.29 to 23.85 | 0.3958 | 0.3899 to 0.3993 |
+| core-video-hash, core-video-hash | 23.49 | 23.33 to 23.86 | 0.3933 | 0.3906 to 0.3994 |
+
+The exact derived cadence is 59.7275 Hz (16,777,216 / 280,896); 59.737 Hz is the
+nominal GBATEK value. This is a characterization with no speed threshold, no
+pass/fail, and no delta across workloads. It reports no new speedup; the Phase
+43 `compare` result (`improvement-verified`) is prior same-workload evidence.
 
 ### Follow-on, not started
 
@@ -650,10 +675,10 @@ evidence below shows a leaf above about 20 percent of sampled time on the
 in-game workload with same-runner repeatability.
 
 - Re-profile the in-game workload. Evidence: the retained Phase 36 records and
-  the Phase 37 comparison records cover the title workload only. Defer until a
-  profile of this workload exists; `tests/gates/phase36_profile.py` is
-  owner-pinned and hard-wired to the title workload, so a re-profile needs a new
-  harness and a window of several seconds.
+  the Phase 37 comparison records cover the title workload only. Done in Phase
+  55: the post-fix re-profile above used the existing `phase41_measure.py` /
+  `phase43_profile.py` harnesses and is recorded in `55-REPROFILE.md` and
+  `#dated-capture-phase-55`.
 - Hosted-runner variance study. Evidence: this characterization is one local
   host. Defer: no speed gate exists, so hosted variance changes no decision;
   promote before any speed gate is proposed.
@@ -803,6 +828,34 @@ CI runs only `gates.phase43.profile.unit`. It is hermetic, uses no private
 evidence, sets no speed threshold, and checks the tracked decision record and
 this section. The real captures and the matched-pair series are local-only.
 
+### Dated capture (Phase 55)
+
+Dated 2026-12-10, Darwin arm64, Release build (`-O3 -DNDEBUG`), one host, one
+capture run (`run-20261210T205033Z-517276ed`, receipt
+`private/phase43-profile/evidence/run-20261210T205033Z-517276ed/capture.json`,
+accepted by `validate-receipt --require-files`). Three captures at epoch 190
+(final cycles 53,567,627 and retired instructions 5,963,298, the same window as
+the Phase 43 profile). Top exclusive leaves, count and percent of sampled time
+per capture (captures 01, 02, 03):
+
+| leaf | image | capture 01 | capture 02 | capture 03 |
+| --- | --- | --- | --- | --- |
+| `gbl_machine_time_preview_assign` | rkanoid_measure | 1790 (25.9%) | 1761 (24.8%) | 1782 (25.5%) |
+| `_platform_memset` | libsystem_platform.dylib | 1603 (23.2%) | 1588 (22.4%) | 1504 (21.5%) |
+| `gbl_machine_commit_time_checked` | rkanoid_measure | 726 (10.5%) | 737 (10.4%) | 784 (11.2%) |
+| `gbl_machine_time_load_preview` | rkanoid_measure | 425 (6.1%) | 462 (6.5%) | 455 (6.5%) |
+| `gbl_audio_state_equal` | rkanoid_measure | 267 (3.9%) | 313 (4.4%) | 316 (4.5%) |
+| `gbl_machine_prepare_operations_audio_internal` | rkanoid_measure | 233 (3.4%) | 267 (3.8%) | 247 (3.5%) |
+| `gbl_cpu_time_preview_matches_machine` | rkanoid_measure | 230 (3.3%) | 280 (3.9%) | 234 (3.3%) |
+| `gbl_ppu_prepared_registers_valid` | rkanoid_measure | 131 (1.9%) | 141 (2.0%) | 185 (2.6%) |
+| `gbl_ppu_project_composed_row` | rkanoid_measure | 182 (2.6%) | 137 (1.9%) | 155 (2.2%) |
+
+Total samples per capture: 6,916, 7,105 and 7,001.
+
+These leaves are a characterization of this window, not a promotion decision and
+not a speed threshold. The profile claim ceiling above still applies; raw
+captures stay in ignored `private/`.
+
 ## Libretro session report
 
 Subject: the built `gamebloke_libretro` module, driven by the headless consumer
@@ -900,6 +953,192 @@ they are not a bound for any other host, build or profile.
 It does not establish playability, audible output, correct audio content, how
 RetroArch or any other frontend paces or presents frames, per-run capture
 completeness, or compatibility beyond this fixture and profile.
+
+## HLE Libretro session report
+
+Subject: the built `gamebloke_libretro` module, driven by the headless consumer
+`tests/libretro_hle_session.c`, running owned synthetic fixtures
+(`owned-hle-cpuset.gba`, `owned-hle-input.gba`,
+`owned-hle-input-disabled.gba`, `owned-hle-frame-stop.gba`, and
+`owned-arm-swi.gba`) on one host with one build. The consumer supplies a real
+frontend environment, drives the module through load, run, and an optional
+reset, and records what crosses the Libretro callback boundary.
+
+This is not a playability, audible-output, or RetroArch frontend-qualification claim.
+
+### Core option and install seam
+
+The adapter registers the `gamebloke_hle` option with the values `none` (the
+default) and `agb-hle`. It queries
+`RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION` and registers through
+`RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2` when the frontend reports version 2 or
+later; a v0 frontend registers through `RETRO_ENVIRONMENT_SET_VARIABLES`, and
+the report records the registration kind as `v0` or `v2`.
+
+`retro_load_game` reads the option after the ROM load and installs the selected
+mask: `none` installs mask `0x00000000` and applies no boot state, while
+`agb-hle` installs the full project service mask and applies the
+project-selected boot state. Any other non-empty value refuses the load with the
+fixed text `Gamebloke refused load: gamebloke_hle value is not none or agb-hle.`
+`retro_reset` re-applies the cached mask and boot state from the cached
+selection, and the guest runs to a second PASS after the reset.
+
+### Freshness and the capture epoch
+
+`capture_epoch` is the published-capture count: it advances once for each
+complete 160-row frame publish and is zero on fresh or reset state. The adapter
+records the epoch before each `retro_run` and publishes a `frame-observation`
+marker after it. A run is fresh only under the exact rule
+
+```text
+end_epoch > start_epoch && capture_state == VALID && captured_rows == 160
+```
+
+A video callback is not sufficient evidence of freshness: the adapter delivers
+pixels on every run, and when capture is incomplete it delivers the previous
+pixels. The separate `frame_epoch` field is also not sufficient, because it
+tracks publish activity rather than the per-run capture epoch that this rule
+compares. The `mask0` and `stale` scenarios therefore report non-fresh runs from
+a named run onward, and the judge reads only the marker, never a video callback.
+The `epoch` scenario exercises the epoch clause directly: `owned-hle-frame-stop.gba`
+publishes complete frames while it runs, then stops on the no-BIOS path, so the
+stopped runs retain `capture_state=VALID` and `captured_rows=160` with an
+unchanged epoch but must not be fresh. Dropping the `end_epoch > start_epoch`
+clause makes those retained runs fresh and fails the gate.
+
+### Report shape and counters
+
+The consumer prints one JSON object with schema
+`gamebloke.libretro-hle-session/1`. The `build`, `fixture`, and `core_option`
+sections describe the module, the fixture image, and the registered option. The
+`load` section records `accepted` and the refusal text. The `hle` section
+records the installed `mask`, the `boot_state`, and whether the adapter's
+`hle-option` marker was seen. Each `runs` entry carries `epoch_start`,
+`epoch_end`, `capture_state`, `captured_rows`, `fresh`, and the final frame
+`frame_sha256`. The `reset` section records whether the reset happened, the
+reset marker, the re-applied mask and boot state, and the post-reset PASS. The
+`mailbox` section reads the guest mailbox from `RETRO_MEMORY_SYSTEM_RAM` and
+reports its magic, version, state, case, raw `keyinput`, and `boot_sp_usr`. The
+`memory` section reports the SYSTEM_RAM and SAVE_RAM sizes; the owned fixtures
+present no save RAM.
+
+### Owned input proof
+
+`owned-hle-input.gba` writes the raw active-low KEYINPUT halfword to the
+mailbox and draws a marker that changes while A is held.
+`owned-hle-input-disabled.gba` writes the same raw key but always draws neutral.
+The gate compares the enabled no-input and held runs: the raw KEYINPUT word and
+the final frame hash must both change. It also compares the input-disabled runs:
+the raw KEYINPUT word still changes, but the final frame hash must not. This is
+a guest-visible response to a held input on an owned synthetic fixture; it is
+not a statement about any other content.
+
+### Controls
+
+`hle.libretro-session` runs the scenarios `hle-pass`, `hle-reset`, `mask0`,
+`invalid-option`, `fallback-v0`, `input-none`, `input-held`,
+`input-disabled-none`, `input-disabled-held`, `boot-sp`, `stale`, and `epoch`.
+Each
+negative report mutation must fail with its own stable judge reason. The offline
+twin `hle.libretro-session-controls` needs only `-DSRC`, mutates one field per
+judge rule, and proves every rule can fail on synthetic input.
+
+### Running it locally
+
+```sh
+cmake --preset ci
+cmake --build build/ci
+ctest --test-dir build/ci -R '^hle\.libretro-session' --output-on-failure
+```
+
+The session gate carries labels `gate hle integration libretro` and the controls
+twin carries `control hle libretro`; both are in the ci lane.
+
+### What the report does not establish
+
+It does not establish presentation, playability, audible output, real-time
+speed, or frontend qualification. Presentation and playability remain
+`blocking-human`. This section makes no compatibility, accuracy, real-time,
+presentation, or Nintendo BIOS equivalence claim.
+
+## Libfuturo RGB24 prototype
+
+Subject: the local prototype `examples/libfuturo-adapter`, a thin driver that
+reads the archived Phase 21 BIOS-free diagnostic
+(`phase21-diagnostic.gba`), advances it through the installed
+`GameblokeCoreApi` package, and converts one complete BGR555LE frame to the
+libfuturo RGB24 geometry with the pure function `gbl_rgb24_from_bgr555`. The
+prototype restores and reads the Phase 21 archive; it does not link libfuturo,
+vendor its header, declare a GBA profile, or file an extension request.
+
+This is a format-fit proof for one diagnostic on one host, not an adoption or
+frontend claim.
+
+### Report shape
+
+The local driver prints one line, `libfuturo-adapter: pass`, after checking the
+archived literals. The pure conversion is separately covered by
+`libfuturo.rgb24`, an owned-synthetic known-answer test in the ci and asan
+lanes. Raw diagnostic bytes and receipts stay in ignored local storage; the
+restored archive is tracked planning text.
+
+### Counters
+
+- Source frame: 76,800 bytes of BGR555LE at source stride 480, read as one
+  complete frame; the four caller tail bytes past 76,800 stay unchanged.
+- Destination frame: RGB24 at stride 720 and extent 115,200 bytes, three bytes
+  per pixel in red, green, blue order.
+- Row 1 at source byte 480 is `1f 00 e0 03 00 00`; the converted row 1 at
+  destination byte 720 is `ff 00 00 00 ff 00 00 00 00`.
+- The mid-value vector `0x0010` maps to `84 00 00`.
+- The guest terminal is 197,285 cycles and 17,957 retired instructions for the
+  archived diagnostic; these identify the frame, not a speed measure.
+
+### Controls
+
+`libfuturo.rgb24` is owned-synthetic: it pins the five-bit expansion for each
+channel, the row-1 pixels, the 115,200-byte extent at stride 720, and the
+unchanged byte at offset 115,200 when capacity allows. It also refuses a short
+source or short capacity by writing nothing and setting the destination extent
+to zero. The vectors carry their provenance in the test header; no external
+fixture is read.
+
+### Running it locally
+
+The archive preflight and the driver are local-only:
+
+```sh
+# Build and install the public package into build/lib/cmake/gamebloke.
+cmake --preset ci
+cmake --build build/ci --target gamebloke_core
+cmake --install build/ci --prefix build --component GameblokeCoreApi
+
+# Generate the local diagnostic; the script also runs the archive preflight
+# and prints `phase21-archive: references verified`.
+sh scripts/check-installed-consumer.sh
+
+# Configure, build and run the adapter against the installed prefix.
+cmake -S examples/libfuturo-adapter -B build/libfuturo-adapter \
+  -Dgamebloke_DIR="$PWD/build/lib/cmake/gamebloke"
+cmake --build build/libfuturo-adapter
+./build/libfuturo-adapter/gamebloke-libfuturo-adapter \
+  build/phase21-local/fixture/phase21-diagnostic.gba
+
+# The owned conversion test runs in the build/ci tree configured above.
+ctest --test-dir build/ci -R '^libfuturo\.rgb24$' --output-on-failure
+```
+
+`--archive-preflight` alone only verifies the archived references and exits; it
+neither installs the package nor generates the fixture. The driver configures
+against an installed package prefix and links `gamebloke::api`; it reads only
+the local diagnostic.
+
+### What the report does not establish
+
+It does not establish an integration with libfuturo, a GBA profile, an
+extension-request filing, presentation, or behavior beyond this one diagnostic
+and this one host. There is no Nintendo BIOS equivalence, compatibility,
+accuracy, playability, real-time behavior, or presentation claim.
 
 ## When the core runs slower than real time
 

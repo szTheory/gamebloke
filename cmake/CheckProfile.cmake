@@ -65,6 +65,14 @@
 #   doc-version-mismatch   no `profile_version: N` line in the document, or N differs
 #   doc-hle-mismatch       the narrative does not name the profile's hle.services
 #                          set in its pinned `hle.services` list sentence
+#   bad-bios-boot-state    a profile declaring hle.services has no bios_boot_state
+#                          object, or a pinned boot-state value differs
+#   bad-bios-boot-state-equivalence
+#                          bios_boot_state.equivalence is not the pinned negation
+#                          of Nintendo BIOS equivalence
+#   doc-bios-boot-state-mismatch
+#                          the narrative lacks the pinned `## BIOS boot state` table
+#                          or a pinned boot-state row is stale
 #   bus-policy-missing     bus_policy is absent or null
 #   bus-policy-value       bus policy structure, request costs, width/class enums, or unit is wrong
 #   bus-policy-source      bus policy is not project-authored with its explicit citation
@@ -391,6 +399,39 @@ set(GBL_PROFILE_CPU_EXCLUDED
   "No attached coprocessor or BIOS handler executes, exception entry precedes named BIOS-none stop and vector bytes are never fetched"
   "Static B/BX and ALU-PC target alignment/refill extents retain checked unsupported refusal, not a missing legal instruction family"
   "Original full diagnostic corpus executed locally with admitted fixtures, hosted qualification requires separate exact-head evidence, no hardware, game, BIOS or release qualification is claimed")
+
+# The project-selected BIOS boot state is the behavioral contract later phases
+# apply. Every value is project policy, never a hardware or Nintendo BIOS claim.
+# zero_handler_policy is checked separately because its canonical text contains a
+# semicolon, which cannot sit inside a pipe-delimited row list.
+set(GBL_PROFILE_BIOS_BOOT_STATE_ROWS
+  "classification|project-selected|STRING"
+  "hardware_qualification|UNKNOWN|STRING"
+  "sp_irq|0x03007FA0|STRING"
+  "sp_svc|0x03007FE0|STRING"
+  "sp_usr|0x03007F00|STRING"
+  "flag_word_address|0x03007FF8|STRING"
+  "flag_word_value|0|NUMBER"
+  "handler_pointer_address|0x03007FFC|STRING"
+  "handler_pointer_value|0|NUMBER"
+  "apply|once-after-reset-and-rom-load|STRING"
+  "reapply|after-every-reset|STRING")
+set(GBL_PROFILE_BIOS_BOOT_STATE_EQUIVALENCE not-nintendo-bios-equivalent)
+set(GBL_PROFILE_BIOS_BOOT_STATE_ZERO_HANDLER_POLICY
+  "no-handler-installed-named-stop; never jump to 0x0")
+# The first ten narrative rows; the zero-handler, apply, and reapply rows are
+# appended separately for the same semicolon reason.
+set(GBL_PROFILE_BIOS_BOOT_STATE_DOC_ROWS
+  "| `bios_boot_state.classification` | project-selected |"
+  "| `bios_boot_state.hardware_qualification` | UNKNOWN |"
+  "| `bios_boot_state.equivalence` | not-nintendo-bios-equivalent |"
+  "| `bios_boot_state.sp_irq` | 0x03007FA0 |"
+  "| `bios_boot_state.sp_svc` | 0x03007FE0 |"
+  "| `bios_boot_state.sp_usr` | 0x03007F00 |"
+  "| `bios_boot_state.flag_word_address` | 0x03007FF8 |"
+  "| `bios_boot_state.flag_word_value` | 0 |"
+  "| `bios_boot_state.handler_pointer_address` | 0x03007FFC |"
+  "| `bios_boot_state.handler_pointer_value` | 0 |")
 
 # Validate a policy's source and citation as project-authored evidence. Hardware
 # claims are not inferred from these placeholders.
@@ -3264,6 +3305,35 @@ function(gbl__profile_doc_hle_sync normalized_text profile)
   endif()
 endfunction()
 
+# gbl__profile_doc_bios_boot_state_sync(<normalized-text> <profile-json>): when
+# the profile declares a non-empty hle.services list, the narrative must carry
+# the pinned `## BIOS boot state` table, so the project-selected boot state
+# cannot drift from its prose. Profiles without HLE services (agb v16, whose
+# narrative has no such section) are unaffected.
+function(gbl__profile_doc_bios_boot_state_sync normalized_text profile)
+  gbl_json_type(services_type "${profile}" hle services)
+  if(NOT "${services_type}" STREQUAL "ARRAY")
+    return()
+  endif()
+  gbl_json_length(service_count "${profile}" hle services)
+  if(service_count LESS 1)
+    return()
+  endif()
+
+  set(table "| Setting | Value |\n| --- | --- |\n")
+  foreach(row IN LISTS GBL_PROFILE_BIOS_BOOT_STATE_DOC_ROWS)
+    string(APPEND table "${row}\n")
+  endforeach()
+  string(APPEND table
+    "| `bios_boot_state.zero_handler_policy` | no-handler-installed-named-stop; never jump to 0x0 |\n")
+  string(APPEND table
+    "| `bios_boot_state.apply` | once-after-reset-and-rom-load |\n")
+  string(APPEND table
+    "| `bios_boot_state.reapply` | after-every-reset |\n")
+  gbl__profile_doc_exact_policy_table("${normalized_text}" "## BIOS boot state"
+    bios_boot_state "${table}" doc-bios-boot-state-mismatch)
+endfunction()
+
 # gbl__profile_doc_sync(<doc-file> <profile-json> <json-ids> <version-text>): the canonical
 # profile narrative must agree with the JSON. Normalize once before any
 # metadata, heading, section, or table lookup. <version-text> is empty when the
@@ -3347,6 +3417,7 @@ function(gbl__profile_doc_sync docfile profile json_ids version)
   gbl__profile_doc_version_sync("${normalized_text}" "${version}")
   gbl__profile_doc_contract_version_sync("${normalized_text}" "${profile}")
   gbl__profile_doc_hle_sync("${normalized_text}" "${profile}")
+  gbl__profile_doc_bios_boot_state_sync("${normalized_text}" "${profile}")
 
   foreach(heading IN ITEMS "## Bus policy" "## Initialization policy" "## Read policy")
     string(FIND "${normalized_text}" "${heading}" heading_at)
@@ -3460,6 +3531,18 @@ function(gbl__profile_hle_closure doc bios registry_names)
   if("${bios}" MATCHES "^hle:(.*)$")
     set(provider_names "${CMAKE_MATCH_1}")
     string(REPLACE "," ";" provider_names "${provider_names}")
+    # The grammar allows repeated names, but the runner counts raw tokens, so a
+    # duplicate can push a set-complete provider over the token cap and be
+    # refused as if a name were unknown. Refuse the duplicate here instead.
+    set(seen_provider_names "")
+    foreach(provider_name IN LISTS provider_names)
+      if("${provider_name}" IN_LIST seen_provider_names)
+        gbl_finding(profile bad-hle-service
+          "bios_provider: duplicate \"${provider_name}\"")
+      else()
+        list(APPEND seen_provider_names "${provider_name}")
+      endif()
+    endforeach()
   endif()
 
   gbl_json_type(hle_ty "${doc}" hle)
@@ -3525,6 +3608,81 @@ function(gbl__profile_hle_closure doc bios registry_names)
     string(REPLACE ";" ", " services_display "${services}")
     gbl_finding(profile bad-hle-service
       "bios_provider names [${provider_display}] do not match services [${services_display}]")
+  endif()
+endfunction()
+
+# gbl__profile_bios_boot_state(<doc>): the project-selected BIOS boot state is a
+# behavioral contract for profiles that declare HLE services, so a wrong stack
+# pointer or an unnegated equivalence claim fails with a stable reason. Profiles
+# without a non-empty hle.services list (agb v16) are skipped, which keeps the
+# required-fields-only control on the real agb profile reachable.
+function(gbl__profile_bios_boot_state doc)
+  gbl_json_type(hle_type "${doc}" hle)
+  if(NOT "${hle_type}" STREQUAL "OBJECT")
+    return()
+  endif()
+  gbl_json_type(services_type "${doc}" hle services)
+  if(NOT "${services_type}" STREQUAL "ARRAY")
+    return()
+  endif()
+  gbl_json_length(service_count "${doc}" hle services)
+  if(service_count LESS 1)
+    return()
+  endif()
+
+  gbl_json_type(state_type "${doc}" bios_boot_state)
+  if(NOT "${state_type}" STREQUAL "OBJECT")
+    gbl_finding(profile bad-bios-boot-state
+      "bios_boot_state: missing or not an object")
+    return()
+  endif()
+  string(JSON state_count LENGTH "${doc}" bios_boot_state)
+  if(NOT state_count EQUAL 13)
+    gbl_finding(profile bad-bios-boot-state
+      "bios_boot_state: expected 13 fields, found ${state_count}")
+  endif()
+
+  foreach(pair IN LISTS GBL_PROFILE_BIOS_BOOT_STATE_ROWS)
+    string(REPLACE "|" ";" fields "${pair}")
+    list(GET fields 0 key)
+    list(GET fields 1 expected_value)
+    list(GET fields 2 expected_type)
+    gbl_json_type(actual_type "${doc}" bios_boot_state "${key}")
+    if(NOT "${actual_type}" STREQUAL "${expected_type}")
+      gbl_finding(profile bad-bios-boot-state
+        "bios_boot_state.${key}: expected ${expected_type}, found ${actual_type}")
+      continue()
+    endif()
+    if("${expected_type}" STREQUAL "NUMBER")
+      string(JSON actual_value GET "${doc}" bios_boot_state "${key}")
+    else()
+      gbl_json_string(actual_value "${doc}" bios_boot_state "${key}")
+    endif()
+    if(NOT "${actual_value}" STREQUAL "${expected_value}")
+      gbl_finding(profile bad-bios-boot-state
+        "bios_boot_state.${key}: expected ${expected_value}")
+    endif()
+  endforeach()
+
+  # The equivalence label is the explicit negation of a Nintendo BIOS claim.
+  # Any other string is the equivalence finding, so an unnegated claim cannot
+  # hide as a generic value mismatch.
+  gbl_json_type(equivalence_type "${doc}" bios_boot_state equivalence)
+  if(NOT "${equivalence_type}" STREQUAL "STRING")
+    gbl_finding(profile bad-bios-boot-state
+      "bios_boot_state.equivalence: expected STRING, found ${equivalence_type}")
+  else()
+    string(JSON equivalence GET "${doc}" bios_boot_state equivalence)
+    if(NOT "${equivalence}" STREQUAL "${GBL_PROFILE_BIOS_BOOT_STATE_EQUIVALENCE}")
+      gbl_finding(profile bad-bios-boot-state-equivalence
+        "bios_boot_state.equivalence: expected ${GBL_PROFILE_BIOS_BOOT_STATE_EQUIVALENCE}")
+    endif()
+  endif()
+
+  gbl_json_string(zero_handler_policy "${doc}" bios_boot_state zero_handler_policy)
+  if(NOT "${zero_handler_policy}" STREQUAL "${GBL_PROFILE_BIOS_BOOT_STATE_ZERO_HANDLER_POLICY}")
+    gbl_finding(profile bad-bios-boot-state
+      "bios_boot_state.zero_handler_policy: expected ${GBL_PROFILE_BIOS_BOOT_STATE_ZERO_HANDLER_POLICY}")
   endif()
 endfunction()
 
@@ -3596,6 +3754,8 @@ function(gbl__profile_required_fields out_version doc)
       gbl_finding(profile bad-cart "cart.kind")
     endif()
   endif()
+
+  gbl__profile_bios_boot_state("${doc}")
 
   gbl_json_type(timing_ty "${doc}" timing)
   if("${timing_ty}" STREQUAL "MISSING" OR "${timing_ty}" STREQUAL "NULL")

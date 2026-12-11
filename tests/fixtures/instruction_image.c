@@ -235,9 +235,10 @@ static bool write_image_sized(const char *directory, const char *name,
     return okay;
 }
 
-static bool make_playable0_image(uint8_t image[PLAYABLE0_IMAGE_SIZE],
-                                bool input_disabled, bool wrong_color,
-                                bool wrong_address, bool continuous)
+static bool make_playable0_image_with_boot_sp(
+    uint8_t image[PLAYABLE0_IMAGE_SIZE], bool input_disabled, bool wrong_color,
+    bool wrong_address, bool continuous, bool record_boot_sp,
+    bool stop_after_first_frame)
 {
     arm_image_builder builder = { 0 };
     const uint32_t neutral_color = wrong_color ? UINT32_C(0x001F) :
@@ -258,6 +259,11 @@ static bool make_playable0_image(uint8_t image[PLAYABLE0_IMAGE_SIZE],
     arm_load_literal(&builder, 3u, UINT32_C(0x1084), ARM_CONDITION_AL);
     arm_load_literal(&builder, 7u, UINT32_C(0x06000000), ARM_CONDITION_AL);
     arm_load_literal(&builder, 12u, MAILBOX_ADDRESS, ARM_CONDITION_AL);
+    if (record_boot_sp) {
+        /* Record the System-mode stack pointer once, before the frame loop. */
+        arm_emit(&builder, UINT32_C(0xE1A0000D)); /* MOV r0, sp */
+        arm_emit(&builder, UINT32_C(0xE58C0024)); /* STR r0, [r12, #0x24] */
+    }
     arm_load_literal(&builder, 5u, UINT32_C(0x04000006), ARM_CONDITION_AL);
     arm_load_literal(&builder, 6u, UINT32_C(0x04000130), ARM_CONDITION_AL);
 
@@ -307,6 +313,16 @@ static bool make_playable0_image(uint8_t image[PLAYABLE0_IMAGE_SIZE],
     arm_emit(&builder, UINT32_C(0xE35000A0));
     arm_branch(&builder, ARM_CONDITION_NE,
                ARM_LABEL_INITIAL_WAIT_VBLANK, false);
+
+    if (stop_after_first_frame) {
+        /* One complete frame has published by the time VCOUNT reads 160.
+         * Stop deterministically on the no-BIOS path so later runs retain a
+         * valid capture without publishing, exercising the capture_epoch
+         * discriminator rather than only capture_state. */
+        arm_emit(&builder, UINT32_C(0xEF000042)); /* SWI #0x42 */
+        arm_emit(&builder, UINT32_C(0xEAFFFFFE)); /* B . (not reached) */
+        return arm_finish(&builder);
+    }
 
     arm_set_label(&builder, ARM_LABEL_INPUT_FRAME);
     arm_load_literal(&builder, 6u, UINT32_C(0x04000130), ARM_CONDITION_AL);
@@ -423,6 +439,16 @@ static bool make_playable0_image(uint8_t image[PLAYABLE0_IMAGE_SIZE],
     arm_emit(&builder, UINT32_C(0xE12FFF1E));
 
     return arm_finish(&builder);
+}
+
+/* Five-argument wrapper keeps every existing call site and digest unchanged. */
+static bool make_playable0_image(uint8_t image[PLAYABLE0_IMAGE_SIZE],
+                                bool input_disabled, bool wrong_color,
+                                bool wrong_address, bool continuous)
+{
+    return make_playable0_image_with_boot_sp(image, input_disabled, wrong_color,
+                                             wrong_address, continuous, false,
+                                             false);
 }
 
 static void put_u16(uint8_t *image, size_t offset, uint16_t value)
@@ -673,6 +699,108 @@ static bool make_hle_cpuset_image(uint8_t image[IMAGE_SIZE])
     return true;
 }
 
+enum {
+    HLE_CPUFASTSET_MAILBOX_OFFSET = 0xC0u,
+    HLE_CPUFASTSET_CODE_OFFSET = 0x138u,
+    HLE_CPUFASTSET_DATA_OFFSET = 0x1E0u
+};
+
+/* ARM-only owned fixture: one 32-bit CpuFastSet copy and one 32-bit CpuFastSet
+ * fill through SWI 0x0C, both with a non-multiple-of-8 count of 1, verified
+ * in-guest before the five-word PASS mailbox. The count rounds up to eight
+ * words, so the guest checks destination word 0 and the rounded word 7.
+ * The instruction block and literal pool live below HLE_CPUFASTSET_DATA_OFFSET
+ * (0x1E0); the eight distinct source words occupy 0x1E0..0x1FF. This image
+ * contains no Thumb code, so the reserved THUMB_CODE_OFFSET (0x1A0) may be
+ * overlapped by the literal pool harmlessly. */
+static bool make_hle_cpufastset_image(uint8_t image[IMAGE_SIZE])
+{
+    arm_image_builder builder = { 0 };
+    const uint32_t source_words[8] = {
+        UINT32_C(0x55667788), UINT32_C(0x11223344),
+        UINT32_C(0x99AABBCC), UINT32_C(0xDDEEFF00),
+        UINT32_C(0x01234567), UINT32_C(0x89ABCDEF),
+        UINT32_C(0xFEDCBA98), UINT32_C(0x76543210)
+    };
+    const uint32_t copy_source =
+        UINT32_C(0x08000000) + HLE_CPUFASTSET_DATA_OFFSET;
+    const uint32_t fill_source = copy_source + 4u;
+    const uint32_t copy_destination = UINT32_C(0x03001000);
+    const uint32_t fill_destination = UINT32_C(0x03001040);
+    const uint32_t copy_control = UINT32_C(0x00000001); /* count 1, copy */
+    const uint32_t fill_control = UINT32_C(0x01000001); /* fill, count 1 */
+    const size_t fail_label = 0u;
+    size_t index;
+
+    memset(image, 0, IMAGE_SIZE);
+    put_direct_start_branch(image);
+    /* Redirect the entry branch to the CpuFastSet block after the mailbox. */
+    put_u32(image, ARM_ENTRY_OFFSET,
+            UINT32_C(0xEA000000) |
+                ((uint32_t)((HLE_CPUFASTSET_CODE_OFFSET - 8u) / 4u)));
+    for (index = 0u; index < 8u; ++index) {
+        put_u32(image, HLE_CPUFASTSET_DATA_OFFSET + index * 4u,
+                source_words[index]);
+    }
+
+    builder.image = image;
+    builder.cursor = HLE_CPUFASTSET_CODE_OFFSET;
+    builder.capacity = IMAGE_SIZE;
+    builder.okay = true;
+
+    /* CpuFastSet copy: r0 = ROM source, r1 = IWRAM destination, r2 = count. */
+    arm_load_literal(&builder, 0u, copy_source, ARM_CONDITION_AL);
+    arm_load_literal(&builder, 1u, copy_destination, ARM_CONDITION_AL);
+    arm_load_literal(&builder, 2u, copy_control, ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xEF0C0000)); /* SWI 0x0C CpuFastSet */
+
+    /* r3 is unspecified by the service contract, so reload the destination. */
+    arm_load_literal(&builder, 3u, copy_destination, ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xE5934000)); /* LDR r4, [r3] */
+    arm_load_literal(&builder, 5u, source_words[0], ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xE1540005)); /* CMP r4, r5 */
+    arm_branch(&builder, ARM_CONDITION_NE, fail_label, false);
+    arm_emit(&builder, UINT32_C(0xE593401C)); /* LDR r4, [r3, #28] */
+    arm_load_literal(&builder, 5u, source_words[7], ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xE1540005));
+    arm_branch(&builder, ARM_CONDITION_NE, fail_label, false);
+
+    /* CpuFastSet fill: the fixed word at 0x1E4 replicates across eight words. */
+    arm_load_literal(&builder, 0u, fill_source, ARM_CONDITION_AL);
+    arm_load_literal(&builder, 1u, fill_destination, ARM_CONDITION_AL);
+    arm_load_literal(&builder, 2u, fill_control, ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xEF0C0000));
+
+    arm_load_literal(&builder, 3u, fill_destination, ARM_CONDITION_AL);
+    arm_load_literal(&builder, 5u, source_words[1], ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xE5934000));
+    arm_emit(&builder, UINT32_C(0xE1540005));
+    arm_branch(&builder, ARM_CONDITION_NE, fail_label, false);
+    arm_emit(&builder, UINT32_C(0xE593401C));
+    arm_emit(&builder, UINT32_C(0xE1540005));
+    arm_branch(&builder, ARM_CONDITION_NE, fail_label, false);
+
+    arm_emit_unconditional_branch_to(&builder, HLE_CPUFASTSET_MAILBOX_OFFSET);
+
+    /* A mismatch never writes PASS; it holds a bounded loop for the runner. */
+    arm_set_label(&builder, fail_label);
+    arm_emit(&builder, UINT32_C(0xEAFFFFFE));
+
+    /* The literal pool is written immediately after the instruction block.
+     * Refuse assembly before arm_finish writes it if the pool would reach the
+     * fixed source words at HLE_CPUFASTSET_DATA_OFFSET. */
+    if (builder.cursor + builder.literal_count * 4u >
+        HLE_CPUFASTSET_DATA_OFFSET) {
+        return false;
+    }
+    if (!arm_finish(&builder)) {
+        return false;
+    }
+    put_arm_mailbox(image, HLE_CPUFASTSET_MAILBOX_OFFSET, UINT32_C(2),
+                    UINT32_C(4802), true);
+    return true;
+}
+
 static void make_register_arm_image(uint8_t image[IMAGE_SIZE], uint32_t value)
 {
     memset(image, 0, IMAGE_SIZE);
@@ -755,6 +883,51 @@ static bool generate_all(const char *directory, bool include_local_timer0,
         return false;
     }
     okay = write_image(directory, "owned-hle-cpuset.gba", image) && okay;
+
+    if (!make_hle_cpufastset_image(image)) {
+        fputs("instruction-image: could not assemble HLE CpuFastSet guest\n",
+              stderr);
+        return false;
+    }
+    okay = write_image(directory, "owned-hle-cpufastset.gba", image) && okay;
+
+    /* Owned input-proof guests: the enabled image draws the sampled key state,
+     * the disabled control writes the raw key but always draws neutral. Both
+     * record the System-mode boot stack pointer once for the HLE proof. */
+    if (!make_playable0_image_with_boot_sp(playable0_image, false, false, false,
+                                           true, true, false)) {
+        fputs("instruction-image: could not assemble HLE input guest\n",
+              stderr);
+        return false;
+    }
+    okay = write_image_sized(directory, "owned-hle-input.gba", playable0_image,
+                             PLAYABLE0_IMAGE_SIZE) &&
+           okay;
+    if (!make_playable0_image_with_boot_sp(playable0_image, true, false, false,
+                                           true, true, false)) {
+        fputs("instruction-image: could not assemble input-disabled HLE control\n",
+              stderr);
+        return false;
+    }
+    okay = write_image_sized(directory, "owned-hle-input-disabled.gba",
+                             playable0_image, PLAYABLE0_IMAGE_SIZE) &&
+           okay;
+
+    /* Owned capture-epoch guest: draw the full background, wait for the VBlank
+     * edge, then stop on the no-BIOS path. Runs before the stop publish a
+     * complete frame and are fresh; later stopped runs retain
+     * capture_state=VALID/captured_rows=160 but must not be fresh, so the
+     * adapter's capture_epoch advance clause is exercised, not just
+     * capture_state. */
+    if (!make_playable0_image_with_boot_sp(playable0_image, false, false, false,
+                                           false, false, true)) {
+        fputs("instruction-image: could not assemble HLE frame-stop guest\n",
+              stderr);
+        return false;
+    }
+    okay = write_image_sized(directory, "owned-hle-frame-stop.gba",
+                             playable0_image, PLAYABLE0_IMAGE_SIZE) &&
+           okay;
 
     make_exception_image(image, UINT32_C(0xE7F000F0));
     /* ARM ARM DDI0100I A3.16.5: architecturally undefined encoding. */

@@ -71,6 +71,13 @@ if(DEFINED GBL_CONTROL_HLE_CPUSET_IMAGE AND
   get_filename_component(GBL_CONTROL_HLE_CPUSET_IMAGE
     "${GBL_CONTROL_HLE_CPUSET_IMAGE}" ABSOLUTE)
 endif()
+set(hle_cpufastset_control_supplied FALSE)
+if(DEFINED GBL_CONTROL_HLE_CPUFASTSET_IMAGE AND
+    NOT "${GBL_CONTROL_HLE_CPUFASTSET_IMAGE}" STREQUAL "")
+  set(hle_cpufastset_control_supplied TRUE)
+  get_filename_component(GBL_CONTROL_HLE_CPUFASTSET_IMAGE
+    "${GBL_CONTROL_HLE_CPUFASTSET_IMAGE}" ABSOLUTE)
+endif()
 if(timer0_control_pass_supplied)
   if(NOT DEFINED GBL_CONTROL_TIMER0_GENERATOR_COMPILER OR
       "${GBL_CONTROL_TIMER0_GENERATOR_COMPILER}" STREQUAL "")
@@ -216,6 +223,9 @@ if(NOT DEFINED GBL_CONTROL_MANIFEST OR "${GBL_CONTROL_MANIFEST}" STREQUAL "")
   if(hle_cpuset_control_supplied)
     list(APPEND control_ids synthetic-control-hle-cpuset)
   endif()
+  if(hle_cpufastset_control_supplied)
+    list(APPEND control_ids synthetic-control-hle-cpufastset)
+  endif()
   foreach(control_id IN LISTS control_ids)
     set(control_channel_member "")
     set(control_license
@@ -302,6 +312,10 @@ if(NOT DEFINED GBL_CONTROL_MANIFEST OR "${GBL_CONTROL_MANIFEST}" STREQUAL "")
     elseif(control_id STREQUAL "synthetic-control-hle-cpuset")
       set(control_image "${GBL_CONTROL_HLE_CPUSET_IMAGE}")
       set(control_source_path "generated/fixtures/owned-hle-cpuset.gba")
+      set(control_bios "none")
+    elseif(control_id STREQUAL "synthetic-control-hle-cpufastset")
+      set(control_image "${GBL_CONTROL_HLE_CPUFASTSET_IMAGE}")
+      set(control_source_path "generated/fixtures/owned-hle-cpufastset.gba")
       set(control_bios "none")
     else()
       set(control_image "${GBL_CONTROL_ZERO_CASE_IMAGE}")
@@ -484,6 +498,10 @@ endif()
 if(hle_cpuset_control_supplied)
   list(APPEND control_checks
     "synthetic-control-hle-cpuset|${GBL_CONTROL_HLE_CPUSET_IMAGE}")
+endif()
+if(hle_cpufastset_control_supplied)
+  list(APPEND control_checks
+    "synthetic-control-hle-cpufastset|${GBL_CONTROL_HLE_CPUFASTSET_IMAGE}")
 endif()
 if(DEFINED GBL_CONTROL_REGISTER_ARM_ZERO_IMAGE AND
     NOT "${GBL_CONTROL_REGISTER_ARM_ZERO_IMAGE}" STREQUAL "")

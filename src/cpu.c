@@ -49,6 +49,19 @@
 
 /* Documented register effect: a successful CpuSet leaves r3 at 0x170. */
 #define GBL_HLE_CPUSET_R3_RESULT UINT32_C(0x170)
+
+/* CpuFastSet control word (GBA BIOS Reference, secondary-source-qualified):
+ * bits 0-20 word count, bit 24 fixed-source fill. There is no bit-26 datasize
+ * bit: every unit is 32-bit. GBA rounds the count up to a multiple of eight
+ * words, so a copy/fill may overshoot the destination by up to seven words.
+ * All other bits are ignored. */
+#define GBL_HLE_CPUFASTSET_COUNT_MASK UINT32_C(0x001FFFFF)
+#define GBL_HLE_CPUFASTSET_FILL_BIT UINT32_C(0x01000000)
+
+/* The BIOS/unused region lies below 0x02000000; CpuFastSet refuses a source
+ * range whose start or rounded 32-bit-wrapped end lies there (project-selected
+ * terminal guard). */
+#define GBL_HLE_CPUFASTSET_GUARD_BASE UINT32_C(0x02000000)
 #define GBL_CPU_STATUS_EFFECT_MAX 1u
 #define GBL_CPU_TRACE_UNIT_RECORD_MAX \
     (1u + GBL_CPU_DATA_SLOT_MAX + GBL_CPU_FETCH_SLOT_MAX)
@@ -93,7 +106,9 @@ typedef enum gbl_cpu_unit_kind {
     GBL_CPU_UNIT_UNDEFINED,
     GBL_CPU_UNIT_EXCEPTION,
     GBL_CPU_UNIT_HLE_SWI,
-    GBL_CPU_UNIT_HLE_STOP
+    GBL_CPU_UNIT_HLE_STOP,
+    GBL_CPU_UNIT_HLE_IRQ,
+    GBL_CPU_UNIT_HLE_IRQ_RETURN
 } gbl_cpu_unit_kind;
 
 typedef enum gbl_cpu_data_operation {
@@ -136,15 +151,46 @@ typedef enum gbl_cpu_pc_read_context {
     GBL_CPU_PC_READ_THUMB_ALIGNED_ADDRESS = 3
 } gbl_cpu_pc_read_context;
 
+/* Registry planner tags. `cpuset` and `cpufastset` name the implemented memory
+ * SWI planners, `irq` names the asynchronous boundary planner, `halt` names the
+ * Halt SWI planner, and `none` marks a registered-but-unimplemented service,
+ * which takes a named terminal stop instead of a real planner. The lowercase
+ * aliases let the registry tag token-paste to an enum value. */
+typedef enum gbl_hle_planner {
+    GBL_HLE_PLANNER_NONE = 0,
+    GBL_HLE_PLANNER_CPUSET = 1,
+    GBL_HLE_PLANNER_IRQ = 2,
+    GBL_HLE_PLANNER_HALT = 3,
+    GBL_HLE_PLANNER_INTRWAIT = 4,
+    GBL_HLE_PLANNER_VBLANKINTRWAIT = 5,
+    GBL_HLE_PLANNER_CPUFASTSET = 6
+} gbl_hle_planner;
+
+#define GBL_HLE_PLANNER_none GBL_HLE_PLANNER_NONE
+#define GBL_HLE_PLANNER_cpuset GBL_HLE_PLANNER_CPUSET
+#define GBL_HLE_PLANNER_irq GBL_HLE_PLANNER_IRQ
+#define GBL_HLE_PLANNER_halt GBL_HLE_PLANNER_HALT
+#define GBL_HLE_PLANNER_intrwait GBL_HLE_PLANNER_INTRWAIT
+#define GBL_HLE_PLANNER_vblankintrwait GBL_HLE_PLANNER_VBLANKINTRWAIT
+#define GBL_HLE_PLANNER_cpufastset GBL_HLE_PLANNER_CPUFASTSET
+
 /* CpuSet plan: decoded control word plus the source/destination registers.
  * Filled at decode (plan) time so the guard and cycle policy are decided
  * before any memory effect; embedded in the ephemeral unit. */
 typedef struct gbl_hle_plan {
+    gbl_hle_planner planner;
     uint32_t source_address;
     uint32_t destination_address;
     uint32_t count;
     uint8_t unit_width;
     bool fill;
+    /* IntrWait/VBlankIntrWait wait plan: the serviced bit mask, the flag-word
+     * value to write at entry (discard/immediate clear), whether to write it,
+     * and whether the already-matched r0=0 case returns without waiting. */
+    uint16_t wait_flags;
+    uint16_t flag_word_after;
+    bool wait_write;
+    bool wait_immediate;
 } gbl_hle_plan;
 
 /* One ephemeral decode is used both to preflight this unit and to execute it. */
@@ -177,6 +223,10 @@ typedef struct gbl_cpu_unit {
     gbl_hle_plan hle_plan;
     gbl_cpu_stop_reason hle_stop_reason;
     uint64_t hle_internal_cycles;
+    /* IRQ trampoline bookkeeping carried from the entry planner to the entry
+     * commit (and from the return planner to the return commit). */
+    uint32_t hle_irq_frame_base;
+    uint32_t hle_irq_return_address;
     uint32_t fetch_address[GBL_CPU_FETCH_SLOT_MAX];
     uint32_t fetch_result_addend[GBL_CPU_FETCH_SLOT_MAX];
     gbl_bus_access_class fetch_class[GBL_CPU_FETCH_SLOT_MAX];
@@ -2521,18 +2571,36 @@ static bool gbl_cpu_prepare_thumb_multiple_transfer(
 
 /* Closed-registry lookup: returns the mask bit for a service number, or 0 when
  * the service is not registered. The registry is the only source of service
- * numbers; an unknown SWI never maps to a bit. */
+ * numbers; an unknown SWI never maps to a bit. An `irq` row carries
+ * GBL_HLE_NO_SWI and is skipped. */
 static uint32_t gbl_cpu_hle_service_mask(uint32_t service)
 {
     uint32_t mask = 0u;
 
-#define GBL_HLE_SERVICE_LOOKUP(name, swi, service_mask) \
-    if (service == (uint32_t)(swi)) {                   \
-        mask = (uint32_t)(service_mask);                \
+#define GBL_HLE_SERVICE_LOOKUP(name, kind, swi, service_mask, planner) \
+    if ((uint32_t)(swi) != GBL_HLE_NO_SWI &&                           \
+        service == (uint32_t)(swi)) {                                  \
+        mask = (uint32_t)(service_mask);                               \
     }
     GBL_HLE_SERVICE_TABLE(GBL_HLE_SERVICE_LOOKUP)
 #undef GBL_HLE_SERVICE_LOOKUP
     return mask;
+}
+
+/* The planner tag for a registered service. Only a registered SWI resolves;
+ * every other service reports `none`. */
+static gbl_hle_planner gbl_cpu_hle_service_planner(uint32_t service)
+{
+    gbl_hle_planner planner = GBL_HLE_PLANNER_NONE;
+
+#define GBL_HLE_PLANNER_LOOKUP(name, kind, swi, service_mask, tag) \
+    if ((uint32_t)(swi) != GBL_HLE_NO_SWI &&                       \
+        service == (uint32_t)(swi)) {                              \
+        planner = GBL_HLE_PLANNER_##tag;                           \
+    }
+    GBL_HLE_SERVICE_TABLE(GBL_HLE_PLANNER_LOOKUP)
+#undef GBL_HLE_PLANNER_LOOKUP
+    return planner;
 }
 
 /* Plan the CpuSet transfer from the current registers. The guard and cycle
@@ -2544,6 +2612,7 @@ static bool gbl_cpu_hle_plan_cpuset(gbl_machine *machine,
 {
     const gbl_cpu_state *cpu = &machine->cpu;
     gbl_hle_plan *plan = &unit->hle_plan;
+    plan->planner = GBL_HLE_PLANNER_CPUSET;
     const uint32_t source = gbl_cpu_read_register(
         cpu, (uint8_t)0u, unit->instruction_address,
         GBL_CPU_PC_READ_NORMAL);
@@ -2621,9 +2690,470 @@ static bool gbl_cpu_hle_plan_cpuset(gbl_machine *machine,
     return true;
 }
 
+/* Plan the CpuFastSet transfer from the current registers. The decode is
+ * deliberately unlike CpuSet: always 32-bit, a 21-bit word count, bit 24 fill,
+ * no bit-26 datasize bit, and the count rounds up to a multiple of eight words.
+ * The guard and cycle policy are decided here, before any memory effect.
+ * Returns false only on an internal capacity failure. */
+static bool gbl_cpu_hle_plan_cpufastset(gbl_machine *machine,
+                                        gbl_cpu_unit *unit)
+{
+    const gbl_cpu_state *cpu = &machine->cpu;
+    gbl_hle_plan *plan = &unit->hle_plan;
+    plan->planner = GBL_HLE_PLANNER_CPUFASTSET;
+    const uint32_t source = gbl_cpu_read_register(
+        cpu, (uint8_t)0u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    const uint32_t destination = gbl_cpu_read_register(
+        cpu, (uint8_t)1u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    const uint32_t control = gbl_cpu_read_register(
+        cpu, (uint8_t)2u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    const uint32_t count = control & GBL_HLE_CPUFASTSET_COUNT_MASK;
+    const bool fill = (control & GBL_HLE_CPUFASTSET_FILL_BIT) != 0u;
+    const uint32_t rounded = (count + UINT32_C(7)) & ~UINT32_C(7);
+    const uint32_t source_span =
+        fill ? UINT32_C(4) : rounded * UINT32_C(4);
+    const uint32_t source_end = source + source_span;
+
+    plan->source_address = source;
+    plan->destination_address = destination;
+    plan->count = rounded;
+    plan->unit_width = (uint8_t)GBL_CPU_WORD_WIDTH;
+    plan->fill = fill;
+
+    /* Count 0 aborts, and a source start or rounded 32-bit-wrapped end in the
+     * BIOS/unused region is refused. Both are a named terminal stop that sets
+     * Z and writes nothing; no cycles are charged. */
+    if (count == 0u || source < GBL_HLE_CPUFASTSET_GUARD_BASE ||
+        source_end < GBL_HLE_CPUFASTSET_GUARD_BASE) {
+        unit->kind = GBL_CPU_UNIT_HLE_STOP;
+        unit->hle_stop_reason = GBL_CPU_STOP_HLE_CPUFASTSET_GUARD;
+        return gbl_cpu_add_status_effect(unit, GBL_CPU_CPSR_Z,
+                                         GBL_CPU_CPSR_Z);
+    }
+
+    unit->hle_internal_cycles =
+        GBL_HLE_DISPATCH_CYCLES +
+        (uint64_t)rounded * GBL_HLE_CYCLES_PER_WORD;
+
+    /* Register policy: r0/r1 advance to the rounded end (fill advances r0 by
+     * the single fixed word), r2 is preserved, and r3 is unspecified (emit no
+     * effect). Caller flags are preserved. */
+    {
+        const uint32_t source_advance =
+            fill ? UINT32_C(4) : rounded * UINT32_C(4);
+        const uint32_t destination_advance = rounded * UINT32_C(4);
+
+        if (!gbl_cpu_add_literal_register_effect(
+                unit, (uint8_t)0u, cpu->cpsr, source + source_advance) ||
+            !gbl_cpu_add_literal_register_effect(
+                unit, (uint8_t)1u, cpu->cpsr,
+                destination + destination_advance)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Plan the Halt service: tag the unit, charge the fixed dispatch, and let the
+ * normal sequential fetch retire the SWI. It reads no guest registers and
+ * schedules no memory or register effects; the power-state transition happens
+ * at commit time in gbl_cpu_hle_swi_execute_halt. */
+static bool gbl_cpu_hle_plan_halt(gbl_machine *machine, gbl_cpu_unit *unit)
+{
+    gbl_hle_plan *plan = &unit->hle_plan;
+
+    (void)machine;
+    plan->planner = GBL_HLE_PLANNER_HALT;
+    unit->hle_internal_cycles = GBL_HLE_DISPATCH_CYCLES;
+    return true;
+}
+
+/* The guest handler pointer is the 32-bit word at IWRAM 0x03007FFC. It is
+ * read directly, not through the bus, because the fixed entry cost covers the
+ * pointer read (project-selected; the pointer is guest-controlled input). */
+static uint32_t gbl_cpu_hle_handler_word(const gbl_machine *machine)
+{
+    const size_t offset = (size_t)(GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS -
+                                   UINT32_C(0x03000000));
+
+    return (uint32_t)machine->iwram[offset] |
+           ((uint32_t)machine->iwram[offset + 1u] << 8u) |
+           ((uint32_t)machine->iwram[offset + 2u] << 16u) |
+           ((uint32_t)machine->iwram[offset + 3u] << 24u);
+}
+
+/* The guest-owned 16-bit IntrWait flag word at IWRAM 0x03007FF8. It is read and
+ * written directly, not through the bus, because the wait effects are
+ * non-timing and the flag word is plain IWRAM. The offset derives from the
+ * pinned boot constant so the boot-state clear, the planner, and the completion
+ * cannot drift. Only the low two bytes are touched: the upper two bytes of the
+ * 32-bit IWRAM word are preserved (project-selected 16-bit contract). */
+static uint16_t gbl_cpu_hle_flag_word(const gbl_machine *machine)
+{
+    const size_t offset = (size_t)(GBL_HLE_BOOT_FLAG_WORD_ADDRESS -
+                                   UINT32_C(0x03000000));
+
+    return (uint16_t)((uint16_t)machine->iwram[offset] |
+                      ((uint16_t)machine->iwram[offset + 1u] << 8u));
+}
+
+static void gbl_cpu_hle_write_flag_word(gbl_machine *machine, uint16_t value)
+{
+    (void)gbl_bus_project_write_lane(
+        machine, GBL_HLE_BOOT_FLAG_WORD_ADDRESS,
+        (uint8_t)(value & UINT16_C(0x00FF)), (uint8_t)GBL_CPU_HALF_WIDTH);
+    (void)gbl_bus_project_write_lane(
+        machine, GBL_HLE_BOOT_FLAG_WORD_ADDRESS + UINT32_C(1),
+        (uint8_t)(value >> 8u), (uint8_t)GBL_CPU_HALF_WIDTH);
+}
+
+/* Plan the IntrWait service (and VBlankIntrWait as IntrWait(1,1)). Everything
+ * the commit needs is decided here without mutating the machine: the serviced
+ * bit mask, the flag-word value to clear before waiting, whether the r0=0
+ * already-matched case returns immediately, and the 16-bit IME=1 data slot.
+ * VBlankIntrWait ignores r0/r1 and uses discard=1, flags=1. */
+static bool gbl_cpu_hle_plan_intrwait(gbl_machine *machine,
+                                      gbl_cpu_unit *unit, bool vblank)
+{
+    const gbl_cpu_state *cpu = &machine->cpu;
+    gbl_hle_plan *plan = &unit->hle_plan;
+    uint32_t discard;
+    uint16_t flags;
+    uint16_t flag_word;
+    bool immediate;
+
+    if (vblank) {
+        discard = 1u;
+        flags = UINT16_C(1);
+    } else {
+        discard = gbl_cpu_read_register(cpu, (uint8_t)0u,
+                                        unit->instruction_address,
+                                        GBL_CPU_PC_READ_NORMAL);
+        flags = (uint16_t)(gbl_cpu_read_register(
+                               cpu, (uint8_t)1u, unit->instruction_address,
+                               GBL_CPU_PC_READ_NORMAL) &
+                           UINT16_C(0x3FFF));
+    }
+    flag_word = gbl_cpu_hle_flag_word(machine);
+    immediate = discard == 0u && (flag_word & flags) != 0u;
+    plan->planner = vblank ? GBL_HLE_PLANNER_VBLANKINTRWAIT
+                           : GBL_HLE_PLANNER_INTRWAIT;
+    plan->wait_flags = flags;
+    plan->wait_write = discard != 0u || immediate;
+    plan->flag_word_after = (uint16_t)(
+        flag_word & (uint16_t)~(plan->wait_write ? flags : 0u));
+    plan->wait_immediate = immediate;
+    /* IME=1 is a data-slot write, never a direct machine assignment: the time
+     * preview compares interrupt_master_enable. */
+    if (!gbl_cpu_add_data_write_slot(unit, UINT32_C(0x04000208), 2u, 1u)) {
+        return false;
+    }
+    unit->hle_internal_cycles = GBL_HLE_DISPATCH_CYCLES;
+    return true;
+}
+
+/* Validate a 24-byte IRQ frame span starting at `frame_base`. The frame must be
+ * 4-aligned and lie entirely in EWRAM or IWRAM. An IWRAM frame is additionally
+ * rejected when any physical byte intersects the reserved tail
+ * [0x7FF4, 0x7FFF] (the readable sentinel 0x7FF4, the flag word 0x7FF8, and
+ * the handler pointer 0x7FFC). The bus mirrors IWRAM every 0x8000, so masking
+ * the address with 0x7FFF covers mirrored stack addresses such as 0x03FFFFFC;
+ * checking only the endpoint regions would let a guest-chosen SP_irq overwrite
+ * the flag word or the next dispatch target. EWRAM has no reserved words. */
+static bool gbl_cpu_hle_irq_frame_span_valid(uint32_t frame_base)
+{
+    const gbl_bus_region base_region =
+        gbl_bus_region_for_address(frame_base);
+    const gbl_bus_region end_region =
+        gbl_bus_region_for_address(frame_base + UINT32_C(20));
+    const uint32_t physical = frame_base & UINT32_C(0x7FFF);
+
+    if ((frame_base & UINT32_C(3)) != 0u) {
+        return false;
+    }
+    if ((base_region != GBL_BUS_REGION_EWRAM &&
+         base_region != GBL_BUS_REGION_IWRAM) ||
+        (end_region != GBL_BUS_REGION_EWRAM &&
+         end_region != GBL_BUS_REGION_IWRAM)) {
+        return false;
+    }
+    if (base_region == GBL_BUS_REGION_IWRAM &&
+        physical + UINT32_C(24) >
+            GBL_HLE_IRQ_RETURN_SENTINEL - UINT32_C(0x03000000)) {
+        return false;
+    }
+    return true;
+}
+
+/* A single handler-visible IRQ stack word must be 4-aligned and in EWRAM or
+ * IWRAM. The epilogue applies this to the live SP_irq so a handler that moves
+ * the IRQ stack onto BIOS, I/O, or unmapped space stops with a named IRQ
+ * reason instead of reading open-bus bytes. The reserved-tail rule belongs to
+ * the frame span (above); a handler may legitimately leave SP_irq on the tail
+ * boundary after popping an allowed frame. */
+static bool gbl_cpu_hle_irq_stack_word_valid(uint32_t address)
+{
+    const gbl_bus_region region = gbl_bus_region_for_address(address);
+
+    return (address & UINT32_C(3)) == 0u &&
+           (region == GBL_BUS_REGION_EWRAM || region == GBL_BUS_REGION_IWRAM);
+}
+
+static bool gbl_cpu_hle_fetch_region_valid(gbl_bus_region region)
+{
+    return region == GBL_BUS_REGION_EWRAM || region == GBL_BUS_REGION_IWRAM ||
+           region == GBL_BUS_REGION_ROM;
+}
+
+/* Classify the guest-controlled handler pointer word into a validated ARM fetch
+ * address or a named terminal stop. Zero, BIOS, I/O, unaligned, unmapped, and
+ * ROM-tail pointers are refused before any fetch or write, so a hostile word
+ * never executes open-bus bytes or jumps to 0x0. Bit 0 is cleared to force ARM
+ * (it is never a Thumb selector); a set bit 1 is an unaligned refusal. The
+ * handler and its +4 refill word must both land in a fetchable region, and a
+ * ROM pointer must sit inside the loaded image for the full 8-byte refill. */
+static uint32_t gbl_cpu_hle_validate_handler(const gbl_machine *machine,
+                                             uint32_t handler_word,
+                                             gbl_cpu_stop_reason *reason)
+{
+    uint32_t handler;
+    uint32_t second_handler;
+    gbl_bus_region handler_region;
+    gbl_bus_region second_region;
+    uint64_t rom_end;
+
+    if (handler_word == 0u) {
+        *reason = GBL_CPU_STOP_HLE_IRQ_HANDLER_ZERO;
+        return 0u;
+    }
+    handler = handler_word & ~UINT32_C(1);
+    if ((handler & UINT32_C(2)) != 0u) {
+        *reason = GBL_CPU_STOP_HLE_IRQ_HANDLER_UNALIGNED;
+        return 0u;
+    }
+    if (!gbl_cpu_address_add(handler, UINT32_C(4), &second_handler)) {
+        *reason = GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED;
+        return 0u;
+    }
+    handler_region = gbl_bus_region_for_address(handler);
+    second_region = gbl_bus_region_for_address(second_handler);
+    if (handler_region == GBL_BUS_REGION_BIOS ||
+        second_region == GBL_BUS_REGION_BIOS) {
+        *reason = GBL_CPU_STOP_HLE_IRQ_HANDLER_BIOS;
+        return 0u;
+    }
+    if (handler_region == GBL_BUS_REGION_IO ||
+        second_region == GBL_BUS_REGION_IO) {
+        *reason = GBL_CPU_STOP_HLE_IRQ_HANDLER_IO;
+        return 0u;
+    }
+    if (!gbl_cpu_hle_fetch_region_valid(handler_region) ||
+        !gbl_cpu_hle_fetch_region_valid(second_region)) {
+        *reason = GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED;
+        return 0u;
+    }
+    if (handler_region == GBL_BUS_REGION_ROM ||
+        second_region == GBL_BUS_REGION_ROM) {
+        rom_end = UINT64_C(0x08000000) + (uint64_t)machine->rom_length;
+        if ((uint64_t)handler + UINT64_C(8) > rom_end) {
+            *reason = GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED;
+            return 0u;
+        }
+    }
+    *reason = GBL_CPU_STOP_NONE;
+    return handler;
+}
+
+/* Plan the HLE IRQ trampoline entry at the instruction boundary. Every value,
+ * guard decision, and cycle cost is decided here, before any memory effect: a
+ * re-entrant entry, an invalid handler pointer, or an invalid IRQ stack span
+ * becomes a named terminal stop that schedules no fetch and no write. The frame
+ * is the BIOS-specified {r0-r3, r12, lr} shape; r4-r11 are not saved. The LR
+ * slot holds the return sentinel (the interrupted return address is kept in a
+ * machine field) so every documented handler return form lands on the sentinel. */
+static bool gbl_cpu_plan_hle_irq_entry(gbl_machine *machine,
+                                       gbl_cpu_unit *unit,
+                                       uint32_t next_instruction_address)
+{
+    const gbl_cpu_state *cpu = &machine->cpu;
+    gbl_cpu_stop_reason handler_reason = GBL_CPU_STOP_NONE;
+    uint32_t handler;
+    uint32_t second_handler;
+    uint32_t sp_irq;
+    uint32_t frame_base;
+    uint32_t return_address;
+
+    /* Refuse a re-entrant entry before reading the pointer or touching the
+     * stack: the single trampoline frame and SPSR_irq/LR_irq must survive. */
+    if (cpu->irq_trampoline_active) {
+        unit->kind = GBL_CPU_UNIT_HLE_STOP;
+        unit->hle_stop_reason = GBL_CPU_STOP_HLE_IRQ_NESTED;
+        return true;
+    }
+    handler = gbl_cpu_hle_validate_handler(machine,
+                                           gbl_cpu_hle_handler_word(machine),
+                                           &handler_reason);
+    if (handler == 0u) {
+        unit->kind = GBL_CPU_UNIT_HLE_STOP;
+        unit->hle_stop_reason = handler_reason;
+        return true;
+    }
+    second_handler = handler + UINT32_C(4);
+
+    sp_irq = cpu->irq_r13_14[0];
+    if ((sp_irq & UINT32_C(3)) != 0u || sp_irq < UINT32_C(24)) {
+        unit->kind = GBL_CPU_UNIT_HLE_STOP;
+        unit->hle_stop_reason = GBL_CPU_STOP_HLE_IRQ_STACK_INVALID;
+        return true;
+    }
+    frame_base = sp_irq - UINT32_C(24);
+    if (!gbl_cpu_hle_irq_frame_span_valid(frame_base) ||
+        !gbl_cpu_address_add(next_instruction_address, UINT32_C(4),
+                             &return_address)) {
+        unit->kind = GBL_CPU_UNIT_HLE_STOP;
+        unit->hle_stop_reason = GBL_CPU_STOP_HLE_IRQ_STACK_INVALID;
+        return true;
+    }
+
+    {
+        const uint32_t r0 = gbl_cpu_read_register(
+            cpu, (uint8_t)0u, next_instruction_address,
+            GBL_CPU_PC_READ_NORMAL);
+        const uint32_t r1 = gbl_cpu_read_register(
+            cpu, (uint8_t)1u, next_instruction_address,
+            GBL_CPU_PC_READ_NORMAL);
+        const uint32_t r2 = gbl_cpu_read_register(
+            cpu, (uint8_t)2u, next_instruction_address,
+            GBL_CPU_PC_READ_NORMAL);
+        const uint32_t r3 = gbl_cpu_read_register(
+            cpu, (uint8_t)3u, next_instruction_address,
+            GBL_CPU_PC_READ_NORMAL);
+        const uint32_t r12 = gbl_cpu_read_register(
+            cpu, (uint8_t)12u, next_instruction_address,
+            GBL_CPU_PC_READ_NORMAL);
+
+        if (!gbl_cpu_add_data_write_slot(unit, frame_base + UINT32_C(0), 4u,
+                                         r0) ||
+            !gbl_cpu_add_data_write_slot(unit, frame_base + UINT32_C(4), 4u,
+                                         r1) ||
+            !gbl_cpu_add_data_write_slot(unit, frame_base + UINT32_C(8), 4u,
+                                         r2) ||
+            !gbl_cpu_add_data_write_slot(unit, frame_base + UINT32_C(12), 4u,
+                                         r3) ||
+            !gbl_cpu_add_data_write_slot(unit, frame_base + UINT32_C(16), 4u,
+                                         r12) ||
+            !gbl_cpu_add_data_write_slot(unit, frame_base + UINT32_C(20), 4u,
+                                         GBL_HLE_IRQ_RETURN_SENTINEL)) {
+            return false;
+        }
+    }
+
+    /* The sentinel occupies the frame's LR slot so a handler that returns by
+     * popping the entry frame directly (`LDMFD sp!, {...,pc}`) also lands on
+     * the sentinel instead of the interrupted return address. The real return
+     * address and the frame base travel with the unit and are committed as
+     * machine state by the entry unit. */
+    unit->hle_irq_frame_base = frame_base;
+    unit->hle_irq_return_address = return_address;
+    unit->kind = GBL_CPU_UNIT_HLE_IRQ;
+    unit->asynchronous = true;
+    unit->internal_cycles = (uint8_t)1u;
+    unit->fetch_count = (uint8_t)GBL_CPU_FETCH_SLOT_MAX;
+    unit->fetch_width = (uint8_t)GBL_CPU_WORD_WIDTH;
+    unit->fetch_address[0] = handler;
+    unit->fetch_address[1] = second_handler;
+    unit->fetch_class[0] = GBL_BUS_CLASS_NONSEQUENTIAL;
+    unit->fetch_class[1] = GBL_BUS_CLASS_SEQUENTIAL;
+    return gbl_cpu_refresh_cycle_cost(unit);
+}
+
+/* Commit the IRQ mode switch imperatively. The unit pipeline allows only one
+ * status effect, and the entry needs both SPSR_irq <- CPSR and CPSR <- IRQ|I;
+ * the frame words are already written by the generic data-slot path. */
+static bool gbl_cpu_hle_irq_execute_entry(gbl_machine *machine,
+                                          const gbl_cpu_unit *unit)
+{
+    gbl_cpu_state *cpu = &machine->cpu;
+    const uint32_t saved_cpsr = cpu->cpsr;
+    uint32_t next_cpsr;
+
+    cpu->spsr[1] = saved_cpsr;
+    next_cpsr = saved_cpsr & ~(GBL_CPU_CPSR_T | GBL_CPU_CPSR_MODE_MASK);
+    next_cpsr |= GBL_CPU_MODE_IRQ | GBL_CPU_CPSR_I;
+    cpu->cpsr = next_cpsr;
+    cpu->irq_r13_14[0] = cpu->irq_r13_14[0] - UINT32_C(24);
+    cpu->irq_r13_14[1] = GBL_HLE_IRQ_RETURN_SENTINEL;
+    cpu->irq_frame_base = unit->hle_irq_frame_base;
+    cpu->irq_return_address = unit->hle_irq_return_address;
+    cpu->irq_trampoline_active = true;
+    return true;
+}
+
+/* Plan the sentinel epilogue. The frame is read from the frame base recorded by
+ * the entry unit, not from the handler-controlled SP_irq, so a handler that
+ * moves SP (or pops the entry frame directly, advancing SP past it) cannot
+ * redirect the reads. The live SP_irq is still validated for alignment and
+ * region first: a handler that leaves it unaligned or outside EWRAM/IWRAM stops
+ * with the named IRQ stack reason instead of resuming with a corrupted stack.
+ * Every register effect pins the IRQ bank literally: `SUBS PC, LR, #4` restores
+ * CPSR from SPSR_irq before the sentinel gate fires, so the machine's CPSR mode
+ * is not IRQ at plan time. The single status effect writes the saved SPSR_irq
+ * value into CPSR (the helper's UINT8_MAX index). */
+static bool gbl_cpu_plan_hle_irq_return(gbl_machine *machine,
+                                        gbl_cpu_unit *unit)
+{
+    const gbl_cpu_state *cpu = &machine->cpu;
+    const uint32_t sp_irq = cpu->irq_r13_14[0];
+    const uint32_t frame_base = cpu->irq_frame_base;
+    uint8_t index;
+
+    if (!gbl_cpu_hle_irq_stack_word_valid(sp_irq) ||
+        !gbl_cpu_hle_irq_frame_span_valid(frame_base)) {
+        unit->kind = GBL_CPU_UNIT_HLE_STOP;
+        unit->hle_stop_reason = GBL_CPU_STOP_HLE_IRQ_STACK_INVALID;
+        return true;
+    }
+    for (index = 0u; index < 6u; ++index) {
+        uint8_t result_index;
+
+        if (!gbl_cpu_add_data_read_slot(
+                unit, frame_base + (uint32_t)index * UINT32_C(4),
+                (uint8_t)GBL_CPU_WORD_WIDTH, 0u, false, &result_index)) {
+            return false;
+        }
+    }
+    for (index = 0u; index < 4u; ++index) {
+        if (!gbl_cpu_add_result_register_effect(unit, index, GBL_CPU_MODE_IRQ,
+                                                index)) {
+            return false;
+        }
+    }
+    if (!gbl_cpu_add_result_register_effect(unit, (uint8_t)12u,
+                                            GBL_CPU_MODE_IRQ, (uint8_t)4u) ||
+        !gbl_cpu_add_literal_register_effect(unit, (uint8_t)14u,
+                                             GBL_CPU_MODE_IRQ,
+                                             cpu->irq_return_address) ||
+        !gbl_cpu_add_literal_register_effect(unit, (uint8_t)13u,
+                                             GBL_CPU_MODE_IRQ,
+                                             frame_base + UINT32_C(24)) ||
+        !gbl_cpu_add_status_effect(unit, UINT32_MAX, cpu->spsr[1])) {
+        return false;
+    }
+    unit->hle_irq_return_address = cpu->irq_return_address;
+    unit->kind = GBL_CPU_UNIT_HLE_IRQ_RETURN;
+    unit->asynchronous = true;
+    unit->fetch_count = 0u;
+    unit->fetch_width = (uint8_t)GBL_CPU_WORD_WIDTH;
+    return gbl_cpu_refresh_cycle_cost(unit);
+}
+
 /* Decode-time SWI dispatch. Mask 0 keeps the exact no-BIOS exception path; a
- * registered service schedules a normal sequential HLE unit (no SVC entry, no
- * vector 8); any other service is a terminal HLE stop. */
+ * registered service runs its planner tag: `cpuset` schedules a normal
+ * sequential HLE unit (no SVC entry, no vector 8), and `none` takes a named
+ * terminal stop. Any other service is a terminal HLE stop. */
 static bool gbl_cpu_dispatch_swi(gbl_machine *machine, gbl_cpu_unit *unit,
                                  uint32_t service, uint32_t next_fetch_address,
                                  bool thumb)
@@ -2635,18 +3165,85 @@ static bool gbl_cpu_dispatch_swi(gbl_machine *machine, gbl_cpu_unit *unit,
     }
     if (service_mask != 0u &&
         (machine->hle_service_mask & service_mask) != 0u) {
-        unit->kind = GBL_CPU_UNIT_HLE_SWI;
-        if (!gbl_cpu_hle_plan_cpuset(machine, unit)) {
-            unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+        switch (gbl_cpu_hle_service_planner(service)) {
+        case GBL_HLE_PLANNER_CPUSET:
+            unit->kind = GBL_CPU_UNIT_HLE_SWI;
+            if (!gbl_cpu_hle_plan_cpuset(machine, unit)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+                return true;
+            }
+            /* A tripped guard is planned as a terminal HLE stop with no
+             * fetch. */
+            if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
+                !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
+                                                   thumb)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+            }
+            return true;
+        case GBL_HLE_PLANNER_CPUFASTSET:
+            unit->kind = GBL_CPU_UNIT_HLE_SWI;
+            if (!gbl_cpu_hle_plan_cpufastset(machine, unit)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+                return true;
+            }
+            /* A tripped guard is planned as a terminal HLE stop with no
+             * fetch. */
+            if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
+                !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
+                                                   thumb)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+            }
+            return true;
+        case GBL_HLE_PLANNER_HALT:
+            unit->kind = GBL_CPU_UNIT_HLE_SWI;
+            if (!gbl_cpu_hle_plan_halt(machine, unit)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+                return true;
+            }
+            /* A tripped guard is planned as a terminal HLE stop with no
+             * fetch. */
+            if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
+                !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
+                                                   thumb)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+            }
+            return true;
+        case GBL_HLE_PLANNER_INTRWAIT:
+            unit->kind = GBL_CPU_UNIT_HLE_SWI;
+            if (!gbl_cpu_hle_plan_intrwait(machine, unit, false)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+                return true;
+            }
+            /* A tripped guard is planned as a terminal HLE stop with no
+             * fetch. */
+            if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
+                !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
+                                                   thumb)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+            }
+            return true;
+        case GBL_HLE_PLANNER_VBLANKINTRWAIT:
+            unit->kind = GBL_CPU_UNIT_HLE_SWI;
+            if (!gbl_cpu_hle_plan_intrwait(machine, unit, true)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+                return true;
+            }
+            /* A tripped guard is planned as a terminal HLE stop with no
+             * fetch. */
+            if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
+                !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
+                                                   thumb)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+            }
+            return true;
+        case GBL_HLE_PLANNER_NONE:
+        default:
+            /* Registered but unimplemented: a named terminal stop, never
+             * CpuSet count, bit-26, or r3 semantics. */
+            unit->kind = GBL_CPU_UNIT_HLE_STOP;
+            unit->hle_stop_reason = GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED;
             return true;
         }
-        /* A tripped guard is planned as a terminal HLE stop with no fetch. */
-        if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
-            !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
-                                               thumb)) {
-            unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
-        }
-        return true;
     }
     unit->kind = GBL_CPU_UNIT_HLE_STOP;
     unit->hle_stop_reason = GBL_CPU_STOP_UNSUPPORTED_HLE_SWI;
@@ -3644,10 +4241,11 @@ static bool gbl_cpu_preflight(const gbl_machine *machine,
           has_data_access || unit->exception_kind <= GBL_EXCEPTION_NONE ||
           unit->exception_kind > GBL_EXCEPTION_COPROCESSOR)) ||
         (!exception &&
-         (unit->fetch_count == 0u ||
-          (!unit->fetch_address_from_result &&
-           !gbl_cpu_fetch_address_valid(unit->fetch_address[0],
-                                        unit->fetch_width)))) ||
+         (unit->kind != GBL_CPU_UNIT_HLE_IRQ_RETURN &&
+          (unit->fetch_count == 0u ||
+           (!unit->fetch_address_from_result &&
+            !gbl_cpu_fetch_address_valid(unit->fetch_address[0],
+                                         unit->fetch_width))))) ||
         (exception && unit->fetch_address_from_result) ||
         (exception && (unit->result_count != 0u ||
                        unit->register_effect_count != 0u ||
@@ -4257,6 +4855,15 @@ static gbl_run_reason gbl_cpu_stop_result(gbl_cpu_stop_reason reason)
     case GBL_CPU_STOP_HALT_DEADLOCK:
     case GBL_CPU_STOP_UNSUPPORTED_HLE_SWI:
     case GBL_CPU_STOP_HLE_CPUSET_GUARD:
+    case GBL_CPU_STOP_HLE_CPUFASTSET_GUARD:
+    case GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED:
+    case GBL_CPU_STOP_HLE_IRQ_HANDLER_ZERO:
+    case GBL_CPU_STOP_HLE_IRQ_STACK_INVALID:
+    case GBL_CPU_STOP_HLE_IRQ_HANDLER_BIOS:
+    case GBL_CPU_STOP_HLE_IRQ_HANDLER_IO:
+    case GBL_CPU_STOP_HLE_IRQ_HANDLER_UNALIGNED:
+    case GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED:
+    case GBL_CPU_STOP_HLE_IRQ_NESTED:
         return GBL_RUN_REASON_GUEST_STOP;
     case GBL_CPU_STOP_NONE:
     case GBL_CPU_STOP_BUS_ERROR:
@@ -4615,6 +5222,7 @@ static bool gbl_cpu_time_preview_matches_machine(
         machine->ppu.compare != preview->ppu.compare ||
         machine->ppu.captured_rows != preview->ppu.captured_rows ||
         machine->ppu.capture_state != preview->ppu.capture_state ||
+        machine->ppu.capture_epoch != preview->ppu.capture_epoch ||
         machine->ppu.next_boundary_hblank !=
             preview->ppu.next_boundary_hblank ||
         machine->ppu.frame_started != preview->ppu.frame_started ||
@@ -4893,6 +5501,17 @@ static bool gbl_cpu_wait_halted(gbl_machine *machine, uint64_t remaining,
     const uint16_t pending = (uint16_t)(machine->interrupt_flags &
                                         machine->interrupt_enable &
                                         UINT16_C(0x3FFF));
+    /* An active IntrWait is only serviceable when the boundary sampler can
+     * accept the pending IRQ: CPSR.I clear, IME=1, and a full pipeline (the
+     * sampler requires both entries). When it is not, a zero-cycle pending
+     * wake would spin without charging time, so fall through to the bounded
+     * event/horizon advance instead. A Halt wait is never blocked. */
+    const bool intrwait_blocked =
+        machine->cpu.intrwait_active &&
+        (((machine->cpu.cpsr & GBL_CPU_CPSR_I) != 0u) ||
+         machine->interrupt_master_enable == 0u ||
+         !machine->cpu.pipeline[0].valid ||
+         !machine->cpu.pipeline[1].valid);
     uint64_t next_cycle = 0u;
     uint64_t horizon;
     uint64_t target;
@@ -4910,11 +5529,15 @@ static bool gbl_cpu_wait_halted(gbl_machine *machine, uint64_t remaining,
         return false;
     }
     if (pending != 0u) {
-        machine->power_state = GBL_MACHINE_POWER_RUNNING;
-        run_result->wake_cycle = machine->master_cycles;
-        run_result->wake_source_mask = pending;
-        run_result->power_cause = GBL_CPU_POWER_CAUSE_WAKE_PENDING;
-        return true;
+        if (!intrwait_blocked) {
+            machine->power_state = GBL_MACHINE_POWER_RUNNING;
+            run_result->wake_cycle = machine->master_cycles;
+            run_result->wake_source_mask = pending;
+            run_result->power_cause = GBL_CPU_POWER_CAUSE_WAKE_PENDING;
+            return true;
+        }
+        /* A pending but unserviceable interrupt must not preempt the bounded
+         * timeout or resume the guest instruction. */
     }
     if (!gbl_cpu_next_live_event(machine, &next_cycle)) {
         machine->cpu.stopped = true;
@@ -4972,7 +5595,7 @@ static bool gbl_cpu_wait_halted(gbl_machine *machine, uint64_t remaining,
             machine->interrupt_flags & machine->interrupt_enable &
             UINT16_C(0x3FFF));
 
-        if (wake_sources != 0u) {
+        if (wake_sources != 0u && !intrwait_blocked) {
             machine->power_state = GBL_MACHINE_POWER_RUNNING;
             run_result->wake_cycle = machine->master_cycles;
             run_result->wake_source_mask = wake_sources;
@@ -5001,7 +5624,7 @@ static bool gbl_cpu_wait_halted(gbl_machine *machine, uint64_t remaining,
  * that fetch goes through gbl_bus_read_role, which clears the flag. Source
  * reads sample the HLE-charge-time preview, not the end-of-unit projection, so
  * time-dependent I/O sees the documented completion point. */
-static bool gbl_cpu_hle_swi_execute(
+static bool gbl_cpu_hle_swi_execute_cpuset(
     gbl_machine *machine, const gbl_cpu_unit *unit,
     const gbl_machine_time_preview *time_preview)
 {
@@ -5081,6 +5704,185 @@ static bool gbl_cpu_hle_swi_execute(
      * trailing fetch scheduled by the SWI dispatch owns invalidation of the
      * sequential DMA stream (gbl_bus_read_role clears it), so no clear here. */
     machine->open_bus = open_bus;
+    return true;
+}
+
+/* Execute a planned CpuFastSet transfer through the non-timing region
+ * projectors. Always 32-bit units, and the loop iterates the rounded count, so
+ * a copy/fill may overshoot the requested destination by up to seven words (the
+ * documented GBA behavior). A fill reads its one fixed word once and replicates
+ * it. Destination bytes go through the public byte-lane projector, keeping the
+ * existing I/O and unmapped no-op policy. The CpuSet executor body is left
+ * untouched; this is a deliberate duplicate, not a shared refactor. */
+static bool gbl_cpu_hle_swi_execute_cpufastset(
+    gbl_machine *machine, const gbl_cpu_unit *unit,
+    const gbl_machine_time_preview *time_preview)
+{
+    const gbl_hle_plan *plan;
+    uint32_t align_mask;
+    uint32_t source_base;
+    uint32_t destination_base;
+    uint32_t open_bus;
+    uint32_t fixed_value = 0u;
+    uint32_t index;
+
+    if (machine == NULL || unit == NULL || time_preview == NULL) {
+        return false;
+    }
+    plan = &unit->hle_plan;
+    /* The caller only invokes this for kind == GBL_CPU_UNIT_HLE_SWI; a
+     * count-0 or guarded refusal converts the unit to GBL_CPU_UNIT_HLE_STOP
+     * before the run loop can reach execution. */
+    if (plan->count == 0u) {
+        return true;
+    }
+    align_mask = (uint32_t)plan->unit_width - UINT32_C(1);
+    source_base = plan->source_address & ~align_mask;
+    destination_base = plan->destination_address & ~align_mask;
+    open_bus = machine->open_bus;
+
+    /* A fill reads its one fixed source word once and reuses it. */
+    if (plan->fill) {
+        gbl_bus_result fixed_result;
+        uint32_t next_open_bus;
+
+        if (!gbl_bus_project_read(machine, time_preview, source_base,
+                                  plan->unit_width,
+                                  GBL_BUS_CLASS_NONSEQUENTIAL,
+                                  GBL_BUS_ROLE_DATA, open_bus,
+                                  &fixed_result, &next_open_bus) ||
+            fixed_result.status != GBL_BUS_STATUS_OK) {
+            return false;
+        }
+        fixed_value = fixed_result.value;
+        open_bus = next_open_bus;
+    }
+
+    for (index = 0u; index < plan->count; ++index) {
+        uint32_t value;
+        uint32_t destination;
+        uint32_t lane;
+
+        if (plan->fill) {
+            value = fixed_value;
+        } else {
+            gbl_bus_result source_result;
+            uint32_t next_open_bus;
+
+            if (!gbl_bus_project_read(
+                    machine, time_preview,
+                    source_base + index * (uint32_t)plan->unit_width,
+                    plan->unit_width, GBL_BUS_CLASS_NONSEQUENTIAL,
+                    GBL_BUS_ROLE_DATA, open_bus, &source_result,
+                    &next_open_bus) ||
+                source_result.status != GBL_BUS_STATUS_OK) {
+                return false;
+            }
+            value = source_result.value;
+            open_bus = next_open_bus;
+        }
+        destination =
+            destination_base + index * (uint32_t)plan->unit_width;
+        for (lane = 0u; lane < (uint32_t)plan->unit_width; ++lane) {
+            (void)gbl_bus_project_write_lane(
+                machine, destination + lane,
+                (uint8_t)((value >> (lane * 8u)) & UINT32_C(0xFF)),
+                plan->unit_width);
+        }
+    }
+    /* Match a normal data-access run: reads chain the open-bus latch. The
+     * trailing fetch scheduled by the SWI dispatch owns invalidation of the
+     * sequential DMA stream, so no clear here. */
+    machine->open_bus = open_bus;
+    return true;
+}
+
+/* Commit the Halt service. The wake condition is the existing HALTED power
+ * state's `(IF & IE) != 0` pending path, which ignores IME and CPSR.I. When no
+ * interrupt is pending, enter HALTED and let the run loop's wait path own the
+ * wake; when one is already pending, return immediately and leave the machine
+ * RUNNING. IF, IE, IME, and CPSR are never modified here. */
+static bool gbl_cpu_hle_swi_execute_halt(gbl_machine *machine)
+{
+    const uint16_t pending = (uint16_t)(machine->interrupt_flags &
+                                        machine->interrupt_enable &
+                                        UINT16_C(0x3FFF));
+
+    if (pending == 0u) {
+        machine->power_state = GBL_MACHINE_POWER_HALTED;
+    }
+    return true;
+}
+
+/* Commit the IntrWait/VBlankIntrWait service. The planner already cleared the
+ * discarded flag bits (or the already-matched bits) into `flag_word_after`;
+ * write that 16-bit word now. The r0=0 immediate case returns without entering
+ * the wait. Otherwise record the wait state and enter HALTED so the boundary
+ * sampler can run the guest handler; the post-sampler completion check clears
+ * the matched bits and the wait state after the handler returns. CPSR.I and IE
+ * are never modified here, and IME=1 was committed by the planner's data slot. */
+static bool gbl_cpu_hle_swi_execute_intrwait(gbl_machine *machine,
+                                             const gbl_cpu_unit *unit)
+{
+    const gbl_hle_plan *plan = &unit->hle_plan;
+
+    if (plan->wait_write) {
+        gbl_cpu_hle_write_flag_word(machine, plan->flag_word_after);
+    }
+    if (!plan->wait_immediate) {
+        machine->cpu.intrwait_active = true;
+        machine->cpu.intrwait_flags = plan->wait_flags;
+        machine->power_state = GBL_MACHINE_POWER_HALTED;
+    }
+    return true;
+}
+
+/* Commit-time HLE SWI dispatcher: route each unit to the executor for the
+ * planner tag recorded in its plan. The CpuSet body is unchanged behind this
+ * seam; an unplanned or async tag is refused rather than mis-executed. */
+static bool gbl_cpu_hle_swi_execute(
+    gbl_machine *machine, const gbl_cpu_unit *unit,
+    const gbl_machine_time_preview *time_preview)
+{
+    if (machine == NULL || unit == NULL || time_preview == NULL) {
+        return false;
+    }
+    switch (unit->hle_plan.planner) {
+    case GBL_HLE_PLANNER_CPUSET:
+        return gbl_cpu_hle_swi_execute_cpuset(machine, unit, time_preview);
+    case GBL_HLE_PLANNER_CPUFASTSET:
+        return gbl_cpu_hle_swi_execute_cpufastset(machine, unit,
+                                                  time_preview);
+    case GBL_HLE_PLANNER_HALT:
+        return gbl_cpu_hle_swi_execute_halt(machine);
+    case GBL_HLE_PLANNER_INTRWAIT:
+    case GBL_HLE_PLANNER_VBLANKINTRWAIT:
+        return gbl_cpu_hle_swi_execute_intrwait(machine, unit);
+    case GBL_HLE_PLANNER_NONE:
+    case GBL_HLE_PLANNER_IRQ:
+    default:
+        return false;
+    }
+}
+
+/* Complete an active IntrWait/VBlankIntrWait whose flag word has a matched bit:
+ * clear those bits, clear the wait state, and leave the machine RUNNING so the
+ * caller resumes decode. Returns false (machine unchanged) when no bit is
+ * matched, so the caller can re-enter HALTED. Charges no cycles and emits no
+ * trace record; the wait cycles were already charged by gbl_cpu_wait_halted. */
+static bool gbl_cpu_hle_intrwait_complete(gbl_machine *machine)
+{
+    const uint16_t flag_word = gbl_cpu_hle_flag_word(machine);
+    const uint16_t matched =
+        (uint16_t)(flag_word & machine->cpu.intrwait_flags);
+
+    if (matched == 0u) {
+        return false;
+    }
+    gbl_cpu_hle_write_flag_word(machine,
+                                (uint16_t)(flag_word & (uint16_t)~matched));
+    machine->cpu.intrwait_active = false;
+    machine->cpu.intrwait_flags = 0u;
     return true;
 }
 
@@ -5180,6 +5982,25 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
         }
         if (run_result.cycles >= run_options.cycle_budget) {
             break;
+        }
+        /* Sentinel gate: a guest handler that returned through LR_irq (or
+         * LR_irq - 4 for `SUBS PC, LR, #4`) is intercepted here, before decode.
+         * A handler that popped the entry frame directly also lands on the
+         * sentinel because the entry wrote it into the frame's LR slot. The
+         * pipeline is intentionally left untouched until the epilogue commits;
+         * a preflight or trace refusal must not mutate the machine, and the
+         * boundary sampler is skipped by !asynchronous_irq. */
+        if (machine->cpu.irq_trampoline_active &&
+            (machine->hle_service_mask & GBL_HLE_SERVICE_IRQ) != 0u &&
+            (machine->cpu.execution_address == GBL_HLE_IRQ_RETURN_SENTINEL ||
+             machine->cpu.execution_address ==
+                 GBL_HLE_IRQ_RETURN_SENTINEL - UINT32_C(4))) {
+            if (!gbl_cpu_plan_hle_irq_return(machine, &unit)) {
+                run_result.termination = GBL_RUN_STOPPED;
+                run_result.reason = GBL_RUN_REASON_INVALID_CPU_STATE;
+                break;
+            }
+            asynchronous_irq = true;
         }
         {
             bool dma_pending =
@@ -5369,7 +6190,7 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             }
             break;
         }
-        if (machine->cpu.pipeline[0].valid &&
+        if (!asynchronous_irq && machine->cpu.pipeline[0].valid &&
             machine->cpu.pipeline[1].valid) {
             boundary_irq.sampled = true;
             boundary_irq.sample_cycle = machine->master_cycles;
@@ -5396,10 +6217,20 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                                     boundary_irq.master_enabled &&
                                     !boundary_irq.cpu_masked;
             if (boundary_irq.accepted) {
-                if (!gbl_cpu_schedule_exception(&unit, GBL_EXCEPTION_IRQ)) {
-                    run_result.termination = GBL_RUN_STOPPED;
-                    run_result.reason = GBL_RUN_REASON_INVALID_CPU_STATE;
-                    break;
+                if ((machine->hle_service_mask & GBL_HLE_SERVICE_IRQ) != 0u) {
+                    if (!gbl_cpu_plan_hle_irq_entry(
+                            machine, &unit,
+                            boundary_irq.next_instruction_address)) {
+                        run_result.termination = GBL_RUN_STOPPED;
+                        run_result.reason = GBL_RUN_REASON_INVALID_CPU_STATE;
+                        break;
+                    }
+                } else {
+                    if (!gbl_cpu_schedule_exception(&unit, GBL_EXCEPTION_IRQ)) {
+                        run_result.termination = GBL_RUN_STOPPED;
+                        run_result.reason = GBL_RUN_REASON_INVALID_CPU_STATE;
+                        break;
+                    }
                 }
                 unit.asynchronous = true;
                 unit.instruction_address =
@@ -5408,6 +6239,20 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                     (machine->cpu.cpsr & GBL_CPU_CPSR_T) != 0u;
                 asynchronous_irq = true;
             }
+        }
+        /* IntrWait/VBlankIntrWait completion: run only after the boundary
+         * sampler (so the handler can run) and before decode (so a matched
+         * flag word resumes the guest), and never while an async IRQ unit is
+         * planned or the trampoline is active (it would halt mid-handler).
+         * Charges no cycles and emits no trace record; the wait cycles were
+         * already charged by gbl_cpu_wait_halted. */
+        if (!asynchronous_irq && !machine->cpu.irq_trampoline_active &&
+            machine->cpu.intrwait_active) {
+            if (!gbl_cpu_hle_intrwait_complete(machine)) {
+                machine->power_state = GBL_MACHINE_POWER_HALTED;
+                continue;
+            }
+            /* fall through to decode */
         }
         if (!asynchronous_irq && !gbl_cpu_decode(machine, &unit)) {
             run_result.termination = GBL_RUN_STOPPED;
@@ -5423,10 +6268,13 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             unit.kind == GBL_CPU_UNIT_UNPREDICTABLE ||
             unit.kind == GBL_CPU_UNIT_LATER_ARCHITECTURE ||
             unit.kind == GBL_CPU_UNIT_HLE_STOP) {
-            /* The CpuSet guard stop sets Z before stopping with no memory or
-             * register writes; the unsupported-service stop touches nothing. */
+            /* The CpuSet and CpuFastSet guard stops set Z before stopping with
+             * no memory or register writes; the unsupported-service stop
+             * touches nothing. */
             if (unit.kind == GBL_CPU_UNIT_HLE_STOP &&
-                unit.hle_stop_reason == GBL_CPU_STOP_HLE_CPUSET_GUARD) {
+                (unit.hle_stop_reason == GBL_CPU_STOP_HLE_CPUSET_GUARD ||
+                 unit.hle_stop_reason ==
+                     GBL_CPU_STOP_HLE_CPUFASTSET_GUARD)) {
                 gbl_cpu_commit_effects(&machine->cpu, &unit);
             }
             machine->cpu.stopped = true;
@@ -5679,6 +6527,19 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                 break;
             }
         }
+        if (unit.kind == GBL_CPU_UNIT_HLE_IRQ) {
+            if (!gbl_cpu_hle_irq_execute_entry(machine, &unit)) {
+                run_result.termination = GBL_RUN_STOPPED;
+                run_result.reason = GBL_RUN_REASON_INVALID_CPU_STATE;
+                break;
+            }
+            if (boundary_irq.sampled) {
+                boundary_irq.entered = true;
+                boundary_irq.entry_cycle = machine->master_cycles;
+                boundary_irq.entry_internal_cycles =
+                    unit.internal_cycle_cost;
+            }
+        }
         if (unit.kind == GBL_CPU_UNIT_HLE_SWI &&
             !gbl_cpu_hle_swi_execute(machine, &unit, &hle_time_preview)) {
             run_result.termination = GBL_RUN_STOPPED;
@@ -5751,6 +6612,33 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             machine->cpu.pipeline[1] = fetched[1];
             machine->cpu.retired_instructions++;
             run_result.instructions++;
+        } else if (unit.kind == GBL_CPU_UNIT_HLE_IRQ) {
+            /* Asynchronous entry: refill at the guest handler and continue
+             * without retiring a guest instruction. */
+            machine->cpu.execution_address = unit.fetch_address[0];
+            machine->cpu.pipeline[0] = fetched[0];
+            machine->cpu.pipeline[1] = fetched[1];
+        } else if (unit.kind == GBL_CPU_UNIT_HLE_IRQ_RETURN) {
+            /* Asynchronous epilogue: restore the frame and CPSR, resume at the
+             * recorded return address minus four, and clear the pipeline so the
+             * next decode refills at the interrupted instruction. */
+            gbl_cpu_commit_effects(&machine->cpu, &unit);
+            machine->cpu.execution_address =
+                unit.hle_irq_return_address - UINT32_C(4);
+            machine->cpu.pipeline[0] = (gbl_cpu_pipeline_entry){ 0 };
+            machine->cpu.pipeline[1] = (gbl_cpu_pipeline_entry){ 0 };
+            machine->cpu.irq_trampoline_active = false;
+            /* The handler has returned, so complete an active IntrWait at the
+             * return commit rather than only at the top of the next iteration:
+             * a bounded run that stops on the unit limit immediately after this
+             * epilogue must still observe the cleared matched bits and wait
+             * state ("clears the matched bits on return"). When the handler did
+             * not satisfy the wait, re-enter HALTED so the next iteration takes
+             * the wait path. */
+            if (machine->cpu.intrwait_active &&
+                !gbl_cpu_hle_intrwait_complete(machine)) {
+                machine->power_state = GBL_MACHINE_POWER_HALTED;
+            }
         } else {
             gbl_cpu_commit_effects(&machine->cpu, &unit);
             machine->cpu.execution_address = machine->cpu.pipeline[1].address;
@@ -5759,7 +6647,8 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             machine->cpu.retired_instructions++;
             run_result.instructions++;
         }
-        machine->cpu.next_fetch_sequential = true;
+        machine->cpu.next_fetch_sequential =
+            unit.kind != GBL_CPU_UNIT_HLE_IRQ_RETURN;
         machine->cpu.force_nonsequential_fetch = false;
         if (!gbl_cpu_time_preview_matches_machine(machine, &prepared_time)) {
             machine->cpu.stopped = true;

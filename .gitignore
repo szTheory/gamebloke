@@ -4,6 +4,10 @@
 /cmake-build-*/
 compile_commands.json
 
+# Generated Python bytecode from local gate runs
+__pycache__/
+*.pyc
+
 # Rights-bearing content: never commit ROMs, BIOS dumps, or saves.
 # Source-built fixtures are produced in CI from their recorded recipes.
 *.gba

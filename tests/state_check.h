@@ -97,6 +97,7 @@ static bool gbl_test_ppu_equal(const gbl_ppu_timing_state *left,
     return left->line_origin == right->line_origin &&
            left->generation == right->generation &&
            left->frame_epoch == right->frame_epoch &&
+           left->capture_epoch == right->capture_epoch &&
            left->line == right->line &&
            left->scheduled_line == right->scheduled_line &&
            left->dispcnt == right->dispcnt &&
@@ -506,7 +507,12 @@ static bool gbl_test_cpu_equal(const gbl_cpu_state *left,
         left->irq_observation.accepted !=
             right->irq_observation.accepted ||
         left->irq_observation.entered !=
-            right->irq_observation.entered) {
+            right->irq_observation.entered ||
+        left->irq_trampoline_active != right->irq_trampoline_active ||
+        left->irq_frame_base != right->irq_frame_base ||
+        left->irq_return_address != right->irq_return_address ||
+        left->intrwait_active != right->intrwait_active ||
+        left->intrwait_flags != right->intrwait_flags) {
         return false;
     }
     for (index = 0u; index < 2u; ++index) {
@@ -551,7 +557,9 @@ static inline bool gbl_test_cpu_is_direct_start(const gbl_cpu_state *cpu)
         cpu->irq_observation.sampled || cpu->irq_observation.eligible ||
         cpu->irq_observation.master_enabled ||
         cpu->irq_observation.cpu_masked || cpu->irq_observation.accepted ||
-        cpu->irq_observation.entered) {
+        cpu->irq_observation.entered || cpu->irq_trampoline_active ||
+        cpu->irq_frame_base != 0u || cpu->irq_return_address != 0u ||
+        cpu->intrwait_active || cpu->intrwait_flags != 0u) {
         return false;
     }
     for (index = 0u; index < 8u; ++index) {
@@ -782,6 +790,13 @@ static uint64_t gbl_test_digest_cpu(uint64_t digest,
         digest, cpu->irq_observation.accepted ? 1u : 0u);
     digest = gbl_test_digest_byte(
         digest, cpu->irq_observation.entered ? 1u : 0u);
+    digest = gbl_test_digest_byte(
+        digest, cpu->irq_trampoline_active ? 1u : 0u);
+    digest = gbl_test_digest_u64(digest, cpu->irq_frame_base);
+    digest = gbl_test_digest_u64(digest, cpu->irq_return_address);
+    digest = gbl_test_digest_byte(
+        digest, cpu->intrwait_active ? 1u : 0u);
+    digest = gbl_test_digest_u64(digest, cpu->intrwait_flags);
     return digest;
 }
 
@@ -809,6 +824,7 @@ static uint64_t gbl_test_time_state_digest_at(const gbl_machine *machine,
     digest = gbl_test_digest_u64(digest, machine->ppu.line_origin);
     digest = gbl_test_digest_u64(digest, machine->ppu.generation);
     digest = gbl_test_digest_u64(digest, machine->ppu.frame_epoch);
+    digest = gbl_test_digest_u64(digest, machine->ppu.capture_epoch);
     digest = gbl_test_digest_u64(digest, machine->ppu.line);
     digest = gbl_test_digest_u64(digest, machine->ppu.scheduled_line);
     digest = gbl_test_digest_u64(digest, machine->ppu.dispcnt);
@@ -996,6 +1012,7 @@ static inline uint64_t gbl_test_time_preview_ppu_digest(
     digest = gbl_test_digest_u64(digest, preview->ppu.line_origin);
     digest = gbl_test_digest_u64(digest, preview->ppu.generation);
     digest = gbl_test_digest_u64(digest, preview->ppu.frame_epoch);
+    digest = gbl_test_digest_u64(digest, preview->ppu.capture_epoch);
     digest = gbl_test_digest_u64(digest, preview->ppu.line);
     digest = gbl_test_digest_u64(digest, preview->ppu.scheduled_line);
     digest = gbl_test_digest_u64(digest, preview->ppu.dispcnt);

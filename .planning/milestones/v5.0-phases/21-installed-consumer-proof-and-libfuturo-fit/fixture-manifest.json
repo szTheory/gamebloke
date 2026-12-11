@@ -1,0 +1,112 @@
+{
+  "schema": "gamebloke.manifest/1",
+  "fixtures": [
+    {
+      "id": "phase21-original-diagnostic",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/szTheory/gamebloke",
+        "path": "tests/fixtures/phase21_diagnostic.c",
+        "commit": "df81ca48fccb276f828d1cf70d6acbaa88d82b27",
+        "sha256": "1b489e35ef9f62cc8ad82470f67b28f172d29c091763b827ca8f1adeb17d9b25"
+      },
+      "license": {
+        "status": "no-license-asserted",
+        "spdx": null,
+        "notices": [
+          ".planning/milestones/v5.0-phases/21-installed-consumer-proof-and-libfuturo-fit/21-DIAGNOSTIC-NOTICE.md"
+        ],
+        "redistributable": "unknown"
+      },
+      "authorization": {
+        "authority": "owner-approved Phase 21 context",
+        "scope": "one original BIOS-free diagnostic for local Phase 21 verification only",
+        "prohibited_use": ["public-ci", "upload", "redistribution"]
+      },
+      "build": {
+        "recipe": {
+          "generator_source": "tests/fixtures/phase21_diagnostic.c",
+          "language_standard": "C17",
+          "compiler_flags": [
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Wpedantic",
+            "-Wconversion",
+            "-Wshadow",
+            "-Wstrict-prototypes",
+            "-Wmissing-prototypes",
+            "-Wundef",
+            "-Wcast-qual",
+            "-Werror"
+          ],
+          "output_path": "build/phase21-local/fixture/phase21-diagnostic.gba"
+        },
+        "toolchain": {
+          "compiler": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+          "target": "arm64-apple-darwin25.6.0",
+          "cmake": "cmake version 4.4.3",
+          "ninja": "1.13.2"
+        },
+        "artifact": {
+          "path": "build/phase21-local/fixture/phase21-diagnostic.gba",
+          "size_bytes": 1024,
+          "sha256": "761db4704851ed0deb327f6f8201cf35a44aae14593d26828efe7715a311e339"
+        }
+      },
+      "machine": {
+        "profile": "agb",
+        "profile_version": 16,
+        "start_mode": "direct",
+        "cartridge_mode": "rom-only",
+        "bios_requirement": "none"
+      },
+      "expected": {
+        "guest": {
+          "case_id": 21001,
+          "status": "pass",
+          "completion_stop_reason": "no_bios_swi",
+          "cycle_ceiling": 300000,
+          "requested_units": 200000
+        },
+        "timed_inputs": [
+          {"cycle": 0, "pressed_mask": 0},
+          {"cycle": 1024, "pressed_mask": 1},
+          {"cycle": 2048, "pressed_mask": 2}
+        ],
+        "timing_control": {
+          "cycle": 1536,
+          "final_mask": 2,
+          "case_id": 21001,
+          "status": "fail"
+        },
+        "video": {
+          "format": "bgr555-le",
+          "width": 240,
+          "height": 160,
+          "epoch": 0,
+          "bytes": 76800,
+          "pixels": [
+            {"x": 0, "y": 1, "value": 31},
+            {"x": 1, "y": 1, "value": 992},
+            {"x": 2, "y": 1, "value": 0}
+          ]
+        },
+        "audio": {
+          "format": "s16le",
+          "sample_rate": 32768,
+          "cycles_per_frame": 512,
+          "channels": 2,
+          "model": "pre-pwm",
+          "frame_count_formula": "floor(end_cycle/512)-floor(start_cycle/512)",
+          "samples": [
+            {"cycle": 4096, "index": 7, "left": 8192, "right": -6144},
+            {"cycle": 8192, "index": 15, "left": 8192, "right": -6144}
+          ]
+        },
+        "hardware_qualification": "unknown"
+      },
+      "permitted_use": ["local-only"]
+    }
+  ]
+}

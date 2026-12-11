@@ -1,8 +1,9 @@
 {
-  "schema": "gamebloke.hle-services/1",
+  "schema": "gamebloke.hle-services/2",
   "services": [
     {
       "name": "cpuset",
+      "kind": "swi",
       "swi": 11,
       "encodings": {
         "thumb": "DF0B",
@@ -21,6 +22,89 @@
       "guard": "source start and source end must not lie in 0x00000000-0x01FFFFFF; aborted transfer sets Z",
       "return": "successful transfer leaves r3 = 0x170 (secondary-source-qualified documented register effect); r2 and caller flags are preserved; 32-bit transfers advance r0/r1 past the written region (32-bit fill advances r0 by 4); 16-bit transfers leave r0/r1 unchanged",
       "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "cpufastset",
+      "kind": "swi",
+      "swi": 12,
+      "encodings": {
+        "thumb": "DF0C",
+        "arm": "EF0C0000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x0C CpuFastSet"
+      ],
+      "parameters": {
+        "r0": "source address; the fixed word when bit 24 is set",
+        "r1": "destination address",
+        "r2": "control: bits 0-20 word count; bit 24 fixed-source fill; bit 26 ignored (not a datasize bit); all other bits ignored"
+      },
+      "guard": "source start and the rounded 32-bit-wrapped source end must not lie in 0x00000000-0x01FFFFFF; count 0 aborts; a refused transfer sets Z and writes nothing",
+      "return": "successful transfers use rounded = (count + 7) & ~7 32-bit words (8-word blocks) with up to seven words of documented destination overshoot; r0/r1 advance to the rounded end (fill advances r0 by 4); r2 is preserved; r3 is unspecified and not pinned; caller flags are preserved on success",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "halt",
+      "kind": "swi",
+      "swi": 2,
+      "encodings": {
+        "thumb": "DF02",
+        "arm": "EF020000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x02 Halt"
+      ],
+      "return": "Halt enters the existing HALTED power state when no interrupt is pending; it wakes on (IE AND IF) != 0 independent of IME and CPSR.I, returns immediately when an interrupt is already pending, and does not clear IF; it does not model HALTCNT.",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "intrwait",
+      "kind": "swi",
+      "swi": 4,
+      "encodings": {
+        "thumb": "DF04",
+        "arm": "EF040000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x04 IntrWait"
+      ],
+      "return": "IntrWait preserves the caller's CPSR.I, does not set IE, forces IME=1, waits on the 16-bit flag word at 0x03007FF8 while the guest IRQ handler runs, and clears the matched bits on return; when r0 != 0 it clears flag_word AND r1 before waiting; when r0 == 0 and the flag already matches it clears those bits and returns immediately; a masked CPSR.I wait ends in the bounded cycle-budget wait timeout.",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "vblankintrwait",
+      "kind": "swi",
+      "swi": 5,
+      "encodings": {
+        "thumb": "DF05",
+        "arm": "EF050000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x05 VBlankIntrWait"
+      ],
+      "return": "VBlankIntrWait is IntrWait(1, 1); it forces IME=1, clears the VBlank bit of the flag word at 0x03007FF8, waits for the guest handler to service it, and clears the matched bit on return.",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "irq",
+      "kind": "irq",
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK GBA Interrupt Control",
+        "GBA BIOS Reference, IRQ Dispatcher"
+      ],
+      "handler_pointer": "0x03007FFC",
+      "zero_handler_policy": "no-handler-installed-named-stop; never jump to 0x0",
+      "return": "an accepted boundary IRQ enters IRQ mode and saves {r0-r3,r12,lr} (24 bytes) at SP_irq minus 24; the trampoline reads the handler word at 0x03007FFC, forces ARM state by ignoring bit 0, and rejects a zero, BIOS, I/O, unaligned, or unmapped handler with a distinct named terminal stop, never a jump to 0x0; the handler returns through the readable sentinel 0x03007FF4, and both the sentinel and the sentinel minus 4 are intercepted for BX LR, POP {pc}, LDMFD sp!, {...,pc}, and SUBS PC, LR, #4; a nested entry is refused with a named stop",
+      "evidence_ceiling": "project-selected trampoline contract; secondary-source-qualified dispatcher identity; no Nintendo BIOS equivalence"
     }
   ]
 }

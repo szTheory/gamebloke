@@ -12,16 +12,21 @@
   },
   "agb_hle_profile": {
     "path": "profiles/agb-hle.json",
-    "profile_version": 1,
+    "profile_version": 2,
     "contract_version": 16,
-    "bios_provider": "hle:cpuset"
+    "bios_provider": "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq"
   },
   "checks": [
     "cpu.hle",
+    "cpu.hle.cpufastset",
     "cpu.hle.determinism",
+    "cpu.hle.irq",
+    "cpu.hle.wait",
     "gates.hle.parity.unit",
     "hle.determinism",
+    "hle.libretro-session",
     "hle.lint",
+    "hle.runner.cpufastset",
     "hle.runner.cpuset",
     "profile.lint.agb-hle",
     "runner.relocation"

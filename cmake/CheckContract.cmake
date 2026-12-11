@@ -111,7 +111,9 @@ endfunction()
 #   project-stub
 #   hle:<name>(,<name>)*              <name> is [A-Za-z0-9_]+; the list is not empty,
 #                                     has no empty member, and has no other rule
-#                                     (no ordering, duplicates allowed)
+#                                     (no ordering; a duplicate name is grammar-valid
+#                                     but the registry closure reports
+#                                     `bad-hle-service` for it)
 #   replacement:<name>@<40 lowercase hex>   <name> is [a-z0-9][a-z0-9._-]*
 #   user-official@<64 lowercase hex>
 # The whole value is at most 255 bytes, the stored-provider bound the runner's

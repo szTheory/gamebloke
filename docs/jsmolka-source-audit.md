@@ -80,7 +80,7 @@ a BIOS handoff.
 The deterministic patch recipe is `scripts/derive-local-jsmolka.py`. It checks
 the pinned input digest before patching and verifies the output digest after
 patching. The derived outputs live under ignored build storage and must remain
-local-only. A 50-cycle startup check requires the three initial stack writes
+local-only. A 100-cycle startup check requires the three initial stack writes
 to complete in IWRAM. A 2,000-cycle compatibility probe then runs each suite
 before its 50,000,000-cycle budget is considered. Only a `TIMEOUT` with reason
 `cycle-budget` is inconclusive and proceeds to the longer run; a terminal result
@@ -108,6 +108,24 @@ The PC-read fix follows the [ARM7DI Data Sheet §4.4.5](https://documentation-se
 rule that R15 reads as the instruction address plus 12 when a register supplies
 the shift amount. The focused regression covers this for both Rn and Rm. This
 is reference-based behavior, not a claim of physical hardware measurement.
+
+## Pass counts at the pinned revision
+
+The counts below are bound to revision
+`a7113b67e63f83a9b321696ddd7042ccfad6c881` and to the named stop tests and
+opcodes in the compatibility-stops section above. They are "passed before a named profile stop", not a full-suite pass.
+
+| Suite | Test labels | Named profile stop | Passed before the stop |
+| --- | ---: | --- | ---: |
+| ARM | 183 | test 234 (`CMP` with Rd=PC, `0xE15FF000`) | 91 |
+| Thumb | 109 | test 227 (empty `LDM`, `0xC800`) | 102 |
+| Memory | 13 | none; result register zero | 13 |
+
+The local lane observes the three suites at this revision: ARM and Thumb report
+`GUEST_STOP`/`unpredictable-instruction` at the named stops, and memory reports
+`PASS` with a zero result register. This lane is local-only and is not a CI
+gate. It makes no compatibility, hardware-accuracy, or playability claim. A
+named profile stop is a deliberate policy stop, not a suite failure.
 
 ## Exact ROM identity and entry evidence
 

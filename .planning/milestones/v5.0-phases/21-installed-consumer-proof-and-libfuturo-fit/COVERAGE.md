@@ -1,0 +1,1 @@
+No external API integration: Phase 21 consumes Gamebloke's own Phase 20 C API and evaluates LibFuturo's existing public contract read-only. It adds no LibFuturo dependency, adapter, or contract change.

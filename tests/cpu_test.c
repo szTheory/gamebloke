@@ -619,6 +619,11 @@ static void test_lifecycle(void)
         CHECK_CPU_FIELD(changed.cpu.last_exception.next_address = 1u);
         CHECK_CPU_FIELD(changed.cpu.last_exception.fault_address = 1u);
         CHECK_CPU_FIELD(changed.cpu.last_exception.thumb_state = true);
+        CHECK_CPU_FIELD(changed.cpu.irq_trampoline_active = true);
+        CHECK_CPU_FIELD(changed.cpu.irq_frame_base = UINT32_C(0x03007F88));
+        CHECK_CPU_FIELD(changed.cpu.irq_return_address = UINT32_C(0x08000004));
+        CHECK_CPU_FIELD(changed.cpu.intrwait_active = true);
+        CHECK_CPU_FIELD(changed.cpu.intrwait_flags = 1u);
 #undef CHECK_CPU_FIELD
 
         int alternate_allocator_identity = 1;
@@ -17842,6 +17847,168 @@ static void test_hle_setter_refusal(void)
     gbl_machine_dispose(&machine);
 }
 
+static void test_hle_boot_state_apply(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    uint8_t flag_bytes[4] = { 0xFFu, 0xFFu, 0xFFu, 0xFFu };
+    uint8_t handler_bytes[4] = { 0xFFu, 0xFFu, 0xFFu, 0xFFu };
+    bool loaded;
+    bool peeked = true;
+    bool seeded = true;
+    uint32_t index;
+
+    make_empty_image(image);
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "boot-state apply test image loads");
+    if (!loaded) {
+        return;
+    }
+    /* Seed both 32-bit words so a partial clear is observable: a fresh machine
+     * already has zero IWRAM, which would hide a missing byte write. */
+    for (index = 0u; index < 4u; index++) {
+        machine.iwram[0x7FF8u + index] = 0xFFu;
+        machine.iwram[0x7FFCu + index] = 0xFFu;
+    }
+    for (index = 0u; index < 4u; index++) {
+        seeded = seeded && machine.iwram[0x7FF8u + index] == 0xFFu &&
+                 machine.iwram[0x7FFCu + index] == 0xFFu;
+    }
+    test_case(seeded, "boot-state apply test seeds all eight word bytes");
+    test_case(gbl_machine_apply_hle_boot_state(&machine) ==
+                  GBL_TIME_STATUS_OK,
+              "boot-state apply succeeds on a freshly loaded machine");
+    for (index = 0u; index < 4u; index++) {
+        peeked = peeked &&
+                 gbl_machine_peek(&machine,
+                                  GBL_HLE_BOOT_FLAG_WORD_ADDRESS + index,
+                                  &flag_bytes[index], 1u) ==
+                     GBL_PEEK_STATUS_OK &&
+                 gbl_machine_peek(&machine,
+                                  GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS + index,
+                                  &handler_bytes[index], 1u) ==
+                     GBL_PEEK_STATUS_OK;
+    }
+    test_case(machine.cpu.usr_r8_14[5] == GBL_HLE_BOOT_SP_USR &&
+                  machine.cpu.irq_r13_14[0] == GBL_HLE_BOOT_SP_IRQ &&
+                  machine.cpu.svc_r13_14[0] == GBL_HLE_BOOT_SP_SVC,
+              "boot-state apply writes the User, IRQ, and SVC stack pointers");
+    test_case(peeked && flag_bytes[0] == 0u && flag_bytes[1] == 0u &&
+                  flag_bytes[2] == 0u && flag_bytes[3] == 0u &&
+                  handler_bytes[0] == 0u && handler_bytes[1] == 0u &&
+                  handler_bytes[2] == 0u && handler_bytes[3] == 0u,
+              "boot-state apply zeroes all four bytes of the flag word and "
+              "handler pointer");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_boot_state_guard(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_machine uninitialized = { 0 };
+    bool loaded;
+
+    make_empty_image(image);
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "boot-state guard test image loads");
+    if (!loaded) {
+        return;
+    }
+    test_case(gbl_machine_apply_hle_boot_state(NULL) ==
+                  GBL_TIME_STATUS_INVALID_ARGUMENT,
+              "boot-state apply refuses a null machine");
+    test_case(gbl_machine_apply_hle_boot_state(&uninitialized) ==
+                  GBL_TIME_STATUS_INVALID_ARGUMENT,
+              "boot-state apply refuses an uninitialized machine");
+
+    machine.cpu.usr_r8_14[5] = UINT32_C(0x11111111);
+    machine.cpu.irq_r13_14[0] = UINT32_C(0x22222222);
+    machine.cpu.svc_r13_14[0] = UINT32_C(0x33333333);
+    machine.master_cycles = UINT64_C(1);
+    test_case(gbl_machine_apply_hle_boot_state(&machine) ==
+                  GBL_TIME_STATUS_INVALID_ARGUMENT &&
+                  machine.cpu.usr_r8_14[5] == UINT32_C(0x11111111) &&
+                  machine.cpu.irq_r13_14[0] == UINT32_C(0x22222222) &&
+                  machine.cpu.svc_r13_14[0] == UINT32_C(0x33333333),
+              "boot-state apply refuses a clocked machine without mutation");
+
+    machine.master_cycles = UINT64_C(0);
+    machine.cpu.retired_instructions = UINT64_C(1);
+    test_case(gbl_machine_apply_hle_boot_state(&machine) ==
+                  GBL_TIME_STATUS_INVALID_ARGUMENT &&
+                  machine.cpu.usr_r8_14[5] == UINT32_C(0x11111111) &&
+                  machine.cpu.irq_r13_14[0] == UINT32_C(0x22222222) &&
+                  machine.cpu.svc_r13_14[0] == UINT32_C(0x33333333),
+              "boot-state apply refuses a retired machine without mutation");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_boot_state_reset_reapply(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    bool loaded;
+
+    make_empty_image(image);
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "boot-state reset test image loads");
+    if (!loaded) {
+        return;
+    }
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_MASK_ALL) ==
+                  GBL_TIME_STATUS_OK &&
+                  gbl_machine_apply_hle_boot_state(&machine) ==
+                      GBL_TIME_STATUS_OK,
+              "boot-state reset test applies the mask and boot state");
+    gbl_machine_reset(&machine);
+    test_case(machine.hle_service_mask == 0u &&
+                  machine.cpu.irq_r13_14[0] == 0u &&
+                  machine.cpu.svc_r13_14[0] == 0u &&
+                  machine.cpu.usr_r8_14[5] == 0u,
+              "reset clears the mask and every boot-state register");
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_MASK_ALL) ==
+                  GBL_TIME_STATUS_OK &&
+                  gbl_machine_apply_hle_boot_state(&machine) ==
+                      GBL_TIME_STATUS_OK &&
+                  machine.cpu.usr_r8_14[5] == GBL_HLE_BOOT_SP_USR &&
+                  machine.cpu.irq_r13_14[0] == GBL_HLE_BOOT_SP_IRQ &&
+                  machine.cpu.svc_r13_14[0] == GBL_HLE_BOOT_SP_SVC,
+              "reset, set-mask, apply restores the boot state");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_boot_state_mailbox(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    uint8_t mailbox_start = 0u;
+    uint8_t mailbox_end = 0u;
+    bool loaded;
+
+    make_empty_image(image);
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "boot-state mailbox test image loads");
+    if (!loaded) {
+        return;
+    }
+    machine.iwram[0x7FC0] = UINT8_C(0xA5);
+    machine.iwram[0x7FD3] = UINT8_C(0x5A);
+    test_case(gbl_machine_apply_hle_boot_state(&machine) ==
+                  GBL_TIME_STATUS_OK,
+              "boot-state apply succeeds before the mailbox check");
+    test_case(gbl_machine_peek(&machine, GBL_MAILBOX_ADDRESS,
+                               &mailbox_start, 1u) == GBL_PEEK_STATUS_OK &&
+                  gbl_machine_peek(&machine, GBL_MAILBOX_ADDRESS + 0x13u,
+                                   &mailbox_end, 1u) == GBL_PEEK_STATUS_OK &&
+                  mailbox_start == UINT8_C(0xA5) &&
+                  mailbox_end == UINT8_C(0x5A),
+              "boot-state apply leaves the guest mailbox bytes unchanged");
+    gbl_machine_dispose(&machine);
+}
+
 static void test_hle_thumb_cpuset_copy(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
@@ -17988,6 +18155,381 @@ static void test_hle_arm_unsupported_stop(void)
               "ARM EF00000B stops unsupported-hle-swi at the SWI PC with zero cycles");
     test_case(machine.iwram[0x20u] == 0xA5u,
               "unsupported ARM SWI writes no memory");
+    gbl_machine_dispose(&machine);
+}
+
+/* Load an ARM EF0C0000 (SWI #0x0C0000 -> cpufastset) image and prime r0/r1/r2.
+ * prepare_arm_instruction preloads the pipeline so one unit retires the SWI
+ * and the next instruction is fetched but not executed. */
+static bool hle_prepare_arm_cpufastset(gbl_machine *machine,
+                                       uint8_t image[TEST_IMAGE_SIZE],
+                                       uint32_t r0, uint32_t r1, uint32_t r2,
+                                       uint32_t cpsr)
+{
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xEF0C0000));
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    if (!machine_load(machine, image)) {
+        return false;
+    }
+    prepare_arm_instruction(machine, UINT32_C(0xEF0C0000), cpsr);
+    machine->cpu.r0_7[0] = r0;
+    machine->cpu.r0_7[1] = r1;
+    machine->cpu.r0_7[2] = r2;
+    return gbl_machine_set_hle_services(machine,
+                                        GBL_HLE_SERVICE_CPUFASTSET) ==
+           GBL_TIME_STATUS_OK;
+}
+
+static void test_hle_cpufastset_arm_copy_rounds(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    uint8_t expected[32];
+    uint32_t index;
+    bool prepared;
+    const uint32_t control = UINT32_C(1); /* count 1, no fill, no bit 26 */
+
+    prepared = hle_prepare_arm_cpufastset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        control, TEST_CPSR_SYSTEM | TEST_CPSR_N | TEST_CPSR_C);
+    test_case(prepared, "ARM cpufastset copy image prepares");
+    if (!prepared) {
+        return;
+    }
+    for (index = 0u; index < 32u; ++index) {
+        expected[index] = (uint8_t)(0x21u + index);
+        machine.ewram[0x10u + index] = expected[index];
+    }
+    machine.cpu.r0_7[3] = UINT32_C(0xDEADBEEF);
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(20) &&
+                  !machine.cpu.stopped,
+              "CpuFastSet copy charges 4 + 2 x 8 internal cycles once");
+    test_case(gbl_test_bytes_equal(&machine.iwram[0x20], expected, 32u),
+              "CpuFastSet count 1 rounds up to eight 32-bit words");
+    test_case(machine.cpu.r0_7[0] == UINT32_C(0x02000030) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000040) &&
+                  machine.cpu.r0_7[2] == control &&
+                  machine.cpu.r0_7[3] == UINT32_C(0xDEADBEEF) &&
+                  (machine.cpu.cpsr & (TEST_CPSR_N | TEST_CPSR_C)) ==
+                      (TEST_CPSR_N | TEST_CPSR_C),
+              "CpuFastSet copy advances r0/r1, preserves r2/r3/flags");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpufastset_count_zero_guard(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_cpufastset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        UINT32_C(0), TEST_CPSR_SYSTEM);
+    test_case(prepared, "cpufastset count-zero image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.iwram[0x20u] = 0xA5u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 0u && result.instructions == 0u &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason ==
+                      GBL_CPU_STOP_HLE_CPUFASTSET_GUARD &&
+                  machine.cpu.execution_address == UINT32_C(0x08000000),
+              "count 0 stops hle-cpufastset-guard at the SWI PC");
+    test_case(machine.iwram[0x20u] == 0xA5u,
+              "count 0 writes no memory");
+    test_case((machine.cpu.cpsr & TEST_CPSR_Z) != 0u,
+              "count 0 sets Z before the terminal stop");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpufastset_guard_start(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_cpufastset(
+        &machine, image, UINT32_C(0x01000000), UINT32_C(0x03000020),
+        UINT32_C(1), TEST_CPSR_SYSTEM);
+    test_case(prepared, "guard-start cpufastset image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.iwram[0x20u] = 0xA5u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 0u && result.instructions == 0u &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason ==
+                      GBL_CPU_STOP_HLE_CPUFASTSET_GUARD &&
+                  machine.cpu.execution_address == UINT32_C(0x08000000),
+              "source start below 0x02000000 stops hle-cpufastset-guard at the SWI PC");
+    test_case(machine.iwram[0x20u] == 0xA5u,
+              "cpufastset guard on source start writes no memory");
+    test_case((machine.cpu.cpsr & TEST_CPSR_Z) != 0u,
+              "cpufastset guard sets Z before the terminal stop");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpufastset_guard_wrapped_end(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    /* Source start is high, but the rounded eight-word span wraps its end
+     * below 0x02000000. */
+    prepared = hle_prepare_arm_cpufastset(
+        &machine, image, UINT32_C(0xFFFFFFF0), UINT32_C(0x03000020),
+        UINT32_C(1), TEST_CPSR_SYSTEM);
+    test_case(prepared, "guard-wrapped-end cpufastset image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.iwram[0x20u] = 0xA5u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 0u && result.instructions == 0u &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason ==
+                      GBL_CPU_STOP_HLE_CPUFASTSET_GUARD,
+              "wrapped rounded source end below 0x02000000 stops hle-cpufastset-guard");
+    test_case(machine.iwram[0x20u] == 0xA5u &&
+                  (machine.cpu.cpsr & TEST_CPSR_Z) != 0u,
+              "cpufastset guard on wrapped end writes nothing and sets Z");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpufastset_register_policy(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+    const uint32_t control = UINT32_C(1);
+
+    prepared = hle_prepare_arm_cpufastset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        control, TEST_CPSR_SYSTEM | TEST_CPSR_N | TEST_CPSR_C);
+    test_case(prepared, "cpufastset register-policy image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.cpu.r0_7[3] = UINT32_C(0xDEADBEEF);
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(20) &&
+                  !machine.cpu.stopped &&
+                  machine.cpu.r0_7[0] == UINT32_C(0x02000030) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000040) &&
+                  machine.cpu.r0_7[2] == control &&
+                  machine.cpu.r0_7[3] == UINT32_C(0xDEADBEEF),
+              "CpuFastSet advances r0/r1, preserves r2, and leaves r3 unchanged");
+    test_case((machine.cpu.cpsr & (TEST_CPSR_N | TEST_CPSR_C)) ==
+                  (TEST_CPSR_N | TEST_CPSR_C),
+              "CpuFastSet preserves the caller flags");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpufastset_thumb_dispatch(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    uint8_t expected[32];
+    uint32_t index;
+    bool prepared;
+    const uint16_t program[2] = { UINT16_C(0xDF0C), UINT16_C(0x46C0) };
+
+    prepared = prepare_thumb_stream(&machine, image, UINT32_C(0x08000000),
+                                    TEST_CPSR_SYSTEM | TEST_CPSR_T,
+                                    program, 2u);
+    test_case(prepared, "Thumb cpufastset dispatch image prepares");
+    if (!prepared) {
+        return;
+    }
+    for (index = 0u; index < 32u; ++index) {
+        expected[index] = (uint8_t)(0x41u + index);
+        machine.ewram[0x10u + index] = expected[index];
+    }
+    machine.cpu.r0_7[0] = UINT32_C(0x02000010);
+    machine.cpu.r0_7[1] = UINT32_C(0x03000020);
+    machine.cpu.r0_7[2] = UINT32_C(1);
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_CPUFASTSET) ==
+                  GBL_TIME_STATUS_OK,
+              "HLE mask enables cpufastset before the Thumb SWI");
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(20) &&
+                  !machine.cpu.stopped,
+              "Thumb DF0C dispatches the CpuFastSet planner and charges eight rounded words");
+    test_case(gbl_test_bytes_equal(&machine.iwram[0x20], expected, 32u),
+              "Thumb DF0C performs the same rounded 32-bit copy");
+    test_case(machine.cpu.r0_7[0] == UINT32_C(0x02000030) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000040),
+              "Thumb DF0C advances r0/r1 to the rounded end");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpufastset_mask_zero_control(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool loaded;
+
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xEF0C0000));
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "mask-zero cpufastset control image loads");
+    if (!loaded) {
+        return;
+    }
+    prepare_arm_instruction(&machine, UINT32_C(0xEF0C0000),
+                            TEST_CPSR_SYSTEM);
+    test_case(machine.hle_service_mask == 0u,
+              "mask-zero cpufastset control leaves HLE disabled");
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 1u && result.instructions == 1u &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_SWI_NO_BIOS &&
+                  machine.cpu.execution_address == UINT32_C(0x00000008) &&
+                  machine.cpu.last_exception.kind == GBL_EXCEPTION_SWI,
+              "mask-zero EF0C0000 keeps the no-BIOS SWI stop at vector 8");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpufastset_copy_overshoot(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    uint8_t expected[64];
+    uint32_t index;
+    bool prepared;
+    const uint32_t control = UINT32_C(12); /* count 12, copy, no bit 26 */
+
+    prepared = hle_prepare_arm_cpufastset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        control, TEST_CPSR_SYSTEM);
+    test_case(prepared, "cpufastset overshoot image prepares");
+    if (!prepared) {
+        return;
+    }
+    for (index = 0u; index < 64u; ++index) {
+        expected[index] = (uint8_t)(0x61u + index);
+        machine.ewram[0x10u + index] = expected[index];
+    }
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(36) &&
+                  !machine.cpu.stopped,
+              "CpuFastSet count 12 copy charges 4 + 2 x 16 rounded words once");
+    test_case(gbl_test_bytes_equal(&machine.iwram[0x20], expected, 64u),
+              "CpuFastSet count 12 writes sixteen words, overshooting by four");
+    test_case(machine.cpu.r0_7[0] == UINT32_C(0x02000050) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000060) &&
+                  machine.cpu.r0_7[2] == control,
+              "CpuFastSet count 12 advances r0/r1 to the rounded end and preserves r2");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpufastset_fill_rounds(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    const uint8_t fixed[4] = { 0xEFu, 0xBEu, 0xADu, 0xDEu };
+    uint8_t expected[32];
+    uint32_t index;
+    bool prepared;
+    const uint32_t control = UINT32_C(0x01000001); /* fill, count 1 */
+
+    prepared = hle_prepare_arm_cpufastset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        control, TEST_CPSR_SYSTEM);
+    test_case(prepared, "cpufastset fill-rounds image prepares");
+    if (!prepared) {
+        return;
+    }
+    for (index = 0u; index < 4u; ++index) {
+        machine.ewram[0x10u + index] = fixed[index];
+    }
+    for (index = 0u; index < 8u; ++index) {
+        expected[index * 4u] = fixed[0];
+        expected[index * 4u + 1u] = fixed[1];
+        expected[index * 4u + 2u] = fixed[2];
+        expected[index * 4u + 3u] = fixed[3];
+    }
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(20) &&
+                  !machine.cpu.stopped,
+              "CpuFastSet fill count 1 charges 4 + 2 x 8 rounded words once");
+    test_case(gbl_test_bytes_equal(&machine.iwram[0x20], expected, 32u),
+              "CpuFastSet fill replicates the fixed word across eight rounded words");
+    test_case(machine.cpu.r0_7[0] == UINT32_C(0x02000014) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000040) &&
+                  machine.cpu.r0_7[2] == control,
+              "CpuFastSet fill advances r0 by 4 and r1 by the rounded span");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpufastset_bit26_ignored(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    uint8_t expected[32];
+    uint32_t index;
+    bool prepared;
+    const uint32_t control = UINT32_C(0x04000001); /* bit 26 set, count 1 */
+
+    prepared = hle_prepare_arm_cpufastset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        control, TEST_CPSR_SYSTEM);
+    test_case(prepared, "cpufastset bit-26 image prepares");
+    if (!prepared) {
+        return;
+    }
+    for (index = 0u; index < 32u; ++index) {
+        expected[index] = (uint8_t)(0x81u + index);
+        machine.ewram[0x10u + index] = expected[index];
+    }
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(20) &&
+                  !machine.cpu.stopped,
+              "bit 26 does not change the CpuFastSet 32-bit cycle policy");
+    test_case(gbl_test_bytes_equal(&machine.iwram[0x20], expected, 32u),
+              "bit 26 set still performs the same eight-word 32-bit copy");
     gbl_machine_dispose(&machine);
 }
 
@@ -18285,6 +18827,45 @@ static void test_hle_cpuset_32bit_copy(void)
                   (machine.cpu.cpsr & (TEST_CPSR_N | TEST_CPSR_C)) ==
                       (TEST_CPSR_N | TEST_CPSR_C),
               "32-bit copy advances r0/r1 past the region, preserving r2/flags");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_cpufastset_cpuset_unchanged(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    uint32_t index;
+    bool prepared;
+    const uint32_t control = UINT32_C(0x04000002); /* count 2, 32-bit copy */
+
+    prepared = hle_prepare_arm_cpuset(
+        &machine, image, UINT32_C(0x02000010), UINT32_C(0x03000020),
+        control, TEST_CPSR_SYSTEM);
+    test_case(prepared, "CpuSet isolation image prepares");
+    if (!prepared) {
+        return;
+    }
+    for (index = 0u; index < 8u; ++index) {
+        machine.ewram[0x10u + index] = (uint8_t)(0x21u + index);
+    }
+    machine.iwram[0x28u] = 0xA5u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == UINT64_C(1) &&
+                  result.internal_cycles == UINT64_C(8) &&
+                  !machine.cpu.stopped,
+              "CpuSet still charges exactly 4 + 2 x 2 cycles after the CpuFastSet decode");
+    test_case(gbl_test_bytes_equal(&machine.iwram[0x20], &machine.ewram[0x10],
+                                   8u) &&
+                  machine.iwram[0x28u] == 0xA5u,
+              "CpuSet copies exactly two words and leaves the next word untouched");
+    test_case(machine.cpu.r0_7[3] == UINT32_C(0x170) &&
+                  machine.cpu.r0_7[0] == UINT32_C(0x02000018) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x03000028) &&
+                  machine.cpu.r0_7[2] == control,
+              "CpuSet still advances r0/r1 by count, preserves r2, and pins r3");
     gbl_machine_dispose(&machine);
 }
 
@@ -18663,6 +19244,1381 @@ static void test_hle_no_bios_control_image(void)
                   machine.cpu.last_exception.kind == GBL_EXCEPTION_SWI,
               "mask 0 still enters SVC and selects vector 8");
     gbl_machine_dispose(&machine);
+}
+
+/* Load a synthetic ARM image, apply the project-selected HLE boot state, and
+ * stage an EWRAM `BX LR` handler with its pointer word at 0x03007FFC. The
+ * boundary pipeline is primed at 0x08000000 with IF/IE/IME set and CPSR.I
+ * clear so the first boundary accepts an IRQ. */
+static bool prepare_hle_irq_machine(gbl_machine *machine,
+                                    uint8_t image[TEST_IMAGE_SIZE])
+{
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xE1A00000));
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    if (!machine_load(machine, image)) {
+        return false;
+    }
+    if (gbl_machine_apply_hle_boot_state(machine) != GBL_TIME_STATUS_OK ||
+        gbl_machine_set_hle_services(machine, GBL_HLE_SERVICE_IRQ) !=
+            GBL_TIME_STATUS_OK) {
+        return false;
+    }
+    write_word(machine->ewram, 0x00u, UINT32_C(0xE12FFF1E));
+    write_word(machine->iwram, 0x7FFCu, UINT32_C(0x02000000));
+    machine->cpu.execution_address = UINT32_C(0x08000000);
+    machine->cpu.cpsr = TEST_CPSR_SYSTEM;
+    machine->cpu.pipeline[0] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x08000000), UINT32_C(0xE1A00000), 4u, true
+    };
+    machine->cpu.pipeline[1] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x08000004), UINT32_C(0xE1A00000), 4u, true
+    };
+    machine->cpu.next_fetch_sequential = true;
+    machine->cpu.r0_7[0] = UINT32_C(0x11111111);
+    machine->cpu.r0_7[1] = UINT32_C(0x22222222);
+    machine->cpu.r0_7[2] = UINT32_C(0x33333333);
+    machine->cpu.r0_7[3] = UINT32_C(0x44444444);
+    machine->cpu.usr_r8_14[4] = UINT32_C(0x55555555); /* r12 */
+    machine->interrupt_flags = UINT16_C(0x0008);
+    machine->interrupt_enable = UINT16_C(0x0008);
+    machine->interrupt_master_enable = 1u;
+    return true;
+}
+
+static void test_hle_irq_round_trip(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    gbl_run_result resumed = { 0 };
+    const uint32_t frame_base = GBL_HLE_BOOT_SP_IRQ - UINT32_C(24);
+    const size_t frame = (size_t)(frame_base - UINT32_C(0x03000000));
+    bool prepared = prepare_hle_irq_machine(&machine, image);
+
+    test_case(prepared,
+              "HLE IRQ fixture loads, applies the boot state, and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    test_case(run_units(&machine, UINT64_C(64), 3u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == 1u &&
+                  !machine.cpu.stopped,
+              "IRQ entry, guest handler, and sentinel epilogue complete without retiring a second instruction");
+    test_case(machine.cpu.spsr[1] == TEST_CPSR_SYSTEM &&
+                  machine.cpu.cpsr == TEST_CPSR_SYSTEM,
+              "the epilogue restores CPSR from SPSR_irq");
+    test_case(read_test_word(machine.iwram, frame) == UINT32_C(0x11111111) &&
+                  read_test_word(machine.iwram, frame + 4u) ==
+                      UINT32_C(0x22222222) &&
+                  read_test_word(machine.iwram, frame + 8u) ==
+                      UINT32_C(0x33333333) &&
+                  read_test_word(machine.iwram, frame + 12u) ==
+                      UINT32_C(0x44444444) &&
+                  read_test_word(machine.iwram, frame + 16u) ==
+                      UINT32_C(0x55555555) &&
+                  read_test_word(machine.iwram, frame + 20u) ==
+                      GBL_HLE_IRQ_RETURN_SENTINEL,
+              "the entry pushes the six-word r0-r3/r12/return frame to the IRQ stack");
+    test_case(machine.cpu.irq_r13_14[0] == GBL_HLE_BOOT_SP_IRQ &&
+                  machine.cpu.irq_r13_14[1] == UINT32_C(0x08000004),
+              "the epilogue restores SP_irq and LR_irq");
+    test_case(machine.cpu.execution_address == UINT32_C(0x08000000) &&
+                  !machine.cpu.irq_trampoline_active &&
+                  !machine.cpu.pipeline[0].valid &&
+                  !machine.cpu.pipeline[1].valid,
+              "the epilogue resumes at the interrupted instruction and clears the active flag");
+    /* The trampoline never acknowledges IF; the guest handler owns that. Clear
+     * the pending flag here so the resume path is not immediately re-entered. */
+    machine.interrupt_flags = 0u;
+    test_case(run_units(&machine, UINT64_C(64), 2u, &resumed) &&
+                  resumed.termination == GBL_RUN_PROGRESS &&
+                  resumed.instructions == 1u &&
+                  machine.cpu.execution_address == UINT32_C(0x08000004),
+              "the interrupted instruction resumes and retires exactly once");
+    gbl_machine_dispose(&machine);
+}
+
+/* Load a synthetic ARM image, apply the project-selected HLE boot state, install
+ * `service_mask`, and stage an EWRAM wait handler with its pointer word at
+ * 0x03007FFC. The handler always increments the counter at r12 (0x02000100) and
+ * returns through BX LR. With `write_flag_word` it stores the serviced halfword
+ * (1) into the guest flag word at 0x03007FF8; with `ack_if` it acknowledges IF
+ * at 0x04000202. The full handler is 13 instructions. IF/IE/IME are cleared so a
+ * test can control exactly when an interrupt becomes pending; the pipeline is
+ * primed at 0x08000000 with `swi_word` followed by a no-op. */
+static bool prepare_hle_wait_machine(gbl_machine *machine,
+                                     uint8_t image[TEST_IMAGE_SIZE],
+                                     uint32_t service_mask,
+                                     uint32_t swi_word, bool ack_if,
+                                     bool write_flag_word)
+{
+    uint32_t handler_words[16];
+    size_t handler_count = 0u;
+    size_t index;
+
+    handler_words[handler_count++] = UINT32_C(0xE59C0000); /* LDR  r0, [r12] */
+    handler_words[handler_count++] = UINT32_C(0xE2800001); /* ADD  r0, r0, #1 */
+    handler_words[handler_count++] = UINT32_C(0xE58C0000); /* STR  r0, [r12] */
+    if (write_flag_word) {
+        handler_words[handler_count++] = UINT32_C(0xE3A01403); /* MOV r1,#0x03000000 */
+        handler_words[handler_count++] = UINT32_C(0xE2811C7F); /* ADD r1,#0x7F00 */
+        handler_words[handler_count++] = UINT32_C(0xE28110F8); /* ADD r1,#0xF8 */
+    }
+    if (write_flag_word || ack_if) {
+        handler_words[handler_count++] = UINT32_C(0xE3A02001); /* MOV r2, #1 */
+    }
+    if (write_flag_word) {
+        handler_words[handler_count++] = UINT32_C(0xE1C120B0); /* STRH r2,[r1] */
+    }
+    if (ack_if) {
+        handler_words[handler_count++] = UINT32_C(0xE3A03301); /* MOV r3,#0x04000000 */
+        handler_words[handler_count++] = UINT32_C(0xE2833C02); /* ADD r3,#0x200 */
+        handler_words[handler_count++] = UINT32_C(0xE2833002); /* ADD r3,#0x02 */
+        handler_words[handler_count++] = UINT32_C(0xE1C320B0); /* STRH r2,[r3] */
+    }
+    handler_words[handler_count++] = UINT32_C(0xE12FFF1E); /* BX   LR */
+
+    make_empty_image(image);
+    write_word(image, 0x00u, swi_word);
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    if (!machine_load(machine, image)) {
+        return false;
+    }
+    if (gbl_machine_apply_hle_boot_state(machine) != GBL_TIME_STATUS_OK ||
+        gbl_machine_set_hle_services(machine, service_mask) !=
+            GBL_TIME_STATUS_OK) {
+        return false;
+    }
+    for (index = 0u; index < handler_count; ++index) {
+        write_word(machine->ewram, index * 4u, handler_words[index]);
+    }
+    write_word(machine->iwram, 0x7FFCu, UINT32_C(0x02000000));
+    machine->cpu.execution_address = UINT32_C(0x08000000);
+    machine->cpu.cpsr = TEST_CPSR_SYSTEM;
+    machine->cpu.pipeline[0] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x08000000), swi_word, 4u, true
+    };
+    machine->cpu.pipeline[1] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x08000004), UINT32_C(0xE1A00000), 4u, true
+    };
+    machine->cpu.next_fetch_sequential = true;
+    machine->cpu.usr_r8_14[4] = UINT32_C(0x02000100); /* r12: counter address */
+    machine->interrupt_flags = 0u;
+    machine->interrupt_enable = 0u;
+    machine->interrupt_master_enable = 0u;
+    return true;
+}
+
+static void test_hle_halt_round_trip(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    gbl_run_result resumed = { 0 };
+    bool prepared = prepare_hle_wait_machine(
+        &machine, image, GBL_HLE_SERVICE_HALT, UINT32_C(0xEF020000), true,
+        true);
+
+    test_case(prepared,
+              "HLE halt fixture loads, applies the boot state, and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.power_state == GBL_MACHINE_POWER_HALTED &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == 1u &&
+                  machine.cpu.execution_address == UINT32_C(0x08000004) &&
+                  !machine.cpu.stopped,
+              "Halt enters HALTED when no interrupt is pending and retires exactly one instruction");
+    machine.interrupt_flags = UINT16_C(0x0008);
+    machine.interrupt_enable = UINT16_C(0x0008);
+    machine.cpu.cpsr = TEST_CPSR_SYSTEM | UINT32_C(0x00000080);
+    test_case(run_units(&machine, UINT64_C(64), 2u, &resumed) &&
+                  machine.power_state == GBL_MACHINE_POWER_RUNNING &&
+                  resumed.power_cause == GBL_CPU_POWER_CAUSE_WAKE_PENDING &&
+                  machine.interrupt_flags == UINT16_C(0x0008),
+              "a pending (IE & IF) wakes HALTED with IME=0 and CPSR.I=1, leaving IF unchanged");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_halt_immediate_pending(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    bool prepared = prepare_hle_wait_machine(
+        &machine, image, GBL_HLE_SERVICE_HALT, UINT32_C(0xEF020000), true,
+        true);
+
+    test_case(prepared,
+              "HLE halt immediate-pending fixture loads and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    machine.interrupt_flags = UINT16_C(0x0008);
+    machine.interrupt_enable = UINT16_C(0x0008);
+    machine.interrupt_master_enable = 0u;
+    machine.cpu.cpsr = TEST_CPSR_SYSTEM | UINT32_C(0x00000080);
+    test_case(run_units(&machine, UINT64_C(64), 2u, &result) &&
+                  machine.power_state == GBL_MACHINE_POWER_RUNNING &&
+                  result.wait_cycles == 0u &&
+                  machine.interrupt_flags == UINT16_C(0x0008) &&
+                  !machine.cpu.stopped,
+              "Halt returns immediately when an interrupt is already pending and leaves IF unchanged");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_halt_mask_zero_control(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool loaded;
+    bool exact;
+
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xEF020000));
+    write_word(image, 0x04u, UINT32_C(0xE3A0002A));
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "mask-zero halt control image loads");
+    if (!loaded) {
+        return;
+    }
+    machine.cpu.cpsr = UINT32_C(0xA000001F);
+    exact = gbl_machine_set_hle_services(&machine, 0u) == GBL_TIME_STATUS_OK &&
+            run_units(&machine, UINT64_C(15), 0u, &result);
+    test_case(exact && result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == UINT64_C(15) &&
+                  result.instructions == UINT64_C(1) &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_SWI_NO_BIOS,
+              "SWI 0x02 with mask 0 takes the no-BIOS SVC stop at 15 cycles / one instruction");
+    test_case(machine.cpu.cpsr == UINT32_C(0xA0000093) &&
+                  machine.cpu.last_exception.kind == GBL_EXCEPTION_SWI,
+              "SWI 0x02 with mask 0 enters SVC and records the SWI exception");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_intrwait_discards_and_waits(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    gbl_run_result resumed = { 0 };
+    bool prepared = prepare_hle_wait_machine(
+        &machine, image,
+        GBL_HLE_SERVICE_INTRWAIT | GBL_HLE_SERVICE_VBLANKINTRWAIT |
+            GBL_HLE_SERVICE_IRQ,
+        UINT32_C(0xEF040000), true, true);
+
+    test_case(prepared,
+              "HLE IntrWait fixture loads, applies the boot state, and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    write_halfword(machine.iwram, 0x7FF8u, UINT16_C(0x0003));
+    machine.iwram[0x7FFAu] = UINT8_C(0xAB);
+    machine.iwram[0x7FFBu] = UINT8_C(0xCD);
+    machine.cpu.r0_7[0] = 1u;
+    machine.cpu.r0_7[1] = 1u;
+    machine.interrupt_master_enable = 0u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.cpu.intrwait_active &&
+                  machine.power_state == GBL_MACHINE_POWER_HALTED &&
+                  machine.interrupt_master_enable == 1u &&
+                  (machine.cpu.cpsr & UINT32_C(0x00000080)) == 0u &&
+                  machine.interrupt_enable == 0u &&
+                  (read_test_word(machine.iwram, 0x7FF8u) &
+                   UINT32_C(0xFFFF)) == UINT32_C(0x0002) &&
+                  machine.iwram[0x7FFAu] == UINT8_C(0xAB) &&
+                  machine.iwram[0x7FFBu] == UINT8_C(0xCD),
+              "IntrWait clears flag_word & r1 before waiting, preserves CPSR.I and IE, and forces IME=1 through the data slot");
+    machine.interrupt_flags = UINT16_C(0x0001);
+    machine.interrupt_enable = UINT16_C(0x0001);
+    test_case(run_units(&machine, UINT64_C(256), 16u, &resumed) &&
+                  read_test_word(machine.ewram, 0x100u) == 1u &&
+                  (read_test_word(machine.iwram, 0x7FF8u) &
+                   UINT32_C(0xFFFF)) == 0u &&
+                  !machine.cpu.intrwait_active &&
+                  (machine.cpu.cpsr & UINT32_C(0x00000080)) == 0u &&
+                  machine.interrupt_enable == UINT16_C(0x0001) &&
+                  !machine.cpu.stopped &&
+                  machine.iwram[0x7FFAu] == UINT8_C(0xAB) &&
+                  machine.iwram[0x7FFBu] == UINT8_C(0xCD),
+              "the handler runs during the wait and the flag-word completion clears the matched bit without touching the upper halfword");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_intrwait_immediate_r0_zero(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    bool prepared = prepare_hle_wait_machine(
+        &machine, image, GBL_HLE_SERVICE_INTRWAIT, UINT32_C(0xEF040000),
+        true, true);
+
+    test_case(prepared,
+              "HLE IntrWait immediate fixture loads and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    write_halfword(machine.iwram, 0x7FF8u, UINT16_C(0x0001));
+    machine.cpu.r0_7[0] = 0u;
+    machine.cpu.r0_7[1] = 1u;
+    test_case(run_units(&machine, UINT64_C(64), 2u, &result) &&
+                  (read_test_word(machine.iwram, 0x7FF8u) &
+                   UINT32_C(0xFFFF)) == 0u &&
+                  !machine.cpu.intrwait_active &&
+                  machine.power_state == GBL_MACHINE_POWER_RUNNING &&
+                  result.wait_cycles == 0u,
+              "r0=0 with an already-matched flag clears the matched bits and returns without entering HALTED or charging wait cycles");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_vblankintrwait_is_intrwait_1_1(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    gbl_run_result resumed = { 0 };
+    bool prepared = prepare_hle_wait_machine(
+        &machine, image,
+        GBL_HLE_SERVICE_VBLANKINTRWAIT | GBL_HLE_SERVICE_IRQ,
+        UINT32_C(0xEF050000), true, true);
+
+    test_case(prepared,
+              "HLE VBlankIntrWait fixture loads and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    write_halfword(machine.iwram, 0x7FF8u, UINT16_C(0x0003));
+    machine.iwram[0x7FFAu] = UINT8_C(0xAB);
+    machine.iwram[0x7FFBu] = UINT8_C(0xCD);
+    machine.cpu.r0_7[0] = 0u;
+    machine.cpu.r0_7[1] = 0u;
+    machine.interrupt_master_enable = 0u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.cpu.intrwait_active &&
+                  machine.cpu.intrwait_flags == 1u &&
+                  machine.power_state == GBL_MACHINE_POWER_HALTED &&
+                  machine.interrupt_master_enable == 1u &&
+                  (read_test_word(machine.iwram, 0x7FF8u) &
+                   UINT32_C(0xFFFF)) == UINT32_C(0x0002) &&
+                  machine.iwram[0x7FFAu] == UINT8_C(0xAB) &&
+                  machine.iwram[0x7FFBu] == UINT8_C(0xCD),
+              "VBlankIntrWait ignores r0/r1, clears the VBlank bit, and waits");
+    machine.interrupt_flags = UINT16_C(0x0001);
+    machine.interrupt_enable = UINT16_C(0x0001);
+    test_case(run_units(&machine, UINT64_C(256), 16u, &resumed) &&
+                  read_test_word(machine.ewram, 0x100u) == 1u &&
+                  (read_test_word(machine.iwram, 0x7FF8u) &
+                   UINT32_C(0xFFFF)) == 0u &&
+                  !machine.cpu.intrwait_active &&
+                  machine.iwram[0x7FFAu] == UINT8_C(0xAB) &&
+                  machine.iwram[0x7FFBu] == UINT8_C(0xCD),
+              "VBlankIntrWait completes on the handler's flag-word write and preserves the upper halfword");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_intrwait_cpsr_i_times_out(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    bool prepared = prepare_hle_wait_machine(
+        &machine, image, GBL_HLE_SERVICE_INTRWAIT, UINT32_C(0xEF040000),
+        true, true);
+
+    test_case(prepared,
+              "HLE IntrWait CPSR.I fixture loads and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    machine.cpu.r0_7[0] = 1u;
+    machine.cpu.r0_7[1] = 1u;
+    machine.cpu.cpsr = TEST_CPSR_SYSTEM | UINT32_C(0x00000080);
+    machine.interrupt_master_enable = 0u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.cpu.intrwait_active &&
+                  machine.power_state == GBL_MACHINE_POWER_HALTED,
+              "IntrWait enters the wait with CPSR.I set");
+    machine.interrupt_flags = UINT16_C(0x0001);
+    machine.interrupt_enable = UINT16_C(0x0001);
+    test_case(run_units(&machine, UINT64_C(256), 0u, &result) &&
+                  result.termination == GBL_RUN_TIMEOUT &&
+                  result.reason == GBL_RUN_REASON_CYCLE_BUDGET &&
+                  result.power_cause == GBL_CPU_POWER_CAUSE_WAIT_TIMEOUT,
+              "a CPSR.I=1 wait cannot take the IRQ and ends in the bounded CYCLE_BUDGET/WAIT_TIMEOUT stop");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_intrwait_ack_without_flag_times_out(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    bool prepared = prepare_hle_wait_machine(
+        &machine, image, GBL_HLE_SERVICE_INTRWAIT | GBL_HLE_SERVICE_IRQ,
+        UINT32_C(0xEF040000), true, false);
+
+    test_case(prepared,
+              "HLE IntrWait ack-only fixture loads and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    machine.cpu.r0_7[0] = 1u;
+    machine.cpu.r0_7[1] = 1u;
+    machine.interrupt_master_enable = 0u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.cpu.intrwait_active &&
+                  machine.power_state == GBL_MACHINE_POWER_HALTED,
+              "IntrWait enters the wait before the ack-only handler runs");
+    machine.interrupt_flags = UINT16_C(0x0001);
+    machine.interrupt_enable = UINT16_C(0x0001);
+    test_case(run_units(&machine, UINT64_C(256), 0u, &result) &&
+                  read_test_word(machine.ewram, 0x100u) == 1u &&
+                  result.termination == GBL_RUN_TIMEOUT &&
+                  result.reason == GBL_RUN_REASON_CYCLE_BUDGET &&
+                  result.power_cause == GBL_CPU_POWER_CAUSE_WAIT_TIMEOUT,
+              "a handler that acks IF without writing the flag word still times out, so completion is the flag word not IF");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_intrwait_no_progress_times_out(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    bool prepared = prepare_hle_wait_machine(
+        &machine, image, GBL_HLE_SERVICE_INTRWAIT | GBL_HLE_SERVICE_IRQ,
+        UINT32_C(0xEF040000), false, false);
+
+    test_case(prepared,
+              "HLE IntrWait no-progress fixture loads and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    machine.cpu.r0_7[0] = 1u;
+    machine.cpu.r0_7[1] = 1u;
+    machine.interrupt_master_enable = 0u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.cpu.intrwait_active &&
+                  machine.power_state == GBL_MACHINE_POWER_HALTED,
+              "IntrWait enters the wait before the no-progress handler runs");
+    machine.interrupt_flags = UINT16_C(0x0001);
+    machine.interrupt_enable = UINT16_C(0x0001);
+    test_case(run_units(&machine, UINT64_C(256), 0u, &result) &&
+                  read_test_word(machine.ewram, 0x100u) == 1u &&
+                  machine.interrupt_flags == UINT16_C(0x0001) &&
+                  result.termination == GBL_RUN_TIMEOUT &&
+                  result.reason == GBL_RUN_REASON_CYCLE_BUDGET &&
+                  result.power_cause == GBL_CPU_POWER_CAUSE_WAIT_TIMEOUT,
+              "an empty-pipeline wait that never acks IF charges time and ends in the bounded wait timeout instead of spinning");
+    gbl_machine_dispose(&machine);
+}
+
+/* A bounded run of exactly 15 units stops on the unit limit right after the IRQ
+ * epilogue commits: IRQ entry + 13 handler instructions + epilogue. The
+ * completion must have run as part of the return commit, so the matched flag
+ * bits and the wait state are already cleared at the run boundary rather than
+ * waiting for the next gbl_cpu_run call. */
+static void test_hle_intrwait_completion_at_unit_limit(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    gbl_run_result resumed = { 0 };
+    bool prepared = prepare_hle_wait_machine(
+        &machine, image,
+        GBL_HLE_SERVICE_INTRWAIT | GBL_HLE_SERVICE_IRQ,
+        UINT32_C(0xEF040000), true, true);
+
+    test_case(prepared,
+              "HLE IntrWait unit-limit fixture loads and installs the handler");
+    if (!prepared) {
+        return;
+    }
+    write_halfword(machine.iwram, 0x7FF8u, UINT16_C(0x0003));
+    machine.iwram[0x7FFAu] = UINT8_C(0xAB);
+    machine.iwram[0x7FFBu] = UINT8_C(0xCD);
+    machine.cpu.r0_7[0] = 1u;
+    machine.cpu.r0_7[1] = 1u;
+    machine.interrupt_master_enable = 0u;
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.cpu.intrwait_active &&
+                  machine.power_state == GBL_MACHINE_POWER_HALTED,
+              "IntrWait enters the wait before the bounded unit-limit run");
+    machine.interrupt_flags = UINT16_C(0x0001);
+    machine.interrupt_enable = UINT16_C(0x0001);
+    test_case(run_units(&machine, UINT64_C(256), 15u, &resumed) &&
+                  resumed.termination == GBL_RUN_PROGRESS &&
+                  resumed.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  read_test_word(machine.ewram, 0x100u) == 1u &&
+                  (read_test_word(machine.iwram, 0x7FF8u) &
+                   UINT32_C(0xFFFF)) == 0u &&
+                  !machine.cpu.intrwait_active &&
+                  machine.cpu.intrwait_flags == 0u &&
+                  machine.power_state == GBL_MACHINE_POWER_RUNNING &&
+                  machine.iwram[0x7FFAu] == UINT8_C(0xAB) &&
+                  machine.iwram[0x7FFBu] == UINT8_C(0xCD),
+              "a bounded run that stops on the unit limit right after the IRQ epilogue still clears the matched bits and the wait state");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_wait_state_helpers(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine fresh = { 0 };
+    gbl_machine machine = { 0 };
+    gbl_machine modified = { 0 };
+    bool loaded = false;
+    bool detected = false;
+
+    make_empty_image(image);
+    loaded = machine_load(&fresh, image);
+    test_case(loaded && gbl_test_cpu_is_direct_start(&fresh.cpu),
+              "the direct-start helper requires zero intrwait wait fields");
+    if (!loaded) {
+        gbl_machine_dispose(&fresh);
+        return;
+    }
+    machine = fresh;
+    modified = fresh;
+    modified.cpu.intrwait_active = true;
+    modified.cpu.intrwait_flags = 1u;
+    detected = !gbl_test_cpu_is_direct_start(&modified.cpu) &&
+               !gbl_test_canonical_equal(&machine, &modified) &&
+               gbl_test_canonical_digest(&machine) !=
+                   gbl_test_canonical_digest(&modified);
+    test_case(detected,
+              "a wait-state change breaks direct-start, canonical equality, and the digest");
+    gbl_machine_dispose(&fresh);
+}
+
+static bool run_hle_irq_mask_control(gbl_machine *machine, uint32_t mask)
+{
+    gbl_run_result result = { 0 };
+    bool ready = prepare_irq_boundary_machine(machine, false);
+
+    if (ready && mask != 0u) {
+        ready = gbl_machine_set_hle_services(machine, mask) ==
+                GBL_TIME_STATUS_OK;
+    }
+    if (ready) {
+        machine->interrupt_flags = UINT16_C(0x0008);
+        machine->interrupt_enable = UINT16_C(0x0008);
+        machine->interrupt_master_enable = 1u;
+        ready = run_units(machine, 8u, 0u, &result) &&
+                result.termination == GBL_RUN_STOPPED &&
+                result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                result.cycles == 1u &&
+                result.instructions == 0u &&
+                result.internal_cycles == 1u &&
+                machine->cpu.last_exception.kind == GBL_EXCEPTION_IRQ &&
+                machine->cpu.stop_reason == GBL_CPU_STOP_IRQ_NO_BIOS &&
+                machine->cpu.irq_observation.sampled &&
+                machine->cpu.irq_observation.accepted &&
+                machine->cpu.irq_observation.entered;
+    }
+    return ready;
+}
+
+static void test_hle_irq_mask_zero_control(void)
+{
+    gbl_machine mask_zero = { 0 };
+    gbl_machine mask_cpuset = { 0 };
+    bool zero_ok = run_hle_irq_mask_control(&mask_zero, 0u);
+    bool cpuset_ok = run_hle_irq_mask_control(&mask_cpuset,
+                                              GBL_HLE_SERVICE_CPUSET);
+
+    test_case(zero_ok,
+              "mask 0 keeps the exact no-bios-irq stop for an accepted boundary IRQ");
+    test_case(cpuset_ok,
+              "a mask without the IRQ bit keeps the exact no-bios-irq stop");
+    test_case(zero_ok && cpuset_ok &&
+                  mask_zero.cpu.irq_observation.sample_cycle ==
+                      mask_cpuset.cpu.irq_observation.sample_cycle &&
+                  mask_zero.cpu.irq_observation.entry_cycle ==
+                      mask_cpuset.cpu.irq_observation.entry_cycle &&
+                  mask_zero.cpu.irq_observation.entry_internal_cycles ==
+                      mask_cpuset.cpu.irq_observation.entry_internal_cycles &&
+                  mask_zero.cpu.irq_observation.next_instruction_address ==
+                      mask_cpuset.cpu.irq_observation
+                          .next_instruction_address &&
+                  mask_zero.cpu.irq_observation.following_instruction_address ==
+                      mask_cpuset.cpu.irq_observation
+                          .following_instruction_address &&
+                  mask_zero.cpu.irq_r13_14[0] ==
+                      mask_cpuset.cpu.irq_r13_14[0] &&
+                  !mask_zero.cpu.irq_trampoline_active &&
+                  !mask_cpuset.cpu.irq_trampoline_active,
+              "mask 0 and IRQ-bit-clear controls match field for field");
+    gbl_machine_dispose(&mask_zero);
+    gbl_machine_dispose(&mask_cpuset);
+}
+
+/* The new active bit is part of the canonical CPU comparison and the
+ * direct-start predicate, so a state-diff test cannot pass silently. */
+static void test_hle_irq_state_helpers(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine fresh = { 0 };
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    bool loaded = false;
+    bool prepared;
+
+    make_empty_image(image);
+    loaded = machine_load(&fresh, image);
+    test_case(loaded && gbl_test_cpu_is_direct_start(&fresh.cpu),
+              "the direct-start helper requires an inactive IRQ trampoline");
+    gbl_machine_dispose(&fresh);
+
+    prepared = prepare_hle_irq_machine(&machine, image) &&
+               run_units(&machine, UINT64_C(64), 3u, &result);
+    test_case(prepared && !machine.cpu.irq_trampoline_active,
+              "the IRQ trampoline active flag is false after the round trip");
+    gbl_machine_dispose(&machine);
+}
+
+/* Table-driven handler-pointer class matrix for HLE-16. Every refusal must stop
+ * with its exact named reason at zero cycles with no frame, bank, or SPSR
+ * effect; every accepted pointer must enter the trampoline and force ARM. */
+static void test_hle_irq_pointer_classes(void)
+{
+    static const struct {
+        uint32_t handler_word;
+        gbl_cpu_stop_reason reason;
+        const char *description;
+    } cases[] = {
+        { UINT32_C(0x00000000), GBL_CPU_STOP_HLE_IRQ_HANDLER_ZERO,
+          "a zero handler word stops hle-irq-handler-zero before any effect" },
+        { UINT32_C(0x00000010), GBL_CPU_STOP_HLE_IRQ_HANDLER_BIOS,
+          "a BIOS handler word stops hle-irq-handler-bios before any effect" },
+        { UINT32_C(0x04000000), GBL_CPU_STOP_HLE_IRQ_HANDLER_IO,
+          "an I/O handler word stops hle-irq-handler-io before any effect" },
+        { UINT32_C(0x02000002), GBL_CPU_STOP_HLE_IRQ_HANDLER_UNALIGNED,
+          "a bit-1 handler word stops hle-irq-handler-unaligned before any effect" },
+        { UINT32_C(0x05000000), GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED,
+          "an unmapped handler word stops hle-irq-handler-unmapped before any effect" },
+        { UINT32_C(0x08000100), GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED,
+          "a ROM-tail handler word stops hle-irq-handler-unmapped before any effect" },
+        { UINT32_C(0x02000001), GBL_CPU_STOP_NONE,
+          "a bit-0 handler word is accepted and forced to ARM" },
+        { UINT32_C(0x02000000), GBL_CPU_STOP_NONE,
+          "an EWRAM handler word is accepted" },
+        { UINT32_C(0x03000000), GBL_CPU_STOP_NONE,
+          "an IWRAM handler word is accepted" }
+    };
+    const uint32_t frame_base = GBL_HLE_BOOT_SP_IRQ - UINT32_C(24);
+    const size_t frame = (size_t)(frame_base - UINT32_C(0x03000000));
+    uint8_t image[TEST_IMAGE_SIZE];
+    size_t index;
+
+    for (index = 0u; index < sizeof cases / sizeof cases[0]; ++index) {
+        gbl_machine machine = { 0 };
+        gbl_run_result result = { 0 };
+        uint32_t frame_before[6] = { 0 };
+        uint32_t sp_before = 0;
+        uint32_t spsr_before = 0;
+        uint32_t lr_before = 0;
+        bool prepared = prepare_hle_irq_machine(&machine, image);
+        bool ran = false;
+        bool okay = false;
+        size_t word_index;
+
+        if (prepared) {
+            write_word(machine.iwram, 0x7FFCu, cases[index].handler_word);
+            sp_before = machine.cpu.irq_r13_14[0];
+            spsr_before = machine.cpu.spsr[1];
+            lr_before = machine.cpu.irq_r13_14[1];
+            for (word_index = 0u; word_index < 6u; ++word_index) {
+                frame_before[word_index] =
+                    read_test_word(machine.iwram,
+                                   frame + (size_t)word_index * 4u);
+            }
+            ran = run_units(&machine, UINT64_C(64), 1u, &result);
+        }
+        if (cases[index].reason == GBL_CPU_STOP_NONE) {
+            const uint32_t handler = cases[index].handler_word & ~UINT32_C(1);
+
+            okay = prepared && ran &&
+                   result.termination == GBL_RUN_PROGRESS &&
+                   result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                   result.instructions == 0u && !machine.cpu.stopped &&
+                   machine.cpu.irq_trampoline_active &&
+                   machine.cpu.execution_address == handler;
+        } else {
+            bool frame_unchanged = true;
+
+            for (word_index = 0u; word_index < 6u; ++word_index) {
+                if (read_test_word(machine.iwram,
+                                   frame + (size_t)word_index * 4u) !=
+                    frame_before[word_index]) {
+                    frame_unchanged = false;
+                    break;
+                }
+            }
+            okay = prepared && ran &&
+                   result.termination == GBL_RUN_STOPPED &&
+                   result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                   result.cycles == 0u && result.bus_cycles == 0u &&
+                   result.internal_cycles == 0u &&
+                   result.instructions == 0u && machine.cpu.stopped &&
+                   machine.cpu.stop_reason == cases[index].reason &&
+                   !machine.cpu.irq_trampoline_active &&
+                   machine.cpu.irq_r13_14[0] == sp_before &&
+                   machine.cpu.irq_r13_14[1] == lr_before &&
+                   machine.cpu.spsr[1] == spsr_before && frame_unchanged;
+        }
+        test_case(okay, cases[index].description);
+        gbl_machine_dispose(&machine);
+    }
+}
+
+/* A second accepted boundary IRQ while the trampoline is active is refused
+ * before the pointer read or the stack touch, leaving SPSR_irq, LR_irq, and the
+ * saved frame intact. */
+static void test_hle_irq_nested_refusal(void)
+{
+    const uint32_t frame_base = GBL_HLE_BOOT_SP_IRQ - UINT32_C(24);
+    const size_t frame = (size_t)(frame_base - UINT32_C(0x03000000));
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    uint32_t frame_before[6] = { 0 };
+    uint32_t sp_before = 0;
+    uint32_t spsr_before = 0;
+    uint32_t lr_before = 0;
+    bool frame_unchanged = true;
+    bool prepared = prepare_hle_irq_machine(&machine, image);
+    bool ran = false;
+    size_t word_index;
+
+    test_case(prepared,
+              "the nested refusal fixture prepares an accepted boundary IRQ");
+    if (prepared) {
+        machine.cpu.irq_trampoline_active = true;
+        sp_before = machine.cpu.irq_r13_14[0];
+        spsr_before = machine.cpu.spsr[1];
+        lr_before = machine.cpu.irq_r13_14[1];
+        for (word_index = 0u; word_index < 6u; ++word_index) {
+            frame_before[word_index] =
+                read_test_word(machine.iwram,
+                               frame + (size_t)word_index * 4u);
+        }
+        ran = run_units(&machine, UINT64_C(64), 1u, &result);
+        for (word_index = 0u; word_index < 6u; ++word_index) {
+            if (read_test_word(machine.iwram,
+                               frame + (size_t)word_index * 4u) !=
+                frame_before[word_index]) {
+                frame_unchanged = false;
+            }
+        }
+    }
+    test_case(prepared && ran && result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 0u && result.instructions == 0u &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_HLE_IRQ_NESTED,
+              "an active trampoline refuses a second entry with hle-irq-nested at zero cycles");
+    test_case(prepared && machine.cpu.spsr[1] == spsr_before &&
+                  machine.cpu.irq_r13_14[0] == sp_before &&
+                  machine.cpu.irq_r13_14[1] == lr_before,
+              "the nested refusal leaves SPSR_irq, SP_irq, and LR_irq untouched");
+    test_case(prepared && frame_unchanged,
+              "the nested refusal leaves the frame bytes untouched");
+    gbl_machine_dispose(&machine);
+}
+
+/* The boot state supplies SP_irq; when it is absent the stack guard must stop
+ * with hle-irq-stack-invalid before scheduling a frame write at 0xFFFFFFxx. */
+static bool prepare_hle_irq_without_boot_state(gbl_machine *machine,
+                                               uint8_t image[TEST_IMAGE_SIZE])
+{
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xE1A00000));
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    if (!machine_load(machine, image)) {
+        return false;
+    }
+    if (gbl_machine_set_hle_services(machine, GBL_HLE_SERVICE_IRQ) !=
+        GBL_TIME_STATUS_OK) {
+        return false;
+    }
+    write_word(machine->ewram, 0x00u, UINT32_C(0xE12FFF1E));
+    write_word(machine->iwram, 0x7FFCu, UINT32_C(0x02000000));
+    machine->cpu.execution_address = UINT32_C(0x08000000);
+    machine->cpu.cpsr = TEST_CPSR_SYSTEM;
+    machine->cpu.pipeline[0] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x08000000), UINT32_C(0xE1A00000), 4u, true
+    };
+    machine->cpu.pipeline[1] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x08000004), UINT32_C(0xE1A00000), 4u, true
+    };
+    machine->cpu.next_fetch_sequential = true;
+    machine->interrupt_flags = UINT16_C(0x0008);
+    machine->interrupt_enable = UINT16_C(0x0008);
+    machine->interrupt_master_enable = 1u;
+    return true;
+}
+
+static void test_hle_irq_stack_invalid(void)
+{
+    const uint64_t digest_seed = UINT64_C(14695981039346656037);
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    uint64_t iwram_before = 0;
+    bool prepared = prepare_hle_irq_without_boot_state(&machine, image);
+    bool ran = false;
+    bool iwram_unchanged = false;
+
+    test_case(prepared,
+              "the stack-invalid fixture skips the boot state so SP_irq is zero");
+    if (prepared) {
+        iwram_before = gbl_test_digest_bytes(digest_seed, machine.iwram,
+                                             GBL_IWRAM_SIZE);
+        ran = run_units(&machine, UINT64_C(64), 1u, &result);
+        iwram_unchanged =
+            gbl_test_digest_bytes(digest_seed, machine.iwram,
+                                  GBL_IWRAM_SIZE) == iwram_before;
+    }
+    test_case(prepared && ran && result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 0u && result.bus_cycles == 0u &&
+                  result.instructions == 0u && machine.cpu.stopped &&
+                  machine.cpu.stop_reason ==
+                      GBL_CPU_STOP_HLE_IRQ_STACK_INVALID,
+              "a zero SP_irq stops hle-irq-stack-invalid with zero cycles and no bus work");
+    test_case(prepared && machine.cpu.irq_r13_14[0] == 0u &&
+                  !machine.cpu.irq_trampoline_active,
+              "the stack-invalid refusal leaves SP_irq zero and the trampoline inactive");
+    test_case(prepared && iwram_unchanged,
+              "the stack-invalid refusal writes no IWRAM bytes");
+    gbl_machine_dispose(&machine);
+}
+
+/* CR-01: the entry stack guard must reject a frame whose physical IWRAM
+ * offsets intersect the reserved tail [0x7FF4, 0x7FFF]. SP_irq 0x03007FFC and
+ * 0x03008000 place the frame's last words over the flag word and handler
+ * pointer; 0x03FFFFFC is the same physical span through the IWRAM mirror. The
+ * positive control SP_irq 0x03007FF4 is the highest frame top that still ends
+ * below the sentinel word. */
+static void test_hle_irq_reserved_tail_guard(void)
+{
+    static const struct {
+        uint32_t sp_irq;
+        bool accepted;
+        const char *description;
+    } cases[] = {
+        { UINT32_C(0x03007FFC), false,
+          "SP_irq 0x03007FFC is refused before the frame overwrites the flag word" },
+        { UINT32_C(0x03008000), false,
+          "SP_irq 0x03008000 is refused before the frame overwrites the flag word and handler pointer" },
+        { UINT32_C(0x03FFFFFC), false,
+          "a mirrored SP_irq 0x03FFFFFC is refused by the physical IWRAM offset" },
+        { UINT32_C(0x03007FF4), true,
+          "SP_irq 0x03007FF4 is the highest accepted frame top below the sentinel" }
+    };
+    const size_t flag_offset =
+        (size_t)(GBL_HLE_BOOT_FLAG_WORD_ADDRESS - UINT32_C(0x03000000));
+    const size_t handler_offset =
+        (size_t)(GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS - UINT32_C(0x03000000));
+    const uint32_t flag_word = UINT32_C(0xDEADBEEF);
+    const uint32_t handler_word = UINT32_C(0x02000000);
+    uint8_t image[TEST_IMAGE_SIZE];
+    size_t index;
+
+    for (index = 0u; index < sizeof cases / sizeof cases[0]; ++index) {
+        gbl_machine machine = { 0 };
+        gbl_run_result result = { 0 };
+        bool prepared = prepare_hle_irq_machine(&machine, image);
+        bool ran = false;
+
+        if (prepared) {
+            machine.cpu.irq_r13_14[0] = cases[index].sp_irq;
+            write_word(machine.iwram, flag_offset, flag_word);
+            write_word(machine.iwram, handler_offset, handler_word);
+            ran = run_units(&machine, UINT64_C(64), 1u, &result);
+        }
+        if (cases[index].accepted) {
+            test_case(prepared && ran &&
+                          result.termination == GBL_RUN_PROGRESS &&
+                          result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                          machine.cpu.irq_trampoline_active &&
+                          read_test_word(machine.iwram, flag_offset) ==
+                              flag_word &&
+                          read_test_word(machine.iwram, handler_offset) ==
+                              handler_word,
+                      cases[index].description);
+        } else {
+            test_case(prepared && ran &&
+                          result.termination == GBL_RUN_STOPPED &&
+                          result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                          result.cycles == 0u && result.instructions == 0u &&
+                          machine.cpu.stopped &&
+                          machine.cpu.stop_reason ==
+                              GBL_CPU_STOP_HLE_IRQ_STACK_INVALID &&
+                          !machine.cpu.irq_trampoline_active &&
+                          machine.cpu.irq_r13_14[0] == cases[index].sp_irq &&
+                          read_test_word(machine.iwram, flag_offset) ==
+                              flag_word &&
+                          read_test_word(machine.iwram, handler_offset) ==
+                              handler_word,
+                      cases[index].description);
+        }
+        gbl_machine_dispose(&machine);
+    }
+}
+
+/* WR-01: the sentinel epilogue validates the live SP_irq before reading the
+ * frame. A handler that leaves SP unaligned or outside EWRAM/IWRAM stops with
+ * the named IRQ stack reason instead of resuming with a corrupted stack. The
+ * frame is read from the entry-recorded base, so the reserved words stay
+ * intact even though the handler moved SP. */
+static void test_hle_irq_epilogue_stack_guard(void)
+{
+    static const struct {
+        uint32_t word0;
+        uint32_t expected_sp_irq;
+        const char *description;
+    } cases[] = {
+        { UINT32_C(0xE28DD002), UINT32_C(0x03007F8A),
+          "an unaligned handler SP stops hle-irq-stack-invalid in the epilogue" },
+        { UINT32_C(0xE3A0D301), UINT32_C(0x04000000),
+          "an I/O-region handler SP stops hle-irq-stack-invalid in the epilogue" }
+    };
+    const uint32_t frame_base = GBL_HLE_BOOT_SP_IRQ - UINT32_C(24);
+    const size_t frame = (size_t)(frame_base - UINT32_C(0x03000000));
+    const size_t flag_offset =
+        (size_t)(GBL_HLE_BOOT_FLAG_WORD_ADDRESS - UINT32_C(0x03000000));
+    const size_t handler_offset =
+        (size_t)(GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS - UINT32_C(0x03000000));
+    const uint32_t flag_word = UINT32_C(0xDEADBEEF);
+    uint8_t image[TEST_IMAGE_SIZE];
+    size_t index;
+
+    for (index = 0u; index < sizeof cases / sizeof cases[0]; ++index) {
+        gbl_machine machine = { 0 };
+        gbl_run_result result = { 0 };
+        uint32_t frame_before[6] = { 0 };
+        bool frame_unchanged = true;
+        bool prepared = prepare_hle_irq_machine(&machine, image);
+        bool ran = false;
+        size_t word_index;
+
+        if (prepared) {
+            gbl_run_result entry_result = { 0 };
+
+            write_word(machine.ewram, 0x00u, cases[index].word0);
+            write_word(machine.ewram, 0x04u, UINT32_C(0xE12FFF1E));
+            write_word(machine.iwram, flag_offset, flag_word);
+            /* Enter the trampoline first so the captured frame is the entry
+             * frame, then run the handler and the epilogue refusal. */
+            ran = run_units(&machine, UINT64_C(64), 1u, &entry_result) &&
+                  machine.cpu.irq_trampoline_active;
+            if (ran) {
+                for (word_index = 0u; word_index < 6u; ++word_index) {
+                    frame_before[word_index] =
+                        read_test_word(machine.iwram,
+                                       frame + (size_t)word_index * 4u);
+                }
+                ran = run_units(&machine, UINT64_C(64), 8u, &result);
+            }
+            for (word_index = 0u; word_index < 6u; ++word_index) {
+                if (read_test_word(machine.iwram,
+                                   frame + (size_t)word_index * 4u) !=
+                    frame_before[word_index]) {
+                    frame_unchanged = false;
+                }
+            }
+        }
+        test_case(prepared && ran &&
+                      result.termination == GBL_RUN_STOPPED &&
+                      result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                      machine.cpu.stopped &&
+                      machine.cpu.stop_reason ==
+                          GBL_CPU_STOP_HLE_IRQ_STACK_INVALID &&
+                      machine.cpu.irq_trampoline_active &&
+                      machine.cpu.irq_r13_14[0] ==
+                          cases[index].expected_sp_irq &&
+                      read_test_word(machine.iwram, flag_offset) ==
+                          flag_word &&
+                      read_test_word(machine.iwram, handler_offset) ==
+                          UINT32_C(0x02000000) &&
+                      frame_unchanged,
+                  cases[index].description);
+        gbl_machine_dispose(&machine);
+    }
+}
+
+/* HLE-15/HLE-16 return contract. Every documented handler return form reaches
+ * the sentinel (or sentinel - 4) and the epilogue restores the frame, banks, and
+ * CPSR and resumes at the interrupted instruction. Each handler uses real ARM
+ * encodings and keeps its own stack words below frame_base so the 24-byte entry
+ * frame survives. */
+static void test_hle_irq_return_forms(void)
+{
+    static const struct {
+        uint32_t word0;
+        uint32_t word1;
+        uint64_t units;
+        const char *description;
+    } cases[] = {
+        { UINT32_C(0xE12FFF1E), UINT32_C(0xE1A00000), 3u,
+          "BX LR reaches the sentinel and resumes the interrupted instruction" },
+        { UINT32_C(0xE25EF004), UINT32_C(0xE1A00000), 3u,
+          "SUBS PC, LR, #4 reaches sentinel - 4 and resumes the interrupted instruction" },
+        { UINT32_C(0xE52DE004), UINT32_C(0xE8BD8000), 4u,
+          "POP {pc} reaches the sentinel and balances SP_irq" },
+        { UINT32_C(0xE92D500F), UINT32_C(0xE8BD900F), 4u,
+          "LDMFD sp!, {r0-r3,r12,pc} reaches the sentinel and balances SP_irq" },
+        { UINT32_C(0xE8BD900F), UINT32_C(0xE1A00000), 3u,
+          "a direct LDMFD sp!, {r0-r3,r12,pc} over the entry frame reaches the sentinel" },
+        { UINT32_C(0xE8FD900F), UINT32_C(0xE1A00000), 3u,
+          "a direct LDMFD sp!, {r0-r3,r12,pc}^ over the entry frame reaches the sentinel" }
+    };
+    const uint32_t frame_base = GBL_HLE_BOOT_SP_IRQ - UINT32_C(24);
+    const size_t frame = (size_t)(frame_base - UINT32_C(0x03000000));
+    uint8_t image[TEST_IMAGE_SIZE];
+    size_t index;
+
+    for (index = 0u; index < sizeof cases / sizeof cases[0]; ++index) {
+        gbl_machine machine = { 0 };
+        gbl_run_result result = { 0 };
+        bool prepared = prepare_hle_irq_machine(&machine, image);
+        bool ran = false;
+        bool frame_ok = true;
+        size_t word_index;
+
+        if (prepared) {
+            write_word(machine.ewram, 0x00u, cases[index].word0);
+            write_word(machine.ewram, 0x04u, cases[index].word1);
+            ran = run_units(&machine, UINT64_C(64), cases[index].units,
+                            &result);
+        }
+        for (word_index = 0u; word_index < 6u; ++word_index) {
+            const uint32_t expected =
+                word_index < 4u
+                    ? UINT32_C(0x11111111) * (uint32_t)(word_index + 1u)
+                    : word_index == 4u ? UINT32_C(0x55555555)
+                                       : GBL_HLE_IRQ_RETURN_SENTINEL;
+
+            if (read_test_word(machine.iwram,
+                               frame + (size_t)word_index * 4u) != expected) {
+                frame_ok = false;
+            }
+        }
+        test_case(prepared && ran &&
+                      result.termination == GBL_RUN_PROGRESS &&
+                      result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                      !machine.cpu.stopped &&
+                      machine.cpu.execution_address == UINT32_C(0x08000000) &&
+                      !machine.cpu.irq_trampoline_active &&
+                      machine.cpu.cpsr == TEST_CPSR_SYSTEM &&
+                      machine.cpu.spsr[1] == TEST_CPSR_SYSTEM &&
+                      machine.cpu.irq_r13_14[0] == GBL_HLE_BOOT_SP_IRQ &&
+                      machine.cpu.irq_r13_14[1] == UINT32_C(0x08000004) &&
+                      machine.cpu.r0_7[0] == UINT32_C(0x11111111) &&
+                      machine.cpu.r0_7[1] == UINT32_C(0x22222222) &&
+                      machine.cpu.r0_7[2] == UINT32_C(0x33333333) &&
+                      machine.cpu.r0_7[3] == UINT32_C(0x44444444) &&
+                      machine.cpu.usr_r8_14[4] == UINT32_C(0x55555555) &&
+                      frame_ok,
+                  cases[index].description);
+        gbl_machine_dispose(&machine);
+    }
+}
+
+/* HLE-15 negative control: a no-op handler round trip must leave IF, the flag
+ * word, IME, IE, and the handler pointer untouched and must not touch the
+ * interrupt-control registers. The before/after flag-word capture is the
+ * no-write proof; a trace address at 0x03007FF8 cannot distinguish the BX LR
+ * sentinel refill read from a write because a record carries no direction. */
+static void test_hle_irq_must_not_effects(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    gbl_trace_record records[64] = { { 0 } };
+    gbl_trace_buffer trace = { records, 64u, 0u, 0u };
+    const uint32_t flag_word = UINT32_C(0xDEADBEEF);
+    const size_t flag_offset =
+        (size_t)(GBL_HLE_BOOT_FLAG_WORD_ADDRESS - UINT32_C(0x03000000));
+    const size_t handler_offset =
+        (size_t)(GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS - UINT32_C(0x03000000));
+    uint32_t flag_before = 0u;
+    uint32_t handler_before = 0u;
+    uint16_t if_before = 0u;
+    uint16_t ie_before = 0u;
+    uint16_t ime_before = 0u;
+    bool prepared = prepare_hle_irq_machine(&machine, image);
+    bool ran = false;
+    bool no_forbidden_bus = true;
+    size_t record_index;
+
+    if (prepared) {
+        write_word(machine.iwram, flag_offset, flag_word);
+        flag_before = read_test_word(machine.iwram, flag_offset);
+        handler_before = read_test_word(machine.iwram, handler_offset);
+        if_before = machine.interrupt_flags;
+        ie_before = machine.interrupt_enable;
+        ime_before = machine.interrupt_master_enable;
+        ran = run_traced_units(&machine, UINT64_C(64), 3u,
+                               (uint32_t)GBL_TRACE_CATEGORY_MASK, &trace,
+                               &result);
+        for (record_index = 0u; record_index < trace.count; ++record_index) {
+            const uint32_t address = records[record_index].address;
+
+            if (records[record_index].category == GBL_TRACE_BUS &&
+                (address == UINT32_C(0x04000200) ||
+                 address == UINT32_C(0x04000202) ||
+                 address == UINT32_C(0x04000208))) {
+                no_forbidden_bus = false;
+            }
+        }
+    }
+    test_case(prepared && ran,
+              "the must-not fixture completes a traced no-op handler round trip");
+    test_case(prepared &&
+                  read_test_word(machine.iwram, flag_offset) == flag_before &&
+                  read_test_word(machine.iwram, handler_offset) ==
+                      handler_before &&
+                  machine.interrupt_flags == if_before &&
+                  machine.interrupt_enable == ie_before &&
+                  machine.interrupt_master_enable == ime_before,
+              "the trampoline leaves IF, the flag word, IME, IE, and the handler pointer unchanged");
+    test_case(prepared && no_forbidden_bus,
+              "no bus trace record addresses REG_IE, REG_IF, or REG_IME");
+    test_case(prepared && !machine.cpu.stopped &&
+                  !machine.cpu.irq_trampoline_active &&
+                  machine.cpu.execution_address == UINT32_C(0x08000000),
+              "the no-op round trip returns without servicing the interrupt");
+    gbl_machine_dispose(&machine);
+}
+
+/* HLE-17 trace/instruction stability. Asynchronous entry and epilogue units
+ * never retire an instruction or emit a GBL_TRACE_INSTRUCTION record, so the
+ * instruction trace count equals result.instructions and the retired delta. The
+ * sentinel is intercepted before decode, so it never appears as an instruction
+ * record; the resumed instruction is an ordinary retired record. */
+static void test_hle_irq_trace_count_stability(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine entry_machine = { 0 };
+    gbl_machine round_machine = { 0 };
+    gbl_run_result entry_result = { 0 };
+    gbl_run_result round_result = { 0 };
+    gbl_run_result resumed_result = { 0 };
+    gbl_trace_record entry_records[32] = { { 0 } };
+    gbl_trace_record round_records[64] = { { 0 } };
+    gbl_trace_record resumed_records[16] = { { 0 } };
+    gbl_trace_buffer entry_trace = { entry_records, 32u, 0u, 0u };
+    gbl_trace_buffer round_trace = { round_records, 64u, 0u, 0u };
+    gbl_trace_buffer resumed_trace = { resumed_records, 16u, 0u, 0u };
+    const uint32_t sentinel = GBL_HLE_IRQ_RETURN_SENTINEL;
+    uint64_t entry_retired_before = 0u;
+    uint64_t round_retired_before = 0u;
+    uint64_t resumed_retired_before = 0u;
+    uint64_t entry_instruction_records = 0u;
+    uint64_t round_instruction_records = 0u;
+    uint64_t resumed_instruction_records = 0u;
+    bool entry_prepared = prepare_hle_irq_machine(&entry_machine, image);
+    bool entry_ran = false;
+    bool round_prepared = false;
+    bool round_ran = false;
+    bool resumed_ran = false;
+    bool sentinel_recorded = false;
+    bool resumed_recorded = false;
+    size_t index;
+
+    if (entry_prepared) {
+        entry_retired_before = entry_machine.cpu.retired_instructions;
+        entry_ran = run_traced_units(&entry_machine, UINT64_C(64), 1u,
+                                     GBL_TRACE_CATEGORY_MASK, &entry_trace,
+                                     &entry_result);
+        for (index = 0u; index < entry_trace.count; ++index) {
+            if (entry_records[index].category == GBL_TRACE_INSTRUCTION) {
+                entry_instruction_records++;
+            }
+        }
+    }
+    test_case(entry_prepared && entry_ran &&
+                  entry_result.instructions == 0u &&
+                  entry_machine.cpu.retired_instructions ==
+                      entry_retired_before &&
+                  entry_instruction_records == 0u,
+              "an entry-only async unit retires no instruction and emits no instruction record");
+    gbl_machine_dispose(&entry_machine);
+
+    round_prepared = prepare_hle_irq_machine(&round_machine, image);
+    if (round_prepared) {
+        round_retired_before = round_machine.cpu.retired_instructions;
+        round_ran = run_traced_units(&round_machine, UINT64_C(64), 3u,
+                                     GBL_TRACE_CATEGORY_MASK, &round_trace,
+                                     &round_result);
+        for (index = 0u; index < round_trace.count; ++index) {
+            if (round_records[index].category == GBL_TRACE_INSTRUCTION) {
+                round_instruction_records++;
+                if (round_records[index].instruction_address == sentinel ||
+                    round_records[index].instruction_address ==
+                        sentinel - UINT32_C(4)) {
+                    sentinel_recorded = true;
+                }
+            }
+        }
+    }
+    test_case(round_prepared && round_ran &&
+                  round_result.instructions == 1u &&
+                  round_instruction_records == round_result.instructions &&
+                  round_machine.cpu.retired_instructions -
+                          round_retired_before ==
+                      round_result.instructions,
+              "a full round trip instruction-record count equals the retired instruction count");
+    test_case(round_prepared && round_ran && !sentinel_recorded,
+              "the sentinel and sentinel - 4 never appear as instruction records");
+
+    if (round_prepared) {
+        /* Clear the pending source so the resume boundary does not re-enter the
+         * trampoline; the interrupted instruction then retires normally. */
+        round_machine.interrupt_flags = 0u;
+        resumed_retired_before = round_machine.cpu.retired_instructions;
+        resumed_ran = run_traced_units(&round_machine, UINT64_C(64), 2u,
+                                       GBL_TRACE_CATEGORY_MASK,
+                                       &resumed_trace, &resumed_result);
+        for (index = 0u; index < resumed_trace.count; ++index) {
+            if (resumed_records[index].category == GBL_TRACE_INSTRUCTION) {
+                resumed_instruction_records++;
+                if (resumed_records[index].instruction_address ==
+                    UINT32_C(0x08000000)) {
+                    resumed_recorded = true;
+                }
+            }
+        }
+    }
+    test_case(round_prepared && resumed_ran &&
+                  resumed_result.instructions == 1u &&
+                  resumed_instruction_records ==
+                      resumed_result.instructions &&
+                  round_machine.cpu.retired_instructions -
+                          resumed_retired_before ==
+                      resumed_result.instructions &&
+                  resumed_recorded,
+              "the resumed interrupted instruction retires once and appears in the instruction trace");
+    gbl_machine_dispose(&round_machine);
+}
+
+static bool run_hle_irq_mask_control_traced(gbl_machine *machine,
+                                            uint32_t mask,
+                                            gbl_trace_buffer *trace,
+                                            gbl_run_result *result)
+{
+    bool ready = prepare_irq_boundary_machine(machine, false);
+
+    if (ready && mask != 0u) {
+        ready = gbl_machine_set_hle_services(machine, mask) ==
+                GBL_TIME_STATUS_OK;
+    }
+    if (ready) {
+        machine->interrupt_flags = UINT16_C(0x0008);
+        machine->interrupt_enable = UINT16_C(0x0008);
+        machine->interrupt_master_enable = 1u;
+        ready = run_traced_units(machine, 8u, 0u, GBL_TRACE_CATEGORY_MASK,
+                                 trace, result);
+    }
+    return ready;
+}
+
+/* HLE-14/HLE-17 mask gate: with the IRQ bit clear the existing no-bios-irq
+ * stop must be byte-identical to mask 0, including every trace record. */
+static void test_hle_irq_mask_irq_bit_clear_control(void)
+{
+    gbl_machine mask_zero = { 0 };
+    gbl_machine mask_cpuset = { 0 };
+    gbl_run_result zero_result = { 0 };
+    gbl_run_result cpuset_result = { 0 };
+    gbl_trace_record zero_records[16] = { { 0 } };
+    gbl_trace_record cpuset_records[16] = { { 0 } };
+    gbl_trace_buffer zero_trace = { zero_records, 16u, 0u, 0u };
+    gbl_trace_buffer cpuset_trace = { cpuset_records, 16u, 0u, 0u };
+    bool zero_ok = run_hle_irq_mask_control_traced(
+        &mask_zero, 0u, &zero_trace, &zero_result);
+    bool cpuset_ok = run_hle_irq_mask_control_traced(
+        &mask_cpuset, GBL_HLE_SERVICE_CPUSET, &cpuset_trace, &cpuset_result);
+    bool records_equal = zero_trace.count == cpuset_trace.count;
+    size_t index;
+
+    for (index = 0u; records_equal && index < zero_trace.count; ++index) {
+        records_equal = arm_block_trace_record_equal(
+            &zero_records[index], &cpuset_records[index]);
+    }
+    test_case(zero_ok && zero_result.termination == GBL_RUN_STOPPED &&
+                  zero_result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  zero_result.cycles == 1u &&
+                  zero_result.instructions == 0u &&
+                  mask_zero.cpu.stop_reason == GBL_CPU_STOP_IRQ_NO_BIOS,
+              "mask 0 keeps the no-bios-irq stop with a traced run");
+    test_case(cpuset_ok && cpuset_result.termination == GBL_RUN_STOPPED &&
+                  cpuset_result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  cpuset_result.cycles == 1u &&
+                  cpuset_result.instructions == 0u &&
+                  mask_cpuset.cpu.stop_reason == GBL_CPU_STOP_IRQ_NO_BIOS,
+              "the IRQ-bit-clear mask keeps the no-bios-irq stop with a traced run");
+    test_case(zero_ok && cpuset_ok && records_equal &&
+                  zero_result.cycles == cpuset_result.cycles &&
+                  zero_result.instructions == cpuset_result.instructions &&
+                  zero_result.bus_cycles == cpuset_result.bus_cycles &&
+                  zero_result.internal_cycles ==
+                      cpuset_result.internal_cycles &&
+                  zero_result.termination == cpuset_result.termination &&
+                  zero_result.reason == cpuset_result.reason &&
+                  mask_zero.cpu.last_exception.kind ==
+                      mask_cpuset.cpu.last_exception.kind &&
+                  mask_zero.cpu.stop_reason == mask_cpuset.cpu.stop_reason &&
+                  mask_zero.cpu.irq_observation.sample_cycle ==
+                      mask_cpuset.cpu.irq_observation.sample_cycle &&
+                  mask_zero.cpu.irq_observation.entry_cycle ==
+                      mask_cpuset.cpu.irq_observation.entry_cycle &&
+                  mask_zero.cpu.irq_observation.entry_internal_cycles ==
+                      mask_cpuset.cpu.irq_observation
+                          .entry_internal_cycles &&
+                  mask_zero.cpu.irq_observation.next_instruction_address ==
+                      mask_cpuset.cpu.irq_observation
+                          .next_instruction_address &&
+                  mask_zero.cpu.irq_observation.following_instruction_address ==
+                      mask_cpuset.cpu.irq_observation
+                          .following_instruction_address &&
+                  mask_zero.cpu.irq_observation.interrupt_flags ==
+                      mask_cpuset.cpu.irq_observation.interrupt_flags &&
+                  mask_zero.cpu.irq_observation.interrupt_enable ==
+                      mask_cpuset.cpu.irq_observation.interrupt_enable &&
+                  mask_zero.cpu.irq_observation.eligible_sources ==
+                      mask_cpuset.cpu.irq_observation.eligible_sources &&
+                  mask_zero.cpu.irq_observation.interrupt_master_enable ==
+                      mask_cpuset.cpu.irq_observation
+                          .interrupt_master_enable &&
+                  mask_zero.cpu.irq_observation.sampled ==
+                      mask_cpuset.cpu.irq_observation.sampled &&
+                  mask_zero.cpu.irq_observation.eligible ==
+                      mask_cpuset.cpu.irq_observation.eligible &&
+                  mask_zero.cpu.irq_observation.master_enabled ==
+                      mask_cpuset.cpu.irq_observation.master_enabled &&
+                  mask_zero.cpu.irq_observation.cpu_masked ==
+                      mask_cpuset.cpu.irq_observation.cpu_masked &&
+                  mask_zero.cpu.irq_observation.accepted ==
+                      mask_cpuset.cpu.irq_observation.accepted &&
+                  mask_zero.cpu.irq_observation.entered ==
+                      mask_cpuset.cpu.irq_observation.entered,
+              "mask 0 and IRQ-bit-clear runs are byte-identical no-bios-irq stops");
+    gbl_machine_dispose(&mask_zero);
+    gbl_machine_dispose(&mask_cpuset);
 }
 
 /* Build the fixed CpuSet determinism fixture. The optional mutation flips one
@@ -19113,6 +21069,12 @@ static const cpu_test_function ppu_access_controls_functions[] = {
 static const cpu_test_function power_boundary_functions[] = {
     test_power_boundary
 };
+static const cpu_test_function hle_boot_state_functions[] = {
+    test_hle_boot_state_apply,
+    test_hle_boot_state_guard,
+    test_hle_boot_state_reset_reapply,
+    test_hle_boot_state_mailbox
+};
 static const cpu_test_function hle_functions[] = {
     test_hle_setter_refusal,
     test_hle_thumb_cpuset_copy,
@@ -19137,11 +21099,50 @@ static const cpu_test_function hle_functions[] = {
     test_hle_cpuset_mode_effects,
     test_hle_no_bios_control_image
 };
+static const cpu_test_function hle_cpufastset_functions[] = {
+    test_hle_cpufastset_arm_copy_rounds,
+    test_hle_cpufastset_count_zero_guard,
+    test_hle_cpufastset_guard_start,
+    test_hle_cpufastset_guard_wrapped_end,
+    test_hle_cpufastset_register_policy,
+    test_hle_cpufastset_thumb_dispatch,
+    test_hle_cpufastset_mask_zero_control,
+    test_hle_cpufastset_copy_overshoot,
+    test_hle_cpufastset_fill_rounds,
+    test_hle_cpufastset_bit26_ignored,
+    test_hle_cpufastset_cpuset_unchanged
+};
+static const cpu_test_function hle_irq_functions[] = {
+    test_hle_irq_round_trip,
+    test_hle_irq_mask_zero_control,
+    test_hle_irq_state_helpers,
+    test_hle_irq_pointer_classes,
+    test_hle_irq_nested_refusal,
+    test_hle_irq_stack_invalid,
+    test_hle_irq_reserved_tail_guard,
+    test_hle_irq_epilogue_stack_guard,
+    test_hle_irq_return_forms,
+    test_hle_irq_must_not_effects,
+    test_hle_irq_trace_count_stability,
+    test_hle_irq_mask_irq_bit_clear_control
+};
 static const cpu_test_function hle_determinism_functions[] = {
     test_hle_determinism
-};
-static const cpu_test_function hle_determinism_mutated_functions[] = {
+};static const cpu_test_function hle_determinism_mutated_functions[] = {
     test_hle_determinism_mutated
+};
+static const cpu_test_function hle_wait_functions[] = {
+    test_hle_halt_round_trip,
+    test_hle_halt_immediate_pending,
+    test_hle_halt_mask_zero_control,
+    test_hle_intrwait_discards_and_waits,
+    test_hle_intrwait_immediate_r0_zero,
+    test_hle_vblankintrwait_is_intrwait_1_1,
+    test_hle_intrwait_cpsr_i_times_out,
+    test_hle_intrwait_ack_without_flag_times_out,
+    test_hle_intrwait_no_progress_times_out,
+    test_hle_intrwait_completion_at_unit_limit,
+    test_hle_wait_state_helpers
 };
 
 static const cpu_test_group cpu_test_groups[] = {
@@ -19204,6 +21205,10 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("irq.refusal", 5u, irq_refusal_functions),
     CPU_TEST_GROUP("power.boundary", 6u, power_boundary_functions),
     CPU_TEST_GROUP("hle", 86u, hle_functions),
+    CPU_TEST_GROUP("hle.cpufastset", 41u, hle_cpufastset_functions),
+    CPU_TEST_GROUP("hle.irq", 52u, hle_irq_functions),
+    CPU_TEST_GROUP("hle.wait", 30u, hle_wait_functions),
+    CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
                    hle_determinism_mutated_functions)

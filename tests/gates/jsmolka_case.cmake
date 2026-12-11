@@ -285,8 +285,10 @@ function(jsmolka_startup_preflight runner output_root artifact_root)
     set(trace_file "${preflight_dir}/${id}.bus.jsonl")
     file(REMOVE "${result_file}" "${trace_file}")
 
+    # The bootstrap stack push completes at guest cycle 57 on the current
+    # runner; the probe budget must clear that with margin.
     execute_process(COMMAND "${runner}"
-        --rom "${rom_path}" --fixture "${id}" --cycles 50
+        --rom "${rom_path}" --fixture "${id}" --cycles 100
         --trace-mask 2 --trace-capacity 128 --trace-output "${trace_file}"
       TIMEOUT 2 RESULT_VARIABLE preflight_result
       OUTPUT_VARIABLE preflight_output ERROR_VARIABLE preflight_error)

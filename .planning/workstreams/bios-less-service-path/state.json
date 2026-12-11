@@ -1,38 +1,43 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v14.0 — BIOS-Less Service Path",
+  "milestone": "v15.0 — First Visible Session",
   "phases": [
     {
-      "number": "45",
-      "name": "Authority, Service Identity, and Profile Contract",
+      "number": "50",
+      "name": "Contract, Registry, Profile, and HLE Boot State",
       "status": "complete"
     },
     {
-      "number": "46",
-      "name": "HLE Dispatch and CpuSet",
+      "number": "51",
+      "name": "IRQ Trampoline",
       "status": "complete"
     },
     {
-      "number": "47",
-      "name": "Profile/Runner/Consumer Integration",
+      "number": "52",
+      "name": "Halt and IntrWait/VBlankIntrWait",
       "status": "complete"
     },
     {
-      "number": "48",
-      "name": "Golden Sun Route Replay (local/private)",
+      "number": "53",
+      "name": "CpuFastSet and Runner/Result/Evidence Integration",
       "status": "complete"
     },
     {
-      "number": "49",
-      "name": "Evidence, CI, and Close-out",
+      "number": "54",
+      "name": "Visible RetroArch Session and Golden Sun Replay",
+      "status": "in_progress"
+    },
+    {
+      "number": "55",
+      "name": "Re-profile, jsmolka, libfuturo, and Close-out",
       "status": "complete"
     }
   ],
   "next": {
-    "command": "/gsd-new-milestone",
-    "label": "Start next milestone",
-    "reason": "v14.0 complete; owner decision needed on a real-time target"
+    "command": "/gsd-progress",
+    "label": "Show progress",
+    "reason": "Unsure of state — showing progress"
   },
-  "updated_at": "2026-12-10T03:05:00.000Z"
+  "updated_at": "2026-12-10T23:25:40.755Z"
 }

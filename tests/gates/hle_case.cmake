@@ -52,7 +52,7 @@ if(CASE STREQUAL "copy")
   services_copy(f copy)
   gbl_expect_pass(
     COMMAND "${CMAKE_COMMAND}" "-DSERVICES=${f}" -P "${CHECK}"
-    REGEX "hle: ok \\(1 entries\\)")
+    REGEX "hle: ok \\(6 entries\\)")
   # A negation that attaches to the primary-source phrase is not a claim.
   services_copy(f safe_ceiling)
   gbl_json_mutate_set("${f}"
@@ -60,7 +60,7 @@ if(CASE STREQUAL "copy")
     services 0 evidence_ceiling)
   gbl_expect_pass(
     COMMAND "${CMAKE_COMMAND}" "-DSERVICES=${f}" -P "${CHECK}"
-    REGEX "hle: ok \\(1 entries\\)")
+    REGEX "hle: ok \\(6 entries\\)")
   # Every coordinated clause may carry its own negation.
   services_copy(f safe_coordinated_ceiling)
   gbl_json_mutate_set("${f}"
@@ -68,11 +68,11 @@ if(CASE STREQUAL "copy")
     services 0 evidence_ceiling)
   gbl_expect_pass(
     COMMAND "${CMAKE_COMMAND}" "-DSERVICES=${f}" -P "${CHECK}"
-    REGEX "hle: ok \\(1 entries\\)")
+    REGEX "hle: ok \\(6 entries\\)")
 
 elseif(CASE STREQUAL "bad_schema")
   services_copy(f schema)
-  gbl_json_mutate_set("${f}" "\"gamebloke.hle-services/2\"" schema)
+  gbl_json_mutate_set("${f}" "\"gamebloke.hle-services/1\"" schema)
   expect_code(bad-schema "${f}")
 
 elseif(CASE STREQUAL "missing_services")
@@ -102,6 +102,22 @@ elseif(CASE STREQUAL "bad_swi")
   services_copy(f swi)
   gbl_json_mutate_set("${f}" "12" services 0 swi)
   expect_code(bad-swi "${f}")
+
+elseif(CASE STREQUAL "bad_kind")
+  services_copy(f kind)
+  gbl_json_mutate_set("${f}" "\"bogus\"" services 0 kind)
+  expect_code(bad-kind "${f}")
+
+elseif(CASE STREQUAL "irq_with_swi")
+  # The `irq` entry is index 5 in registry order; adding an SWI must refuse.
+  services_copy(f irq)
+  gbl_json_mutate_set("${f}" "9" services 5 swi)
+  expect_code(irq-with-swi "${f}")
+
+elseif(CASE STREQUAL "swi_missing_swi")
+  services_copy(f swi)
+  gbl_json_mutate_remove("${f}" services 0 swi)
+  expect_code(swi-missing-swi "${f}")
 
 elseif(CASE STREQUAL "bad_encoding")
   services_copy(f thumb)

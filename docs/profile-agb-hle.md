@@ -15,12 +15,13 @@ Synchronized tables require both outer pipes on every row, the documented
 headers and separators, and a blank line or heading after the table (or end of
 document). Every Unmodeled ID must occur exactly once.
 
-profile_version: 1
+profile_version: 2
 contract_version: 16
 
-`profile_version` is the `agb-hle` lineage's own revision, starting at 1;
-`contract_version` names the shared capability-policy contract its cloned
-v16 sections implement. Both are independent of the software package version.
+`profile_version` is the `agb-hle` lineage's own revision, starting at 1 and
+now at 2; `contract_version` names the shared capability-policy contract its
+cloned v16 sections implement. Both are independent of the software package
+version.
 
 Every timing constant carries exactly one source label: REF (a reference
 document), SRC (a secondary or community source), IMPL (another implementation),
@@ -41,17 +42,56 @@ running. No result may claim boot-ROM behavior.
 
 ## BIOS provider
 
-This profile declares `hle:cpuset` as its BIOS provider, so the claim names the
-authored HLE service instead of a BIOS. ARM and Thumb SWI dispatch and
-`hle:cpuset` copy/fill are implemented under the opt-in `agb-hle` profile: the
-core dispatches only the registered `cpuset` service and stops on an unsupported
-service or the source guard, without fetching a BIOS vector or entering SVC mode.
-The service identity is `secondary-source-qualified` and the cycle policy is
-project-selected, not hardware timing. The exact v14.0 evidence ceiling — one
-build/host for one owner-authorized local Golden Sun replay advanced past SWI
-0x0B, with no Nintendo BIOS equivalence, compatibility, accuracy, playability,
-real-time behavior, or presentation claim — is recorded in
-[v14.0-evidence-ceiling.md](v14.0-evidence-ceiling.md). The accepted provider
+This profile declares `hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq`
+as its BIOS provider, so the claim names the authored HLE services instead of a
+BIOS. ARM and Thumb SWI dispatch, the `hle:cpuset` copy/fill, the
+`hle:cpufastset` copy/fill, the `hle:irq` trampoline, and the Halt, IntrWait,
+and VBlankIntrWait wait services are implemented under the opt-in `agb-hle`
+profile. The core dispatches only a registered service that is implemented,
+without fetching a BIOS vector or entering SVC mode.
+
+CpuFastSet uses its own planner rather than the CpuSet decode. It always
+transfers 32-bit units: `r2` bits 0-20 are the word count, bit 24 selects
+fixed-source fill, bit 26 is ignored and is not a datasize bit, and all other
+bits are ignored. The count rounds up to eight-word blocks, so a count of 12
+writes 16 words and may overshoot the requested destination by up to seven
+words; the overshoot is the documented GBA behavior. The guard evaluates the
+rounded, 32-bit-wrapped source span and refuses a source start or end below
+0x02000000; count 0 also aborts. Both refusals are the named
+`hle-cpufastset-guard` terminal stop, set `Z`, and write nothing. On success
+`r0`/`r1` advance to the rounded end (fill advances `r0` by 4), `r2` is
+preserved, `r3` is unspecified and not pinned, and caller flags are preserved.
+These rules describe the authored HLE behavior and claim no Nintendo BIOS
+equivalence.
+
+The wait services are project-selected, specification-based behavior. Halt maps
+to the existing HALTED power state, wakes on `(IE AND IF) != 0` independent of
+`IME` and `CPSR.I`, returns immediately when an interrupt is already pending,
+and does not clear `IF`. IntrWait and VBlankIntrWait preserve the caller's
+`CPSR.I`, do not set `IE`, and force `IME=1`; they
+wait on the 16-bit flag word at 0x03007FF8 while the guest handler runs, and
+clear matched bits on return; a masked wait ends in the bounded cycle-budget
+wait timeout. VBlankIntrWait is IntrWait(1, 1). These rules describe the
+authored HLE behavior and claim no Nintendo BIOS equivalence.
+
+The IRQ trampoline is implemented as a project-selected, secondary-source-qualified
+dispatcher. When the IRQ HLE bit is set and a boundary IRQ is accepted, it enters
+IRQ mode, saves the `{r0-r3,r12,lr}` frame on the IRQ stack, and dispatches the
+ARM handler at `0x03007FFC`; the handler returns through a readable sentinel.
+The trampoline does not acknowledge `IF`, does not write `0x03007FF8`, does not
+change `IME` or `IE`, and does not install a default handler. The guest handler
+owns those effects, so this profile claims no Nintendo BIOS equivalence for the
+dispatcher.
+
+The runner accepts at most six provider tokens, so this v2 list is at the
+run-time bound. The service identity is `secondary-source-qualified` and the
+cycle policy is project-selected, not hardware timing. The exact v14.0 evidence
+ceiling — one build/host for one owner-authorized local Golden Sun replay
+advanced past SWI 0x0B, with no Nintendo BIOS equivalence, compatibility,
+accuracy, playability, real-time behavior, or presentation claim — is recorded in
+[v14.0-evidence-ceiling.md](v14.0-evidence-ceiling.md). The exact v15.0 evidence
+ceiling and its explicit non-claims are recorded in
+[v15.0-evidence-ceiling.md](v15.0-evidence-ceiling.md). The accepted provider
 forms are:
 
 - `none`
@@ -62,9 +102,37 @@ forms are:
 
 For profile validation, every name inside an `hle:` list is checked against the
 closed registry in `contracts/hle-services.json`; this profile's `hle.services`
-list names `cpuset`, whose SWI identity and evidence ceiling live in that
-registry. The grammar alone still accepts any `[A-Za-z0-9_]+` name. Older
-milestone labels for BIOS options are not accepted.
+list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`.
+Each name's SWI identity and evidence ceiling live in that registry. The grammar
+alone still accepts any `[A-Za-z0-9_]+` name. Older milestone labels for BIOS
+options are not accepted.
+
+## BIOS boot state
+
+The `bios_boot_state` object records the project-selected BIOS-boot emulation
+that later phases apply after reset and ROM load. It is project-selected
+BIOS-boot emulation, not BIOS equivalence: hardware qualification is `UNKNOWN`
+and the profile claims no Nintendo BIOS behavior.
+
+| Setting | Value |
+| --- | --- |
+| `bios_boot_state.classification` | project-selected |
+| `bios_boot_state.hardware_qualification` | UNKNOWN |
+| `bios_boot_state.equivalence` | not-nintendo-bios-equivalent |
+| `bios_boot_state.sp_irq` | 0x03007FA0 |
+| `bios_boot_state.sp_svc` | 0x03007FE0 |
+| `bios_boot_state.sp_usr` | 0x03007F00 |
+| `bios_boot_state.flag_word_address` | 0x03007FF8 |
+| `bios_boot_state.flag_word_value` | 0 |
+| `bios_boot_state.handler_pointer_address` | 0x03007FFC |
+| `bios_boot_state.handler_pointer_value` | 0 |
+| `bios_boot_state.zero_handler_policy` | no-handler-installed-named-stop; never jump to 0x0 |
+| `bios_boot_state.apply` | once-after-reset-and-rom-load |
+| `bios_boot_state.reapply` | after-every-reset |
+
+`0x03007FFC = 0` means no handler is installed, so an entry through the zero
+handler pointer is a named stop and never a jump to `0x0`. The state applies
+once after reset and ROM load, and it is re-applied after every reset.
 
 ## Cartridge
 

@@ -144,6 +144,7 @@ and the inventory check, and a stale `junit.xml` is deleted only at configure.
 | RetroArch first use | [Isolated first-use guide](retroarch-first-use.md) | Builds and installs the Libretro component, generates the local BIOS-free diagnostic, and prepares a command for inspection without launching RetroArch. |
 | `local-timer0` | See [the Timer 0 fixture notice](../tests/fixtures/timer0-NOTICE.md) | Local-only guest generation/indexing and Timer 0 bus-time/determinism checks. Refuses to configure when `CI` is truthy; never use in hosted CI. |
 | `local CPU fixtures` | `sh scripts/run-local-cpu-suites.sh --fetch --build-dir build/ci` | Local-only jsmolka ARM, Thumb, and memory suites; never run in hosted CI. |
+| local libfuturo RGB24 | see [verification](verification.md#libfuturo-rgb24-prototype) | Local-only prototype validation; never run in hosted CI. |
 
 ## CI and release turnaround
 
@@ -182,7 +183,7 @@ each missing suite as `MISSING`. Hosted CI is refused before fetch or guest
 launch.
 
 Each suite has a 50,000,000 emulated master-cycle budget and a 30-second process
-timeout. Before considering those budgets, the local command runs a 50-cycle bus
+timeout. Before considering those budgets, the local command runs a 100-cycle bus
 trace for each ROM and requires its initial stack push to write all three words
 to valid IWRAM. It then runs a 2,000-cycle compatibility probe per suite. Only
 a `TIMEOUT` with reason `cycle-budget` proceeds to the longer budget; terminal
@@ -201,7 +202,10 @@ This command exits successfully when the bounded probes complete; it does not
 mean the three suites passed. Under the current profile, ARM stops at test 234's
 malformed `CMP` and Thumb stops at test 227's empty `LDM` list. The memory suite
 reaches its zero evaluator. See the [source audit](jsmolka-source-audit.md) for
-the exact pinned source and opcode evidence.
+the exact pinned source and opcode evidence. The pass counts are 91 ARM tests
+before test 234, 102 Thumb tests before test 227, and 13/13 memory tests, all
+passed before a named profile stop, not a full-suite pass; see the [source-bound
+table](jsmolka-source-audit.md#pass-counts-at-the-pinned-revision).
 
 The command writes one result document per suite plus
 `build/ci/jsmolka/inventory.json`. `jsmolka-bios` is invoked through its
@@ -665,6 +669,36 @@ so the local fast route no longer attests that one file (see the plan 03
 summary of Phase 42).
 
 This is not a playability, audible-output, or RetroArch frontend-qualification claim.
+
+### HLE Libretro session gates
+
+The HLE lane covers the HLE Libretro session report (see the HLE Libretro
+session report section of `docs/verification.md`). Two ci-lane tests cover it:
+
+- `hle.libretro-session` builds the module and drives the
+  `libretro_hle_session` consumer against the owned synthetic fixtures. It runs
+  the scenarios `hle-pass`, `hle-reset`, `mask0`, `invalid-option`,
+  `fallback-v0`, `input-none`, `input-held`, `input-disabled-none`,
+  `input-disabled-held`, `boot-sp`, `stale`, and `epoch`, then mutates one
+  report field per judge rule. It carries the labels `gate hle integration
+  libretro` and a timeout of 5 seconds.
+- `hle.libretro-session-controls` is the offline twin: it needs only `-DSRC`,
+  mutates one field per judge rule, and proves every rule can fail on synthetic
+  input. It carries the labels `control hle libretro` and a timeout of 60
+  seconds.
+
+The phase record gates read tracked Markdown and need no build tree, so they
+run in both the ci and hygiene lanes:
+
+- `gates.phase54.owner-session.unit` checks the `54-OWNER-SESSION.md` record
+  template. It accepts the unfilled `blocking-human` template and rejects any
+  presentation, playability, or real-time overclaim.
+- `gates.phase54.replay.unit` checks the `54-REPLAY.md` replay record.
+
+Both carry the labels `gate records unit` and a timeout of 60 seconds. Their
+rows stay sorted in `tests/inventory/ci.txt` and `tests/inventory/hygiene.txt`.
+
+Presentation and playability remain `blocking-human`. This is not a playability, audible-output, or RetroArch frontend-qualification claim.
 
 ## Slow-lane checks
 

@@ -181,6 +181,10 @@ typedef struct gbl_ppu_timing_state {
     uint64_t line_origin;
     uint64_t generation;
     uint64_t frame_epoch;
+    /* Count of published complete 160-row captures. This is a publish count,
+     * distinct from the frame_epoch frame index: it advances once per complete
+     * capture that transitions to GBL_VIDEO_CAPTURE_VALID. */
+    uint64_t capture_epoch;
     uint16_t line;
     uint16_t scheduled_line;
     uint16_t dispcnt;
@@ -614,14 +618,52 @@ typedef enum gbl_cpu_stop_reason {
     GBL_CPU_STOP_STOP_REQUESTED = 15,
     GBL_CPU_STOP_HALT_DEADLOCK = 16,
     GBL_CPU_STOP_UNSUPPORTED_HLE_SWI = 17,
-    GBL_CPU_STOP_HLE_CPUSET_GUARD = 18
+    GBL_CPU_STOP_HLE_CPUSET_GUARD = 18,
+    GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED = 19,
+    GBL_CPU_STOP_HLE_IRQ_HANDLER_ZERO = 20,
+    GBL_CPU_STOP_HLE_IRQ_STACK_INVALID = 21,
+    GBL_CPU_STOP_HLE_IRQ_HANDLER_BIOS = 22,
+    GBL_CPU_STOP_HLE_IRQ_HANDLER_IO = 23,
+    GBL_CPU_STOP_HLE_IRQ_HANDLER_UNALIGNED = 24,
+    GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED = 25,
+    GBL_CPU_STOP_HLE_IRQ_NESTED = 26,
+    GBL_CPU_STOP_HLE_CPUFASTSET_GUARD = 27
 } gbl_cpu_stop_reason;
 
-/* HLE activation mask. One bit per registered service; bit 0 is `cpuset`.
- * The mask is host configuration, never guest state: a zero mask selects the
- * unchanged no-BIOS exception path. Unknown bits are refused by the setter. */
+/* HLE activation mask. One bit per registered service, in registry order:
+ * bit 0 `cpuset`, bit 1 `cpufastset`, bit 2 `halt`, bit 3 `intrwait`, bit 4
+ * `vblankintrwait`, bit 5 `irq`. The mask is host configuration, never guest
+ * state: a zero mask selects the unchanged no-BIOS exception path. Unknown
+ * bits are refused by the setter. */
 #define GBL_HLE_SERVICE_CPUSET UINT32_C(1u << 0)
-#define GBL_HLE_SERVICE_MASK_ALL GBL_HLE_SERVICE_CPUSET
+#define GBL_HLE_SERVICE_CPUFASTSET UINT32_C(1u << 1)
+#define GBL_HLE_SERVICE_HALT UINT32_C(1u << 2)
+#define GBL_HLE_SERVICE_INTRWAIT UINT32_C(1u << 3)
+#define GBL_HLE_SERVICE_VBLANKINTRWAIT UINT32_C(1u << 4)
+#define GBL_HLE_SERVICE_IRQ UINT32_C(1u << 5)
+#define GBL_HLE_SERVICE_MASK_ALL \
+    (GBL_HLE_SERVICE_CPUSET | GBL_HLE_SERVICE_CPUFASTSET | \
+     GBL_HLE_SERVICE_HALT | GBL_HLE_SERVICE_INTRWAIT | \
+     GBL_HLE_SERVICE_VBLANKINTRWAIT | GBL_HLE_SERVICE_IRQ)
+
+/* Sentinel for a registry row with no SWI number (`irq` kind). */
+#define GBL_HLE_NO_SWI UINT32_MAX
+
+/* Project-selected BIOS-boot emulation state, not Nintendo BIOS equivalence.
+ * The runner applies it once after reset and ROM load; the adapter re-applies
+ * it after every reset. A zero handler pointer means "no handler installed"
+ * and is a named stop, never a jump to 0x0. */
+#define GBL_HLE_BOOT_SP_IRQ UINT32_C(0x03007FA0)
+#define GBL_HLE_BOOT_SP_SVC UINT32_C(0x03007FE0)
+#define GBL_HLE_BOOT_SP_USR UINT32_C(0x03007F00)
+#define GBL_HLE_BOOT_FLAG_WORD_ADDRESS UINT32_C(0x03007FF8)
+#define GBL_HLE_BOOT_HANDLER_POINTER_ADDRESS UINT32_C(0x03007FFC)
+
+/* Readable, word-aligned trap address in the BIOS-reserved IWRAM tail. The
+ * IRQ trampoline sets LR_irq here; a handler return to this word (or the word
+ * below it) is intercepted before decode. The sentinel and sentinel - 4 are
+ * readable IWRAM words, so the handler's return-branch refill succeeds. */
+#define GBL_HLE_IRQ_RETURN_SENTINEL UINT32_C(0x03007FF4)
 
 typedef enum gbl_cpu_power_cause {
     GBL_CPU_POWER_CAUSE_NONE = 0,
@@ -724,6 +766,22 @@ typedef struct gbl_cpu_state {
     gbl_cpu_stop_reason stop_reason;
     gbl_cpu_last_exception last_exception;
     gbl_cpu_irq_observation irq_observation;
+    /* True between the HLE IRQ entry unit and the sentinel epilogue. Gates the
+     * sentinel interception and the nested-entry refusal. */
+    bool irq_trampoline_active;
+    /* Entry frame base (SP_irq - 24) and the interrupted return address
+     * (interrupted PC + 4), recorded by the entry unit. The epilogue reads the
+     * frame from the stored base and resumes from the stored address, so a
+     * handler that pops the entry frame directly (advancing SP_irq past it) or
+     * moves SP_irq cannot redirect the epilogue's reads or resume address. */
+    uint32_t irq_frame_base;
+    uint32_t irq_return_address;
+    /* Set by an IntrWait or VBlankIntrWait plan that entered the wait state and
+     * cleared by the flag-word completion. `intrwait_flags` is the serviced
+     * bit mask (r1 & 0x3FFF, or 1 for VBlankIntrWait). Reset zeroes both through
+     * machine->cpu = (gbl_cpu_state){ 0 }. */
+    bool intrwait_active;
+    uint16_t intrwait_flags;
 } gbl_cpu_state;
 
 typedef enum gbl_run_status {
@@ -1026,6 +1084,10 @@ gbl_time_status gbl_machine_set_power_state(
  * mask restores the exact no-BIOS path. */
 gbl_time_status gbl_machine_set_hle_services(
     gbl_machine *machine, uint32_t service_mask);
+/* Internal HLE boot-state seam. Applies the fixed project-selected boot state
+ * only on a freshly reset/loaded machine; refuses without mutation otherwise.
+ * Explicit by design: the mask setter never applies it. */
+gbl_time_status gbl_machine_apply_hle_boot_state(gbl_machine *machine);
 
 /* Install a copied, ordered logical keypad timeline. A zero-length timeline
  * accepts NULL and cancels pending input while preserving current key state. */
