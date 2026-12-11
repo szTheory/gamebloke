@@ -28,6 +28,15 @@ gbl_add_test(
   COMMAND sh scripts/check-workflow.sh
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
+# hygiene-safe: .planning must stay a private submodule gitlink, with no tracked
+# file under it. Cheap, needs no build tree, and fails closed if planning prose
+# is ever committed to the public tree again.
+gbl_add_test(
+  NAME ci.planning.submodule
+  LABELS gate hygiene
+  COMMAND sh scripts/check-planning-submodule.sh
+  WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
 # hygiene-safe: the Phase 45 G4 decision and SWI 0x0B identity record gate reads
 # two tracked .planning/ records and needs no build tree. A pull request whose
 # every changed path is under .planning/ skips the heavy ci/asan jobs, so the

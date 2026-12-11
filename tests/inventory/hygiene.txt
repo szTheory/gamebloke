@@ -3,6 +3,7 @@
 artifact.admission.controls control,manifest
 audio.guest.local-exclusion audio,control
 ci.actions.pinned ci,gate
+ci.planning.submodule gate,hygiene
 ci.yml.policy ci,gate
 contract.lint contract,gate
 contract.nc.bad_schema contract,control
