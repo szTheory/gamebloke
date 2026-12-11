@@ -81,7 +81,13 @@ typedef enum gbl_time_status {
     GBL_TIME_STATUS_INPUT_CAPACITY = 8,
     GBL_TIME_STATUS_INPUT_OVERLAP = 9,
     GBL_TIME_STATUS_INPUT_MASK = 10,
-    GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT = 11
+    GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT = 11,
+    /* Detailed causes for a DMA step refusal surfaced as a time refusal. */
+    GBL_TIME_STATUS_DMA_UNIT_REFUSAL = 12,
+    GBL_TIME_STATUS_DMA_UNSUPPORTED = 13,
+    GBL_TIME_STATUS_DMA_EVENT_DISPATCH_LIMIT = 14,
+    GBL_TIME_STATUS_DMA_INVALID_ARGUMENT = 15,
+    GBL_TIME_STATUS_DMA_ALLOCATION = 16
 } gbl_time_status;
 
 typedef struct gbl_audio_fifo_state {
@@ -987,6 +993,9 @@ typedef struct gbl_dma_step_result {
     uint32_t destination_address;
     uint32_t value;
     uint8_t width;
+    /* Underlying time or refusal cause when status is not OK; OK means the
+     * refusal was not derived from a time operation. */
+    gbl_time_status time_status;
 } gbl_dma_step_result;
 
 /* WAITCNT-aware quote shared by CPU and DMA. Its reset-state values are

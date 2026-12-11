@@ -4452,14 +4452,21 @@ static gbl_dma_status gbl_dma_sound_advance(
     const gbl_machine *machine, gbl_machine_time_preview *preview,
     uint64_t cycles, uint64_t initial_cycle, uint64_t cycle_budget,
     size_t *dispatched, size_t *staged_bytes, uint8_t *audio_staging,
-    size_t audio_staging_capacity, uint64_t capture_end_cycle)
+    size_t audio_staging_capacity, uint64_t capture_end_cycle,
+    gbl_time_status *time_status_out)
 {
     uint64_t elapsed;
     uint64_t target;
     gbl_time_status status;
 
+    if (time_status_out != NULL) {
+        *time_status_out = GBL_TIME_STATUS_OK;
+    }
     if (preview == NULL || dispatched == NULL || staged_bytes == NULL ||
         preview->master_cycles < initial_cycle) {
+        if (time_status_out != NULL) {
+            *time_status_out = GBL_TIME_STATUS_DMA_UNIT_REFUSAL;
+        }
         return GBL_DMA_STATUS_UNIT_REFUSAL;
     }
     elapsed = preview->master_cycles - initial_cycle;
@@ -4475,6 +4482,9 @@ static gbl_dma_status gbl_dma_sound_advance(
         audio_staging_capacity, staged_bytes, NULL, NULL,
         capture_end_cycle);
     if (status != GBL_TIME_STATUS_OK) {
+        if (time_status_out != NULL) {
+            *time_status_out = status;
+        }
         return gbl_dma_status_from_time(status);
     }
     return GBL_DMA_STATUS_OK;
@@ -4614,7 +4624,7 @@ static gbl_dma_status gbl_dma_sound_startup(
     advance_status = gbl_dma_sound_advance(
         machine, &candidate, GBL_DMA_STARTUP_CYCLES, initial_cycle,
         cycle_budget, dispatched, staged_bytes, audio_staging,
-        audio_staging_capacity, capture_end_cycle);
+        audio_staging_capacity, capture_end_cycle, &startup.time_status);
     if (advance_status != GBL_DMA_STATUS_OK) {
         return advance_status;
     }
@@ -4698,7 +4708,7 @@ static gbl_dma_status gbl_dma_sound_word(
     advance_status = gbl_dma_sound_advance(
         machine, &candidate, source_cost.cycles, initial_cycle, cycle_budget,
         dispatched, staged_bytes, audio_staging, audio_staging_capacity,
-        capture_end_cycle);
+        capture_end_cycle, &word.time_status);
     if (advance_status != GBL_DMA_STATUS_OK) {
         return advance_status;
     }
@@ -4709,13 +4719,14 @@ static gbl_dma_status gbl_dma_sound_word(
     advance_status = gbl_dma_sound_advance(
         machine, &candidate, destination_cost.cycles, initial_cycle,
         cycle_budget, dispatched, staged_bytes, audio_staging,
-        audio_staging_capacity, capture_end_cycle);
+        audio_staging_capacity, capture_end_cycle, &word.time_status);
     if (advance_status != GBL_DMA_STATUS_OK) {
         return advance_status;
     }
     write_status =
         gbl_preview_bus_write(&candidate, fifo_address, 4u, value);
     if (write_status != GBL_TIME_STATUS_OK) {
+        word.time_status = write_status;
         return gbl_dma_status_from_time(write_status);
     }
 
@@ -4825,7 +4836,8 @@ static gbl_dma_status gbl_machine_dma_step_single(
 static gbl_dma_status gbl_machine_dma_stage_internal_audio(
     const gbl_machine *machine, uint64_t cycles, gbl_audio_capture *capture,
     uint8_t *audio_staging, size_t audio_staging_capacity,
-    size_t *staged_audio_bytes, uint64_t capture_end_cycle)
+    size_t *staged_audio_bytes, uint64_t capture_end_cycle,
+    gbl_time_status *time_status_out)
 {
     const gbl_time_operation operation = {
         GBL_TIME_OPERATION_INTERNAL, 0u, 0u, 0u, cycles
@@ -4837,6 +4849,10 @@ static gbl_dma_status gbl_machine_dma_stage_internal_audio(
     size_t prior_staged_bytes;
     size_t append_capacity;
     size_t appended_bytes = 0u;
+
+    if (time_status_out != NULL) {
+        *time_status_out = GBL_TIME_STATUS_OK;
+    }
 
     if (capture == NULL) {
         return GBL_DMA_STATUS_OK;
@@ -4872,6 +4888,9 @@ static gbl_dma_status gbl_machine_dma_stage_internal_audio(
         audio_staging + prior_staged_bytes, append_capacity,
         &appended_bytes, capture_end_cycle);
     if (time_status != GBL_TIME_STATUS_OK) {
+        if (time_status_out != NULL) {
+            *time_status_out = time_status;
+        }
         return gbl_dma_status_from_time(time_status);
     }
     if (appended_bytes > append_capacity ||
@@ -4942,6 +4961,7 @@ static gbl_dma_status gbl_machine_dma_sound_burst(
                 capture_end_cycle, &startup);
 
             if (status != GBL_DMA_STATUS_OK) {
+                result->time_status = startup.time_status;
                 return status;
             }
             if (!gbl_dma_observation_append(
@@ -4999,6 +5019,7 @@ static gbl_dma_status gbl_machine_dma_sound_burst(
                         capture, audio_staging, audio_staging_capacity,
                         &staged_bytes, capture_end_cycle);
                     if (status != GBL_DMA_STATUS_OK) {
+                        result->time_status = interleaved.time_status;
                         return status;
                     }
                     dispatched = machine->dma_transaction_dispatched;
@@ -5033,6 +5054,7 @@ static gbl_dma_status gbl_machine_dma_sound_burst(
                 capture_end_cycle, &word);
 
             if (status != GBL_DMA_STATUS_OK) {
+                result->time_status = word.time_status;
                 return status;
             }
             if (!gbl_dma_observation_append(
@@ -5150,7 +5172,8 @@ static gbl_dma_status gbl_machine_dma_step_single(gbl_machine *machine,
         }
         step.status = gbl_machine_dma_stage_internal_audio(
             machine, GBL_DMA_STARTUP_CYCLES, capture, audio_staging,
-            audio_staging_capacity, staged_audio_bytes, capture_end_cycle);
+            audio_staging_capacity, staged_audio_bytes, capture_end_cycle,
+            &step.time_status);
         if (step.status != GBL_DMA_STATUS_OK) {
             *result = step;
             return step.status;
@@ -5159,6 +5182,7 @@ static gbl_dma_status gbl_machine_dma_step_single(gbl_machine *machine,
             machine, &startup, 1u, &preview);
         if (time_status != GBL_TIME_STATUS_OK) {
             step.status = gbl_dma_status_from_time(time_status);
+            step.time_status = time_status;
             *result = step;
             return step.status;
         }
@@ -5235,7 +5259,8 @@ static gbl_dma_status gbl_machine_dma_step_single(gbl_machine *machine,
         }
         step.status = gbl_machine_dma_stage_internal_audio(
             machine, audio_cycles, capture, audio_staging,
-            audio_staging_capacity, staged_audio_bytes, capture_end_cycle);
+            audio_staging_capacity, staged_audio_bytes, capture_end_cycle,
+            &step.time_status);
         if (step.status != GBL_DMA_STATUS_OK) {
             *result = step;
             return step.status;
@@ -5379,7 +5404,7 @@ gbl_dma_status gbl_machine_dma_step_observed_audio(
     gbl_dma_step_result *observations, size_t observation_capacity,
     size_t *observation_count, gbl_audio_capture *capture,
     uint8_t *audio_staging, size_t audio_staging_capacity,
-    uint64_t capture_end_cycle)
+    uint64_t capture_end_cycle, gbl_time_status *time_status_out)
 {
     gbl_dma_step_result step = { 0 };
     gbl_dma_step_result *staged_observations = NULL;
@@ -5389,6 +5414,10 @@ gbl_dma_status gbl_machine_dma_step_observed_audio(
     size_t staged_audio_bytes = 0u;
     uint8_t channel_index;
     gbl_dma_status status;
+
+    if (time_status_out != NULL) {
+        *time_status_out = GBL_TIME_STATUS_OK;
+    }
 
     if (machine == NULL || result == NULL || !machine->initialized ||
         (observations != NULL && observation_count == NULL) ||
@@ -5405,6 +5434,9 @@ gbl_dma_status gbl_machine_dma_step_observed_audio(
               (machine->master_cycles < capture_end_cycle
                    ? machine->master_cycles
                    : capture_end_cycle)))) {
+        if (time_status_out != NULL) {
+            *time_status_out = GBL_TIME_STATUS_DMA_INVALID_ARGUMENT;
+        }
         return GBL_DMA_STATUS_INVALID_ARGUMENT;
     }
     for (channel_index = 0u; channel_index < GBL_DMA_CHANNEL_COUNT;
@@ -5431,6 +5463,9 @@ gbl_dma_status gbl_machine_dma_step_observed_audio(
             gbl_machine_allocate_scratch(machine,
                                          staged_observation_bytes);
         if (staged_observations == NULL) {
+            if (time_status_out != NULL) {
+                *time_status_out = GBL_TIME_STATUS_DMA_ALLOCATION;
+            }
             return GBL_DMA_STATUS_UNIT_REFUSAL;
         }
     }
@@ -5444,6 +5479,9 @@ gbl_dma_status gbl_machine_dma_step_observed_audio(
         if (candidate == NULL) {
             gbl_machine_release_scratch(machine, staged_observations,
                                         staged_observation_bytes);
+            if (time_status_out != NULL) {
+                *time_status_out = GBL_TIME_STATUS_DMA_ALLOCATION;
+            }
             return GBL_DMA_STATUS_UNIT_REFUSAL;
         }
         gbl_machine_copy_bytes((uint8_t *)candidate, (const uint8_t *)machine,
@@ -5464,6 +5502,7 @@ gbl_dma_status gbl_machine_dma_step_observed_audio(
                     capture, staged_audio_bytes, candidate->master_cycles,
                     capture_end_cycle)) {
                 status = GBL_DMA_STATUS_UNIT_REFUSAL;
+                step.time_status = GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT;
             }
         }
         if (status == GBL_DMA_STATUS_OK) {
@@ -5491,6 +5530,9 @@ gbl_dma_status gbl_machine_dma_step_observed_audio(
         gbl_machine_release_scratch(machine, candidate, sizeof(*candidate));
         gbl_machine_release_scratch(machine, staged_observations,
                                     staged_observation_bytes);
+        if (status != GBL_DMA_STATUS_OK && time_status_out != NULL) {
+            *time_status_out = step.time_status;
+        }
         return status;
     }
 
@@ -5502,6 +5544,7 @@ gbl_dma_status gbl_machine_dma_step_observed_audio(
                 capture, staged_audio_bytes, machine->master_cycles,
                 capture_end_cycle)) {
             status = GBL_DMA_STATUS_UNIT_REFUSAL;
+            step.time_status = GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT;
         } else {
             gbl_machine_dma_audio_publish(
                 capture, audio_staging, staged_audio_bytes,
@@ -5517,6 +5560,9 @@ gbl_dma_status gbl_machine_dma_step_observed_audio(
         *observation_count = staged_count;
     }
     *result = step;
+    if (status != GBL_DMA_STATUS_OK && time_status_out != NULL) {
+        *time_status_out = step.time_status;
+    }
     gbl_machine_release_scratch(machine, staged_observations,
                                 staged_observation_bytes);
     return status;
@@ -5529,7 +5575,7 @@ gbl_dma_status gbl_machine_dma_step_observed(
 {
     return gbl_machine_dma_step_observed_audio(
         machine, cycle_budget, result, observations, observation_capacity,
-        observation_count, NULL, NULL, 0u, UINT64_MAX);
+        observation_count, NULL, NULL, 0u, UINT64_MAX, NULL);
 }
 
 gbl_dma_status gbl_machine_dma_step(gbl_machine *machine,

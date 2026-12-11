@@ -1519,15 +1519,58 @@ static bool test_dma_transaction_state_reset(void)
     return valid;
 }
 
+static bool test_dma_refusal_time_status_diagnostic(void)
+{
+    dma_test_allocator_state allocator_state = { 0 };
+    gbl_machine *machine = new_machine_with_allocator(&allocator_state);
+    gbl_dma_step_result result = { 0 };
+    gbl_dma_step_result observations[8] = { { 0 } };
+    size_t observation_count = 0u;
+    gbl_time_status status_out = GBL_TIME_STATUS_EVENT_CAPACITY;
+    bool valid = machine != NULL;
+
+    if (valid) {
+        valid = sound_refusal_setup(machine, UINT32_C(0x02000100), false) &&
+                gbl_machine_dma_step_observed_audio(
+                    machine, UINT64_C(1024), &result, observations,
+                    sizeof(observations) / sizeof(observations[0]),
+                    &observation_count, NULL, NULL, 0u, UINT64_MAX,
+                    &status_out) == GBL_DMA_STATUS_OK &&
+                status_out == GBL_TIME_STATUS_OK;
+        test_case(valid,
+                  "a successful DMA step reports an OK diagnostic status");
+    }
+    free_machine(machine);
+
+    machine = new_machine_without_allocator();
+    valid = valid && machine != NULL;
+    if (valid) {
+        observation_count = 0u;
+        status_out = GBL_TIME_STATUS_EVENT_CAPACITY;
+        valid = sound_refusal_setup(machine, UINT32_C(0x02000100), false) &&
+                gbl_machine_dma_step_observed_audio(
+                    machine, UINT64_C(1024), &result, observations,
+                    sizeof(observations) / sizeof(observations[0]),
+                    &observation_count, NULL, NULL, 0u, UINT64_MAX,
+                    &status_out) == GBL_DMA_STATUS_UNIT_REFUSAL &&
+                status_out == GBL_TIME_STATUS_DMA_ALLOCATION;
+        test_case(valid,
+                  "a scratch allocation refusal names the DMA allocation cause");
+    }
+    free_machine(machine);
+    return valid;
+}
+
 static bool run_sound_refusal(void)
 {
     check_count = 0u;
     failure_count = 0u;
-    printf("TAP version 13\n1..20\n");
+    printf("TAP version 13\n1..22\n");
     (void)test_sound_refusal_budget_and_source_extents();
     (void)test_sound_refusal_after_interleave_and_output_limit();
     test_dma_scratch_allocator_success();
     test_dma_scratch_allocator_refusals();
+    (void)test_dma_refusal_time_status_diagnostic();
     (void)test_sound_preview_identity_refusal();
     (void)test_sound_ready_capacity_refuses_timer_candidate();
     (void)test_sound_reset_at_same_cycle_as_threshold();
