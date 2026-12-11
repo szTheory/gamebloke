@@ -99,7 +99,7 @@ jobs:
 
           ## Known-good smoke test
 
-          Load \`rkanoid-fast-smoke.gba\` with the default \`gamebloke_hle=none\`.
+          Load \`rkanoid-fast-smoke.gba\` with the default \`gamebloke_hle=agb-hle\`.
           Expected: the title screen appears within a few seconds; Start begins
           the game; Left/Right moves the paddle; sound is produced (in slow
           motion at roughly one third of real time). This is MIT-licensed
@@ -114,9 +114,9 @@ jobs:
              \`~/.var/app/org.libretro.RetroArch/config/retroarch/cores/\`
           3. In ES-DE, select RetroArch as the GBA emulator and choose the
              Gamebloke core; or load the core directly in RetroArch.
-          4. Optional: set the core option \`gamebloke_hle = agb-hle\` for the
-             experimental HLE path. The default \`none\` is the BIOS-free
-             mask-0 path.
+          4. The core option \`gamebloke_hle\` defaults to \`agb-hle\`, the
+             experimental HLE path; select \`none\` for the byte-identical
+             mask-0, BIOS-free path. Restart content after changing it.
 
           ## Known limitations
 

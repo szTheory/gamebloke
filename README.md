@@ -5,7 +5,7 @@ This is the first public prerelease: the core is functional for local,
 BIOS-free `.gba` content, but it is not yet a compatibility or accuracy claim.
 
 - **Core:** `gamebloke_libretro.so` (Linux x86_64), with `gamebloke_libretro.info`
-- **Release line:** `v0.2.2-alpha.1`
+- **Release line:** `v0.2.3-alpha.1`
 - **License:** Apache-2.0 (see `LICENSE`)
 
 ## Install (Steam Deck / ES-DE / RetroArch)
@@ -28,9 +28,9 @@ BIOS-free `.gba` content, but it is not yet a compatibility or accuracy claim.
 3. In ES-DE, choose RetroArch as the emulator for the GBA system and select the
    **Gamebloke** core; or launch RetroArch directly and load the core.
 
-4. Optional: set the core option `gamebloke_hle = agb-hle` to enable the
-   experimental high-level BIOS-service path. The default is `none` (mask-0,
-   BIOS-free direct start).
+4. The core option `gamebloke_hle` defaults to `agb-hle`, the experimental
+   high-level BIOS-service path; select `none` for the byte-identical mask-0,
+   BIOS-free direct-start path. Restart content after changing it.
 
 ## Known limitations
 
