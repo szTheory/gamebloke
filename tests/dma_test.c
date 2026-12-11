@@ -1854,7 +1854,7 @@ static bool test_dma_refusal_transactions_are_atomic(void)
     }
     machine->ewram[0x200u] = UINT8_C(0xA7);
     valid = configure_dma(machine, 3u, UINT32_C(0x02000200),
-                          UINT32_C(0x04000000), 1u, UINT16_C(0x8000)) &&
+                          UINT32_C(0x04000100), 1u, UINT16_C(0x8000)) &&
             gbl_machine_dma_step(machine, 2u, &step) == GBL_DMA_STATUS_OK;
     if (valid) {
         *before = *machine;
@@ -2906,7 +2906,7 @@ static bool ppu_failed_unit_preserves_pixels_and_memory(void)
     machine->ewram[0x20u] = UINT8_C(0x5A);
     machine->ewram[0x21u] = UINT8_C(0xA5);
     valid = configure_dma(machine, 0u, UINT32_C(0x02000020),
-                          UINT32_C(0x04000000), 1u, UINT16_C(0xA000)) &&
+                          UINT32_C(0x04000100), 1u, UINT16_C(0xA000)) &&
             gbl_machine_advance_to(machine, GBL_PPU_HBLANK_CYCLES) ==
                 GBL_TIME_STATUS_OK &&
             machine->dma_channels[0].pending &&
