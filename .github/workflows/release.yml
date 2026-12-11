@@ -141,9 +141,10 @@ jobs:
 
           Report a game title or an alias, region/revision if you wish, core
           option (\`none\` or \`agb-hle\`), host/frontend, and the first visible
-          failure. The core now logs a first-stop line with the stop name, CPU
-          mode, PC, instruction, and exception/fault address; paste that line
-          from the RetroArch log. Do not attach ROMs, BIOS files, saves, or
+          failure. The core logs a first-stop line with the stop name, CPU
+          mode, PC, instruction, and exception/fault address, and the exception
+          line names the SWI service number when the instruction is readable;
+          paste both lines from the RetroArch log. Do not attach ROMs, BIOS files, saves, or
           logs containing personal paths. Keep fresh-frame, input-response,
           presentation, and playability observations separate.
           EOF
