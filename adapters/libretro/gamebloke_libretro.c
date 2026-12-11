@@ -681,15 +681,58 @@ RETRO_API void retro_run(void)
                     head->valid ? head->opcode : UINT32_C(0),
                     head->valid ? (unsigned)head->width : 0u, result.cycles);
                 if (cpu->last_exception.kind != GBL_EXCEPTION_NONE) {
+                    /* Re-read the faulting instruction from the stopped
+                     * machine so a SWI names its service. This is diagnostic
+                     * only: the run has already terminated, and the read is
+                     * skipped for any address that is not plain memory. */
+                    uint32_t faulting_opcode = 0u;
+                    bool faulting_valid = false;
+                    uint32_t swi_number = 0u;
+                    bool swi_valid = false;
+                    const uint32_t faulting_address =
+                        cpu->last_exception.fault_address;
+                    const gbl_exception_kind kind = cpu->last_exception.kind;
+                    if ((kind == GBL_EXCEPTION_SWI ||
+                         kind == GBL_EXCEPTION_UNDEFINED) &&
+                        faulting_address < UINT32_C(0x0E000000)) {
+                        const uint8_t width = cpu->last_exception.thumb_state
+                                                  ? 2u
+                                                  : 4u;
+                        const gbl_bus_result read = gbl_bus_read(
+                            gbl_retro_machine, faulting_address, width,
+                            GBL_BUS_CLASS_NONSEQUENTIAL);
+                        if (read.status == GBL_BUS_STATUS_OK) {
+                            faulting_opcode = read.value;
+                            faulting_valid = true;
+                            if (kind == GBL_EXCEPTION_SWI) {
+                                if (width == 2u &&
+                                    (faulting_opcode & UINT32_C(0xFF00)) ==
+                                        UINT32_C(0xDF00)) {
+                                    swi_number = faulting_opcode & 0xFFu;
+                                    swi_valid = true;
+                                } else if (width == 4u &&
+                                           (faulting_opcode &
+                                            UINT32_C(0x0F000000)) ==
+                                               UINT32_C(0x0F000000)) {
+                                    swi_number =
+                                        (faulting_opcode >> 16) & 0xFFu;
+                                    swi_valid = true;
+                                }
+                            }
+                        }
+                    }
                     gbl_retro_message(RETRO_LOG_ERROR,
                         "Gamebloke last exception (kind=%s current=0x%08" PRIX32
                         " next=0x%08" PRIX32 " fault=0x%08" PRIX32
-                        " thumb=%u).",
-                        gbl_retro_exception_name(cpu->last_exception.kind),
+                        " thumb=%u opcode=0x%08" PRIX32 " opcode_valid=%u"
+                        " swi=0x%02" PRIX32 " swi_valid=%u).",
+                        gbl_retro_exception_name(kind),
                         cpu->last_exception.current_address,
                         cpu->last_exception.next_address,
                         cpu->last_exception.fault_address,
-                        cpu->last_exception.thumb_state ? 1u : 0u);
+                        cpu->last_exception.thumb_state ? 1u : 0u,
+                        faulting_opcode, faulting_valid ? 1u : 0u,
+                        swi_number, swi_valid ? 1u : 0u);
                 }
                 gbl_retro_terminal_reported = true;
             }
