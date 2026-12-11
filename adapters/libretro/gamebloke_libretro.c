@@ -148,11 +148,11 @@ static struct retro_core_option_v2_definition gbl_retro_option_defs[] = {
         "Install the project-selected HLE service mask after load; not Nintendo BIOS emulation. Restart content after changing.",
         NULL,
         {
-            { "none", "None (BIOS-none)" },
             { "agb-hle", "agb-hle (HLE services)" },
+            { "none", "None (BIOS-none)" },
             { NULL, NULL }
         },
-        "none"
+        "agb-hle"
     },
     { 0 }
 };
@@ -163,7 +163,7 @@ static struct retro_core_options_v2 gbl_retro_options = {
 };
 
 static struct retro_variable gbl_retro_variables[] = {
-    { "gamebloke_hle", "HLE services; none|agb-hle" },
+    { "gamebloke_hle", "HLE services; agb-hle|none" },
     { NULL, NULL }
 };
 
@@ -194,7 +194,13 @@ static bool gbl_retro_hle_option_mask(uint32_t *mask_out)
     if (gbl_retro_environment(RETRO_ENVIRONMENT_GET_VARIABLE, &variable)) {
         value = variable.value;
     }
-    if (value == NULL || value[0] == '\0' || strcmp(value, "none") == 0) {
+    if (value == NULL || value[0] == '\0') {
+        /* The release default is the HLE path; an explicit "none" still
+         * selects the byte-identical mask-0 delivery path. */
+        *mask_out = GBL_HLE_SERVICE_MASK_ALL;
+        return true;
+    }
+    if (strcmp(value, "none") == 0) {
         *mask_out = 0u;
         return true;
     }
