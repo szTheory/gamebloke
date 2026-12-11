@@ -26,7 +26,7 @@ concurrency:
 jobs:
   linux-x86_64:
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
@@ -53,6 +53,21 @@ jobs:
         run: |
           sh scripts/package-libretro-release.sh build/ci dist "$TAG"
 
+      # The pinned MIT Arkanoid fast-start fixture gives the owner a known-good
+      # Deck test. It is built from its recorded source recipe, verified against
+      # its pinned digest, and shipped with its notice and MIT license.
+      - name: Build the Arkanoid smoke fixture
+        run: |
+          sh scripts/fetch-toolchain.sh --host linux-x64 --root build/toolchains
+          cmake --preset diagnostics-arm
+          cmake --build build/diagnostics-arm --target rkanoid_witness
+          cmake -DBIN=build/diagnostics-arm \
+            -DMANIFEST=tests/fixtures/manifest.json \
+            -DTOOLCHAIN_ROOT="$PWD/build/toolchains/arm-none-eabi/linux-x64-15.2.1-1.1" \
+            -DRETAIN_ARTIFACT_DIR="$PWD/build/rkanoid-retain" \
+            -P tests/gates/rkanoid_witness.cmake
+          sh scripts/package-rkanoid-fixture.sh build/rkanoid-retain dist
+
       - name: Verify the Linux x86_64 artifact
         run: |
           file dist/gamebloke_libretro.so | tee /tmp/artifact.txt
@@ -77,8 +92,18 @@ jobs:
 
           - \`gamebloke_libretro.so\` — Linux x86_64 Libretro core
           - \`gamebloke_libretro.info\` — matching core metadata
+          - \`rkanoid-fast-smoke.gba\` — pinned MIT Arkanoid homebrew smoke test
+          - \`rkanoid-fast-smoke-NOTICE.md\` and \`rkanoid-fast-smoke-LICENSE.txt\`
           - \`SHA256SUMS\` — verify with \`sha256sum -c SHA256SUMS\`
           - \`BUILD-INFO.txt\` — release version and source revision
+
+          ## Known-good smoke test
+
+          Load \`rkanoid-fast-smoke.gba\` with the default \`gamebloke_hle=none\`.
+          Expected: the title screen appears within a few seconds; Start begins
+          the game; Left/Right moves the paddle; sound is produced (in slow
+          motion at roughly one third of real time). This is MIT-licensed
+          homebrew source built from its pinned recipe, not a commercial ROM.
 
           ## Install (Steam Deck / ES-DE / RetroArch)
 
@@ -114,10 +139,13 @@ jobs:
 
           ## Feedback
 
-          Report the game title, region/revision, core option (\`none\` or
-          \`agb-hle\`), host/frontend, and the first visible failure or stop.
-          Keep fresh-frame, input-response, presentation, and playability
-          observations separate.
+          Report a game title or an alias, region/revision if you wish, core
+          option (\`none\` or \`agb-hle\`), host/frontend, and the first visible
+          failure. The core now logs a first-stop line with the stop name, CPU
+          mode, PC, instruction, and exception/fault address; paste that line
+          from the RetroArch log. Do not attach ROMs, BIOS files, saves, or
+          logs containing personal paths. Keep fresh-frame, input-response,
+          presentation, and playability observations separate.
           EOF
 
       - name: Publish prerelease
@@ -127,7 +155,9 @@ jobs:
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/gamebloke_libretro.so \
-              dist/gamebloke_libretro.info dist/SHA256SUMS dist/BUILD-INFO.txt --clobber
+              dist/gamebloke_libretro.info dist/SHA256SUMS dist/BUILD-INFO.txt \
+              dist/rkanoid-fast-smoke.gba dist/rkanoid-fast-smoke-NOTICE.md \
+              dist/rkanoid-fast-smoke-LICENSE.txt --clobber
             gh release edit "$TAG" --notes-file /tmp/release-notes.md --prerelease
           else
             gh release create "$TAG" \
@@ -135,6 +165,9 @@ jobs:
               dist/gamebloke_libretro.info \
               dist/SHA256SUMS \
               dist/BUILD-INFO.txt \
+              dist/rkanoid-fast-smoke.gba \
+              dist/rkanoid-fast-smoke-NOTICE.md \
+              dist/rkanoid-fast-smoke-LICENSE.txt \
               --prerelease --title "Gamebloke $TAG" \
               --notes-file /tmp/release-notes.md
           fi

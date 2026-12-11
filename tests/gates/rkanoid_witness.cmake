@@ -173,6 +173,9 @@ if(NOT DEFINED _GBL_RKANOID_WORKER_DIR)
       list(APPEND worker_tools "-D${tool}=${${tool}}")
     endif()
   endforeach()
+  if(DEFINED RETAIN_ARTIFACT_DIR AND NOT "${RETAIN_ARTIFACT_DIR}" STREQUAL "")
+    list(APPEND worker_tools "-DRETAIN_ARTIFACT_DIR=${RETAIN_ARTIFACT_DIR}")
+  endif()
   execute_process(
     COMMAND "${PYTHON_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/rkanoid_supervise.py"
       "${BIN}" "${worker_timeout}" "${CMAKE_COMMAND}"
@@ -336,6 +339,17 @@ if(NOT "${result}" STREQUAL "0")
   witness_fail("fixture-copy-failed: ${error}${output}")
 endif()
 message(STATUS "rkanoid-witness: image_sha256=${actual_rom_sha} artifact=${artifact_path} header=raw-no-standard-cartridge-header logo=unverified")
+# Release packaging may ask for a retained copy of the verified image.
+if(DEFINED RETAIN_ARTIFACT_DIR AND NOT "${RETAIN_ARTIFACT_DIR}" STREQUAL "")
+  get_filename_component(retain_abs "${RETAIN_ARTIFACT_DIR}" ABSOLUTE)
+  file(MAKE_DIRECTORY "${retain_abs}")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E copy "${rom}" "${retain_abs}/${fixture_id}.bin"
+    RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_VARIABLE output)
+  if(NOT "${result}" STREQUAL "0")
+    witness_fail("fixture-retain-failed: ${error}${output}")
+  endif()
+endif()
 list(REMOVE_ITEM checks_remaining build)
 set(stage derive)
 
