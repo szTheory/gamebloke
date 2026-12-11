@@ -2294,7 +2294,7 @@ elseif(CASE STREQUAL "agb_hle")
   profile_copy_hle(p agb_hle)
   doc_copy_hle(d agb_hle)
   check_command(cmd "${p}" "${d}")
-  gbl_expect_pass(COMMAND ${cmd} REGEX "profile: ok \\(agb v2,")
+  gbl_expect_pass(COMMAND ${cmd} REGEX "profile: ok \\(agb v4,")
 
   # An escaped provider spelling and a nested bios_provider are the same
   # language to the loader and the runner (WR-02). Mutate the text so the
@@ -2302,17 +2302,17 @@ elseif(CASE STREQUAL "agb_hle")
   profile_copy_hle(p agb_hle_escaped)
   doc_copy_hle(d agb_hle_escaped)
   gbl_text_mutate("${p}"
-    "\"bios_provider\": \"hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq\""
-    "\"bios_provider\": \"hle:\\u0063puset,cpufastset,halt,intrwait,vblankintrwait,irq\"")
+    "\"bios_provider\": \"hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram\""
+    "\"bios_provider\": \"hle:\\u0063puset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram\"")
   check_command(escaped_cmd "${p}" "${d}")
-  gbl_expect_pass(COMMAND ${escaped_cmd} REGEX "profile: ok \\(agb v2,")
+  gbl_expect_pass(COMMAND ${escaped_cmd} REGEX "profile: ok \\(agb v4,")
 
   profile_copy_hle(p agb_hle_nested)
   doc_copy_hle(d agb_hle_nested)
   gbl_json_mutate_set("${p}"
-    "{\"bios_provider\":\"hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq\"}" nested)
+    "{\"bios_provider\":\"hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram\"}" nested)
   check_command(nested_cmd "${p}" "${d}")
-  gbl_expect_pass(COMMAND ${nested_cmd} REGEX "profile: ok \\(agb v2,")
+  gbl_expect_pass(COMMAND ${nested_cmd} REGEX "profile: ok \\(agb v4,")
 
 elseif(CASE STREQUAL "bad_hle_service")
   # One mutation per boundary; the required-fields-only path runs the closure
@@ -2332,7 +2332,7 @@ elseif(CASE STREQUAL "bad_hle_service")
   # refused at run time as if a name were unknown.
   profile_copy_hle(p duplicate_provider)
   gbl_json_mutate_set("${p}"
-    "\"hle:cpuset,cpuset,cpufastset,halt,intrwait,vblankintrwait,irq\""
+    "\"hle:cpuset,cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt\""
     bios_provider)
   expect_required_code(bad-hle-service "${p}")
 
@@ -2376,8 +2376,8 @@ elseif(CASE STREQUAL "bad_hle_service")
   profile_copy_hle(p hle_extra_name)
   doc_copy_hle(d hle_extra_name)
   gbl_text_mutate("${d}"
-    "list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`."
-    "list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `other`.")
+    "list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `div`, `sqrt`, `lz77uncompvram`."
+    "list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `div`, `sqrt`, `lz77uncompvram`, `other`.")
   check_command(hle_extra_name_cmd "${p}" "${d}")
   gbl_expect_fail(COMMAND ${hle_extra_name_cmd}
     REGEX "profile: doc-hle-mismatch")

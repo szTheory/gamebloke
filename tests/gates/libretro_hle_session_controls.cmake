@@ -82,7 +82,7 @@ function(ctl_report out)
     "\"api_version\":2,\"registration\":\"v2\",\"default_value\":\"none\","
     "\"values\":[\"none\",\"agb-hle\"]},"
     "\"load\":{\"accepted\":true,\"refusal_reason\":\"\"},"
-    "\"hle\":{\"mask\":\"0x0000003f\",\"boot_state\":\"applied\","
+    "\"hle\":{\"mask\":\"0x000001ff\",\"boot_state\":\"applied\","
     "\"marker_seen\":true},"
     "\"runs\":[${samples}],"
     "\"reset\":{\"performed\":false,\"marker_seen\":false,"
@@ -123,7 +123,7 @@ function(ctl_expectations out)
   ctl_expect(expect "${expect}" default_value "\"none\"")
   ctl_expect(expect "${expect}" values "[\"none\",\"agb-hle\"]")
   ctl_expect(expect "${expect}" load_accepted true)
-  ctl_expect(expect "${expect}" mask "\"0x0000003f\"")
+  ctl_expect(expect "${expect}" mask "\"0x000001ff\"")
   ctl_expect(expect "${expect}" boot_state "\"applied\"")
   ctl_expect(expect "${expect}" runs 4)
   ctl_expect(expect "${expect}" all_fresh true)

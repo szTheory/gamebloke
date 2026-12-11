@@ -12,7 +12,7 @@
 enum {
     GBL_RUNNER_MIN_ROM_BYTES = 0xC0u,
     GBL_RUNNER_ROM_SENTINEL_BYTES = 1u,
-    GBL_RUNNER_HLE_PROVIDER_MAX_TOKENS = 6u,
+    GBL_RUNNER_HLE_PROVIDER_MAX_TOKENS = 12u,
     GBL_RUNNER_HLE_PROVIDER_MAX_BYTES = 255u
 };
 
@@ -1947,6 +1947,25 @@ static bool gbl_runner_run_accounting(const gbl_run_result *run_result,
     return total_cycles == run_result->cycles;
 }
 
+static const char *gbl_runner_time_status_name(gbl_time_status status)
+{
+    switch (status) {
+    case GBL_TIME_STATUS_OK: return "ok";
+    case GBL_TIME_STATUS_INVALID_ARGUMENT: return "invalid-argument";
+    case GBL_TIME_STATUS_BACKWARD: return "backward";
+    case GBL_TIME_STATUS_CYCLE_OVERFLOW: return "cycle-overflow";
+    case GBL_TIME_STATUS_SEQUENCE_EXHAUSTED: return "sequence-exhausted";
+    case GBL_TIME_STATUS_GENERATION_EXHAUSTED: return "generation-exhausted";
+    case GBL_TIME_STATUS_EVENT_CAPACITY: return "event-capacity";
+    case GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT: return "event-dispatch-limit";
+    case GBL_TIME_STATUS_INPUT_CAPACITY: return "input-capacity";
+    case GBL_TIME_STATUS_INPUT_OVERLAP: return "input-overlap";
+    case GBL_TIME_STATUS_INPUT_MASK: return "input-mask";
+    case GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT: return "audio-capture-limit";
+    default: return "unknown";
+    }
+}
+
 void gbl_runner_classify_guest_stop(gbl_runner_result *result,
                                     const gbl_machine *machine,
                                     gbl_run_reason reason)
@@ -2010,6 +2029,12 @@ void gbl_runner_classify_guest_stop(gbl_runner_result *result,
             break;
         case GBL_CPU_STOP_HLE_IRQ_NESTED:
             name = "hle-irq-nested";
+            break;
+        case GBL_CPU_STOP_HLE_DIV_ZERO:
+            name = "hle-div-zero";
+            break;
+        case GBL_CPU_STOP_HLE_LZ77_GUARD:
+            name = "hle-lz77-guard";
             break;
         case GBL_CPU_STOP_COPROCESSOR_NO_BIOS:
             name = "no-bios-coprocessor";
@@ -2696,6 +2721,10 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
                 result->status = GBL_RUNNER_HARNESS_FAIL;
                 gbl_runner_set_reason(result, "cpu-time-refused");
                 gbl_runner_set_termination(result, "harness-failure");
+                (void)snprintf(result->time_refusal,
+                               sizeof(result->time_refusal), "%s",
+                               gbl_runner_time_status_name(
+                                   run_result.time_refusal_status));
             } else if (run_result.reason == GBL_RUN_REASON_INTERNAL_ERROR) {
                 result->status = GBL_RUNNER_HARNESS_FAIL;
                 gbl_runner_set_reason(result, "cpu-internal-error");

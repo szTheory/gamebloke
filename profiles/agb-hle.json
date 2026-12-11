@@ -1,13 +1,23 @@
 {
   "schema": "gamebloke.profile/1",
-  "profile_version": 2,
+  "profile_version": 4,
   "contract_version": 16,
   "id": "agb",
   "machine": "agb",
   "boot": "direct-start",
-  "bios_provider": "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq",
+  "bios_provider": "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram",
   "hle": {
-    "services": ["cpuset", "cpufastset", "halt", "intrwait", "vblankintrwait", "irq"]
+    "services": [
+      "cpuset",
+      "cpufastset",
+      "halt",
+      "intrwait",
+      "vblankintrwait",
+      "irq",
+      "div",
+      "sqrt",
+      "lz77uncompvram"
+    ]
   },
   "bios_boot_state": {
     "classification": "project-selected",
@@ -87,7 +97,7 @@
   "ppu_policy": {
     "policy_classification": "project-selected",
     "hardware_qualification": "UNKNOWN",
-    "hardware_source_reference": "Nintendo AGB Programming Manual v1.1 §§4.1.1–4.1.2, 5.1.1, 6.1.3–6.1.5, 6.1.7, 6.3.1–6.3.4 and 6.4, printed pp. 58–72 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf)",
+    "hardware_source_reference": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a74.1.1\u20134.1.2, 5.1.1, 6.1.3\u20136.1.5, 6.1.7, 6.3.1\u20136.3.4 and 6.4, printed pp. 58\u201372 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf)",
     "geometry": "240x160 visible pixels, 308 dots per line, 228 lines per frame",
     "line_cycles": 1232,
     "nominal_visible_dot_cycles": 960,
@@ -196,48 +206,264 @@
           "mode": 0,
           "implementation_status": "partial",
           "backgrounds": [
-            {"bg": 0, "source": "text", "dimensions": [{"width": 256, "height": 256}, {"width": 512, "height": 256}, {"width": 256, "height": 512}, {"width": 512, "height": 512}]},
-            {"bg": 1, "source": "text", "dimensions": [{"width": 256, "height": 256}, {"width": 512, "height": 256}, {"width": 256, "height": 512}, {"width": 512, "height": 512}]},
-            {"bg": 2, "source": "text", "dimensions": [{"width": 256, "height": 256}, {"width": 512, "height": 256}, {"width": 256, "height": 512}, {"width": 512, "height": 512}]},
-            {"bg": 3, "source": "text", "dimensions": [{"width": 256, "height": 256}, {"width": 512, "height": 256}, {"width": 256, "height": 512}, {"width": 512, "height": 512}]}
+            {
+              "bg": 0,
+              "source": "text",
+              "dimensions": [
+                {
+                  "width": 256,
+                  "height": 256
+                },
+                {
+                  "width": 512,
+                  "height": 256
+                },
+                {
+                  "width": 256,
+                  "height": 512
+                },
+                {
+                  "width": 512,
+                  "height": 512
+                }
+              ]
+            },
+            {
+              "bg": 1,
+              "source": "text",
+              "dimensions": [
+                {
+                  "width": 256,
+                  "height": 256
+                },
+                {
+                  "width": 512,
+                  "height": 256
+                },
+                {
+                  "width": 256,
+                  "height": 512
+                },
+                {
+                  "width": 512,
+                  "height": 512
+                }
+              ]
+            },
+            {
+              "bg": 2,
+              "source": "text",
+              "dimensions": [
+                {
+                  "width": 256,
+                  "height": 256
+                },
+                {
+                  "width": 512,
+                  "height": 256
+                },
+                {
+                  "width": 256,
+                  "height": 512
+                },
+                {
+                  "width": 512,
+                  "height": 512
+                }
+              ]
+            },
+            {
+              "bg": 3,
+              "source": "text",
+              "dimensions": [
+                {
+                  "width": 256,
+                  "height": 256
+                },
+                {
+                  "width": 512,
+                  "height": 256
+                },
+                {
+                  "width": 256,
+                  "height": 512
+                },
+                {
+                  "width": 512,
+                  "height": 512
+                }
+              ]
+            }
           ]
         },
         {
           "mode": 1,
           "implementation_status": "partial",
           "backgrounds": [
-            {"bg": 0, "source": "text", "dimensions": [{"width": 256, "height": 256}, {"width": 512, "height": 256}, {"width": 256, "height": 512}, {"width": 512, "height": 512}]},
-            {"bg": 1, "source": "text", "dimensions": [{"width": 256, "height": 256}, {"width": 512, "height": 256}, {"width": 256, "height": 512}, {"width": 512, "height": 512}]},
-            {"bg": 2, "source": "affine", "dimensions": [{"width": 128, "height": 128}, {"width": 256, "height": 256}, {"width": 512, "height": 512}, {"width": 1024, "height": 1024}]}
+            {
+              "bg": 0,
+              "source": "text",
+              "dimensions": [
+                {
+                  "width": 256,
+                  "height": 256
+                },
+                {
+                  "width": 512,
+                  "height": 256
+                },
+                {
+                  "width": 256,
+                  "height": 512
+                },
+                {
+                  "width": 512,
+                  "height": 512
+                }
+              ]
+            },
+            {
+              "bg": 1,
+              "source": "text",
+              "dimensions": [
+                {
+                  "width": 256,
+                  "height": 256
+                },
+                {
+                  "width": 512,
+                  "height": 256
+                },
+                {
+                  "width": 256,
+                  "height": 512
+                },
+                {
+                  "width": 512,
+                  "height": 512
+                }
+              ]
+            },
+            {
+              "bg": 2,
+              "source": "affine",
+              "dimensions": [
+                {
+                  "width": 128,
+                  "height": 128
+                },
+                {
+                  "width": 256,
+                  "height": 256
+                },
+                {
+                  "width": 512,
+                  "height": 512
+                },
+                {
+                  "width": 1024,
+                  "height": 1024
+                }
+              ]
+            }
           ]
         },
         {
           "mode": 2,
           "implementation_status": "partial",
           "backgrounds": [
-            {"bg": 2, "source": "affine", "dimensions": [{"width": 128, "height": 128}, {"width": 256, "height": 256}, {"width": 512, "height": 512}, {"width": 1024, "height": 1024}]},
-            {"bg": 3, "source": "affine", "dimensions": [{"width": 128, "height": 128}, {"width": 256, "height": 256}, {"width": 512, "height": 512}, {"width": 1024, "height": 1024}]}
+            {
+              "bg": 2,
+              "source": "affine",
+              "dimensions": [
+                {
+                  "width": 128,
+                  "height": 128
+                },
+                {
+                  "width": 256,
+                  "height": 256
+                },
+                {
+                  "width": 512,
+                  "height": 512
+                },
+                {
+                  "width": 1024,
+                  "height": 1024
+                }
+              ]
+            },
+            {
+              "bg": 3,
+              "source": "affine",
+              "dimensions": [
+                {
+                  "width": 128,
+                  "height": 128
+                },
+                {
+                  "width": 256,
+                  "height": 256
+                },
+                {
+                  "width": 512,
+                  "height": 512
+                },
+                {
+                  "width": 1024,
+                  "height": 1024
+                }
+              ]
+            }
           ]
         },
         {
           "mode": 3,
           "implementation_status": "partial",
           "backgrounds": [
-            {"bg": 2, "source": "direct-color-bitmap", "dimensions": [{"width": 240, "height": 160}]}
+            {
+              "bg": 2,
+              "source": "direct-color-bitmap",
+              "dimensions": [
+                {
+                  "width": 240,
+                  "height": 160
+                }
+              ]
+            }
           ]
         },
         {
           "mode": 4,
           "implementation_status": "partial",
           "backgrounds": [
-            {"bg": 2, "source": "indexed-bitmap", "dimensions": [{"width": 240, "height": 160}]}
+            {
+              "bg": 2,
+              "source": "indexed-bitmap",
+              "dimensions": [
+                {
+                  "width": 240,
+                  "height": 160
+                }
+              ]
+            }
           ]
         },
         {
           "mode": 5,
           "implementation_status": "partial",
           "backgrounds": [
-            {"bg": 2, "source": "direct-color-bitmap", "dimensions": [{"width": 160, "height": 128}]}
+            {
+              "bg": 2,
+              "source": "direct-color-bitmap",
+              "dimensions": [
+                {
+                  "width": 160,
+                  "height": 128
+                }
+              ]
+            }
           ]
         }
       ]
@@ -245,9 +471,21 @@
     "video_memory_access": {
       "classification": "project-selected",
       "hardware_qualification": "UNKNOWN",
-      "masters": ["cpu", "dma"],
-      "regions": ["pram", "vram", "oam"],
-      "states": ["drawing", "hblank", "vblank", "forced-blank"],
+      "masters": [
+        "cpu",
+        "dma"
+      ],
+      "regions": [
+        "pram",
+        "vram",
+        "oam"
+      ],
+      "states": [
+        "drawing",
+        "hblank",
+        "vblank",
+        "forced-blank"
+      ],
       "availability": "existing-bus-behavior",
       "ppu_extra_cycles": 0,
       "cost_reference": "bus_policy.request_cycles"
@@ -341,11 +579,11 @@
     "source_facts": {
       "arm_exception_entry": {
         "source": "REF",
-        "cite": "Arm ARM7TDMI Technical Reference Manual DDI 0210C §§2.8.1–2.8.5 and 6.12 (https://documentation-service.arm.com/static/5f4786a179ff4c392c0ff819)"
+        "cite": "Arm ARM7TDMI Technical Reference Manual DDI 0210C \u00a7\u00a72.8.1\u20132.8.5 and 6.12 (https://documentation-service.arm.com/static/5f4786a179ff4c392c0ff819)"
       },
       "gba_devices_and_power": {
         "source": "REF",
-        "cite": "Nintendo AGB Programming Manual v1.1 §§14.1–14.2.1, 15, 16.1–16.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf)"
+        "cite": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a714.1\u201314.2.1, 15, 16.1\u201316.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf)"
       }
     },
     "if_ie_mask": 16383,
@@ -440,7 +678,7 @@
     "direct_sound_dma_irq_policy": "set-matching-channel-if-on-completion-only-when-control-irq-enabled",
     "direct_sound_dma_priority_policy": "reselect-after-startup-and-each-sound-word,higher-priority-runs-at-next-boundary-before-resume",
     "direct_sound_dma_publication_policy": "whole-private-machine-candidate,all-interleaved-effects-and-sound-words-commit-or-refuse",
-    "direct_sound_primary_source": "AGB Programming Manual v1.1 §§10.2, 10.3, 10.7 and 12.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf)",
+    "direct_sound_primary_source": "AGB Programming Manual v1.1 \u00a7\u00a710.2, 10.3, 10.7 and 12.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf)",
     "direct_sound_supplemental_source": "GBATEK Sound and DMA (community reverse-engineered supplement, https://mgba-emu.github.io/gbatek/)",
     "direct_sound_secondary_report": "mGBA issue #1847, maintainer report with hedged empty and overflow observations (https://github.com/mgba-emu/mgba/issues/1847)",
     "direct_sound_policy_classification": "project-selected",
@@ -455,7 +693,7 @@
     "refusal_postcondition": "machine-output-session-progress-unchanged",
     "event_dispatch_limit_per_operation": 4096,
     "same_cycle_order": "ordered-device-effects-including-timer-overflow-and-dma-readiness,then-PSG-progression,then-sample-old-route,then-completing-bus-write-including-dma-data-write",
-    "psg_primary_source": "AGB Programming Manual v1.1 §§10.3-10.6 consulted via third-party-hosted copy",
+    "psg_primary_source": "AGB Programming Manual v1.1 \u00a7\u00a710.3-10.6 consulted via third-party-hosted copy",
     "psg_supplemental_source": "GBATEK 3.06 community reverse-engineered supplement",
     "psg_sequencer_period_cycles": 32768,
     "psg_sequencer_rate_hz": 512,
@@ -510,19 +748,110 @@
       "capture_quantization": "none"
     },
     "registers": [
-      {"name":"SOUND1CNT_L","address":"0x04000060","retained_mask":"0x007F","read_mask":"0x007F","action_mask":"0x0000","effect":"sweep-control"},
-      {"name":"SOUND1CNT_H","address":"0x04000062","retained_mask":"0xFFFF","read_mask":"0xFFC0","action_mask":"0x0000","effect":"length-envelope-duty-control"},
-      {"name":"SOUND1CNT_X","address":"0x04000064","retained_mask":"0x47FF","read_mask":"0x47FF","action_mask":"0x8000","effect":"length-enable-retained-trigger-self-clears-separate-status"},
-      {"name":"SOUND2CNT_L","address":"0x04000068","retained_mask":"0xFFFF","read_mask":"0xFFC0","action_mask":"0x0000","effect":"length-envelope-duty-control"},
-      {"name":"SOUND2CNT_H","address":"0x0400006C","retained_mask":"0x47FF","read_mask":"0x47FF","action_mask":"0x8000","effect":"length-enable-retained-trigger-self-clears-separate-status"},
-      {"name":"SOUND3CNT_L","address":"0x04000070","retained_mask":"0x00E0","read_mask":"0x00E0","action_mask":"0x0000","effect":"DAC-bank-and-dimension-control"},
-      {"name":"SOUND3CNT_H","address":"0x04000072","retained_mask":"0xE0FF","read_mask":"0xE000","action_mask":"0x0000","effect":"length-data-and-volume-control"},
-      {"name":"SOUND3CNT_X","address":"0x04000074","retained_mask":"0x47FF","read_mask":"0x47FF","action_mask":"0x8000","effect":"length-enable-retained-trigger-self-clears-separate-status"},
-      {"name":"SOUND4CNT_L","address":"0x04000078","retained_mask":"0xFF3F","read_mask":"0xFF00","action_mask":"0x0000","effect":"length-and-envelope-control"},
-      {"name":"SOUND4CNT_H","address":"0x0400007C","retained_mask":"0x40FF","read_mask":"0x40FF","action_mask":"0x8000","effect":"length-enable-retained-trigger-self-clears-separate-status"},
-      {"name":"SOUNDCNT_L","address":"0x04000080","retained_mask":"0xFF77","read_mask":"0xFF77","action_mask":"0x0000","effect":"psg-routing-and-volume-state"},
-      {"name":"SOUNDCNT_H","address":"0x04000082","retained_mask":"0x770F","read_mask":"0x770F","action_mask":"0x8800","effect":"direct-sound-routing-and-volume-state-fifo-reset-actions"},
-      {"name":"SOUNDCNT_X","address":"0x04000084","retained_mask":"0x0080","read_mask":"0x008F","action_mask":"0x0000","effect":"master-enable-dynamic-channel-status-disable-clears-channel-state"}
+      {
+        "name": "SOUND1CNT_L",
+        "address": "0x04000060",
+        "retained_mask": "0x007F",
+        "read_mask": "0x007F",
+        "action_mask": "0x0000",
+        "effect": "sweep-control"
+      },
+      {
+        "name": "SOUND1CNT_H",
+        "address": "0x04000062",
+        "retained_mask": "0xFFFF",
+        "read_mask": "0xFFC0",
+        "action_mask": "0x0000",
+        "effect": "length-envelope-duty-control"
+      },
+      {
+        "name": "SOUND1CNT_X",
+        "address": "0x04000064",
+        "retained_mask": "0x47FF",
+        "read_mask": "0x47FF",
+        "action_mask": "0x8000",
+        "effect": "length-enable-retained-trigger-self-clears-separate-status"
+      },
+      {
+        "name": "SOUND2CNT_L",
+        "address": "0x04000068",
+        "retained_mask": "0xFFFF",
+        "read_mask": "0xFFC0",
+        "action_mask": "0x0000",
+        "effect": "length-envelope-duty-control"
+      },
+      {
+        "name": "SOUND2CNT_H",
+        "address": "0x0400006C",
+        "retained_mask": "0x47FF",
+        "read_mask": "0x47FF",
+        "action_mask": "0x8000",
+        "effect": "length-enable-retained-trigger-self-clears-separate-status"
+      },
+      {
+        "name": "SOUND3CNT_L",
+        "address": "0x04000070",
+        "retained_mask": "0x00E0",
+        "read_mask": "0x00E0",
+        "action_mask": "0x0000",
+        "effect": "DAC-bank-and-dimension-control"
+      },
+      {
+        "name": "SOUND3CNT_H",
+        "address": "0x04000072",
+        "retained_mask": "0xE0FF",
+        "read_mask": "0xE000",
+        "action_mask": "0x0000",
+        "effect": "length-data-and-volume-control"
+      },
+      {
+        "name": "SOUND3CNT_X",
+        "address": "0x04000074",
+        "retained_mask": "0x47FF",
+        "read_mask": "0x47FF",
+        "action_mask": "0x8000",
+        "effect": "length-enable-retained-trigger-self-clears-separate-status"
+      },
+      {
+        "name": "SOUND4CNT_L",
+        "address": "0x04000078",
+        "retained_mask": "0xFF3F",
+        "read_mask": "0xFF00",
+        "action_mask": "0x0000",
+        "effect": "length-and-envelope-control"
+      },
+      {
+        "name": "SOUND4CNT_H",
+        "address": "0x0400007C",
+        "retained_mask": "0x40FF",
+        "read_mask": "0x40FF",
+        "action_mask": "0x8000",
+        "effect": "length-enable-retained-trigger-self-clears-separate-status"
+      },
+      {
+        "name": "SOUNDCNT_L",
+        "address": "0x04000080",
+        "retained_mask": "0xFF77",
+        "read_mask": "0xFF77",
+        "action_mask": "0x0000",
+        "effect": "psg-routing-and-volume-state"
+      },
+      {
+        "name": "SOUNDCNT_H",
+        "address": "0x04000082",
+        "retained_mask": "0x770F",
+        "read_mask": "0x770F",
+        "action_mask": "0x8800",
+        "effect": "direct-sound-routing-and-volume-state-fifo-reset-actions"
+      },
+      {
+        "name": "SOUNDCNT_X",
+        "address": "0x04000084",
+        "retained_mask": "0x0080",
+        "read_mask": "0x008F",
+        "action_mask": "0x0000",
+        "effect": "master-enable-dynamic-channel-status-disable-clears-channel-state"
+      }
     ]
   },
   "unmodeled": [
@@ -621,7 +950,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -642,7 +971,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -663,7 +992,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -684,7 +1013,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -705,7 +1034,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -726,7 +1055,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -747,7 +1076,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -768,7 +1097,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -789,7 +1118,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -810,7 +1139,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -831,7 +1160,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -852,7 +1181,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -873,7 +1202,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -894,7 +1223,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -915,7 +1244,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -936,7 +1265,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -957,7 +1286,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -978,7 +1307,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -999,7 +1328,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1020,7 +1349,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1041,7 +1370,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1062,7 +1391,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1083,7 +1412,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1104,7 +1433,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1125,7 +1454,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1146,7 +1475,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1167,7 +1496,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1188,7 +1517,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1209,7 +1538,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1230,7 +1559,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1251,7 +1580,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1272,7 +1601,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1293,7 +1622,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1314,7 +1643,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1335,7 +1664,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1356,7 +1685,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1377,7 +1706,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1398,7 +1727,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1419,7 +1748,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1440,7 +1769,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1461,7 +1790,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1482,7 +1811,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1503,7 +1832,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1524,7 +1853,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1545,7 +1874,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1566,7 +1895,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1587,7 +1916,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1608,7 +1937,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1629,7 +1958,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1650,7 +1979,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1671,7 +2000,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1692,7 +2021,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1713,7 +2042,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1734,7 +2063,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1755,7 +2084,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1776,7 +2105,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1797,7 +2126,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1818,7 +2147,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1839,7 +2168,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1860,7 +2189,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1881,7 +2210,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1902,7 +2231,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1923,7 +2252,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1944,7 +2273,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1965,7 +2294,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -1986,7 +2315,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2007,7 +2336,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2028,7 +2357,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2049,7 +2378,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2070,7 +2399,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2091,7 +2420,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2112,7 +2441,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2133,7 +2462,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2154,7 +2483,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2175,7 +2504,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2196,7 +2525,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2217,7 +2546,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2238,7 +2567,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2259,7 +2588,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2280,7 +2609,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2301,7 +2630,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2322,7 +2651,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2343,7 +2672,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2364,7 +2693,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2381,12 +2710,12 @@
           "classification": "source-backed",
           "cost_cycles": null,
           "formula": "sum over 16-bit beats of (selected WAITCNT N/S wait states for the beat address plus one base cycle)",
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
         },
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
           "unmodeled_ids": [
             "bus-costs",
             "waitcnt",
@@ -2405,12 +2734,12 @@
           "classification": "source-backed",
           "cost_cycles": null,
           "formula": "sum over 16-bit beats of (selected WAITCNT N/S wait states for the beat address plus one base cycle)",
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
         },
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
           "unmodeled_ids": [
             "bus-costs",
             "waitcnt"
@@ -2428,12 +2757,12 @@
           "classification": "source-backed",
           "cost_cycles": null,
           "formula": "sum over 16-bit beats of (selected WAITCNT N/S wait states for the beat address plus one base cycle)",
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
         },
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
           "unmodeled_ids": [
             "bus-costs",
             "waitcnt",
@@ -2452,12 +2781,12 @@
           "classification": "source-backed",
           "cost_cycles": null,
           "formula": "sum over 16-bit beats of (selected WAITCNT N/S wait states for the beat address plus one base cycle)",
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
         },
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
           "unmodeled_ids": [
             "bus-costs",
             "waitcnt"
@@ -2475,12 +2804,12 @@
           "classification": "source-backed",
           "cost_cycles": null,
           "formula": "sum over 16-bit beats of (selected WAITCNT N/S wait states for the beat address plus one base cycle)",
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
         },
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
           "unmodeled_ids": [
             "bus-costs",
             "waitcnt",
@@ -2499,12 +2828,12 @@
           "classification": "source-backed",
           "cost_cycles": null,
           "formula": "sum over 16-bit beats of (selected WAITCNT N/S wait states for the beat address plus one base cycle)",
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
         },
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
           "unmodeled_ids": [
             "bus-costs",
             "waitcnt"
@@ -2522,12 +2851,12 @@
           "classification": "source-backed",
           "cost_cycles": null,
           "formula": "sum over 16-bit beats of (selected WAITCNT N/S wait states for the beat address plus one base cycle)",
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
         },
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
           "unmodeled_ids": [
             "bus-costs",
             "waitcnt",
@@ -2546,12 +2875,12 @@
           "classification": "source-backed",
           "cost_cycles": null,
           "formula": "sum over 16-bit beats of (selected WAITCNT N/S wait states for the beat address plus one base cycle)",
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
         },
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
           "unmodeled_ids": [
             "bus-costs",
             "waitcnt"
@@ -2569,12 +2898,12 @@
           "classification": "source-backed",
           "cost_cycles": null,
           "formula": "sum over 16-bit beats of (selected WAITCNT N/S wait states for the beat address plus one base cycle)",
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
         },
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
           "unmodeled_ids": [
             "bus-costs",
             "waitcnt",
@@ -2593,12 +2922,12 @@
           "classification": "source-backed",
           "cost_cycles": null,
           "formula": "sum over 16-bit beats of (selected WAITCNT N/S wait states for the beat address plus one base cycle)",
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
         },
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
           "unmodeled_ids": [
             "bus-costs",
             "waitcnt"
@@ -2616,12 +2945,12 @@
           "classification": "source-backed",
           "cost_cycles": null,
           "formula": "sum over 16-bit beats of (selected WAITCNT N/S wait states for the beat address plus one base cycle)",
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
         },
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
           "unmodeled_ids": [
             "bus-costs",
             "waitcnt",
@@ -2640,12 +2969,12 @@
           "classification": "source-backed",
           "cost_cycles": null,
           "formula": "sum over 16-bit beats of (selected WAITCNT N/S wait states for the beat address plus one base cycle)",
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
         },
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
           "unmodeled_ids": [
             "bus-costs",
             "waitcnt"
@@ -2667,7 +2996,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2688,7 +3017,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2709,7 +3038,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2730,7 +3059,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2751,7 +3080,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2772,7 +3101,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2793,7 +3122,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2814,7 +3143,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2835,7 +3164,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2856,7 +3185,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2877,7 +3206,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2898,7 +3227,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2919,7 +3248,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2940,7 +3269,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2961,7 +3290,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -2982,7 +3311,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3003,7 +3332,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3024,7 +3353,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3045,7 +3374,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3066,7 +3395,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3087,7 +3416,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3108,7 +3437,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3129,7 +3458,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3150,7 +3479,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3171,7 +3500,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3192,7 +3521,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3213,7 +3542,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3234,7 +3563,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3255,7 +3584,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3276,7 +3605,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3297,7 +3626,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3318,7 +3647,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3339,7 +3668,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3360,7 +3689,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3381,7 +3710,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3402,7 +3731,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3423,7 +3752,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3444,7 +3773,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3465,7 +3794,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3486,7 +3815,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3507,7 +3836,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3528,7 +3857,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3549,7 +3878,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3570,7 +3899,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3591,7 +3920,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3612,7 +3941,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3633,7 +3962,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3654,7 +3983,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3675,7 +4004,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3696,7 +4025,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3717,7 +4046,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3738,7 +4067,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3759,7 +4088,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3780,7 +4109,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3797,12 +4126,12 @@
           "classification": "source-backed",
           "cost_cycles": null,
           "formula": "sum over 16-bit beats of (selected WAITCNT N/S wait states for the beat address plus one base cycle)",
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
         },
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
           "unmodeled_ids": [
             "bus-costs",
             "waitcnt"
@@ -3820,12 +4149,12 @@
           "classification": "source-backed",
           "cost_cycles": null,
           "formula": "sum over 16-bit beats of (selected WAITCNT N/S wait states for the beat address plus one base cycle)",
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
         },
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
           "unmodeled_ids": [
             "bus-costs",
             "waitcnt"
@@ -3843,12 +4172,12 @@
           "classification": "source-backed",
           "cost_cycles": null,
           "formula": "sum over 16-bit beats of (selected WAITCNT N/S wait states for the beat address plus one base cycle)",
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
         },
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
           "unmodeled_ids": [
             "bus-costs",
             "waitcnt"
@@ -3866,12 +4195,12 @@
           "classification": "source-backed",
           "cost_cycles": null,
           "formula": "sum over 16-bit beats of (selected WAITCNT N/S wait states for the beat address plus one base cycle)",
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
         },
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
           "unmodeled_ids": [
             "bus-costs",
             "waitcnt"
@@ -3889,12 +4218,12 @@
           "classification": "source-backed",
           "cost_cycles": null,
           "formula": "sum over 16-bit beats of (selected WAITCNT N/S wait states for the beat address plus one base cycle)",
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
         },
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
           "unmodeled_ids": [
             "bus-costs",
             "waitcnt"
@@ -3912,12 +4241,12 @@
           "classification": "source-backed",
           "cost_cycles": null,
           "formula": "sum over 16-bit beats of (selected WAITCNT N/S wait states for the beat address plus one base cycle)",
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf); WAITCNT window and effective beat context select the runtime value; hardware qualification remains UNKNOWN."
         },
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled.",
           "unmodeled_ids": [
             "bus-costs",
             "waitcnt"
@@ -3939,7 +4268,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3960,7 +4289,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -3981,7 +4310,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -4002,7 +4331,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -4023,7 +4352,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -4044,7 +4373,7 @@
         "hardware_cost": {
           "classification": "unmodeled",
           "cost_cycles": null,
-          "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
+          "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role.",
           "unmodeled_ids": [
             "bus-costs"
           ]
@@ -4056,25 +4385,25 @@
         "id": "arm7tdmi-nsi-patterns",
         "classification": "source-backed",
         "rule": "The ARM7TDMI timing summary expresses bus work as N/S/I/C cycles and accounts for pipeline overlap; examples are LDR 1S+1N+1I, STR 2N, and B/BL 2S+1N.",
-        "citation": "Arm ARM7TDMI Technical Reference Manual DDI 0210C §§3.3 and 6.20 Table 6-23 (https://documentation-service.arm.com/static/5f4786a179ff4c392c0ff819)"
+        "citation": "Arm ARM7TDMI Technical Reference Manual DDI 0210C \u00a7\u00a73.3 and 6.20 Table 6-23 (https://documentation-service.arm.com/static/5f4786a179ff4c392c0ff819)"
       },
       {
         "id": "arm7tdmi-internal-cycle-rules",
         "classification": "source-backed",
         "rule": "Instruction-specific internal-cycle contributions follow the ARM7TDMI timing summary and remain separate from memory wait costs.",
-        "citation": "Arm ARM7TDMI Technical Reference Manual DDI 0210C §§3.3 and 6.20 Table 6-23 (https://documentation-service.arm.com/static/5f4786a179ff4c392c0ff819)"
+        "citation": "Arm ARM7TDMI Technical Reference Manual DDI 0210C \u00a7\u00a73.3 and 6.20 Table 6-23 (https://documentation-service.arm.com/static/5f4786a179ff4c392c0ff819)"
       },
       {
         "id": "gba-waitcnt-wait-selection",
         "classification": "source-backed",
         "rule": "The WAITCNT register selects the documented nonsequential and sequential wait states for three Game Pak windows; each quoted halfword beat adds one base cycle. Prefetch execution is separate and remains unmodeled.",
-        "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf)"
+        "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf)"
       },
       {
         "id": "gba-prefetch-execution",
         "classification": "unmodeled",
         "rule": "Game Pak prefetch fill/hit execution remains unmodeled. The WAITCNT prefetch bit is retained as register state only; no hardware qualification is claimed.",
-        "citation": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf)"
+        "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf)"
       }
     ],
     "timer_edge_policies": [
@@ -4159,21 +4488,21 @@
         "classification": "unmodeled",
         "hardware_qualification": "UNKNOWN",
         "affected_shapes": "Non-ROM rows remain project-selected one-cycle policy; all modeled and contextual bus values remain unqualified on hardware.",
-        "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role."
+        "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): no complete hardware-cost mapping is modeled for this region, width, sequence and role."
       },
       {
         "id": "waitcnt",
         "classification": "unmodeled",
         "hardware_qualification": "UNKNOWN",
         "affected_shapes": "ROM read/write values are computed from source-backed WAITCNT choices and beat formulas; the resulting implementation and boundary mapping have no hardware qualification.",
-        "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled."
+        "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled."
       },
       {
         "id": "prefetch",
         "classification": "unmodeled",
         "hardware_qualification": "UNKNOWN",
         "affected_shapes": "Game Pak prefetch fill/hit execution; bit 14 may be retained as register state but does not enable modeled prefetch.",
-        "citation": "Nintendo AGB Programming Manual v1.1 §§3.2–3.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled."
+        "citation": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.2\u20133.3 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf): Game Pak accesses use configurable waits; this row's exact hardware cost is unmodeled."
       }
     ]
   },
@@ -4207,7 +4536,7 @@
           1
         ],
         "classification": "source-backed",
-        "cite": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf)"
+        "cite": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf)"
       },
       {
         "id": "ws1",
@@ -4229,7 +4558,7 @@
           1
         ],
         "classification": "source-backed",
-        "cite": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf)"
+        "cite": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf)"
       },
       {
         "id": "ws2",
@@ -4251,7 +4580,7 @@
           1
         ],
         "classification": "source-backed",
-        "cite": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf)"
+        "cite": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf)"
       }
     ],
     "beat_policy": {
@@ -4277,7 +4606,7 @@
       ],
       "effective_sequence_rule": "first beat uses requested N/S; later word beats request S; each beat address is checked independently for a 128 KiB boundary",
       "classification": "source-backed",
-      "cite": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2 plus the tested Gamebloke 16-bit quote path."
+      "cite": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2 plus the tested Gamebloke 16-bit quote path."
     },
     "boundary": {
       "bytes": 131072,
@@ -4293,7 +4622,7 @@
       "execution": "unmodeled",
       "hardware_qualification": "UNKNOWN",
       "classification": "unmodeled",
-      "cite": "Nintendo AGB Programming Manual v1.1 §§3.3–3.3.2; execution remains intentionally unmodeled."
+      "cite": "Nintendo AGB Programming Manual v1.1 \u00a7\u00a73.3\u20133.3.2; execution remains intentionally unmodeled."
     },
     "hardware_qualification": "UNKNOWN",
     "hardware_qualification_cite": "No physical hardware evidence was produced by this plan; qualification remains UNKNOWN."

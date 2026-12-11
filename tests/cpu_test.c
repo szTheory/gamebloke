@@ -642,7 +642,7 @@ static void test_lifecycle(void)
         const gbl_machine before = machine;
         const gbl_run_result output_before = {
             GBL_RUN_PROGRESS, GBL_RUN_REASON_UNIT_LIMIT, 77u, 88u, 99u, 111u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         const gbl_run_options options = {
             .cycle_budget = 1u,
             .unit_limit = 1u,
@@ -710,7 +710,7 @@ static void test_lifecycle(void)
         };
         const gbl_run_result output_before = {
             GBL_RUN_PROGRESS, GBL_RUN_REASON_UNIT_LIMIT, 77u, 88u, 99u, 111u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         const bool initialized = machine_initialize(&no_rom,
                                                     &no_rom_allocator_state);
 
@@ -742,7 +742,7 @@ static void test_lifecycle(void)
         gbl_machine second = { 0 };
         gbl_run_result first_result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         bool first_loaded;
         bool second_loaded;
         bool first_ran;
@@ -772,7 +772,7 @@ static void test_tracer(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
     gbl_machine machine = { 0 };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
     bool ran;
 
@@ -1538,7 +1538,7 @@ static void test_budget(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
     gbl_machine machine = { 0 };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
 
     make_program(image);
@@ -1711,7 +1711,7 @@ static void test_arm_adc_carry_in(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
     gbl_machine machine = { 0 };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
     bool ran = false;
 
@@ -1814,7 +1814,7 @@ static void test_arm_alu_vectors(void)
         const uint32_t sentinel = UINT32_C(0x13579BDF);
         gbl_run_result result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         bool ran = false;
         bool registers_match;
         bool flags_match;
@@ -1856,7 +1856,7 @@ static void test_arm_alu_without_s_preserves_flags(void)
                                    TEST_CPSR_V;
     uint8_t image[TEST_IMAGE_SIZE];
     gbl_machine machine = { 0 };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
     bool ran = false;
 
@@ -1936,7 +1936,7 @@ static void test_multiply_unsigned(void)
         const arm_multiply_unsigned_test_vector *vector = &vectors[index];
         gbl_run_result result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         bool ran = false;
 
         machine.cpu.r0_7[1] = vector->r1;
@@ -1967,7 +1967,7 @@ static void test_arm_register_shifted_pc_operand_uses_plus_twelve(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
     gbl_machine machine = { 0 };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
     bool shifted_rm_plus_twelve = false;
     bool shifted_rn_plus_twelve = false;
@@ -2146,7 +2146,7 @@ static void test_arm_operand2_shift_vectors(void)
         const uint64_t retired_before = machine.cpu.retired_instructions;
         gbl_run_result result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         bool ran = false;
 
         machine.cpu.r0_7[0] = vector->input_value;
@@ -2198,7 +2198,7 @@ static void arm_condition_case(gbl_machine *machine, bool loaded,
     const uint64_t retired_before = machine->cpu.retired_instructions;
     const uint32_t opcode = ((uint32_t)condition << 28u) |
                             UINT32_C(0x01A02001);
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool ran = false;
 
     machine->cpu.r0_7[0] = UINT32_C(0x11223344);
@@ -2311,10 +2311,10 @@ static bool arm_condition_failed_decode_pair(uint32_t opcode)
     };
     gbl_run_result reference_result = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     gbl_run_result candidate_result = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     const uint32_t flags = TEST_CPSR_SYSTEM | TEST_CPSR_N | TEST_CPSR_C |
                            TEST_CPSR_V;
     const uint32_t reference_opcode = UINT32_C(0x01A00000);
@@ -2448,7 +2448,7 @@ static bool arm_condition_passing_stop(uint32_t opcode, uint32_t flags,
     gbl_machine expected;
     gbl_trace_record records[3] = { { 0 } };
     gbl_trace_buffer trace = { records, 2u, 1u, UINT64_C(900) };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
     bool ran = false;
     size_t index;
@@ -2543,7 +2543,7 @@ static void test_arm_condition_1111_is_unpredictable(void)
     gbl_trace_buffer trace;
     gbl_trace_buffer trace_before;
     gbl_run_options options;
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
     gbl_run_status status = GBL_RUN_STATUS_INVALID_ARGUMENT;
 
@@ -2616,7 +2616,7 @@ static void test_arm_register_shift_cycle_preflight(void)
     gbl_trace_buffer trace;
     gbl_trace_buffer trace_before;
     gbl_run_options options;
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
     gbl_run_status status = GBL_RUN_STATUS_INVALID_ARGUMENT;
 
@@ -2676,7 +2676,7 @@ static void test_arm_register_shift_cycle_preflight(void)
         options.cycle_budget = 7u;
         result = (gbl_run_result){
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u,
-            0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u
+            0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u
         };
         status = gbl_cpu_run(&machine, &options, &result);
         test_case(status == GBL_RUN_STATUS_OK &&
@@ -6574,7 +6574,7 @@ static void test_arm_pc_operand_contexts(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
     gbl_machine machine = { 0 };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
     bool ran;
 
@@ -6629,7 +6629,7 @@ static void test_thumb_pc_operand_contexts(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
     gbl_machine machine = { 0 };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
     bool normal_pc;
     bool aligned_address;
@@ -6671,7 +6671,7 @@ static void test_pc_return_condition_and_refusal(void)
     gbl_machine machine = { 0 };
     gbl_machine before;
     gbl_machine expected;
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
     bool condition_failed;
     bool absent_spsr;
@@ -6725,7 +6725,7 @@ static void test_arm_pc_return(void)
     uint8_t image[TEST_IMAGE_SIZE];
     gbl_machine machine = { 0 };
     gbl_machine before;
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     gbl_trace_record records[4];
     gbl_trace_record records_before[4];
     gbl_trace_buffer trace;
@@ -6867,7 +6867,7 @@ static uint32_t encode_arm_msr_immediate(bool saved, uint8_t fields,
 
 static bool prime_psr_program(gbl_machine *machine, uint8_t image[])
 {
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded = machine_load(machine, image);
 
     if (loaded) {
@@ -6890,7 +6890,7 @@ static void test_psr_mrs_forms(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
     gbl_machine machine = { 0 };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     const uint32_t initial_cpsr = TEST_CPSR_SVC | TEST_CPSR_N | TEST_CPSR_C;
     const uint32_t saved_cpsr = TEST_CPSR_USER | UINT32_C(0x20) | TEST_CPSR_Z;
     bool primed;
@@ -6931,7 +6931,7 @@ static void test_psr_register_field_masks(void)
         gbl_machine machine = { 0 };
         gbl_run_result result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         const uint32_t initial_cpsr = TEST_CPSR_SVC | TEST_CPSR_V;
         const uint32_t write_mask = fields[index] == 1u
                                         ? UINT32_C(0x000000DF)
@@ -6978,7 +6978,7 @@ static void test_psr_immediate_field_masks(void)
         gbl_machine machine = { 0 };
         gbl_run_result result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         const uint32_t initial_cpsr = TEST_CPSR_SVC | TEST_CPSR_N;
         const uint32_t write_mask = fields[index] == 1u
                                         ? UINT32_C(0x000000DF)
@@ -7040,7 +7040,7 @@ static void test_psr_saved_register_and_immediate_effects(void)
         gbl_machine machine = { 0 };
         gbl_run_result result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         uint32_t other_banks[5];
         bool primed;
         bool register_retired;
@@ -7119,7 +7119,7 @@ static void test_psr_zero_field_masks(void)
         gbl_machine machine = { 0 };
         gbl_run_result result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         const uint32_t active_cpsr = TEST_CPSR_SVC | TEST_CPSR_N |
                                      UINT32_C(0x00000080);
         bool primed;
@@ -7184,7 +7184,7 @@ static void test_psr_composed_field_masks(void)
         gbl_machine machine = { 0 };
         gbl_run_result result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         uint32_t expected_saved[5];
         const bool saved_target = (index & 2u) != 0u;
         const uint32_t expected_active = saved_target
@@ -7235,7 +7235,7 @@ static void test_psr_mode_reads_and_banks(void)
         gbl_machine machine = { 0 };
         gbl_run_result result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         const uint32_t status = modes[index] | TEST_CPSR_Z;
         bool loaded;
         bool primed;
@@ -7256,7 +7256,7 @@ static void test_psr_mode_reads_and_banks(void)
         gbl_machine machine = { 0 };
         gbl_run_result result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         const uint32_t saved = modes[index] |
                                ((index & 1u) != 0u ? TEST_CPSR_N : 0u) |
                                ((index & 2u) != 0u ? TEST_CPSR_C : 0u) |
@@ -7285,7 +7285,7 @@ static void test_psr_mode_reads_and_banks(void)
         uint8_t image[TEST_IMAGE_SIZE];
         gbl_machine machine = { 0 };
         cpu_test_allocator_state allocator_state = { 0 };
-        gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         bool allocation_was_live;
         bool failed_allocation_was_untracked = false;
         bool allocation_was_released;
@@ -7350,7 +7350,7 @@ static void test_psr_privilege_and_saved_state(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
     gbl_machine machine = { 0 };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool user_flags;
     bool saved_t;
     bool condition_failed;
@@ -7456,7 +7456,7 @@ static void test_psr_unpredictable_refusals(void)
         gbl_machine machine = { 0 };
         gbl_machine before;
         gbl_machine expected;
-        gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         gbl_trace_record records[2];
         gbl_trace_record records_before[2];
         gbl_trace_buffer trace;
@@ -7513,7 +7513,7 @@ static void test_arithmetic(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
     gbl_machine machine = { 0 };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
     bool ran;
 
@@ -8281,7 +8281,7 @@ static void test_thumb(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
     gbl_machine machine = { 0 };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
     bool ran;
 
@@ -8387,7 +8387,7 @@ static void test_decode(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
     gbl_machine machine = { 0 };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
     bool ran;
 
@@ -10314,7 +10314,7 @@ static void test_alignment(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
     gbl_machine machine = { 0 };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
     bool ran;
 
@@ -10481,10 +10481,10 @@ static void test_alignment(void)
         };
         gbl_run_result short_result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         gbl_run_result exact_result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         const bool one_short = gbl_cpu_run(&machine, &short_options,
                                            &short_result) ==
                                    GBL_RUN_STATUS_OK &&
@@ -10547,10 +10547,10 @@ static void test_guest_mailbox_and_peek(void)
     gbl_machine machine = { 0 };
     gbl_run_result partial_result = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     gbl_run_result final_result = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     gbl_mailbox_result pending;
     gbl_mailbox_result passed;
     bool loaded;
@@ -10696,7 +10696,7 @@ static void test_guest_mailbox_and_peek(void)
         gbl_machine failure = { 0 };
         gbl_run_result failure_result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         bool failure_loaded;
         bool failure_ran;
         gbl_mailbox_result failed;
@@ -10850,7 +10850,7 @@ static bool prepare_swp_machine(gbl_machine *machine, uint32_t opcode,
     uint8_t image[TEST_IMAGE_SIZE];
     gbl_run_result refill_result = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     size_t index;
 
     make_empty_image(image);
@@ -10935,7 +10935,7 @@ static bool word_swp_refusal_unchanged(uint64_t cycle_budget,
     gbl_trace_record records[5];
     gbl_trace_record prior_records[5];
     gbl_trace_buffer trace = { records, trace_capacity, 1u, next_sequence };
-    gbl_run_result result = { GBL_RUN_PROGRESS, GBL_RUN_REASON_NONE, 73u, 91u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_PROGRESS, GBL_RUN_REASON_NONE, 73u, 91u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     const gbl_run_options options = {
         .cycle_budget = cycle_budget,
         .unit_limit = 1u,
@@ -10999,7 +10999,7 @@ static void test_word_swp_read_write_trace(void)
     gbl_trace_buffer trace = {
         records, 5u, 1u, UINT64_MAX - UINT64_C(4)
     };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     size_t index;
     bool prepared;
     bool ran;
@@ -11096,10 +11096,10 @@ static bool swp_alias_parity_case(uint32_t opcode, uint32_t address,
     gbl_trace_buffer trace = { records, 5u, 0u, UINT64_C(100) };
     gbl_run_result traced_result = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     gbl_run_result plain_result = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     const bool traced_loaded = prepare_swp_machine(&traced, opcode, address);
     const bool plain_loaded = prepare_swp_machine(&plain, opcode, address);
     const bool traced_ran = traced_loaded && run_traced_units(
@@ -11156,7 +11156,7 @@ static bool word_swp_lane_case(uint32_t address, uint32_t expected_rd)
     gbl_machine machine = { 0 };
     gbl_trace_record records[5] = { { 0 } };
     gbl_trace_buffer trace = { records, 5u, 0u, 0u };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     const bool prepared = prepare_word_swp_machine(&machine, address);
     const bool ran = prepared && run_traced_units(
         &machine, 8u, 1u, GBL_TRACE_CATEGORY_MASK, &trace, &result);
@@ -11225,7 +11225,7 @@ static void test_swpb_read_write_trace(void)
     gbl_machine machine = { 0 };
     gbl_trace_record records[5] = { { 0 } };
     gbl_trace_buffer trace = { records, 5u, 1u, UINT64_C(70) };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     const bool prepared = prepare_swp_machine(
         &machine, UINT32_C(0xE1401092), TEST_SWP_ADDRESS);
     const bool ran = prepared && run_traced_units(
@@ -11279,7 +11279,7 @@ static bool swpb_alias_case(uint32_t opcode, uint32_t expected_r0,
     };
     const gbl_trace_record before_prefix = word_swp_trace_sentinel;
     gbl_trace_buffer trace = { records, 5u, 1u, UINT64_C(70) };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     const bool prepared = prepare_swp_machine(&machine, opcode,
                                                TEST_SWP_ADDRESS);
     const bool ran = prepared && run_traced_units(
@@ -11355,7 +11355,7 @@ static void test_swp_pc_restrictions(void)
         gbl_machine machine = { 0 };
         gbl_run_result result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         bool prepared = prepare_swp_machine(&machine, opcodes[index],
                                             TEST_SWP_ADDRESS);
 
@@ -11399,7 +11399,7 @@ static bool swp_refusal_unchanged(uint64_t cycle_budget,
     gbl_trace_record records[5];
     gbl_trace_record prior_records[5];
     gbl_trace_buffer trace = { records, trace_capacity, 1u, next_sequence };
-    gbl_run_result result = { GBL_RUN_PROGRESS, GBL_RUN_REASON_NONE, 73u, 91u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_PROGRESS, GBL_RUN_REASON_NONE, 73u, 91u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     const gbl_run_options options = {
         .cycle_budget = cycle_budget,
         .unit_limit = 1u,
@@ -11454,10 +11454,10 @@ static void test_swp_selected_trace_boundaries(void)
     };
     gbl_run_result traced_result = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     gbl_run_result plain_result = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     const bool traced_loaded =
         prepare_word_swp_machine(&traced, TEST_SWP_ADDRESS);
     const bool plain_loaded =
@@ -11531,7 +11531,7 @@ static void test_swp_counter_headroom(void)
         word_swp_trace_sentinel, { 0 }, { 0 }, { 0 }
     };
     gbl_trace_buffer trace = { records, 4u, 1u, UINT64_C(30) };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     const bool prepared = prepare_word_swp_machine(&machine, TEST_SWP_ADDRESS);
     bool exact = false;
 
@@ -11687,7 +11687,7 @@ static void test_multiply_signed_vectors(void)
         const arm_multiply_signed_test_vector *vector = &vectors[index];
         gbl_run_result result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         bool ran = false;
 
         machine.cpu.r0_7[1] = vector->rm;
@@ -11728,7 +11728,7 @@ static bool multiply_unpredictable_refused(uint32_t opcode)
     gbl_trace_buffer trace = { records, 3u, 1u, UINT64_C(17) };
     gbl_run_result result = {
         GBL_RUN_PROGRESS, GBL_RUN_REASON_NONE, 73u, 91u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     const gbl_run_options options = {
         .cycle_budget = UINT64_C(16),
         .unit_limit = 1u,
@@ -11780,7 +11780,7 @@ static void test_multiply_operand_restrictions(void)
     gbl_machine machine = { 0 };
     gbl_run_result result = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
     bool ran = false;
 
@@ -11862,7 +11862,7 @@ static void test_multiply_timing_table(void)
                 machine.cpu.retired_instructions;
             gbl_run_result result = {
                 GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-            , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+            , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
             char description[112];
             bool ran = false;
 
@@ -11914,7 +11914,7 @@ static bool multiply_refusal_unchanged(uint64_t cycle_budget,
     gbl_trace_buffer trace = { records, trace_capacity, 1u, next_sequence };
     gbl_run_result result = {
         GBL_RUN_PROGRESS, GBL_RUN_REASON_NONE, 73u, 91u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     const gbl_run_options options = {
         .cycle_budget = cycle_budget,
         .unit_limit = 1u,
@@ -11968,7 +11968,7 @@ static bool multiply_exact_headroom(void)
     };
     gbl_run_result result = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     const gbl_run_options options = {
         .cycle_budget = cost,
         .unit_limit = 1u,
@@ -12201,10 +12201,10 @@ static void test_trace_store_capacity(void)
     gbl_run_result short_result = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, UINT64_C(0xA5),
         UINT64_C(0x5A), UINT64_C(0xB6), UINT64_C(0xC7)
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     gbl_run_result exact_result = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool short_loaded;
     bool exact_loaded;
 
@@ -12326,7 +12326,7 @@ static gbl_run_result trace_result_sentinel(void)
     const gbl_run_result sentinel = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, UINT64_C(0xA5),
         UINT64_C(0x5A), UINT64_C(0xB6), UINT64_C(0xC7)
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
 
     return sentinel;
 }
@@ -12356,7 +12356,7 @@ static void test_trace_refill_capacity(void)
     gbl_trace_record records[2] = { prior, { 0 } };
     gbl_trace_buffer trace = { records, 1u, 0u, UINT64_C(91) };
     gbl_machine machine = { 0 };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
 
     make_empty_image(image);
@@ -12453,7 +12453,7 @@ static void test_trace_category_masks(void)
         gbl_trace_record records[3] = { { 0 } };
         gbl_trace_buffer trace = { records, 3u, 0u, 0u };
         gbl_machine machine = { 0 };
-        gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         gbl_trace_buffer *trace_pointer =
             cases[case_index].mask == 0u ? NULL : &trace;
         bool loaded;
@@ -12506,7 +12506,7 @@ static void test_trace_control_flow(void)
     gbl_machine branch_machine = { 0 };
     gbl_run_result branch_result = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool branch_loaded;
     bool branch_ran;
 
@@ -12558,7 +12558,7 @@ static void test_trace_control_flow(void)
         gbl_machine bx_machine = { 0 };
         gbl_run_result bx_result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         bool bx_loaded;
         bool bx_ran;
 
@@ -12612,7 +12612,7 @@ static void test_trace_control_flow(void)
         gbl_machine load_machine = { 0 };
         gbl_run_result load_result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         bool load_loaded;
         bool load_ran;
 
@@ -12672,7 +12672,7 @@ static void test_trace_exception_order(void)
     gbl_trace_record records[2] = { { 0 } };
     gbl_trace_buffer trace = { records, 2u, 0u, 0u };
     gbl_machine machine = { 0 };
-    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    gbl_run_result result = { GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
     bool ran;
 
@@ -12712,11 +12712,11 @@ static void test_trace_after_mailbox_pass(void)
     gbl_machine machine = { 0 };
     gbl_run_result completed = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     gbl_trace_buffer trace = { NULL, 0u, 0u, 0u };
     gbl_run_result exhausted = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     gbl_mailbox_result mailbox;
     bool loaded;
     bool completed_run;
@@ -12916,7 +12916,7 @@ static void test_trace_sequence_and_untraced_parity(void)
     gbl_machine exhausted_machine = { 0 };
     gbl_run_result exhausted = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool loaded;
 
     seed_trace_store_machine(&exhausted_machine);
@@ -12952,10 +12952,10 @@ static void test_trace_sequence_and_untraced_parity(void)
         gbl_trace_buffer ignored = { NULL, 0u, 0u, UINT64_MAX };
         gbl_run_result traced_result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         gbl_run_result plain_result = {
             GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+        , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
         bool traced_loaded;
         bool plain_loaded;
         bool traced_ran;
@@ -12993,10 +12993,10 @@ static void test_trace_unit_limit(void)
     gbl_machine plain = { 0 };
     gbl_run_result traced_result = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     gbl_run_result plain_result = {
         GBL_RUN_TIMEOUT, GBL_RUN_REASON_NONE, 0u, 0u, 0u, 0u
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool traced_loaded;
     bool plain_loaded;
     bool traced_ran;
@@ -13719,7 +13719,7 @@ static bool unit_boundary_run(const unit_boundary_case *spec,
         uint64_t right;
     } output = { UINT64_C(0x1020304050607080),
         { GBL_RUN_STOPPED, GBL_RUN_REASON_NONE, 91u, 73u, 79u, 83u,
-          0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u },
+          0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u },
         UINT64_C(0x8877665544332211) };
     const bool exact = boundary == 0u || boundary == 6u;
     bool valid;
@@ -13936,7 +13936,7 @@ static bool cpu_timer_refusal_is_atomic(uint32_t opcode,
     gbl_run_result result = {
         GBL_RUN_PROGRESS, GBL_RUN_REASON_NONE, UINT64_C(71), UINT64_C(73),
         UINT64_C(79), UINT64_C(83)
-    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+    , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     uint64_t start_cycles = UINT64_MAX - UINT64_C(32);
     size_t index;
     bool valid;
@@ -16144,7 +16144,7 @@ static void test_irq_refusal_contract(void)
 {
     gbl_machine machine = { 0 };
     gbl_run_result result = { GBL_RUN_PROGRESS, GBL_RUN_REASON_UNIT_LIMIT,
-                              71u, 72u, 73u, 74u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u};
+                              71u, 72u, 73u, 74u , 0u, 0u, 0u, GBL_CPU_POWER_CAUSE_NONE, 0u, 0u, 0u, 0u, 0u, 0u};
     bool valid = prepare_irq_boundary_machine(&machine, false);
     gbl_trace_record records[1] = { { 0 } };
     gbl_trace_buffer trace = { records, 0u, 0u, UINT64_C(19) };
@@ -18621,6 +18621,298 @@ static bool hle_prepare_arm_cpuset(gbl_machine *machine,
     return gbl_machine_set_hle_services(machine,
                                         GBL_HLE_SERVICE_CPUSET) ==
            GBL_TIME_STATUS_OK;
+}
+
+static bool hle_prepare_arm_swi(gbl_machine *machine,
+                                uint8_t image[TEST_IMAGE_SIZE],
+                                uint32_t opcode, uint32_t service_mask,
+                                uint32_t r0, uint32_t r1, uint32_t cpsr)
+{
+    make_empty_image(image);
+    write_word(image, 0x00u, opcode);
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    if (!machine_load(machine, image)) {
+        return false;
+    }
+    prepare_arm_instruction(machine, opcode, cpsr);
+    machine->cpu.r0_7[0] = r0;
+    machine->cpu.r0_7[1] = r1;
+    machine->cpu.r0_7[2] = UINT32_C(0x12345678);
+    return gbl_machine_set_hle_services(machine, service_mask) ==
+           GBL_TIME_STATUS_OK;
+}
+
+static void test_hle_div_truncates_toward_zero(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_swi(
+        &machine, image, UINT32_C(0xEF060000), GBL_HLE_SERVICE_DIV,
+        UINT32_C(10), UINT32_C(3), TEST_CPSR_SYSTEM | TEST_CPSR_N);
+    test_case(prepared, "Div image prepares");
+    if (!prepared) {
+        return;
+    }
+    test_case(run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.internal_cycles == UINT64_C(69) &&
+                  machine.cpu.r0_7[0] == UINT32_C(3) &&
+                  machine.cpu.r0_7[1] == UINT32_C(1) &&
+                  machine.cpu.r0_7[3] == UINT32_C(3) &&
+                  machine.cpu.r0_7[2] == UINT32_C(0x12345678) &&
+                  (machine.cpu.cpsr & TEST_CPSR_N) == TEST_CPSR_N,
+              "Div returns q=3 r=1 r3=3, preserves r2/flags, charges 69");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_div_negative_remainder(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_swi(
+        &machine, image, UINT32_C(0xEF060000), GBL_HLE_SERVICE_DIV,
+        UINT32_C(0xFFFFFFF6), UINT32_C(3), TEST_CPSR_SYSTEM);
+    test_case(prepared, "negative Div image prepares");
+    if (!prepared) {
+        return;
+    }
+    test_case(run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  machine.cpu.r0_7[0] == UINT32_C(0xFFFFFFFD) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0xFFFFFFFF) &&
+                  machine.cpu.r0_7[3] == UINT32_C(3),
+              "Div truncates toward zero and keeps the numerator's remainder sign");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_div_int_min_by_minus_one(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_swi(
+        &machine, image, UINT32_C(0xEF060000), GBL_HLE_SERVICE_DIV,
+        UINT32_C(0x80000000), UINT32_C(0xFFFFFFFF), TEST_CPSR_SYSTEM);
+    test_case(prepared, "INT_MIN Div image prepares");
+    if (!prepared) {
+        return;
+    }
+    test_case(run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  machine.cpu.r0_7[0] == UINT32_C(0x80000000) &&
+                  machine.cpu.r0_7[1] == 0u &&
+                  machine.cpu.r0_7[3] == UINT32_C(0x80000000),
+              "INT_MIN / -1 returns the documented wrapped quotient");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_div_zero_stops(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_swi(
+        &machine, image, UINT32_C(0xEF060000), GBL_HLE_SERVICE_DIV,
+        UINT32_C(69), 0u, TEST_CPSR_SYSTEM);
+    test_case(prepared, "zero-divisor Div image prepares");
+    if (!prepared) {
+        return;
+    }
+    test_case(run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_HLE_DIV_ZERO &&
+                  machine.cpu.r0_7[0] == UINT32_C(69) &&
+                  machine.cpu.r0_7[1] == 0u,
+              "a zero divisor takes the named hle-div-zero stop");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_sqrt_floor(void)
+{
+    static const struct {
+        uint32_t input;
+        uint32_t root;
+    } cases[] = {
+        { UINT32_C(0), UINT32_C(0) },
+        { UINT32_C(1), UINT32_C(1) },
+        { UINT32_C(0x7FFFFFFF), UINT32_C(46340) },
+        { UINT32_C(0xFFFFFFFF), UINT32_C(0xFFFF) }
+    };
+    size_t index;
+
+    for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+        uint8_t image[TEST_IMAGE_SIZE];
+        gbl_machine machine = { 0 };
+        gbl_run_result result;
+        bool prepared;
+
+        prepared = hle_prepare_arm_swi(
+            &machine, image, UINT32_C(0xEF080000), GBL_HLE_SERVICE_SQRT,
+            cases[index].input, 0u, TEST_CPSR_SYSTEM);
+        test_case(prepared && run_units(&machine, UINT64_C(256), 1u, &result) &&
+                      result.internal_cycles == UINT64_C(98) &&
+                      machine.cpu.r0_7[0] == cases[index].root &&
+                      machine.cpu.r0_7[1] == cases[index].root &&
+                      machine.cpu.r0_7[3] == cases[index].root &&
+                      machine.cpu.r0_7[2] == UINT32_C(0x12345678),
+                  "Sqrt returns the floor root and the observed r1/r3 copies");
+        gbl_machine_dispose(&machine);
+    }
+}
+
+static bool hle_prepare_arm_lz77(gbl_machine *machine,
+                                 uint8_t image[TEST_IMAGE_SIZE],
+                                 uint32_t source, uint32_t destination)
+{
+    if (!hle_prepare_arm_swi(machine, image, UINT32_C(0xEF120000),
+                             GBL_HLE_SERVICE_LZ77UNCOMPVRAM, source,
+                             destination, TEST_CPSR_SYSTEM)) {
+        return false;
+    }
+    return true;
+}
+
+static void test_hle_lz77_literals(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_lz77(&machine, image, UINT32_C(0x02000100),
+                                    UINT32_C(0x02000200));
+    test_case(prepared, "LZ77 literal image prepares");
+    if (!prepared) {
+        return;
+    }
+    write_word(machine.ewram, 0x100u, UINT32_C(0x00000410));
+    machine.ewram[0x104u] = 0x00u; /* flags: four literals */
+    machine.ewram[0x105u] = 'A';
+    machine.ewram[0x106u] = 'B';
+    machine.ewram[0x107u] = 'C';
+    machine.ewram[0x108u] = 'D';
+    test_case(run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  machine.ewram[0x200u] == 'A' &&
+                  machine.ewram[0x201u] == 'B' &&
+                  machine.ewram[0x202u] == 'C' &&
+                  machine.ewram[0x203u] == 'D' &&
+                  machine.cpu.r0_7[0] == UINT32_C(0x02000109) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x02000208) &&
+                  machine.cpu.r0_7[3] == 0u &&
+                  machine.cpu.r0_7[2] == UINT32_C(0x12345678),
+              "LZ77 copies literals, advances r0/r1, and zeroes r3");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_lz77_back_reference(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_lz77(&machine, image, UINT32_C(0x02000100),
+                                    UINT32_C(0x02000200));
+    test_case(prepared, "LZ77 back-reference image prepares");
+    if (!prepared) {
+        return;
+    }
+    write_word(machine.ewram, 0x100u, UINT32_C(0x00000810));
+    machine.ewram[0x104u] = 0x20u; /* literal, literal, back-reference */
+    machine.ewram[0x105u] = 'A';
+    machine.ewram[0x106u] = 'B';
+    machine.ewram[0x107u] = 0x30u; /* length 6 */
+    machine.ewram[0x108u] = 0x01u; /* distance 2 */
+    test_case(run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  gbl_test_bytes_equal(&machine.ewram[0x200],
+                                       (const uint8_t *)"ABABABAB", 8u),
+              "LZ77 expands an overlapping back-reference byte-serially");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_lz77_odd_size_drops_last_byte(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_lz77(&machine, image, UINT32_C(0x02000100),
+                                    UINT32_C(0x02000200));
+    test_case(prepared, "LZ77 odd-size image prepares");
+    if (!prepared) {
+        return;
+    }
+    write_word(machine.ewram, 0x100u, UINT32_C(0x00000310));
+    machine.ewram[0x104u] = 0x00u;
+    machine.ewram[0x105u] = 'X';
+    machine.ewram[0x106u] = 'Y';
+    machine.ewram[0x107u] = 'Z';
+    machine.ewram[0x202u] = 0xA5u;
+    test_case(run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  machine.ewram[0x200u] == 'X' &&
+                  machine.ewram[0x201u] == 'Y' &&
+                  machine.ewram[0x202u] == 0xA5u,
+              "LZ77 leaves the trailing odd byte unwritten");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_lz77_guard_stops(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_lz77(&machine, image, UINT32_C(0x01000000),
+                                    UINT32_C(0x02000200));
+    test_case(prepared, "LZ77 BIOS-source image prepares");
+    if (!prepared) {
+        return;
+    }
+    test_case(run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_HLE_LZ77_GUARD,
+              "a BIOS-region source takes the named hle-lz77-guard stop");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_lz77_pending_halfword_is_stale(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+    static const uint8_t expected[8] = {
+        0x41u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+    };
+
+    prepared = hle_prepare_arm_lz77(&machine, image, UINT32_C(0x02000100),
+                                    UINT32_C(0x02000200));
+    test_case(prepared, "LZ77 distance-1 image prepares");
+    if (!prepared) {
+        return;
+    }
+    write_word(machine.ewram, 0x100u, UINT32_C(0x00000810));
+    machine.ewram[0x104u] = 0x40u; /* literal, then back-reference */
+    machine.ewram[0x105u] = 'A';
+    machine.ewram[0x106u] = 0x40u; /* length 7 */
+    machine.ewram[0x107u] = 0x00u; /* distance 1 */
+    test_case(run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  gbl_test_bytes_equal(&machine.ewram[0x200], expected, 8u),
+              "LZ77 distance-1 reads the stale pending halfword");
+    gbl_machine_dispose(&machine);
 }
 
 static void test_hle_cpuset_16bit_copy(void)
@@ -21145,6 +21437,23 @@ static const cpu_test_function hle_wait_functions[] = {
     test_hle_wait_state_helpers
 };
 
+static const cpu_test_function hle_div_functions[] = {
+    test_hle_div_truncates_toward_zero,
+    test_hle_div_negative_remainder,
+    test_hle_div_int_min_by_minus_one,
+    test_hle_div_zero_stops
+};
+static const cpu_test_function hle_sqrt_functions[] = {
+    test_hle_sqrt_floor
+};
+static const cpu_test_function hle_lz77_functions[] = {
+    test_hle_lz77_literals,
+    test_hle_lz77_back_reference,
+    test_hle_lz77_odd_size_drops_last_byte,
+    test_hle_lz77_guard_stops,
+    test_hle_lz77_pending_halfword_is_stale
+};
+
 static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("unit_boundaries", 66u, unit_boundaries_functions),
     CPU_TEST_GROUP("ppu.dma", 1u, ppu_dma_functions),
@@ -21208,6 +21517,9 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("hle.cpufastset", 41u, hle_cpufastset_functions),
     CPU_TEST_GROUP("hle.irq", 52u, hle_irq_functions),
     CPU_TEST_GROUP("hle.wait", 30u, hle_wait_functions),
+    CPU_TEST_GROUP("hle.div", 8u, hle_div_functions),
+    CPU_TEST_GROUP("hle.sqrt", 4u, hle_sqrt_functions),
+    CPU_TEST_GROUP("hle.lz77", 10u, hle_lz77_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,

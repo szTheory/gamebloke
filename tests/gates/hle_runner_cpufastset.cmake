@@ -79,7 +79,7 @@ run_json(cpufastset-pass 0 PASS guest-mailbox-pass
   --cycles 1000
   --profile "${profile}")
 expect_json_field("${HLE_JSON}"
-  "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq" claim bios_provider)
+  "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram" claim bios_provider)
 expect_json_field("${HLE_JSON}" "pass" semantic state)
 expect_json_field("${HLE_JSON}" "4802" semantic case_id)
 

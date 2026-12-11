@@ -35,6 +35,12 @@
 #define GBL_HLE_DISPATCH_CYCLES UINT64_C(4)
 #define GBL_HLE_CYCLES_PER_HALFWORD UINT64_C(1)
 #define GBL_HLE_CYCLES_PER_WORD UINT64_C(2)
+/* Fixed project-selected costs for the arithmetic services. The hardware
+ * timings are data-dependent (Div ~69+ cycles, Sqrt 79-1213); these fixed
+ * values keep the HLE charge deterministic and are recorded as
+ * project-selected, not hardware timing. */
+#define GBL_HLE_DIV_CYCLES UINT64_C(69)
+#define GBL_HLE_SQRT_CYCLES UINT64_C(98)
 
 /* CpuSet control word (GBA BIOS Reference, secondary-source-qualified):
  * bits 0-20 unit count, bit 24 fixed-source fill, bit 26 32-bit units.
@@ -163,7 +169,10 @@ typedef enum gbl_hle_planner {
     GBL_HLE_PLANNER_HALT = 3,
     GBL_HLE_PLANNER_INTRWAIT = 4,
     GBL_HLE_PLANNER_VBLANKINTRWAIT = 5,
-    GBL_HLE_PLANNER_CPUFASTSET = 6
+    GBL_HLE_PLANNER_CPUFASTSET = 6,
+    GBL_HLE_PLANNER_DIV = 7,
+    GBL_HLE_PLANNER_SQRT = 8,
+    GBL_HLE_PLANNER_LZ77 = 9
 } gbl_hle_planner;
 
 #define GBL_HLE_PLANNER_none GBL_HLE_PLANNER_NONE
@@ -173,6 +182,9 @@ typedef enum gbl_hle_planner {
 #define GBL_HLE_PLANNER_intrwait GBL_HLE_PLANNER_INTRWAIT
 #define GBL_HLE_PLANNER_vblankintrwait GBL_HLE_PLANNER_VBLANKINTRWAIT
 #define GBL_HLE_PLANNER_cpufastset GBL_HLE_PLANNER_CPUFASTSET
+#define GBL_HLE_PLANNER_div GBL_HLE_PLANNER_DIV
+#define GBL_HLE_PLANNER_sqrt GBL_HLE_PLANNER_SQRT
+#define GBL_HLE_PLANNER_lz77 GBL_HLE_PLANNER_LZ77
 
 /* CpuSet plan: decoded control word plus the source/destination registers.
  * Filled at decode (plan) time so the guard and cycle policy are decided
@@ -191,6 +203,10 @@ typedef struct gbl_hle_plan {
     uint16_t flag_word_after;
     bool wait_write;
     bool wait_immediate;
+    /* LZ77UnCompVram: declared decompressed size and the compressed bytes
+     * consumed after the 4-byte header (scanned at plan time). */
+    uint32_t decompressed_size;
+    uint32_t compressed_bytes;
 } gbl_hle_plan;
 
 /* One ephemeral decode is used both to preflight this unit and to execute it. */
@@ -2761,6 +2777,241 @@ static bool gbl_cpu_hle_plan_cpufastset(gbl_machine *machine,
  * normal sequential fetch retire the SWI. It reads no guest registers and
  * schedules no memory or register effects; the power-state transition happens
  * at commit time in gbl_cpu_hle_swi_execute_halt. */
+/* Integer floor square root (bit-by-bit), used by the Sqrt service. */
+static uint32_t gbl_hle_floor_sqrt(uint32_t value)
+{
+    uint32_t root = 0u;
+    uint32_t bit = UINT32_C(1) << 30;
+
+    while (bit > value) {
+        bit >>= 2;
+    }
+    while (bit != 0u) {
+        if (value >= root + bit) {
+            value -= root + bit;
+            root = (root >> 1) + bit;
+        } else {
+            root >>= 1;
+        }
+        bit >>= 2;
+    }
+    return root;
+}
+
+/* Plan Div (SWI 0x06). Inputs are signed; quotient truncates toward zero,
+ * the remainder sign follows the numerator, and r3 receives abs(quotient).
+ * r2 and caller flags are preserved. A zero divisor has no documented result
+ * (the hardware hangs for |numerator| >= 2), so it takes a named terminal
+ * stop instead of inventing a value. */
+static bool gbl_cpu_hle_plan_div(gbl_machine *machine, gbl_cpu_unit *unit)
+{
+    const gbl_cpu_state *cpu = &machine->cpu;
+    gbl_hle_plan *plan = &unit->hle_plan;
+    const int32_t numerator = (int32_t)gbl_cpu_read_register(
+        cpu, (uint8_t)0u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    const int32_t denominator = (int32_t)gbl_cpu_read_register(
+        cpu, (uint8_t)1u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    int32_t quotient;
+    int32_t remainder;
+    uint32_t magnitude;
+
+    plan->planner = GBL_HLE_PLANNER_DIV;
+    unit->hle_internal_cycles = GBL_HLE_DIV_CYCLES;
+    if (denominator == 0) {
+        unit->kind = GBL_CPU_UNIT_HLE_STOP;
+        unit->hle_stop_reason = GBL_CPU_STOP_HLE_DIV_ZERO;
+        return gbl_cpu_add_status_effect(unit, GBL_CPU_CPSR_Z,
+                                         GBL_CPU_CPSR_Z);
+    }
+    if (numerator == INT32_MIN && denominator == -1) {
+        /* The true quotient +2^31 is unrepresentable; the documented
+         * hardware result is 0x80000000 with remainder 0. */
+        quotient = INT32_MIN;
+        remainder = 0;
+    } else {
+        quotient = numerator / denominator;
+        remainder = numerator % denominator;
+    }
+    magnitude = quotient < 0 ? (uint32_t)(-(int64_t)quotient)
+                             : (uint32_t)quotient;
+    return gbl_cpu_add_literal_register_effect(unit, (uint8_t)0u, cpu->cpsr,
+                                               (uint32_t)quotient) &&
+           gbl_cpu_add_literal_register_effect(unit, (uint8_t)1u, cpu->cpsr,
+                                               (uint32_t)remainder) &&
+           gbl_cpu_add_literal_register_effect(unit, (uint8_t)3u, cpu->cpsr,
+                                               magnitude);
+}
+
+/* Plan Sqrt (SWI 0x08). Unsigned input; r0 receives floor(sqrt(r0)), and the
+ * observed caller-visible copies in r1 and r3 are recorded. r2 and caller
+ * flags are preserved. */
+static bool gbl_cpu_hle_plan_sqrt(gbl_machine *machine, gbl_cpu_unit *unit)
+{
+    const gbl_cpu_state *cpu = &machine->cpu;
+    gbl_hle_plan *plan = &unit->hle_plan;
+    const uint32_t value = gbl_cpu_read_register(
+        cpu, (uint8_t)0u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    const uint32_t root = gbl_hle_floor_sqrt(value);
+
+    plan->planner = GBL_HLE_PLANNER_SQRT;
+    unit->hle_internal_cycles = GBL_HLE_SQRT_CYCLES;
+    return gbl_cpu_add_literal_register_effect(unit, (uint8_t)0u, cpu->cpsr,
+                                               root) &&
+           gbl_cpu_add_literal_register_effect(unit, (uint8_t)1u, cpu->cpsr,
+                                               root) &&
+           gbl_cpu_add_literal_register_effect(unit, (uint8_t)3u, cpu->cpsr,
+                                               root);
+}
+
+/* LZ77 header: byte 0 is the type nibble (not examined), bytes 1-3 hold the
+ * 24-bit decompressed size. */
+#define GBL_HLE_LZ77_HEADER_BYTES 4u
+
+static bool gbl_hle_lz77_peek(
+    const gbl_machine *machine,
+    const gbl_machine_time_preview *time_preview, uint32_t address,
+    uint32_t *open_bus, uint8_t *value_out)
+{
+    gbl_bus_result result;
+    uint32_t next_open_bus;
+
+    if (!gbl_bus_project_read(machine, time_preview, address, 1u,
+                              GBL_BUS_CLASS_NONSEQUENTIAL, GBL_BUS_ROLE_DATA,
+                              *open_bus, &result, &next_open_bus) ||
+        result.status != GBL_BUS_STATUS_OK) {
+        return false;
+    }
+    *open_bus = next_open_bus;
+    *value_out = (uint8_t)(result.value & UINT32_C(0xFF));
+    return true;
+}
+
+/* Walk the compressed stream without writing output, to learn how many source
+ * bytes the routine consumes. Back-references consume two bytes and produce
+ * (length) bytes; only the source side matters here. */
+static bool gbl_hle_lz77_scan(
+    const gbl_machine *machine,
+    const gbl_machine_time_preview *time_preview, uint32_t source,
+    uint32_t size, uint32_t *open_bus, uint32_t *consumed_out)
+{
+    uint32_t produced = 0u;
+    uint32_t consumed = 0u;
+
+    while (produced < size) {
+        uint8_t flags = 0u;
+        int bit;
+
+        if (!gbl_hle_lz77_peek(machine, time_preview, source + consumed,
+                               open_bus, &flags)) {
+            return false;
+        }
+        ++consumed;
+        for (bit = 7; bit >= 0 && produced < size; --bit) {
+            if ((flags & (uint8_t)(1u << (unsigned)bit)) != 0u) {
+                uint8_t first = 0u;
+                uint8_t second = 0u;
+
+                if (!gbl_hle_lz77_peek(machine, time_preview,
+                                       source + consumed, open_bus,
+                                       &first) ||
+                    !gbl_hle_lz77_peek(machine, time_preview,
+                                       source + consumed + 1u, open_bus,
+                                       &second)) {
+                    return false;
+                }
+                (void)second;
+                consumed += 2u;
+                produced += (uint32_t)(first >> 4) + 3u;
+            } else {
+                uint8_t literal = 0u;
+
+                if (!gbl_hle_lz77_peek(machine, time_preview,
+                                       source + consumed, open_bus,
+                                       &literal)) {
+                    return false;
+                }
+                (void)literal;
+                ++consumed;
+                ++produced;
+            }
+        }
+    }
+    *consumed_out = consumed;
+    return true;
+}
+
+/* Plan LZ77UnCompVram (SWI 0x12). The 24-bit header size bounds the decode;
+ * the destination must be halfword-aligned, and the source must stay outside
+ * the BIOS/unused region. The charge is one cycle per produced halfword plus
+ * the fixed dispatch, project-selected rather than hardware timing. */
+static bool gbl_cpu_hle_plan_lz77(gbl_machine *machine, gbl_cpu_unit *unit)
+{
+    const gbl_cpu_state *cpu = &machine->cpu;
+    gbl_hle_plan *plan = &unit->hle_plan;
+    const uint32_t source = gbl_cpu_read_register(
+        cpu, (uint8_t)0u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    const uint32_t destination = gbl_cpu_read_register(
+        cpu, (uint8_t)1u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    gbl_machine_time_preview preview;
+    gbl_bus_result header;
+    uint32_t open_bus = machine->open_bus;
+    uint32_t size = 0u;
+    uint32_t consumed = 0u;
+    bool ok;
+
+    plan->planner = GBL_HLE_PLANNER_LZ77;
+    plan->source_address = source;
+    plan->destination_address = destination;
+    ok = gbl_machine_prepare_operations(machine, NULL, 0u, &preview) ==
+         GBL_TIME_STATUS_OK;
+    if (ok) {
+        uint32_t next_open_bus = open_bus;
+        ok = gbl_bus_project_read(
+                 machine, &preview, source, GBL_HLE_LZ77_HEADER_BYTES,
+                 GBL_BUS_CLASS_NONSEQUENTIAL, GBL_BUS_ROLE_DATA, open_bus,
+                 &header, &next_open_bus) &&
+             header.status == GBL_BUS_STATUS_OK;
+        open_bus = next_open_bus;
+    }
+    if (ok) {
+        size = header.value >> 8;
+        plan->decompressed_size = size;
+        if ((destination & 1u) != 0u ||
+            source < GBL_HLE_CPUSET_GUARD_BASE ||
+            source + GBL_HLE_LZ77_HEADER_BYTES <
+                GBL_HLE_CPUSET_GUARD_BASE) {
+            ok = false;
+        } else if (size != 0u) {
+            ok = gbl_hle_lz77_scan(machine, &preview, source + 4u, size,
+                                   &open_bus, &consumed);
+        }
+    }
+    if (!ok) {
+        unit->kind = GBL_CPU_UNIT_HLE_STOP;
+        unit->hle_stop_reason = GBL_CPU_STOP_HLE_LZ77_GUARD;
+        return gbl_cpu_add_status_effect(unit, GBL_CPU_CPSR_Z,
+                                         GBL_CPU_CPSR_Z);
+    }
+    plan->compressed_bytes = consumed;
+    unit->hle_internal_cycles =
+        GBL_HLE_DISPATCH_CYCLES + ((uint64_t)size + 1u) / 2u;
+    if (size == 0u) {
+        return true;
+    }
+    return gbl_cpu_add_literal_register_effect(
+               unit, (uint8_t)0u, cpu->cpsr,
+               source + GBL_HLE_LZ77_HEADER_BYTES + consumed) &&
+           gbl_cpu_add_literal_register_effect(unit, (uint8_t)1u, cpu->cpsr,
+                                               destination + size + 4u) &&
+           gbl_cpu_add_literal_register_effect(unit, (uint8_t)3u, cpu->cpsr,
+                                               0u);
+}
+
 static bool gbl_cpu_hle_plan_halt(gbl_machine *machine, gbl_cpu_unit *unit)
 {
     gbl_hle_plan *plan = &unit->hle_plan;
@@ -3188,6 +3439,44 @@ static bool gbl_cpu_dispatch_swi(gbl_machine *machine, gbl_cpu_unit *unit,
             }
             /* A tripped guard is planned as a terminal HLE stop with no
              * fetch. */
+            if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
+                !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
+                                                   thumb)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+            }
+            return true;
+        case GBL_HLE_PLANNER_DIV:
+            unit->kind = GBL_CPU_UNIT_HLE_SWI;
+            if (!gbl_cpu_hle_plan_div(machine, unit)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+                return true;
+            }
+            /* A zero-divisor refusal is planned as a terminal HLE stop with
+             * no fetch. */
+            if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
+                !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
+                                                   thumb)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+            }
+            return true;
+        case GBL_HLE_PLANNER_SQRT:
+            unit->kind = GBL_CPU_UNIT_HLE_SWI;
+            if (!gbl_cpu_hle_plan_sqrt(machine, unit)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+                return true;
+            }
+            if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
+                !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
+                                                   thumb)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+            }
+            return true;
+        case GBL_HLE_PLANNER_LZ77:
+            unit->kind = GBL_CPU_UNIT_HLE_SWI;
+            if (!gbl_cpu_hle_plan_lz77(machine, unit)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+                return true;
+            }
             if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
                 !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
                                                    thumb)) {
@@ -4864,6 +5153,8 @@ static gbl_run_reason gbl_cpu_stop_result(gbl_cpu_stop_reason reason)
     case GBL_CPU_STOP_HLE_IRQ_HANDLER_UNALIGNED:
     case GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED:
     case GBL_CPU_STOP_HLE_IRQ_NESTED:
+    case GBL_CPU_STOP_HLE_DIV_ZERO:
+    case GBL_CPU_STOP_HLE_LZ77_GUARD:
         return GBL_RUN_REASON_GUEST_STOP;
     case GBL_CPU_STOP_NONE:
     case GBL_CPU_STOP_BUS_ERROR:
@@ -5574,6 +5865,7 @@ static bool gbl_cpu_wait_halted(gbl_machine *machine, uint64_t remaining,
     if (time_status != GBL_TIME_STATUS_OK) {
         run_result->termination = GBL_RUN_STOPPED;
         run_result->reason = gbl_cpu_time_refusal_reason(time_status);
+        run_result->time_refusal_status = time_status;
         return false;
     }
     elapsed = target - machine->master_cycles;
@@ -5802,6 +6094,164 @@ static bool gbl_cpu_hle_swi_execute_cpufastset(
  * interrupt is pending, enter HALTED and let the run loop's wait path own the
  * wake; when one is already pending, return immediately and leave the machine
  * RUNNING. IF, IE, IME, and CPSR are never modified here. */
+/* Read one byte through the HLE time preview. */
+static bool gbl_hle_lz77_project_byte(
+    gbl_machine *machine, const gbl_machine_time_preview *time_preview,
+    uint32_t address, uint32_t *open_bus, uint8_t *value_out)
+{
+    gbl_bus_result result;
+    uint32_t next_open_bus;
+
+    if (!gbl_bus_project_read(machine, time_preview, address, 1u,
+                              GBL_BUS_CLASS_NONSEQUENTIAL, GBL_BUS_ROLE_DATA,
+                              *open_bus, &result, &next_open_bus) ||
+        result.status != GBL_BUS_STATUS_OK) {
+        return false;
+    }
+    *open_bus = next_open_bus;
+    *value_out = (uint8_t)(result.value & UINT32_C(0xFF));
+    return true;
+}
+
+static bool gbl_hle_lz77_project_halfword(
+    gbl_machine *machine, const gbl_machine_time_preview *time_preview,
+    uint32_t address, uint32_t *open_bus, uint16_t *value_out)
+{
+    gbl_bus_result result;
+    uint32_t next_open_bus;
+
+    if (!gbl_bus_project_read(machine, time_preview, address, 2u,
+                              GBL_BUS_CLASS_NONSEQUENTIAL, GBL_BUS_ROLE_DATA,
+                              *open_bus, &result, &next_open_bus) ||
+        result.status != GBL_BUS_STATUS_OK) {
+        return false;
+    }
+    *open_bus = next_open_bus;
+    *value_out = (uint16_t)(result.value & UINT32_C(0xFFFF));
+    return true;
+}
+
+/* Emit one decompressed byte through the halfword accumulator. The pending
+ * low byte is not visible in memory until the high byte completes the word,
+ * which is what makes the documented distance-1 stale-read quirk fall out of
+ * the model instead of being special-cased. */
+static void gbl_hle_lz77_emit(gbl_machine *machine, uint32_t destination,
+                              uint32_t *written, uint16_t *pending,
+                              bool *have_low, uint8_t value)
+{
+    if (!*have_low) {
+        *pending = value;
+        *have_low = true;
+        return;
+    }
+    {
+        const uint16_t word = (uint16_t)(*pending | ((uint16_t)value << 8));
+        (void)gbl_bus_project_write_lane(
+            machine, destination + *written, (uint8_t)(word & UINT32_C(0xFF)),
+            2u);
+        (void)gbl_bus_project_write_lane(
+            machine, destination + *written + 1u,
+            (uint8_t)((word >> 8) & UINT32_C(0xFF)), 2u);
+        *written += 2u;
+        *pending = 0u;
+        *have_low = false;
+    }
+}
+
+/* Execute a planned LZ77UnCompVram decode. Literals and back-references are
+ * read through the projection; output is written as halfwords, and a trailing
+ * odd byte stays pending and is never written. */
+static bool gbl_cpu_hle_swi_execute_lz77(
+    gbl_machine *machine, const gbl_cpu_unit *unit,
+    const gbl_machine_time_preview *time_preview)
+{
+    const gbl_hle_plan *plan;
+    uint32_t source;
+    uint32_t destination;
+    uint32_t size;
+    uint32_t produced = 0u;
+    uint32_t consumed = 0u;
+    uint32_t written = 0u;
+    uint32_t open_bus;
+    uint16_t pending = 0u;
+    bool have_low = false;
+
+    if (machine == NULL || unit == NULL || time_preview == NULL) {
+        return false;
+    }
+    plan = &unit->hle_plan;
+    source = plan->source_address + GBL_HLE_LZ77_HEADER_BYTES;
+    destination = plan->destination_address;
+    size = plan->decompressed_size;
+    open_bus = machine->open_bus;
+    while (produced < size) {
+        uint8_t flags = 0u;
+        int bit;
+
+        if (!gbl_hle_lz77_project_byte(machine, time_preview,
+                                       source + consumed, &open_bus,
+                                       &flags)) {
+            return false;
+        }
+        ++consumed;
+        for (bit = 7; bit >= 0 && produced < size; --bit) {
+            if ((flags & (uint8_t)(1u << (unsigned)bit)) != 0u) {
+                uint8_t first = 0u;
+                uint8_t second = 0u;
+                uint32_t length;
+                uint32_t distance;
+                uint32_t index;
+
+                if (!gbl_hle_lz77_project_byte(machine, time_preview,
+                                               source + consumed, &open_bus,
+                                               &first) ||
+                    !gbl_hle_lz77_project_byte(machine, time_preview,
+                                               source + consumed + 1u,
+                                               &open_bus, &second)) {
+                    return false;
+                }
+                consumed += 2u;
+                length = (uint32_t)(first >> 4) + 3u;
+                distance = ((((uint32_t)first & UINT32_C(0x0F)) << 8) |
+                            (uint32_t)second) + 1u;
+                if (distance > produced) {
+                    return false;
+                }
+                for (index = 0u; index < length; ++index) {
+                    const uint32_t target = produced - distance;
+                    uint16_t half = 0u;
+
+                    if (!gbl_hle_lz77_project_halfword(
+                            machine, time_preview,
+                            destination + (target & ~UINT32_C(1)), &open_bus,
+                            &half)) {
+                        return false;
+                    }
+                    gbl_hle_lz77_emit(
+                        machine, destination, &written, &pending, &have_low,
+                        (uint8_t)((half >> ((target & 1u) * 8u)) &
+                                  UINT32_C(0xFF)));
+                    ++produced;
+                }
+            } else {
+                uint8_t literal = 0u;
+
+                if (!gbl_hle_lz77_project_byte(machine, time_preview,
+                                               source + consumed, &open_bus,
+                                               &literal)) {
+                    return false;
+                }
+                ++consumed;
+                gbl_hle_lz77_emit(machine, destination, &written, &pending,
+                                  &have_low, literal);
+                ++produced;
+            }
+        }
+    }
+    machine->open_bus = open_bus;
+    return true;
+}
+
 static bool gbl_cpu_hle_swi_execute_halt(gbl_machine *machine)
 {
     const uint16_t pending = (uint16_t)(machine->interrupt_flags &
@@ -5855,6 +6305,13 @@ static bool gbl_cpu_hle_swi_execute(
                                                   time_preview);
     case GBL_HLE_PLANNER_HALT:
         return gbl_cpu_hle_swi_execute_halt(machine);
+    case GBL_HLE_PLANNER_DIV:
+    case GBL_HLE_PLANNER_SQRT:
+        /* Pure register services: the planner scheduled every effect and the
+         * fixed charge, so execution has no memory work to perform. */
+        return true;
+    case GBL_HLE_PLANNER_LZ77:
+        return gbl_cpu_hle_swi_execute_lz77(machine, unit, time_preview);
     case GBL_HLE_PLANNER_INTRWAIT:
     case GBL_HLE_PLANNER_VBLANKINTRWAIT:
         return gbl_cpu_hle_swi_execute_intrwait(machine, unit);
@@ -6301,11 +6758,13 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             run_result.reason = time_status == GBL_TIME_STATUS_INVALID_ARGUMENT
                                     ? GBL_RUN_REASON_INVALID_CPU_STATE
                                     : gbl_cpu_time_refusal_reason(time_status);
+            run_result.time_refusal_status = time_status;
             break;
         }
         if (time_status != GBL_TIME_STATUS_OK) {
             run_result.termination = GBL_RUN_STOPPED;
             run_result.reason = gbl_cpu_time_refusal_reason(time_status);
+            run_result.time_refusal_status = time_status;
             break;
         }
         if (!gbl_cpu_preflight(machine, &unit,
@@ -6337,6 +6796,7 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                 run_result.termination = GBL_RUN_STOPPED;
                 run_result.reason =
                     gbl_cpu_time_refusal_reason(time_status);
+                run_result.time_refusal_status = time_status;
                 break;
             }
         }

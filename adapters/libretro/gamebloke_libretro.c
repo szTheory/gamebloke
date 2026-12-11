@@ -78,6 +78,8 @@ static const char *gbl_retro_stop_name(gbl_cpu_stop_reason reason)
     case GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED: return "hle-irq-handler-unmapped";
     case GBL_CPU_STOP_HLE_IRQ_NESTED: return "hle-irq-nested";
     case GBL_CPU_STOP_HLE_CPUFASTSET_GUARD: return "hle-cpufastset-guard";
+    case GBL_CPU_STOP_HLE_DIV_ZERO: return "hle-div-zero";
+    case GBL_CPU_STOP_HLE_LZ77_GUARD: return "hle-lz77-guard";
     default: return "unknown";
     }
 }
@@ -92,6 +94,25 @@ static const char *gbl_retro_mode_name(uint32_t cpsr)
     case 0x17u: return "abort";
     case 0x1Bu: return "undefined";
     case 0x1Fu: return "system";
+    default: return "unknown";
+    }
+}
+
+static const char *gbl_retro_time_status_name(gbl_time_status status)
+{
+    switch (status) {
+    case GBL_TIME_STATUS_OK: return "ok";
+    case GBL_TIME_STATUS_INVALID_ARGUMENT: return "invalid-argument";
+    case GBL_TIME_STATUS_BACKWARD: return "backward";
+    case GBL_TIME_STATUS_CYCLE_OVERFLOW: return "cycle-overflow";
+    case GBL_TIME_STATUS_SEQUENCE_EXHAUSTED: return "sequence-exhausted";
+    case GBL_TIME_STATUS_GENERATION_EXHAUSTED: return "generation-exhausted";
+    case GBL_TIME_STATUS_EVENT_CAPACITY: return "event-capacity";
+    case GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT: return "event-dispatch-limit";
+    case GBL_TIME_STATUS_INPUT_CAPACITY: return "input-capacity";
+    case GBL_TIME_STATUS_INPUT_OVERLAP: return "input-overlap";
+    case GBL_TIME_STATUS_INPUT_MASK: return "input-mask";
+    case GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT: return "audio-capture-limit";
     default: return "unknown";
     }
 }
@@ -148,11 +169,11 @@ static struct retro_core_option_v2_definition gbl_retro_option_defs[] = {
         "Install the project-selected HLE service mask after load; not Nintendo BIOS emulation. Restart content after changing.",
         NULL,
         {
-            { "none", "None (BIOS-none)" },
             { "agb-hle", "agb-hle (HLE services)" },
+            { "none", "None (BIOS-none)" },
             { NULL, NULL }
         },
-        "none"
+        "agb-hle"
     },
     { 0 }
 };
@@ -163,7 +184,7 @@ static struct retro_core_options_v2 gbl_retro_options = {
 };
 
 static struct retro_variable gbl_retro_variables[] = {
-    { "gamebloke_hle", "HLE services; none|agb-hle" },
+    { "gamebloke_hle", "HLE services; agb-hle|none" },
     { NULL, NULL }
 };
 
@@ -194,7 +215,13 @@ static bool gbl_retro_hle_option_mask(uint32_t *mask_out)
     if (gbl_retro_environment(RETRO_ENVIRONMENT_GET_VARIABLE, &variable)) {
         value = variable.value;
     }
-    if (value == NULL || value[0] == '\0' || strcmp(value, "none") == 0) {
+    if (value == NULL || value[0] == '\0') {
+        /* The release default is the HLE path; an explicit "none" still
+         * selects the byte-identical mask-0 delivery path. */
+        *mask_out = GBL_HLE_SERVICE_MASK_ALL;
+        return true;
+    }
+    if (strcmp(value, "none") == 0) {
         *mask_out = 0u;
         return true;
     }
@@ -673,13 +700,15 @@ RETRO_API void retro_run(void)
                 gbl_retro_message(RETRO_LOG_ERROR,
                     "Gamebloke guest stopped (run=%u termination=%u reason=%u"
                     " stop=%u/%s mode=%s pc=0x%08" PRIX32
-                    " instruction=0x%08" PRIX32 " width=%u cycles=%" PRIu64 ").",
+                    " instruction=0x%08" PRIX32 " width=%u cycles=%" PRIu64
+                    " time_refusal=%s).",
                     (unsigned)run_status, (unsigned)result.termination,
                     (unsigned)result.reason, (unsigned)cpu->stop_reason,
                     gbl_retro_stop_name(cpu->stop_reason),
                     gbl_retro_mode_name(cpu->cpsr), cpu->execution_address,
                     head->valid ? head->opcode : UINT32_C(0),
-                    head->valid ? (unsigned)head->width : 0u, result.cycles);
+                    head->valid ? (unsigned)head->width : 0u, result.cycles,
+                    gbl_retro_time_status_name(result.time_refusal_status));
                 if (cpu->last_exception.kind != GBL_EXCEPTION_NONE) {
                     /* Re-read the faulting instruction from the stopped
                      * machine so a SWI names its service. This is diagnostic
@@ -742,7 +771,19 @@ RETRO_API void retro_run(void)
             if (budget_slack >= UINT64_C(512)) {
                 gbl_retro_terminal_reported = true;
                 gbl_retro_message(RETRO_LOG_ERROR,
-                                  "Gamebloke CPU made no progress at the frame deadline.");
+                    "Gamebloke CPU made no progress at the frame deadline"
+                    " (stop=%u/%s mode=%s pc=0x%08" PRIX32
+                    " instruction=0x%08" PRIX32 " width=%u).",
+                    (unsigned)gbl_retro_machine->cpu.stop_reason,
+                    gbl_retro_stop_name(gbl_retro_machine->cpu.stop_reason),
+                    gbl_retro_mode_name(gbl_retro_machine->cpu.cpsr),
+                    gbl_retro_machine->cpu.execution_address,
+                    gbl_retro_machine->cpu.pipeline[0].valid
+                        ? gbl_retro_machine->cpu.pipeline[0].opcode
+                        : UINT32_C(0),
+                    gbl_retro_machine->cpu.pipeline[0].valid
+                        ? (unsigned)gbl_retro_machine->cpu.pipeline[0].width
+                        : 0u);
                 goto deliver;
             }
             ++budget_slack;
