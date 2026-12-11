@@ -20,18 +20,27 @@ says exactly what it proves and what it does not.
 
 ## Current State
 
-The latest completed internal milestone is v14.0 BIOS-Less Service Path,
-completed and archived 2026-12-09. Its audit passed 5/5 phases and 10/10
-requirements; the integration PRs (#26, #27) are merged. Its evidence
-ceiling is the named `hle:cpuset` subset executing deterministically for owned
-synthetic ROMs, plus one local Golden Sun replay that advanced past SWI 0x0B to
-`no-bios-irq` (PC 0x08006866, 198,573 cycles) on one build/host. It establishes
-no BIOS equivalence, compatibility, accuracy, playability, real-time behavior,
-or presentation ([v14 audit](workstreams/bios-less-service-path/milestones/v14.0-MILESTONE-AUDIT.md)).
+The latest completed milestone is v15.0 First Visible Session, shipped
+2026-12-10 (PR #28, tag `v15.0`) with a recorded override closeout: the owner
+deferred HLE-25, the owner-run RetroArch session, which remains
+`blocking-human`. Its audit scored 19/20 requirements with cross-phase
+integration fully wired ([v15 audit](workstreams/bios-less-service-path/milestones/v15.0-MILESTONE-AUDIT.md)).
+It shipped the six-service HLE batch (CpuSet, CpuFastSet, Halt, IntrWait,
+VBlankIntrWait, IRQ trampoline), the `gamebloke_hle` Libretro core option with
+`capture_epoch` freshness, an evidence ceiling, a post-fix re-profile
+(20.37–23.86 guest FPS, no threshold), and the first public software
+prerelease `v0.2.0-alpha.1` (Linux x86_64 Libretro core). It establishes no
+BIOS equivalence, compatibility, accuracy, playability, real-time behavior, or
+presentation.
 
-The active milestone is v15.0 First Visible Session (started 2026-12-09). The
-owner chose full recommended scope with performance characterization-only and
-research before requirements; no real-time target is set.
+v14.0 BIOS-Less Service Path completed and archived 2026-12-09 (PRs #26, #27).
+Its evidence ceiling is the named `hle:cpuset` subset for owned synthetic ROMs
+plus one local Golden Sun replay that reached `no-bios-irq` at 198,573 cycles.
+
+The owner is testing `v0.2.0-alpha.1` on a Steam Deck through ES-DE and will
+report per-game results. v16.0 is being scoped from that feedback loop;
+performance remains characterization-only until the owner sets a real-time
+target.
 
 v11.0 GBA Runtime Performance shipped 2026-12-05 (merged as 6af8857, no tag;
 [v11 roadmap](workstreams/gba-runtime-performance/ROADMAP.md)). On the exact

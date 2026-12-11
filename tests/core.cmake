@@ -27,7 +27,7 @@ gbl_add_test(
   NAME runner.version
   LABELS runner unit
   COMMAND "${CMAKE_COMMAND}" -DEXPECT=pass "-DCMD=$<TARGET_FILE:gamebloke-run>"
-    -DARGS=--version "-DREGEX=^gamebloke-run 0\\.2\\.0"
+    -DARGS=--version "-DREGEX=^gamebloke-run 0\\.2\\.1"
     -P "${CMAKE_SOURCE_DIR}/cmake/ExpectFail.cmake")
 
 gbl_add_test(

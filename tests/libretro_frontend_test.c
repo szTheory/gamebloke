@@ -184,7 +184,11 @@ static void test_log(enum retro_log_level level, const char *format, ...)
         if (strstr(message, "Gamebloke guest stopped") != NULL) {
             ++guest_stop_notices;
             if (strstr(message, "termination=2") != NULL &&
-                strstr(message, "reason=8") != NULL) {
+                strstr(message, "reason=8") != NULL &&
+                strstr(message, " stop=") != NULL &&
+                strstr(message, " mode=") != NULL &&
+                strstr(message, " pc=0x") != NULL &&
+                strstr(message, " instruction=0x") != NULL) {
                 guest_stop_reason_observed = true;
             }
         }

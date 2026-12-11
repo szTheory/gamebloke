@@ -42,6 +42,76 @@ static bool gbl_retro_audio_overflow_reported;
 static bool gbl_retro_audio_invalid_batch_reported;
 static bool gbl_retro_audio_capture_failure_reported;
 
+/* First-stop diagnostics: short stable names for the log line. These are
+ * project machine states, not BIOS equivalence or compatibility claims. */
+static const char *gbl_retro_stop_name(gbl_cpu_stop_reason reason)
+{
+    switch (reason) {
+    case GBL_CPU_STOP_NONE: return "none";
+    case GBL_CPU_STOP_UNSUPPORTED_INSTRUCTION: return "unsupported-instruction";
+    case GBL_CPU_STOP_BUS_ERROR: return "bus-error";
+    case GBL_CPU_STOP_COUNTER_OVERFLOW: return "counter-overflow";
+    case GBL_CPU_STOP_RESET_NO_BIOS: return "reset-no-bios";
+    case GBL_CPU_STOP_UNDEFINED_NO_BIOS: return "undefined-no-bios";
+    case GBL_CPU_STOP_SWI_NO_BIOS: return "swi-no-bios";
+    case GBL_CPU_STOP_PREFETCH_ABORT_NO_BIOS: return "prefetch-abort-no-bios";
+    case GBL_CPU_STOP_DATA_ABORT_NO_BIOS: return "data-abort-no-bios";
+    case GBL_CPU_STOP_IRQ_NO_BIOS: return "irq-no-bios";
+    case GBL_CPU_STOP_FIQ_NO_BIOS: return "fiq-no-bios";
+    case GBL_CPU_STOP_COPROCESSOR_NO_BIOS: return "coprocessor-no-bios";
+    case GBL_CPU_STOP_UNPREDICTABLE_INSTRUCTION: return "unpredictable-instruction";
+    case GBL_CPU_STOP_LATER_ARCHITECTURE_INSTRUCTION:
+        return "later-architecture-instruction";
+    case GBL_CPU_STOP_INTERNAL_ERROR: return "internal-error";
+    case GBL_CPU_STOP_STOP_REQUESTED: return "stop-requested";
+    case GBL_CPU_STOP_HALT_DEADLOCK: return "halt-deadlock";
+    case GBL_CPU_STOP_UNSUPPORTED_HLE_SWI: return "unsupported-hle-swi";
+    case GBL_CPU_STOP_HLE_CPUSET_GUARD: return "hle-cpuset-guard";
+    case GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED:
+        return "hle-service-not-implemented";
+    case GBL_CPU_STOP_HLE_IRQ_HANDLER_ZERO: return "hle-irq-handler-zero";
+    case GBL_CPU_STOP_HLE_IRQ_STACK_INVALID: return "hle-irq-stack-invalid";
+    case GBL_CPU_STOP_HLE_IRQ_HANDLER_BIOS: return "hle-irq-handler-bios";
+    case GBL_CPU_STOP_HLE_IRQ_HANDLER_IO: return "hle-irq-handler-io";
+    case GBL_CPU_STOP_HLE_IRQ_HANDLER_UNALIGNED:
+        return "hle-irq-handler-unaligned";
+    case GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED: return "hle-irq-handler-unmapped";
+    case GBL_CPU_STOP_HLE_IRQ_NESTED: return "hle-irq-nested";
+    case GBL_CPU_STOP_HLE_CPUFASTSET_GUARD: return "hle-cpufastset-guard";
+    default: return "unknown";
+    }
+}
+
+static const char *gbl_retro_mode_name(uint32_t cpsr)
+{
+    switch (cpsr & UINT32_C(0x1F)) {
+    case 0x10u: return "user";
+    case 0x11u: return "fiq";
+    case 0x12u: return "irq";
+    case 0x13u: return "supervisor";
+    case 0x17u: return "abort";
+    case 0x1Bu: return "undefined";
+    case 0x1Fu: return "system";
+    default: return "unknown";
+    }
+}
+
+static const char *gbl_retro_exception_name(gbl_exception_kind kind)
+{
+    switch (kind) {
+    case GBL_EXCEPTION_NONE: return "none";
+    case GBL_EXCEPTION_RESET: return "reset";
+    case GBL_EXCEPTION_UNDEFINED: return "undefined";
+    case GBL_EXCEPTION_SWI: return "swi";
+    case GBL_EXCEPTION_PREFETCH_ABORT: return "prefetch-abort";
+    case GBL_EXCEPTION_DATA_ABORT: return "data-abort";
+    case GBL_EXCEPTION_IRQ: return "irq";
+    case GBL_EXCEPTION_FIQ: return "fiq";
+    case GBL_EXCEPTION_COPROCESSOR: return "coprocessor";
+    default: return "unknown";
+    }
+}
+
 static void *gbl_retro_allocate(void *context, size_t size)
 {
     (void)context;
@@ -598,10 +668,29 @@ RETRO_API void retro_run(void)
         if (run_status != GBL_RUN_STATUS_OK ||
             result.termination == GBL_RUN_STOPPED) {
             if (!gbl_retro_terminal_reported) {
+                const gbl_cpu_state *cpu = &gbl_retro_machine->cpu;
+                const gbl_cpu_pipeline_entry *head = &cpu->pipeline[0];
                 gbl_retro_message(RETRO_LOG_ERROR,
-                    "Gamebloke guest stopped (run=%u termination=%u reason=%u cycles=%" PRIu64 ").",
+                    "Gamebloke guest stopped (run=%u termination=%u reason=%u"
+                    " stop=%u/%s mode=%s pc=0x%08" PRIX32
+                    " instruction=0x%08" PRIX32 " width=%u cycles=%" PRIu64 ").",
                     (unsigned)run_status, (unsigned)result.termination,
-                    (unsigned)result.reason, result.cycles);
+                    (unsigned)result.reason, (unsigned)cpu->stop_reason,
+                    gbl_retro_stop_name(cpu->stop_reason),
+                    gbl_retro_mode_name(cpu->cpsr), cpu->execution_address,
+                    head->valid ? head->opcode : UINT32_C(0),
+                    head->valid ? (unsigned)head->width : 0u, result.cycles);
+                if (cpu->last_exception.kind != GBL_EXCEPTION_NONE) {
+                    gbl_retro_message(RETRO_LOG_ERROR,
+                        "Gamebloke last exception (kind=%s current=0x%08" PRIX32
+                        " next=0x%08" PRIX32 " fault=0x%08" PRIX32
+                        " thumb=%u).",
+                        gbl_retro_exception_name(cpu->last_exception.kind),
+                        cpu->last_exception.current_address,
+                        cpu->last_exception.next_address,
+                        cpu->last_exception.fault_address,
+                        cpu->last_exception.thumb_state ? 1u : 0u);
+                }
                 gbl_retro_terminal_reported = true;
             }
             goto deliver;
