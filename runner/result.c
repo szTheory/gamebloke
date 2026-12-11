@@ -1837,6 +1837,12 @@ bool gbl_runner_write_json(FILE *output, const gbl_runner_result *result)
     } else if (fputs("null", output) == EOF) {
         return false;
     }
+    if (result->time_refusal[0] != '\0') {
+        if (fputs(",\"time_refusal\":", output) == EOF ||
+            !gbl_runner_json_string(output, result->time_refusal)) {
+            return false;
+        }
+    }
     if (fputs(",\"refusal\":", output) == EOF) return false;
     if (result->has_refusal) {
         if (fputs("{\"code\":", output) == EOF ||
