@@ -127,9 +127,9 @@ scripted dynamic Libretro consumer captured the expected deterministic
 signed-16 stereo software PCM at 32,768 samples per second. That is evidence at
 the Libretro consumer callback boundary, not evidence of RetroArch host audio
 or audible correctness. Phase 25 verified the relocated installed module and
-its matching metadata with a dynamic installed consumer. See the
-[Phase 24.1 verification report](../.planning/milestones/v7.0-phases/24.1-diagnostic-libretro-session-foundation/24.1-VERIFICATION.md)
-and [Phase 25 verification report](../.planning/milestones/v8.0-phases/25-installable-libretro-core-and-relocated-module-proof/25-VERIFICATION.md).
+its matching metadata with a dynamic installed consumer. The Phase 24.1 and
+Phase 25 verification reports are kept in the project's private planning
+repository.
 
 Phase 26 checks command preparation, the config paths written by the helper,
 and preservation of synthetic profile sentinels. It does not establish how a

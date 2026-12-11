@@ -233,16 +233,16 @@ value. These are explicit project policies, not hardware latch claims. The
 selected HBlank event is 1006 cycles after line start; it is classed as a
 reference candidate and project-selected policy, linked to
 [`disp-hblank-flag-edge`](../registry/disputes.json), and remains disputed with
-hardware qualification `UNKNOWN`. See the [Phase 10 research](../.planning/phases/10-ppu-timing-and-first-pixels/10-RESEARCH.md)
-for the 1006/1007/1008 evidence limits.
+hardware qualification `UNKNOWN`. See the Phase 10 research in the private
+planning repository (`10-RESEARCH.md`) for the 1006/1007/1008 evidence limits.
 
 Playable 0 is a direct-start polling guest. It does not use a BIOS, audio,
 saves, host rendering, a physical controller, a display, or host-clock timing.
 Its generated content is marked `local-only`, and the manifest leaves
 redistribution `unknown`; do not commit or upload its bytes. G6 was accepted on
-2026-11-19 for the scoped original terminal demo; see the
-[evidence](../.planning/phases/10-ppu-timing-and-first-pixels/10-EVIDENCE.md)
-and [owner review packet](../.planning/phases/10-ppu-timing-and-first-pixels/10-OWNER-REVIEW.md).
+2026-11-19 for the scoped original terminal demo; see the Phase 10 evidence
+ledger and owner review packet in the private planning repository
+(`10-EVIDENCE.md`, `10-OWNER-REVIEW.md`).
 The acceptance covers the visible original diagnostic scenario only and makes
 no accuracy, rights, retail-compatibility, or hardware decision.
 G4 BIOS-stub approval, G8 third-party fixture terms, hosted full-current-input
@@ -322,8 +322,8 @@ context. All remain below the guest's roughly 59.7 Hz display cadence.
 The PTY checks validate actual marker colors and movement, independent button
 holds/releases, reset, malformed inputs, size/resize behavior, handled signals,
 and terminal restoration. The owner has recorded G6 acceptance for the original
-scoped terminal demo after completing the
-[concrete trial](../.planning/phases/10-ppu-timing-and-first-pixels/10-OWNER-REVIEW.md).
+scoped terminal demo after completing the concrete trial recorded in the private
+planning repository (`10-OWNER-REVIEW.md`).
 That acceptance does not expand what the automated checks establish. The guest
 stays project-authored, BIOS-free, and local-only; redistribution remains
 unknown and unapproved. This does not establish retail compatibility, hardware

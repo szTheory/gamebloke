@@ -506,7 +506,8 @@ the measured 3,072-byte guest image digest, mailbox PASS separately from the
 top-level unregistered-content stop, actual machine-cycle components, complete
 frame sample/completion epochs, six literal pixel expectations, serialized
 metadata, and raw-frame digest. The source-bound coverage map and local-only
-rights boundary are in the [Phase 15 evidence ledger](../.planning/phases/15-production-access-and-runner-evidence/15-EVIDENCE.md).
+rights boundary are in the Phase 15 evidence ledger in the private planning
+repository (`15-EVIDENCE.md`).
 That evidence and any physical hardware qualification are separate: it does not
 establish silicon accuracy, broad compatibility, or redistribution rights, and
 a repeatable frame digest alone remains a determinism observation.
@@ -574,8 +575,8 @@ The probe audit surfaced 11 rows, and all 11 remain unresolved. Five have catego
 labels: CPU-04 bank adjacency, empty User/System SPSR, and exception-entry ordering;
 RUN-01 unit-budget boundaries and uint64 precision. The other six are unclassified:
 CPU-03, CPU-05, PROF-03, RUN-02, RUN-03, and RUN-04. A category label does not resolve a
-row. The exact audit snapshot is retained in
-[04-PROBE-STATUS.json](../.planning/phases/04-cpu-execution-core-and-headless-runner/04-PROBE-STATUS.json).
+row. The exact audit snapshot is retained in the private planning repository
+(`04-PROBE-STATUS.json`).
 Concrete implementation tests do not silently resolve those taxonomy rows. Two descriptor-less project-policy items also remain flagged:
 rights-bearing/private inputs must not be repurposed and synthetic metadata grants no rights;
 result documents must not inflate hardware, BIOS, or compatibility claims. No checker or
