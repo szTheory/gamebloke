@@ -18,7 +18,9 @@
 #     counted: each rename carries an extra `R` name, so counting names would let
 #     renames pad a truncated listing up to the count;
 #   - every `F` and `R` path is under `.planning/` (a literal prefix followed by
-#     at least one character; `.planningx/a` and `.planning-evil/x` are not);
+#     at least one character; `.planningx/a` and `.planning-evil/x` are not) or
+#     is exactly `.planning`, the submodule gitlink that records a planning
+#     revision bump;
 #   - no `(listing failed)` line appears (the workflow adds it when the API
 #     call fails; it has no marker, so it counts as heavy);
 #   - the count is at most 3000 (the files API lists at most 3000).
@@ -57,7 +59,7 @@ while IFS= read -r line || [ -n "$line" ]; do
     *) path='' ;;
   esac
   case "$path" in
-    .planning/?*) ;;
+    .planning | .planning/?*) ;;
     *) other=$((other + 1)) ;;
   esac
 done

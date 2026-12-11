@@ -24,20 +24,21 @@ false 2 .planning/old.md>.planning/new.md|.planning/b.md
 true 2 .planning/a.md|src/version.c
 true 1 .planning/old.md>src/new.c
 true 1 src/old.c>.planning/new.md
+false 1 .planning
 true 1 .planningx/a.md
 true 1 .planning-evil/x
-true 1 .planning
+true 1 .planning/
+true 2 .planning|src/version.c
 true 1 -
-true 1 .planning/a.md|raw:(listing failed)
 true 3001 .planning/a.md|.planning/b.md|.planning/c.md
 true 5 .planning/a.md
-true 1 .planning/
 true 3 .planning/a.md|.planning/b.md
 true 3 .planning/o>.planning/n|.planning/b
 true 4 .planning/o>.planning/n|.planning/p>.planning/q
 true 1 raw:.planning/a.md
 true 1 raw:F
 true 1 raw:R .planning/a.md
+true 1 .planning/a.md|raw:(listing failed)
 TABLE
 )
 

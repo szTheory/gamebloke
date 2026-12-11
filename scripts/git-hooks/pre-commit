@@ -1,0 +1,8 @@
+#!/bin/sh
+# Keep the private planning submodule in sync with every parent commit: commit
+# anything pending inside .planning and stage the gitlink, so the parent commit
+# records the exact planning revision it was made with.
+set -eu
+root=$(git rev-parse --show-toplevel)
+[ -f "$root/scripts/planning-sync.sh" ] || exit 0
+exec sh "$root/scripts/planning-sync.sh"
