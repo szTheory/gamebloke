@@ -5,7 +5,7 @@ This is the first public prerelease: the core is functional for local,
 BIOS-free `.gba` content, but it is not yet a compatibility or accuracy claim.
 
 - **Core:** `gamebloke_libretro.so` (Linux x86_64), with `gamebloke_libretro.info`
-- **Release line:** `v0.2.3-alpha.1`
+- **Release line:** `v0.2.4-alpha.1`
 - **License:** Apache-2.0 (see `LICENSE`)
 
 ## Install (Steam Deck / ES-DE / RetroArch)
@@ -37,8 +37,8 @@ BIOS-free `.gba` content, but it is not yet a compatibility or accuracy claim.
 - No Nintendo BIOS is included or required; the core runs BIOS-free content.
 - No cartridge save/backup media, no save states, and no serialization.
 - The `agb-hle` path implements a bounded, specification-based service batch
-  (`CpuSet`, `CpuFastSet`, `Halt`, `IntrWait`, `VBlankIntrWait`, and an IRQ
-  trampoline). It is experimental and not BIOS-equivalent.
+  (`CpuSet`, `CpuFastSet`, `Halt`, `IntrWait`, `VBlankIntrWait`, an IRQ
+  trampoline, `Div`, and `Sqrt`). It is experimental and not BIOS-equivalent.
 - Performance is characterization-only. On the patched homebrew Arkanoid
   fixture the measured rate is roughly 20–24 guest FPS against a 59.7275 Hz
   derived cadence; there is no speed target or regression bar.

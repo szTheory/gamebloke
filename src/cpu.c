@@ -35,6 +35,12 @@
 #define GBL_HLE_DISPATCH_CYCLES UINT64_C(4)
 #define GBL_HLE_CYCLES_PER_HALFWORD UINT64_C(1)
 #define GBL_HLE_CYCLES_PER_WORD UINT64_C(2)
+/* Fixed project-selected costs for the arithmetic services. The hardware
+ * timings are data-dependent (Div ~69+ cycles, Sqrt 79-1213); these fixed
+ * values keep the HLE charge deterministic and are recorded as
+ * project-selected, not hardware timing. */
+#define GBL_HLE_DIV_CYCLES UINT64_C(69)
+#define GBL_HLE_SQRT_CYCLES UINT64_C(98)
 
 /* CpuSet control word (GBA BIOS Reference, secondary-source-qualified):
  * bits 0-20 unit count, bit 24 fixed-source fill, bit 26 32-bit units.
@@ -163,7 +169,9 @@ typedef enum gbl_hle_planner {
     GBL_HLE_PLANNER_HALT = 3,
     GBL_HLE_PLANNER_INTRWAIT = 4,
     GBL_HLE_PLANNER_VBLANKINTRWAIT = 5,
-    GBL_HLE_PLANNER_CPUFASTSET = 6
+    GBL_HLE_PLANNER_CPUFASTSET = 6,
+    GBL_HLE_PLANNER_DIV = 7,
+    GBL_HLE_PLANNER_SQRT = 8
 } gbl_hle_planner;
 
 #define GBL_HLE_PLANNER_none GBL_HLE_PLANNER_NONE
@@ -173,6 +181,8 @@ typedef enum gbl_hle_planner {
 #define GBL_HLE_PLANNER_intrwait GBL_HLE_PLANNER_INTRWAIT
 #define GBL_HLE_PLANNER_vblankintrwait GBL_HLE_PLANNER_VBLANKINTRWAIT
 #define GBL_HLE_PLANNER_cpufastset GBL_HLE_PLANNER_CPUFASTSET
+#define GBL_HLE_PLANNER_div GBL_HLE_PLANNER_DIV
+#define GBL_HLE_PLANNER_sqrt GBL_HLE_PLANNER_SQRT
 
 /* CpuSet plan: decoded control word plus the source/destination registers.
  * Filled at decode (plan) time so the guard and cycle policy are decided
@@ -2761,6 +2771,95 @@ static bool gbl_cpu_hle_plan_cpufastset(gbl_machine *machine,
  * normal sequential fetch retire the SWI. It reads no guest registers and
  * schedules no memory or register effects; the power-state transition happens
  * at commit time in gbl_cpu_hle_swi_execute_halt. */
+/* Integer floor square root (bit-by-bit), used by the Sqrt service. */
+static uint32_t gbl_hle_floor_sqrt(uint32_t value)
+{
+    uint32_t root = 0u;
+    uint32_t bit = UINT32_C(1) << 30;
+
+    while (bit > value) {
+        bit >>= 2;
+    }
+    while (bit != 0u) {
+        if (value >= root + bit) {
+            value -= root + bit;
+            root = (root >> 1) + bit;
+        } else {
+            root >>= 1;
+        }
+        bit >>= 2;
+    }
+    return root;
+}
+
+/* Plan Div (SWI 0x06). Inputs are signed; quotient truncates toward zero,
+ * the remainder sign follows the numerator, and r3 receives abs(quotient).
+ * r2 and caller flags are preserved. A zero divisor has no documented result
+ * (the hardware hangs for |numerator| >= 2), so it takes a named terminal
+ * stop instead of inventing a value. */
+static bool gbl_cpu_hle_plan_div(gbl_machine *machine, gbl_cpu_unit *unit)
+{
+    const gbl_cpu_state *cpu = &machine->cpu;
+    gbl_hle_plan *plan = &unit->hle_plan;
+    const int32_t numerator = (int32_t)gbl_cpu_read_register(
+        cpu, (uint8_t)0u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    const int32_t denominator = (int32_t)gbl_cpu_read_register(
+        cpu, (uint8_t)1u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    int32_t quotient;
+    int32_t remainder;
+    uint32_t magnitude;
+
+    plan->planner = GBL_HLE_PLANNER_DIV;
+    unit->hle_internal_cycles = GBL_HLE_DIV_CYCLES;
+    if (denominator == 0) {
+        unit->kind = GBL_CPU_UNIT_HLE_STOP;
+        unit->hle_stop_reason = GBL_CPU_STOP_HLE_DIV_ZERO;
+        return gbl_cpu_add_status_effect(unit, GBL_CPU_CPSR_Z,
+                                         GBL_CPU_CPSR_Z);
+    }
+    if (numerator == INT32_MIN && denominator == -1) {
+        /* The true quotient +2^31 is unrepresentable; the documented
+         * hardware result is 0x80000000 with remainder 0. */
+        quotient = INT32_MIN;
+        remainder = 0;
+    } else {
+        quotient = numerator / denominator;
+        remainder = numerator % denominator;
+    }
+    magnitude = quotient < 0 ? (uint32_t)(-(int64_t)quotient)
+                             : (uint32_t)quotient;
+    return gbl_cpu_add_literal_register_effect(unit, (uint8_t)0u, cpu->cpsr,
+                                               (uint32_t)quotient) &&
+           gbl_cpu_add_literal_register_effect(unit, (uint8_t)1u, cpu->cpsr,
+                                               (uint32_t)remainder) &&
+           gbl_cpu_add_literal_register_effect(unit, (uint8_t)3u, cpu->cpsr,
+                                               magnitude);
+}
+
+/* Plan Sqrt (SWI 0x08). Unsigned input; r0 receives floor(sqrt(r0)), and the
+ * observed caller-visible copies in r1 and r3 are recorded. r2 and caller
+ * flags are preserved. */
+static bool gbl_cpu_hle_plan_sqrt(gbl_machine *machine, gbl_cpu_unit *unit)
+{
+    const gbl_cpu_state *cpu = &machine->cpu;
+    gbl_hle_plan *plan = &unit->hle_plan;
+    const uint32_t value = gbl_cpu_read_register(
+        cpu, (uint8_t)0u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    const uint32_t root = gbl_hle_floor_sqrt(value);
+
+    plan->planner = GBL_HLE_PLANNER_SQRT;
+    unit->hle_internal_cycles = GBL_HLE_SQRT_CYCLES;
+    return gbl_cpu_add_literal_register_effect(unit, (uint8_t)0u, cpu->cpsr,
+                                               root) &&
+           gbl_cpu_add_literal_register_effect(unit, (uint8_t)1u, cpu->cpsr,
+                                               root) &&
+           gbl_cpu_add_literal_register_effect(unit, (uint8_t)3u, cpu->cpsr,
+                                               root);
+}
+
 static bool gbl_cpu_hle_plan_halt(gbl_machine *machine, gbl_cpu_unit *unit)
 {
     gbl_hle_plan *plan = &unit->hle_plan;
@@ -3188,6 +3287,32 @@ static bool gbl_cpu_dispatch_swi(gbl_machine *machine, gbl_cpu_unit *unit,
             }
             /* A tripped guard is planned as a terminal HLE stop with no
              * fetch. */
+            if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
+                !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
+                                                   thumb)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+            }
+            return true;
+        case GBL_HLE_PLANNER_DIV:
+            unit->kind = GBL_CPU_UNIT_HLE_SWI;
+            if (!gbl_cpu_hle_plan_div(machine, unit)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+                return true;
+            }
+            /* A zero-divisor refusal is planned as a terminal HLE stop with
+             * no fetch. */
+            if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
+                !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
+                                                   thumb)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+            }
+            return true;
+        case GBL_HLE_PLANNER_SQRT:
+            unit->kind = GBL_CPU_UNIT_HLE_SWI;
+            if (!gbl_cpu_hle_plan_sqrt(machine, unit)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+                return true;
+            }
             if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
                 !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
                                                    thumb)) {
@@ -4864,6 +4989,7 @@ static gbl_run_reason gbl_cpu_stop_result(gbl_cpu_stop_reason reason)
     case GBL_CPU_STOP_HLE_IRQ_HANDLER_UNALIGNED:
     case GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED:
     case GBL_CPU_STOP_HLE_IRQ_NESTED:
+    case GBL_CPU_STOP_HLE_DIV_ZERO:
         return GBL_RUN_REASON_GUEST_STOP;
     case GBL_CPU_STOP_NONE:
     case GBL_CPU_STOP_BUS_ERROR:
@@ -5855,6 +5981,11 @@ static bool gbl_cpu_hle_swi_execute(
                                                   time_preview);
     case GBL_HLE_PLANNER_HALT:
         return gbl_cpu_hle_swi_execute_halt(machine);
+    case GBL_HLE_PLANNER_DIV:
+    case GBL_HLE_PLANNER_SQRT:
+        /* Pure register services: the planner scheduled every effect and the
+         * fixed charge, so execution has no memory work to perform. */
+        return true;
     case GBL_HLE_PLANNER_INTRWAIT:
     case GBL_HLE_PLANNER_VBLANKINTRWAIT:
         return gbl_cpu_hle_swi_execute_intrwait(machine, unit);

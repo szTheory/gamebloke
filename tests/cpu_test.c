@@ -18623,6 +18623,153 @@ static bool hle_prepare_arm_cpuset(gbl_machine *machine,
            GBL_TIME_STATUS_OK;
 }
 
+static bool hle_prepare_arm_swi(gbl_machine *machine,
+                                uint8_t image[TEST_IMAGE_SIZE],
+                                uint32_t opcode, uint32_t service_mask,
+                                uint32_t r0, uint32_t r1, uint32_t cpsr)
+{
+    make_empty_image(image);
+    write_word(image, 0x00u, opcode);
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    if (!machine_load(machine, image)) {
+        return false;
+    }
+    prepare_arm_instruction(machine, opcode, cpsr);
+    machine->cpu.r0_7[0] = r0;
+    machine->cpu.r0_7[1] = r1;
+    machine->cpu.r0_7[2] = UINT32_C(0x12345678);
+    return gbl_machine_set_hle_services(machine, service_mask) ==
+           GBL_TIME_STATUS_OK;
+}
+
+static void test_hle_div_truncates_toward_zero(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_swi(
+        &machine, image, UINT32_C(0xEF060000), GBL_HLE_SERVICE_DIV,
+        UINT32_C(10), UINT32_C(3), TEST_CPSR_SYSTEM | TEST_CPSR_N);
+    test_case(prepared, "Div image prepares");
+    if (!prepared) {
+        return;
+    }
+    test_case(run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.internal_cycles == UINT64_C(69) &&
+                  machine.cpu.r0_7[0] == UINT32_C(3) &&
+                  machine.cpu.r0_7[1] == UINT32_C(1) &&
+                  machine.cpu.r0_7[3] == UINT32_C(3) &&
+                  machine.cpu.r0_7[2] == UINT32_C(0x12345678) &&
+                  (machine.cpu.cpsr & TEST_CPSR_N) == TEST_CPSR_N,
+              "Div returns q=3 r=1 r3=3, preserves r2/flags, charges 69");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_div_negative_remainder(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_swi(
+        &machine, image, UINT32_C(0xEF060000), GBL_HLE_SERVICE_DIV,
+        UINT32_C(0xFFFFFFF6), UINT32_C(3), TEST_CPSR_SYSTEM);
+    test_case(prepared, "negative Div image prepares");
+    if (!prepared) {
+        return;
+    }
+    test_case(run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  machine.cpu.r0_7[0] == UINT32_C(0xFFFFFFFD) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0xFFFFFFFF) &&
+                  machine.cpu.r0_7[3] == UINT32_C(3),
+              "Div truncates toward zero and keeps the numerator's remainder sign");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_div_int_min_by_minus_one(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_swi(
+        &machine, image, UINT32_C(0xEF060000), GBL_HLE_SERVICE_DIV,
+        UINT32_C(0x80000000), UINT32_C(0xFFFFFFFF), TEST_CPSR_SYSTEM);
+    test_case(prepared, "INT_MIN Div image prepares");
+    if (!prepared) {
+        return;
+    }
+    test_case(run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  machine.cpu.r0_7[0] == UINT32_C(0x80000000) &&
+                  machine.cpu.r0_7[1] == 0u &&
+                  machine.cpu.r0_7[3] == UINT32_C(0x80000000),
+              "INT_MIN / -1 returns the documented wrapped quotient");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_div_zero_stops(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_swi(
+        &machine, image, UINT32_C(0xEF060000), GBL_HLE_SERVICE_DIV,
+        UINT32_C(69), 0u, TEST_CPSR_SYSTEM);
+    test_case(prepared, "zero-divisor Div image prepares");
+    if (!prepared) {
+        return;
+    }
+    test_case(run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_HLE_DIV_ZERO &&
+                  machine.cpu.r0_7[0] == UINT32_C(69) &&
+                  machine.cpu.r0_7[1] == 0u,
+              "a zero divisor takes the named hle-div-zero stop");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_sqrt_floor(void)
+{
+    static const struct {
+        uint32_t input;
+        uint32_t root;
+    } cases[] = {
+        { UINT32_C(0), UINT32_C(0) },
+        { UINT32_C(1), UINT32_C(1) },
+        { UINT32_C(0x7FFFFFFF), UINT32_C(46340) },
+        { UINT32_C(0xFFFFFFFF), UINT32_C(0xFFFF) }
+    };
+    size_t index;
+
+    for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+        uint8_t image[TEST_IMAGE_SIZE];
+        gbl_machine machine = { 0 };
+        gbl_run_result result;
+        bool prepared;
+
+        prepared = hle_prepare_arm_swi(
+            &machine, image, UINT32_C(0xEF080000), GBL_HLE_SERVICE_SQRT,
+            cases[index].input, 0u, TEST_CPSR_SYSTEM);
+        test_case(prepared && run_units(&machine, UINT64_C(256), 1u, &result) &&
+                      result.internal_cycles == UINT64_C(98) &&
+                      machine.cpu.r0_7[0] == cases[index].root &&
+                      machine.cpu.r0_7[1] == cases[index].root &&
+                      machine.cpu.r0_7[3] == cases[index].root &&
+                      machine.cpu.r0_7[2] == UINT32_C(0x12345678),
+                  "Sqrt returns the floor root and the observed r1/r3 copies");
+        gbl_machine_dispose(&machine);
+    }
+}
+
 static void test_hle_cpuset_16bit_copy(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
@@ -21145,6 +21292,16 @@ static const cpu_test_function hle_wait_functions[] = {
     test_hle_wait_state_helpers
 };
 
+static const cpu_test_function hle_div_functions[] = {
+    test_hle_div_truncates_toward_zero,
+    test_hle_div_negative_remainder,
+    test_hle_div_int_min_by_minus_one,
+    test_hle_div_zero_stops
+};
+static const cpu_test_function hle_sqrt_functions[] = {
+    test_hle_sqrt_floor
+};
+
 static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("unit_boundaries", 66u, unit_boundaries_functions),
     CPU_TEST_GROUP("ppu.dma", 1u, ppu_dma_functions),
@@ -21208,6 +21365,8 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("hle.cpufastset", 41u, hle_cpufastset_functions),
     CPU_TEST_GROUP("hle.irq", 52u, hle_irq_functions),
     CPU_TEST_GROUP("hle.wait", 30u, hle_wait_functions),
+    CPU_TEST_GROUP("hle.div", 8u, hle_div_functions),
+    CPU_TEST_GROUP("hle.sqrt", 4u, hle_sqrt_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,

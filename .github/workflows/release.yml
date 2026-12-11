@@ -124,7 +124,7 @@ jobs:
           - No cartridge saves, save states, or serialization.
           - \`agb-hle\` is experimental: a bounded specification-based service
             batch (CpuSet, CpuFastSet, Halt, IntrWait, VBlankIntrWait, IRQ
-            trampoline), not BIOS-equivalent.
+            trampoline, Div, Sqrt), not BIOS-equivalent.
           - Performance is characterization-only (~20–24 guest FPS on the
             patched homebrew Arkanoid fixture against a 59.7275 Hz derived
             cadence); no speed target or regression bar.

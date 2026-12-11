@@ -78,6 +78,7 @@ static const char *gbl_retro_stop_name(gbl_cpu_stop_reason reason)
     case GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED: return "hle-irq-handler-unmapped";
     case GBL_CPU_STOP_HLE_IRQ_NESTED: return "hle-irq-nested";
     case GBL_CPU_STOP_HLE_CPUFASTSET_GUARD: return "hle-cpufastset-guard";
+    case GBL_CPU_STOP_HLE_DIV_ZERO: return "hle-div-zero";
     default: return "unknown";
     }
 }

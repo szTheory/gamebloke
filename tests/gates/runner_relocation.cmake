@@ -469,7 +469,7 @@ function(gbl_check_relocation_hle prefix out_ok out_reason out_detail)
   string(JSON case_id GET "${hle_json}" semantic case_id)
   if(NOT status STREQUAL "GUEST_STOP" OR
       NOT reason STREQUAL "unregistered-content" OR
-      NOT provider STREQUAL "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq" OR
+      NOT provider STREQUAL "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt" OR
       NOT semantic_state STREQUAL "pass" OR
       NOT case_id STREQUAL "4801")
     set(${out_ok} FALSE PARENT_SCOPE)
@@ -512,7 +512,7 @@ function(gbl_check_relocation_hle prefix out_ok out_reason out_detail)
   string(JSON cpufastset_case_id GET "${cpufastset_json}" semantic case_id)
   if(NOT cpufastset_run_status STREQUAL "GUEST_STOP" OR
       NOT cpufastset_reason STREQUAL "unregistered-content" OR
-      NOT cpufastset_provider STREQUAL "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq" OR
+      NOT cpufastset_provider STREQUAL "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt" OR
       NOT cpufastset_semantic_state STREQUAL "pass" OR
       NOT cpufastset_case_id STREQUAL "4802")
     set(${out_ok} FALSE PARENT_SCOPE)

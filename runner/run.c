@@ -12,7 +12,7 @@
 enum {
     GBL_RUNNER_MIN_ROM_BYTES = 0xC0u,
     GBL_RUNNER_ROM_SENTINEL_BYTES = 1u,
-    GBL_RUNNER_HLE_PROVIDER_MAX_TOKENS = 6u,
+    GBL_RUNNER_HLE_PROVIDER_MAX_TOKENS = 12u,
     GBL_RUNNER_HLE_PROVIDER_MAX_BYTES = 255u
 };
 
@@ -2010,6 +2010,9 @@ void gbl_runner_classify_guest_stop(gbl_runner_result *result,
             break;
         case GBL_CPU_STOP_HLE_IRQ_NESTED:
             name = "hle-irq-nested";
+            break;
+        case GBL_CPU_STOP_HLE_DIV_ZERO:
+            name = "hle-div-zero";
             break;
         case GBL_CPU_STOP_COPROCESSOR_NO_BIOS:
             name = "no-bios-coprocessor";
