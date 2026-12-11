@@ -768,7 +768,19 @@ RETRO_API void retro_run(void)
             goto deliver;
         }
         if (result.cycles == 0u) {
-            if (budget_slack >= UINT64_C(512)) {
+            /* A single HLE unit (for example a large CpuSet) can cost more
+             * than the rest of the frame budget. Grow the overrun allowance
+             * geometrically so the unit can finish instead of stalling the
+             * frame; the guest simply runs past the frame deadline, as on
+             * hardware. The cap bounds a pathological guest. */
+            if (budget_slack < UINT64_C(1) << 20) {
+                budget_slack = budget_slack * 2u + 1u;
+                if (budget_slack > (UINT64_C(1) << 20)) {
+                    budget_slack = UINT64_C(1) << 20;
+                }
+                continue;
+            }
+            {
                 gbl_retro_terminal_reported = true;
                 gbl_retro_message(RETRO_LOG_ERROR,
                     "Gamebloke CPU made no progress at the frame deadline"
@@ -786,7 +798,6 @@ RETRO_API void retro_run(void)
                         : 0u);
                 goto deliver;
             }
-            ++budget_slack;
         }
     }
     if (gbl_retro_next_deadline <= UINT64_MAX - GBL_PPU_FRAME_CYCLES) {

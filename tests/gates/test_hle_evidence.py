@@ -30,9 +30,9 @@ AGB_HLE_PROFILE = REPO_ROOT / "profiles" / "agb-hle.json"
 SCHEMA = "gamebloke.hle-evidence/1"
 AGB_SHA256 = ("13173b1bd1df6daae9a21d1f6eda122f3214547ccd47eb04b6afe0fd500fd12d")
 AGB_VERSION = 16
-AGB_HLE_VERSION = 4
+AGB_HLE_VERSION = 5
 AGB_HLE_CONTRACT_VERSION = 16
-AGB_HLE_PROVIDER = "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram"
+AGB_HLE_PROVIDER = "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset"
 EXPECTED_PROFILE = "agb-hle"
 EXPECTED_FIXTURE_GENERATOR = "tests/fixtures/instruction_image.c"
 EXPECTED_FIXTURE_ARTIFACT = "generated/fixtures/owned-hle-cpuset.gba"
@@ -325,7 +325,7 @@ class HleEvidenceTests(unittest.TestCase):
         agb_hle = edit(
             agb_hle,
             '"bios_provider": "hle:cpuset,cpufastset,halt,intrwait,'
-            'vblankintrwait,irq,div,sqrt,lz77uncompvram"',
+            'vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset"',
             '"bios_provider": "none"')
         findings = check_evidence(manifest, ci, agb, agb_hle)
         self.assertTrue(any("agb_hle_profile: bios_provider" in finding

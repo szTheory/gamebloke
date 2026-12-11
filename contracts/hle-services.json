@@ -168,6 +168,26 @@
       "return": "the 24-bit decompressed size is header bits 8-31 (byte 0 is the type nibble and is not examined); flags are read MSB-first; literals copy one byte, back-references copy 3-18 bytes at distance 1-4096; output is written as halfwords, so a trailing odd byte is never written and a back-reference into the pending halfword reads stale destination memory; r0 advances past the compressed stream, r1 = destination + size + 4, r3 = 0, r2 and caller flags are preserved",
       "cycles": "fixed dispatch plus one per produced halfword, project-selected not hardware timing",
       "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "registerramreset",
+      "kind": "swi",
+      "swi": 1,
+      "encodings": {
+        "thumb": "DF01",
+        "arm": "EF010000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x01 RegisterRamReset"
+      ],
+      "parameters": {
+        "r0": "8-bit flag mask: 0x01 EWRAM, 0x02 IWRAM, 0x04 palette, 0x08 VRAM, 0x10 OAM, 0x20 SIO, 0x40 sound, 0x80 other I/O"
+      },
+      "return": "selected regions are zero-filled; IWRAM clears 0x7E00 bytes and preserves the top 0x200; DISPCNT is forced to 0x0080 unconditionally; bit 7 resets the display, DMA, timer, interrupt, and WAITCNT state; bit 6 resets the modeled audio state; SIO is not modeled; r0-r3 and caller flags are preserved",
+      "cycles": "fixed project-selected 204 internal cycles, not hardware timing",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
     }
   ]
 }

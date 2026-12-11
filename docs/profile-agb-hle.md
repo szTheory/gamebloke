@@ -15,11 +15,11 @@ Synchronized tables require both outer pipes on every row, the documented
 headers and separators, and a blank line or heading after the table (or end of
 document). Every Unmodeled ID must occur exactly once.
 
-profile_version: 4
+profile_version: 5
 contract_version: 16
 
 `profile_version` is the `agb-hle` lineage's own revision, starting at 1 and
-now at 4; `contract_version` names the shared capability-policy contract its
+now at 5; `contract_version` names the shared capability-policy contract its
 cloned v16 sections implement. Both are independent of the software package
 version.
 
@@ -42,12 +42,12 @@ running. No result may claim boot-ROM behavior.
 
 ## BIOS provider
 
-This profile declares `hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram`
+This profile declares `hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset`
 as its BIOS provider, so the claim names the authored HLE services instead of a
 BIOS. ARM and Thumb SWI dispatch, the `hle:cpuset` copy/fill, the
 `hle:cpufastset` copy/fill, the `hle:irq` trampoline, the Halt, IntrWait,
-and VBlankIntrWait wait services, the Div and Sqrt arithmetic services, and the LZ77UnCompVram
-decompression service are implemented under the opt-in `agb-hle` profile. The core dispatches only a registered service that is implemented,
+and VBlankIntrWait wait services, the Div and Sqrt arithmetic services, the LZ77UnCompVram
+decompression service, and RegisterRamReset are implemented under the opt-in `agb-hle` profile. The core dispatches only a registered service that is implemented,
 without fetching a BIOS vector or entering SVC mode.
 
 CpuFastSet uses its own planner rather than the CpuSet decode. It always
@@ -95,6 +95,12 @@ otherwise the service takes the named `hle-lz77-guard` stop and writes nothing.
 `r0` advances past the compressed stream, `r1 = destination + size + 4`,
 `r3 = 0`, and `r2` and caller flags are preserved.
 
+RegisterRamReset is a project-selected, specification-based reset service. The
+`r0` flag mask selects EWRAM, IWRAM (preserving the top 0x200), palette, VRAM,
+OAM, sound, and other I/O; DISPCNT is forced to 0x0080 unconditionally; bit 7
+resets the modeled display, DMA, timer, interrupt, and WAITCNT state. SIO is
+not modeled.
+
 The IRQ trampoline is implemented as a project-selected, secondary-source-qualified
 dispatcher. When the IRQ HLE bit is set and a boundary IRQ is accepted, it enters
 IRQ mode, saves the `{r0-r3,r12,lr}` frame on the IRQ stack, and dispatches the
@@ -104,7 +110,7 @@ change `IME` or `IE`, and does not install a default handler. The guest handler
 owns those effects, so this profile claims no Nintendo BIOS equivalence for the
 dispatcher.
 
-The runner accepts at most twelve provider tokens, so this v4 list is within
+The runner accepts at most twelve provider tokens, so this v5 list is within
 the run-time bound. The service identity is `secondary-source-qualified` and the
 cycle policy is project-selected, not hardware timing. The exact v14.0 evidence
 ceiling — one build/host for one owner-authorized local Golden Sun replay
@@ -123,7 +129,7 @@ forms are:
 
 For profile validation, every name inside an `hle:` list is checked against the
 closed registry in `contracts/hle-services.json`; this profile's `hle.services`
-list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `div`, `sqrt`, `lz77uncompvram`.
+list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `div`, `sqrt`, `lz77uncompvram`, `registerramreset`.
 Each name's SWI identity and evidence ceiling live in that registry. The grammar
 alone still accepts any `[A-Za-z0-9_]+` name. Older milestone labels for BIOS
 options are not accepted.

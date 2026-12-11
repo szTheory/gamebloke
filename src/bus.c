@@ -1110,7 +1110,12 @@ gbl_dma_status gbl_bus_dma_transfer_unit(
          destination_region != GBL_BUS_REGION_IWRAM &&
          destination_region != GBL_BUS_REGION_PRAM &&
          destination_region != GBL_BUS_REGION_VRAM &&
-         destination_region != GBL_BUS_REGION_OAM) ||
+         destination_region != GBL_BUS_REGION_OAM &&
+         (destination_region != GBL_BUS_REGION_IO ||
+          !((destination_address >= UINT32_C(0x04000000) &&
+             destination_address <= UINT32_C(0x04000056)) ||
+            (destination_address >= UINT32_C(0x04000060) &&
+             destination_address <= UINT32_C(0x040000A8))))) ||
         !gbl_bus_quote(machine, source_address, GBL_BUS_DIRECTION_READ,
                        width, source_sequence, GBL_BUS_ROLE_DATA,
                        &source_cost) ||

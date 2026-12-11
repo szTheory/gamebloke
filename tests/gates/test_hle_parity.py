@@ -77,6 +77,7 @@ MASK_BITS = {
     "div": 6,
     "sqrt": 7,
     "lz77uncompvram": 8,
+    "registerramreset": 9,
 }
 # Explicit planner-tag mapping: `cpuset`, `cpufastset`, `irq`, `halt`,
 # `intrwait`, and `vblankintrwait` are implemented planners; every other
@@ -93,6 +94,7 @@ PLANNERS = {
     "div": "div",
     "sqrt": "sqrt",
     "lz77uncompvram": "lz77",
+    "registerramreset": "registerramreset",
 }
 NONE_PLANNER = "none"
 
