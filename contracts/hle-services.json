@@ -105,6 +105,47 @@
       "zero_handler_policy": "no-handler-installed-named-stop; never jump to 0x0",
       "return": "an accepted boundary IRQ enters IRQ mode and saves {r0-r3,r12,lr} (24 bytes) at SP_irq minus 24; the trampoline reads the handler word at 0x03007FFC, forces ARM state by ignoring bit 0, and rejects a zero, BIOS, I/O, unaligned, or unmapped handler with a distinct named terminal stop, never a jump to 0x0; the handler returns through the readable sentinel 0x03007FF4, and both the sentinel and the sentinel minus 4 are intercepted for BX LR, POP {pc}, LDMFD sp!, {...,pc}, and SUBS PC, LR, #4; a nested entry is refused with a named stop",
       "evidence_ceiling": "project-selected trampoline contract; secondary-source-qualified dispatcher identity; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "div",
+      "kind": "swi",
+      "swi": 6,
+      "encodings": {
+        "thumb": "DF06",
+        "arm": "EF060000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x06 Div"
+      ],
+      "parameters": {
+        "r0": "signed numerator",
+        "r1": "signed denominator"
+      },
+      "return": "r0 = quotient truncated toward zero; r1 = remainder with the numerator's sign; r3 = abs(quotient); r2 and caller flags are preserved; a zero denominator has no documented result (the hardware hangs for |numerator| >= 2) and takes a named hle-div-zero terminal stop; the INT_MIN / -1 case returns r0 = 0x80000000, r1 = 0, r3 = 0x80000000",
+      "cycles": "fixed project-selected 69 internal cycles, not hardware timing",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "sqrt",
+      "kind": "swi",
+      "swi": 8,
+      "encodings": {
+        "thumb": "DF08",
+        "arm": "EF080000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x08 Sqrt"
+      ],
+      "parameters": {
+        "r0": "unsigned radicand"
+      },
+      "return": "r0 = floor(sqrt(r0)) in 0..0xFFFF; the observed caller-visible copies r1 = r0 and r3 = r0 are recorded; r2 and caller flags are preserved",
+      "cycles": "fixed project-selected 98 internal cycles, not hardware timing",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
     }
   ]
 }

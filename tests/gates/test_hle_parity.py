@@ -74,6 +74,8 @@ MASK_BITS = {
     "intrwait": 3,
     "vblankintrwait": 4,
     "irq": 5,
+    "div": 6,
+    "sqrt": 7,
 }
 # Explicit planner-tag mapping: `cpuset`, `cpufastset`, `irq`, `halt`,
 # `intrwait`, and `vblankintrwait` are implemented planners; every other
@@ -87,6 +89,8 @@ PLANNERS = {
     "halt": "halt",
     "intrwait": "intrwait",
     "vblankintrwait": "vblankintrwait",
+    "div": "div",
+    "sqrt": "sqrt",
 }
 NONE_PLANNER = "none"
 

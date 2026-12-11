@@ -15,11 +15,11 @@ Synchronized tables require both outer pipes on every row, the documented
 headers and separators, and a blank line or heading after the table (or end of
 document). Every Unmodeled ID must occur exactly once.
 
-profile_version: 2
+profile_version: 3
 contract_version: 16
 
 `profile_version` is the `agb-hle` lineage's own revision, starting at 1 and
-now at 2; `contract_version` names the shared capability-policy contract its
+now at 3; `contract_version` names the shared capability-policy contract its
 cloned v16 sections implement. Both are independent of the software package
 version.
 
@@ -42,12 +42,12 @@ running. No result may claim boot-ROM behavior.
 
 ## BIOS provider
 
-This profile declares `hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq`
+This profile declares `hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt`
 as its BIOS provider, so the claim names the authored HLE services instead of a
 BIOS. ARM and Thumb SWI dispatch, the `hle:cpuset` copy/fill, the
-`hle:cpufastset` copy/fill, the `hle:irq` trampoline, and the Halt, IntrWait,
-and VBlankIntrWait wait services are implemented under the opt-in `agb-hle`
-profile. The core dispatches only a registered service that is implemented,
+`hle:cpufastset` copy/fill, the `hle:irq` trampoline, the Halt, IntrWait,
+and VBlankIntrWait wait services, and the Div and Sqrt arithmetic services are
+implemented under the opt-in `agb-hle` profile. The core dispatches only a registered service that is implemented,
 without fetching a BIOS vector or entering SVC mode.
 
 CpuFastSet uses its own planner rather than the CpuSet decode. It always
@@ -74,6 +74,16 @@ clear matched bits on return; a masked wait ends in the bounded cycle-budget
 wait timeout. VBlankIntrWait is IntrWait(1, 1). These rules describe the
 authored HLE behavior and claim no Nintendo BIOS equivalence.
 
+Div and Sqrt are project-selected, specification-based arithmetic services.
+Div reads signed `r0` and `r1`, returns the quotient truncated toward zero in
+`r0`, the remainder with the numerator's sign in `r1`, and `abs(quotient)` in
+`r3`; `r2` and caller flags are preserved. A zero divisor has no documented
+result (the hardware hangs for `|numerator| >= 2`), so it takes the named
+`hle-div-zero` terminal stop instead of inventing a value. Sqrt reads an
+unsigned `r0` and returns `floor(sqrt(r0))` in `r0`, with the observed
+caller-visible copies in `r1` and `r3`; `r2` and caller flags are preserved.
+Both charge fixed project-selected internal cycles, not hardware timing.
+
 The IRQ trampoline is implemented as a project-selected, secondary-source-qualified
 dispatcher. When the IRQ HLE bit is set and a boundary IRQ is accepted, it enters
 IRQ mode, saves the `{r0-r3,r12,lr}` frame on the IRQ stack, and dispatches the
@@ -83,8 +93,8 @@ change `IME` or `IE`, and does not install a default handler. The guest handler
 owns those effects, so this profile claims no Nintendo BIOS equivalence for the
 dispatcher.
 
-The runner accepts at most six provider tokens, so this v2 list is at the
-run-time bound. The service identity is `secondary-source-qualified` and the
+The runner accepts at most twelve provider tokens, so this v3 list is within
+the run-time bound. The service identity is `secondary-source-qualified` and the
 cycle policy is project-selected, not hardware timing. The exact v14.0 evidence
 ceiling — one build/host for one owner-authorized local Golden Sun replay
 advanced past SWI 0x0B, with no Nintendo BIOS equivalence, compatibility,
@@ -102,7 +112,7 @@ forms are:
 
 For profile validation, every name inside an `hle:` list is checked against the
 closed registry in `contracts/hle-services.json`; this profile's `hle.services`
-list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`.
+list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `div`, `sqrt`.
 Each name's SWI identity and evidence ceiling live in that registry. The grammar
 alone still accepts any `[A-Za-z0-9_]+` name. Older milestone labels for BIOS
 options are not accepted.
