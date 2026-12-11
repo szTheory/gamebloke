@@ -38,7 +38,7 @@ int main(void)
     gbl_allocator allocator = { NULL, test_allocate, test_release };
 
     CHECK(gbl_version() != NULL);
-    CHECK_STREQ(gbl_version(), "0.2.7");
+    CHECK_STREQ(gbl_version(), "0.2.8");
     CHECK(gbl_machine_init(&machine, &allocator) == GBL_BUS_STATUS_OK);
     CHECK(machine.initialized);
     CHECK(machine.master_cycles == 0u);

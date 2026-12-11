@@ -172,7 +172,8 @@ typedef enum gbl_hle_planner {
     GBL_HLE_PLANNER_CPUFASTSET = 6,
     GBL_HLE_PLANNER_DIV = 7,
     GBL_HLE_PLANNER_SQRT = 8,
-    GBL_HLE_PLANNER_LZ77 = 9
+    GBL_HLE_PLANNER_LZ77 = 9,
+    GBL_HLE_PLANNER_REGISTERRAMRESET = 10
 } gbl_hle_planner;
 
 #define GBL_HLE_PLANNER_none GBL_HLE_PLANNER_NONE
@@ -185,6 +186,7 @@ typedef enum gbl_hle_planner {
 #define GBL_HLE_PLANNER_div GBL_HLE_PLANNER_DIV
 #define GBL_HLE_PLANNER_sqrt GBL_HLE_PLANNER_SQRT
 #define GBL_HLE_PLANNER_lz77 GBL_HLE_PLANNER_LZ77
+#define GBL_HLE_PLANNER_registerramreset GBL_HLE_PLANNER_REGISTERRAMRESET
 
 /* CpuSet plan: decoded control word plus the source/destination registers.
  * Filled at decode (plan) time so the guard and cycle policy are decided
@@ -3012,6 +3014,73 @@ static bool gbl_cpu_hle_plan_lz77(gbl_machine *machine, gbl_cpu_unit *unit)
                                                0u);
 }
 
+static void gbl_cpu_zero_region(void *pointer, size_t bytes)
+{
+    unsigned char *target = pointer;
+    size_t index;
+
+    for (index = 0u; index < bytes; ++index) {
+        target[index] = 0u;
+    }
+}
+
+/* Plan RegisterRamReset (SWI 0x01). The r0 flag mask selects the cleared
+ * regions and I/O groups; the charge is a fixed project-selected cost. */
+static bool gbl_cpu_hle_plan_registerramreset(gbl_machine *machine,
+                                              gbl_cpu_unit *unit)
+{
+    const gbl_cpu_state *cpu = &machine->cpu;
+    gbl_hle_plan *plan = &unit->hle_plan;
+
+    plan->planner = GBL_HLE_PLANNER_REGISTERRAMRESET;
+    plan->count = gbl_cpu_read_register(cpu, (uint8_t)0u,
+                                        unit->instruction_address,
+                                        GBL_CPU_PC_READ_NORMAL);
+    unit->hle_internal_cycles = GBL_HLE_DISPATCH_CYCLES + UINT64_C(200);
+    /* The unconditional forced blank and the bit-7 system resets are normal
+     * bus writes, so the time preview and canonical state agree. */
+    if (!gbl_cpu_add_data_write_slot(unit, UINT32_C(0x04000000), 2u,
+                                     UINT32_C(0x0080))) {
+        return false;
+    }
+    if ((plan->count & UINT32_C(0x80)) != 0u) {
+        if (!gbl_cpu_add_data_write_slot(unit, UINT32_C(0x04000200), 2u, 0u) ||
+            !gbl_cpu_add_data_write_slot(unit, UINT32_C(0x04000202), 2u, 0u) ||
+            !gbl_cpu_add_data_write_slot(unit, UINT32_C(0x04000204), 2u, 0u) ||
+            !gbl_cpu_add_data_write_slot(unit, UINT32_C(0x04000208), 2u, 0u)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Execute RegisterRamReset: clear the selected regions, force the display
+ * blank, and reset the selected I/O groups. SIO is not modeled. */
+static bool gbl_cpu_hle_swi_execute_registerramreset(gbl_machine *machine,
+                                                     const gbl_cpu_unit *unit)
+{
+    const uint32_t flags = unit->hle_plan.count;
+
+    if ((flags & UINT32_C(0x01)) != 0u) {
+        gbl_cpu_zero_region(machine->ewram, sizeof machine->ewram);
+    }
+    if ((flags & UINT32_C(0x02)) != 0u) {
+        gbl_cpu_zero_region(machine->iwram, sizeof machine->iwram - UINT32_C(0x200));
+    }
+    if ((flags & UINT32_C(0x04)) != 0u) {
+        gbl_cpu_zero_region(machine->pram, sizeof machine->pram);
+    }
+    if ((flags & UINT32_C(0x08)) != 0u) {
+        gbl_cpu_zero_region(machine->vram, sizeof machine->vram);
+    }
+    if ((flags & UINT32_C(0x10)) != 0u) {
+        gbl_cpu_zero_region(machine->oam, sizeof machine->oam);
+    }
+    /* The I/O resets are scheduled as bus writes by the planner; only the
+     * region clears happen here. */
+    return true;
+}
+
 static bool gbl_cpu_hle_plan_halt(gbl_machine *machine, gbl_cpu_unit *unit)
 {
     gbl_hle_plan *plan = &unit->hle_plan;
@@ -3474,6 +3543,18 @@ static bool gbl_cpu_dispatch_swi(gbl_machine *machine, gbl_cpu_unit *unit,
         case GBL_HLE_PLANNER_LZ77:
             unit->kind = GBL_CPU_UNIT_HLE_SWI;
             if (!gbl_cpu_hle_plan_lz77(machine, unit)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+                return true;
+            }
+            if (unit->kind == GBL_CPU_UNIT_HLE_SWI &&
+                !gbl_cpu_schedule_sequential_fetch(unit, next_fetch_address,
+                                                   thumb)) {
+                unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
+            }
+            return true;
+        case GBL_HLE_PLANNER_REGISTERRAMRESET:
+            unit->kind = GBL_CPU_UNIT_HLE_SWI;
+            if (!gbl_cpu_hle_plan_registerramreset(machine, unit)) {
                 unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
                 return true;
             }
@@ -6312,6 +6393,8 @@ static bool gbl_cpu_hle_swi_execute(
         return true;
     case GBL_HLE_PLANNER_LZ77:
         return gbl_cpu_hle_swi_execute_lz77(machine, unit, time_preview);
+    case GBL_HLE_PLANNER_REGISTERRAMRESET:
+        return gbl_cpu_hle_swi_execute_registerramreset(machine, unit);
     case GBL_HLE_PLANNER_INTRWAIT:
     case GBL_HLE_PLANNER_VBLANKINTRWAIT:
         return gbl_cpu_hle_swi_execute_intrwait(machine, unit);

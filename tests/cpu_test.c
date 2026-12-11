@@ -18915,6 +18915,103 @@ static void test_hle_lz77_pending_halfword_is_stale(void)
     gbl_machine_dispose(&machine);
 }
 
+static bool hle_prepare_arm_rrr(gbl_machine *machine,
+                                uint8_t image[TEST_IMAGE_SIZE],
+                                uint32_t flags)
+{
+    return hle_prepare_arm_swi(machine, image, UINT32_C(0xEF010000),
+                               GBL_HLE_SERVICE_REGISTERRAMRESET, flags, 0u,
+                               TEST_CPSR_SYSTEM);
+}
+
+static void test_hle_rrr_clears_selected_regions(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_rrr(&machine, image, UINT32_C(0x01));
+    test_case(prepared, "RegisterRamReset EWRAM image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.ewram[0x10u] = 0xA5u;
+    machine.iwram[0x10u] = 0x5Au;
+    machine.dispcnt = 0u;
+    test_case(run_units(&machine, UINT64_C(512), 1u, &result) &&
+                  machine.ewram[0x10u] == 0u &&
+                  machine.iwram[0x10u] == 0x5Au &&
+                  machine.dispcnt == UINT16_C(0x0080),
+              "RegisterRamReset clears only the selected region and forces blank");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_rrr_preserves_iwram_top(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_rrr(&machine, image, UINT32_C(0x02));
+    test_case(prepared, "RegisterRamReset IWRAM image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.iwram[0x10u] = 0xA5u;
+    machine.iwram[GBL_IWRAM_SIZE - 1u] = 0x5Au;
+    test_case(run_units(&machine, UINT64_C(512), 1u, &result) &&
+                  machine.iwram[0x10u] == 0u &&
+                  machine.iwram[GBL_IWRAM_SIZE - 1u] == 0x5Au,
+              "RegisterRamReset preserves the top 0x200 bytes of IWRAM");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_rrr_resets_io_state(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_rrr(&machine, image, UINT32_C(0x80));
+    test_case(prepared, "RegisterRamReset I/O image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.interrupt_enable = UINT16_C(0x0001);
+    machine.interrupt_master_enable = 1u;
+    machine.waitcnt = UINT16_C(0x4317);
+    test_case(run_units(&machine, UINT64_C(512), 1u, &result) &&
+                  machine.interrupt_enable == 0u &&
+                  machine.interrupt_master_enable == 0u &&
+                  machine.waitcnt == 0u &&
+                  machine.dispcnt == UINT16_C(0x0080),
+              "RegisterRamReset bit 7 resets the modeled I/O state");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_rrr_zero_flags_only_blanks(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool prepared;
+
+    prepared = hle_prepare_arm_rrr(&machine, image, 0u);
+    test_case(prepared, "RegisterRamReset zero-flag image prepares");
+    if (!prepared) {
+        return;
+    }
+    machine.ewram[0x10u] = 0xA5u;
+    test_case(run_units(&machine, UINT64_C(512), 1u, &result) &&
+                  machine.ewram[0x10u] == 0xA5u &&
+                  machine.dispcnt == UINT16_C(0x0080),
+              "RegisterRamReset with zero flags only forces the display blank");
+    gbl_machine_dispose(&machine);
+}
+
 static void test_hle_cpuset_16bit_copy(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
@@ -21446,6 +21543,12 @@ static const cpu_test_function hle_div_functions[] = {
 static const cpu_test_function hle_sqrt_functions[] = {
     test_hle_sqrt_floor
 };
+static const cpu_test_function hle_rrr_functions[] = {
+    test_hle_rrr_clears_selected_regions,
+    test_hle_rrr_preserves_iwram_top,
+    test_hle_rrr_resets_io_state,
+    test_hle_rrr_zero_flags_only_blanks
+};
 static const cpu_test_function hle_lz77_functions[] = {
     test_hle_lz77_literals,
     test_hle_lz77_back_reference,
@@ -21520,6 +21623,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("hle.div", 8u, hle_div_functions),
     CPU_TEST_GROUP("hle.sqrt", 4u, hle_sqrt_functions),
     CPU_TEST_GROUP("hle.lz77", 10u, hle_lz77_functions),
+    CPU_TEST_GROUP("hle.rrr", 8u, hle_rrr_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
