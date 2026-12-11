@@ -46,6 +46,7 @@ ci.actions.nc.no_version_comment ci,control
 ci.actions.nc.unpinned ci,control
 ci.actions.pinned ci,gate
 ci.classify.cases ci,unit
+ci.planning.submodule gate,hygiene
 ci.repo_settings.nc.no_ci_required_run ci,control
 ci.repo_settings.nc.ruleset_drift ci,control
 ci.repo_settings.nc.ruleset_missing ci,control

@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional
 
 import phase44_testutil as testutil
 import phase44_trace as trace
+import planning_guard
 import test_phase44_container as _container_tests
 
 ARM_SHA = "0c1fd1f1ea4d8cc99524a4ec2c318144eb3aeb9c841af22bb942a146341eb724"
@@ -1454,6 +1455,7 @@ class TrackedRecordTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        planning_guard.require_planning()
         cls.text = locate_tracked_record(REPO / ".planning").read_text(encoding="utf-8")
         head = cls.text.split("\n---\n")[0].split("\n")
         cls.fields = dict(line.split(": ", 1) for line in head if ": " in line)
@@ -1565,6 +1567,7 @@ class TrackedOptionsTests(RefusalCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        planning_guard.require_planning()
         planning = REPO / ".planning"
         cls.record = locate_tracked(planning, PHASE44_RECORD).read_text(encoding="utf-8")
         cls.note = locate_tracked(planning, PHASE44_OPTIONS).read_text(encoding="utf-8")
@@ -1701,6 +1704,7 @@ class DocsTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        planning_guard.require_planning()
         cls.section = docs_section((REPO / DOCS_FILE).read_text(encoding="utf-8"))
         record = locate_tracked(REPO / ".planning", PHASE44_RECORD).read_text(encoding="utf-8")
         cls.header = trace.parse_record(record)[0]

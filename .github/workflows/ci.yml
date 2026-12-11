@@ -29,9 +29,10 @@ concurrency:
 
 jobs:
   # heavy=false only for a pull request whose every changed path, old and new
-  # name, is under .planning/; then the heavy jobs are skipped. The listing is
-  # one `F <path>` line per changed file plus `R <old path>` for a rename, so the
-  # classifier can count files rather than names.
+  # name, is under .planning/ or is the .planning submodule gitlink; then the
+  # heavy jobs are skipped. The listing is one `F <path>` line per changed file
+  # plus `R <old path>` for a rename, so the classifier can count files rather
+  # than names.
   changes:
     runs-on: ubuntu-26.04
     timeout-minutes: 3  # 2 x slowest of runs 42737527955#1,42737527955#2 (5s)
@@ -61,7 +62,9 @@ jobs:
               --jq '.[] | "F " + .filename, (if .previous_filename then "R " + .previous_filename else empty end)' || echo '(listing failed)'; } |
             sh scripts/classify-changes.sh "$CHANGED_FILES" | tee -a "$GITHUB_OUTPUT"
 
-  # Always runs: .planning/ is public prose where a home path can leak.
+  # Always runs: every public tracked file is scanned for credential shapes,
+  # personal addresses, and home paths. The private planning submodule is not
+  # fetched here, so planning prose never reaches a public runner.
   hygiene:
     runs-on: ubuntu-26.04
     timeout-minutes: 3  # 2 x slowest of runs 42737527955#1,42737527955#2 (8s)

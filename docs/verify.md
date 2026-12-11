@@ -167,8 +167,8 @@ enough to save iteration time; it does not replace host-specific or hosted evide
 each CI or release run, inspect measured setup, configure, build, test, packaging, and
 artifact time for duplicate work or safe preflight checks, while keeping required coverage
 and negative controls. Keep emulator throughput separate from pipeline time. For Docker
-resource naming/cleanup and the owner publication gate, see the
-[project iteration policy](../.planning/PROJECT.md#verification-and-iteration-policy).
+resource naming/cleanup and the owner publication gate, see the project
+iteration policy in the private planning repository (`PROJECT.md`).
 
 ## Local jsmolka CPU suites
 
@@ -777,7 +777,8 @@ timer control times out with `timer0-overflow-timeout`; neither result proves
 CPU IRQ exception entry or broad compatibility.
 
 The full-workflow evidence, including actual totals and allowed skips, is
-recorded in [Phase 7 evidence](../.planning/phases/07-time-authority-and-timer-0-polling-proof/07-EVIDENCE.md).
+recorded in the Phase 7 evidence ledger in the private planning repository
+(`07-EVIDENCE.md`).
 The `DIAG-04` ARM/Thumb evidence gap and `DET-02` hosted-x64 evidence gap remain
 open carryovers. Hardware timing edges `TIME-01` and `BUS-06` remain
 unclassified. The six prohibition judgments were individually accepted after source/evidence review; hardware-edge classification and Phase 6 carryovers remain open.

@@ -19,6 +19,12 @@ from pathlib import Path
 
 import phase54_replay as replay
 
+import planning_guard
+
+
+def setUpModule() -> None:
+    planning_guard.require_planning()
+
 REPLAY_PATH = replay.DEFAULT_REPLAY_PATH
 
 # Every fixed value and every observed key must fail for its own reason when

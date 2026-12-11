@@ -14,6 +14,12 @@ from pathlib import Path
 
 import phase45_records as records
 
+import planning_guard
+
+
+def setUpModule() -> None:
+    planning_guard.require_planning()
+
 RECORDS_DIR = records.DEFAULT_RECORDS_DIR
 
 

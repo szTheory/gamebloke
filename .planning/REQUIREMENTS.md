@@ -1,1 +1,0 @@
-workstreams/bios-less-service-path/REQUIREMENTS.md

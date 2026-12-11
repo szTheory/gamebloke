@@ -28,6 +28,7 @@ from unittest import mock
 
 import phase41_measure as measure
 import phase43_profile as profile
+import planning_guard
 
 GATES = Path(__file__).resolve().parent
 REPO = GATES.parents[1]
@@ -2537,6 +2538,7 @@ class LocateDecisionTests(unittest.TestCase):
             locate_tracked_decision(differing)
 
     def test_the_real_tree_resolves_to_the_phase_directory(self):
+        planning_guard.require_planning()
         self.assertEqual(locate_tracked_decision(REPO / ".planning"),
                          REPO / ".planning" / PHASE43_DECISION)
 
@@ -2546,6 +2548,7 @@ class TrackedDecisionTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        planning_guard.require_planning()
         cls.text = locate_tracked_decision(REPO / ".planning").read_text()
 
     def refused(self, code: str, text: str) -> None:
@@ -2616,6 +2619,7 @@ class DocsTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        planning_guard.require_planning()
         text = (REPO / "docs/verification.md").read_text()
         cls.section = cls.extract(text)
         record = locate_tracked_decision(REPO / ".planning").read_text()

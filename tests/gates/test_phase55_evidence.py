@@ -18,6 +18,12 @@ from pathlib import Path
 
 import phase55_evidence as gate
 
+import planning_guard
+
+
+def setUpModule() -> None:
+    planning_guard.require_planning()
+
 RECORD_PATH = gate.DEFAULT_RECORD_PATH
 PROFILE_PATH = gate.DEFAULT_PROFILE_PATH
 REPROFILE_PATH = gate.DEFAULT_REPROFILE_PATH

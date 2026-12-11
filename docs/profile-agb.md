@@ -405,7 +405,8 @@ visibility disputes remain open.
 Phase 15 binds this matrix to real CPU instructions and DMA transfers, with
 before/on/after sampled-row observations and a production-runner scene. The
 source selectors, exercised cells, measured guest receipt, and remaining
-hardware limits are listed in the [Phase 15 evidence ledger](../.planning/phases/15-production-access-and-runner-evidence/15-EVIDENCE.md).
+hardware limits are listed in the Phase 15 evidence ledger in the private
+planning repository (`15-EVIDENCE.md`).
 
 ## Timing model scope
 

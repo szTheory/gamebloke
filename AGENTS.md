@@ -6,6 +6,11 @@ Resume from `.planning/STATE.md` and `.planning/ROADMAP.md`. Read
 `.planning/bootstrap/START-HERE.md` before changing planning state. Use the
 installed OpenGSD workflows to create and validate the current planning files.
 
+`.planning/` is a private git submodule; see `docs/planning-repository.md`.
+Owner-specific material (library inventory, saves, captures, machine notes)
+belongs in `.planning/local/`, which the planning repository ignores, or
+outside both repositories — never in a tracked file.
+
 The owner selected **Gamebloke** as the working name for a Game Boy Advance
 emulator. A small old project uses the same name for a handheld Apple IIe
 emulator; the owner has reviewed it and accepts reusing the name because it has

@@ -18,6 +18,12 @@ from pathlib import Path
 
 import phase54_owner_session as owner
 
+import planning_guard
+
+
+def setUpModule() -> None:
+    planning_guard.require_planning()
+
 RECORD_PATH = owner.DEFAULT_RECORD_PATH
 
 

@@ -1,8 +1,0 @@
-{
-  "session_id": "01a24253-d612-7702-9cf8-a168773d7eae",
-  "role": null,
-  "role_id": null,
-  "stopped_at": "Paused at Phase 37 Plan 02 task 2: canonical route passed; PERF-04/05 pending after CTest refusals; preserve no-retry stops.",
-  "last_session": "2026-12-05T03:48:02.797Z",
-  "resume_file": null
-}

@@ -17,6 +17,12 @@ from pathlib import Path
 
 import phase48_replay as replay
 
+import planning_guard
+
+
+def setUpModule() -> None:
+    planning_guard.require_planning()
+
 REPLAY_PATH = replay.DEFAULT_REPLAY_PATH
 
 
