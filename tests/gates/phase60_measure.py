@@ -425,6 +425,9 @@ def baseline_command(args: argparse.Namespace) -> int:
     if cache.get("CMAKE_BUILD_TYPE") != "Release":
         refuse("build-not-release", "CMAKE_BUILD_TYPE is %r" %
                cache.get("CMAKE_BUILD_TYPE"))
+    for key in ("CMAKE_C_FLAGS", "CMAKE_C_FLAGS_RELEASE"):
+        if key not in cache:
+            refuse("build-missing", "%s is not set in the build cache" % key)
     compiler_id, compiler_version = compiler_identity(
         cache.get("CMAKE_C_COMPILER", ""))
     fixture_data = read_regular(fixture, 16_000_000, "fixture")
