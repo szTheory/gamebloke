@@ -463,7 +463,7 @@ foreach(level IN ITEMS O0 O2)
   add_library(core_${level} STATIC ${core_sources})
   target_include_directories(core_${level} PUBLIC "${GBL_SRC}/include")
   target_compile_definitions(core_${level} PRIVATE
-    "GBL_VERSION_STRING=\"0.2.9\"")
+    "GBL_VERSION_STRING=\"0.3.0\"")
   target_compile_definitions(core_${level} PRIVATE
     "GBL_LOGO_EXPECTED_SHA256=\"${GBL_LOGO_DIGEST}\"")
   target_compile_options(core_${level} PRIVATE ${warnings}
