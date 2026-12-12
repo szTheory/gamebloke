@@ -119,6 +119,67 @@ by this walkthrough:
 rm -rf "$phase26_run"
 ```
 
+## Launch from ES-DE on a Steam Deck
+
+This is a separate manual path from the preparation helper above. The helper
+never launches RetroArch; it only writes a task-local config and prints a
+command for inspection. This section instead covers installing the release
+core into the RetroArch Flatpak and selecting Gamebloke from ES-DE. Run these
+steps on the Deck, not on the managed Mac used for the preparation steps.
+
+The ES-DE and RetroArch Flatpak locations are:
+
+| Item | Exact path |
+| --- | --- |
+| ES-DE custom systems file | `~/ES-DE/custom_systems/es_systems.xml` |
+| System-wide RetroArch Flatpak executable | `/var/lib/flatpak/exports/bin/org.libretro.RetroArch` |
+| Per-user RetroArch Flatpak executable | `~/.local/share/flatpak/exports/bin/org.libretro.RetroArch` |
+| RetroArch Flatpak core directory | `~/.var/app/org.libretro.RetroArch/config/retroarch/cores/` |
+| Core module | `~/.var/app/org.libretro.RetroArch/config/retroarch/cores/gamebloke_libretro.so` |
+| Core metadata | `~/.var/app/org.libretro.RetroArch/config/retroarch/cores/gamebloke_libretro.info` |
+| RetroArch log | `~/.var/app/org.libretro.RetroArch/config/retroarch/logs/retroarch.log` |
+
+Copy the release `gamebloke_libretro.so` module and its matching
+`gamebloke_libretro.info` metadata from the release archive into the core
+directory above. Then place the ES-DE custom system:
+
+1. Create the custom systems directory if it does not exist:
+   `mkdir -p ~/ES-DE/custom_systems`
+2. Copy the single `<system>` block from
+   `docs/es-de-gamebloke-es_systems.xml` into
+   `~/ES-DE/custom_systems/es_systems.xml`, inside its `<systemList>` element.
+   If that file does not exist yet, copy the whole snippet.
+3. Restart ES-DE and confirm that the Nintendo Game Boy Advance system appears
+   in the system list.
+4. Launch a `.gba` image from ES-DE.
+
+ES-DE supplies `%EMULATOR_RETROARCH%` (the RetroArch executable) and
+`%CORE_RETROARCH%` (RetroArch's core directory), and the snippet supplies the
+Gamebloke core file and the ROM argument. The equivalent explicit Flatpak
+command for manual shell use is:
+
+```sh
+flatpak run org.libretro.RetroArch \
+  -L ~/.var/app/org.libretro.RetroArch/config/retroarch/cores/gamebloke_libretro.so \
+  %ROM%
+```
+
+ES-DE replaces `%ROM%` with the selected image; in a shell, replace `%ROM%`
+with the ROM path.
+
+Verify the install and the load with two checks:
+
+```sh
+test -f ~/.var/app/org.libretro.RetroArch/config/retroarch/cores/gamebloke_libretro.so
+grep -F "Gamebloke guest stopped" ~/.var/app/org.libretro.RetroArch/config/retroarch/logs/retroarch.log
+```
+
+Either the on-screen message beginning `Gamebloke stopped:` or the matching
+`Gamebloke guest stopped` log line confirms that the core loaded and that a
+stop was visible. This path does not establish compatibility, accuracy,
+playability, real-time behavior, or presentation quality, and it does not
+replace the owner Deck session.
+
 ## What this evidence establishes
 
 The core metadata declares `libretro_saves = false` and `savestate = false`;

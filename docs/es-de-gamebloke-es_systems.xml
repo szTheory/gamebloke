@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Gamebloke ES-DE custom system for Nintendo Game Boy Advance.
+
+  Copy the single system block below into the ES-DE custom systems file at
+  ~/ES-DE/custom_systems/es_systems.xml, inside its existing <systemList>
+  element. ES-DE merges a custom system whose <name> matches a bundled system
+  over that bundled entry.
+
+  Gamebloke is a Libretro core. ES-DE launches it through RetroArch, not
+  directly: %EMULATOR_RETROARCH% is the RetroArch executable and
+  %CORE_RETROARCH% is RetroArch's core directory. %ROM% is the selected
+  cartridge image. No title name or commercial filename appears here.
+-->
+<systemList>
+  <system>
+    <name>gba</name>
+    <fullname>Nintendo Game Boy Advance</fullname>
+    <path>%ROMPATH%/gba</path>
+    <extension>.gba</extension>
+    <command label="RetroArch (Gamebloke)">%EMULATOR_RETROARCH% -L %CORE_RETROARCH%/gamebloke_libretro.so %ROM%</command>
+    <platform>gba</platform>
+    <theme>gba</theme>
+  </system>
+</systemList>
