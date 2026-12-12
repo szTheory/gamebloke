@@ -51,6 +51,7 @@ gates.phase49.evidence.unit gate,records,unit
 gates.phase54.owner-session.unit gate,records,unit
 gates.phase54.replay.unit gate,records,unit
 gates.phase55.evidence.unit gate,records,unit
+gates.phase56.replay.unit gate,records,unit
 hle.lint gate,hle
 hle.nc.bad_encoding control,hle
 hle.nc.bad_evidence_ceiling control,hle
@@ -208,6 +209,12 @@ result.nc.pass_without_digest control,result
 result.nc.pass_without_run control,result
 result.nc.phase10 control,result
 result.nc.phase8 control,result
+result.nc.phase8_stop_bad_exception control,result
+result.nc.phase8_stop_collapse control,result
+result.nc.phase8_stop_missing_field control,result
+result.nc.phase8_stop_missing_on_stop control,result
+result.nc.phase8_stop_null_on_stop control,result
+result.nc.phase8_stop_wrong_type control,result
 result.nc.phase9 control,result
 result.nc.ran_state_mismatch control,result
 result.nc.semantic_time control,result
