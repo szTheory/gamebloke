@@ -6689,6 +6689,16 @@ static bool gbl_test_stop_host_cycle_overflow(const char *directory,
     return okay;
 }
 
+/* The fixture-level collapse control: a named sub-reason is accepted, and the
+ * same record forced to cpu-time-refused is rejected without the CMake gate. */
+static bool gbl_test_stop_named_subreason(const gbl_runner_result *result)
+{
+    return result->phase8.stop.present &&
+           result->phase8.stop.subreason != NULL &&
+           strcmp(result->phase8.stop.subreason, "cpu-time-refused") != 0 &&
+           strcmp(result->phase8.stop.subreason, "none") != 0;
+}
+
 static bool gbl_test_runner_stop_attribution(const char *directory)
 {
     static const struct {
@@ -6933,6 +6943,26 @@ static bool gbl_test_runner_stop_attribution(const char *directory)
     gbl_test_case(
         gbl_test_stop_host_cycle_overflow(directory, "cycle-overflow.json"),
         "cycle-overflow keeps the counter-overflow branch's named sub-reason");
+    {
+        gbl_machine machine = { 0 };
+        gbl_run_result run = { 0 };
+        gbl_runner_result named;
+        gbl_runner_result collapsed;
+        bool okay;
+
+        gbl_test_stop_result_base(&named);
+        run.termination = GBL_RUN_STOPPED;
+        run.reason = GBL_RUN_REASON_TIME_REFUSAL;
+        run.time_refusal_status = GBL_TIME_STATUS_DMA_UNIT_REFUSAL;
+        gbl_runner_classify_stop(&named, &machine, &run);
+        collapsed = named;
+        collapsed.phase8.stop.subreason = "cpu-time-refused";
+        okay = gbl_test_stop_named_subreason(&named) &&
+               !gbl_test_stop_named_subreason(&collapsed);
+        gbl_test_case(okay,
+                      "the fixture-level control rejects a collapsed sub-reason");
+    }
+
     return true;
 }
 
@@ -6984,9 +7014,9 @@ int main(int argc, char **argv)
         }
         gbl_test_number = 0u;
         gbl_test_failures = 0u;
-        printf("1..16\n");
+        printf("1..17\n");
         (void)gbl_test_runner_stop_attribution(argv[2]);
-        return gbl_test_failures == 0u && gbl_test_number == 16u ? 0 : 1;
+        return gbl_test_failures == 0u && gbl_test_number == 17u ? 0 : 1;
     }
 #ifdef GBL_RUNNER_TEST_LOCAL_PLAYABLE0
     if (argc == 4 && strcmp(argv[1], "playable0") == 0 &&

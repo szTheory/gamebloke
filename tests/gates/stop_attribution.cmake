@@ -33,6 +33,8 @@ foreach(path IN ITEMS "${control}" "${dma_rom}" "${control_manifest}")
   endif()
 endforeach()
 
+include("${SRC}/tests/gates/json_mutate.cmake")
+
 function(expect_json_field json expected)
   string(JSON actual ERROR_VARIABLE json_error GET "${json}" ${ARGN})
   if(NOT "${json_error}" STREQUAL "NOTFOUND" OR
@@ -69,6 +71,24 @@ function(stop_attribution_check result manifest label)
   if(NOT "${combined}" MATCHES "result: ok")
     message(FATAL_ERROR
       "stop-attribution: ${label} did not report result: ok: ${combined}")
+  endif()
+endfunction()
+
+function(stop_attribution_expect_collapse result manifest label)
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}"
+      "-DRESULT=${result}" "-DMANIFEST=${manifest}"
+      "-DREGISTRY=${SRC}/registry/disputes.json"
+      "-DVOCAB=${SRC}/contracts/evidence.json"
+      -P "${SRC}/cmake/CheckResult.cmake"
+    RESULT_VARIABLE check_result
+    OUTPUT_VARIABLE check_output
+    ERROR_VARIABLE check_error)
+  set(combined "${check_output}${check_error}")
+  if("${check_result}" STREQUAL "0" OR
+      NOT "${combined}" MATCHES "bad-phase8-stop-collapse")
+    message(FATAL_ERROR
+      "stop-attribution: collapsed ${label} was accepted: ${combined}")
   endif()
 endfunction()
 
@@ -209,4 +229,60 @@ if(DEFINED CONSUMER AND NOT "${CONSUMER}" STREQUAL "" AND
   endif()
 endif()
 
-message("stop-attribution: ok (dma-unit-refusal end to end; adapter/runner SWI agreement)")
+# ---- 3. Six-way collapse control --------------------------------------------
+# runner_test owns the host-fixture JSON files. Use a gate-private directory so
+# the stop.attribution.record CTest keeps its own scratch state.
+execute_process(
+  COMMAND "${BIN}/runner_test" stop.attribution "${gate_dir}"
+  RESULT_VARIABLE host_result
+  OUTPUT_VARIABLE host_output
+  ERROR_VARIABLE host_error)
+if(NOT "${host_result}" STREQUAL "0")
+  message(FATAL_ERROR
+    "stop-attribution: runner_test stop.attribution failed: ${host_output}${host_error}")
+endif()
+
+# The control-runner result is already validator-ready. The host results are
+# partial runner outputs, so inject their phase8 object into the committed
+# illustrative result and name the same stopped classification. This keeps the
+# stop object unmutated while exercising the real CheckResult rules.
+foreach(sub IN ITEMS event-capacity event-dispatch-limit dma-unsupported
+    audio-capture-limit cycle-overflow)
+  set(host_json "${gate_dir}/${sub}.json")
+  if(NOT EXISTS "${host_json}" OR IS_DIRECTORY "${host_json}")
+    message(FATAL_ERROR "stop-attribution: host fixture JSON is missing: ${sub}")
+  endif()
+  set(check_json "${gate_dir}/check-${sub}.json")
+  file(COPY_FILE "${SRC}/contracts/examples/result-pass.json" "${check_json}")
+  file(READ "${host_json}" host_content)
+  string(JSON host_phase8 GET "${host_content}" phase8)
+  gbl_json_mutate_set("${check_json}" "${host_phase8}" phase8)
+  gbl_json_mutate_set("${check_json}" "\"HARNESS_FAIL\"" status)
+  gbl_json_mutate_set("${check_json}" "\"cpu-time-refused\"" reason)
+  gbl_json_mutate_set("${check_json}" "\"harness-failure\"" termination)
+  gbl_json_mutate_set("${check_json}" "\"${sub}\"" time_refusal)
+  stop_attribution_check("${check_json}"
+    "${SRC}/contracts/examples/manifest.json" "${sub}")
+  set(collapsed_json "${gate_dir}/check-${sub}-collapsed.json")
+  file(COPY_FILE "${check_json}" "${collapsed_json}")
+  gbl_json_mutate_set("${collapsed_json}" "\"cpu-time-refused\""
+    phase8 stop subreason)
+  gbl_json_mutate_set("${collapsed_json}" "\"cpu-time-refused\"" time_refusal)
+  stop_attribution_expect_collapse("${collapsed_json}"
+    "${SRC}/contracts/examples/manifest.json" "${sub}")
+endforeach()
+
+# The owned ROM's result is the sixth unmutated/collapsed pair.
+set(control_check "${gate_dir}/check-dma-unit-refusal.json")
+file(COPY_FILE "${dma_json}" "${control_check}")
+stop_attribution_check("${control_check}" "${control_manifest}"
+  "dma-unit-refusal")
+set(control_collapsed "${gate_dir}/check-dma-unit-refusal-collapsed.json")
+file(COPY_FILE "${control_check}" "${control_collapsed}")
+gbl_json_mutate_set("${control_collapsed}" "\"cpu-time-refused\""
+  phase8 stop subreason)
+gbl_json_mutate_set("${control_collapsed}" "\"cpu-time-refused\"" time_refusal)
+stop_attribution_expect_collapse("${control_collapsed}" "${control_manifest}"
+  "dma-unit-refusal")
+
+message("stop-attribution: ok (dma-unit-refusal end to end; adapter/runner SWI agreement; event-capacity, event-dispatch-limit, dma-unsupported, audio-capture-limit, cycle-overflow; six-way collapse control)")
