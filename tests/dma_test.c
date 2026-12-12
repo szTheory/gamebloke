@@ -2055,6 +2055,85 @@ static bool test_dma_allowed_io_destinations(void)
     return true;
 }
 
+/* DMA-01: timer, keypad, DMA-control, and gap destinations stay refused
+ * atomically and name the shared dma-unit-refusal sub-reason.
+ *
+ * The DMA activation path aligns the destination down to the transfer width
+ * (2 or 4 bytes), so 0x04000057 becomes 0x04000056 and 0x040000A9 becomes
+ * 0x040000A8, both inside the allowed windows. The first genuinely refused
+ * addresses are 0x04000058 and 0x040000AA; they are the widening controls. */
+static bool test_dma_refused_io_destinations(void)
+{
+    static const struct {
+        uint32_t destination;
+        const char *name;
+    } rows[] = {
+        { UINT32_C(0x04000100),
+          "DMA destination 0x04000100 (timer window start) refuses as dma-unit-refusal" },
+        { UINT32_C(0x0400010F),
+          "DMA destination 0x0400010F (timer window end) refuses as dma-unit-refusal" },
+        { UINT32_C(0x04000130),
+          "DMA destination 0x04000130 (keypad window start) refuses as dma-unit-refusal" },
+        { UINT32_C(0x04000133),
+          "DMA destination 0x04000133 (keypad window end) refuses as dma-unit-refusal" },
+        { UINT32_C(0x040000B0),
+          "DMA destination 0x040000B0 (DMA-control window start) refuses as dma-unit-refusal" },
+        { UINT32_C(0x040000DF),
+          "DMA destination 0x040000DF (DMA-control window end) refuses as dma-unit-refusal" },
+        { UINT32_C(0x0400005F),
+          "DMA destination 0x0400005F (PPU gap) refuses as dma-unit-refusal" },
+        { UINT32_C(0x040000AF),
+          "DMA destination 0x040000AF (sound gap) refuses as dma-unit-refusal" },
+        { UINT32_C(0x04000058),
+          "DMA destination 0x04000058 (first refused PPU address) refuses as dma-unit-refusal" },
+        { UINT32_C(0x040000AA),
+          "DMA destination 0x040000AA (first refused sound address) refuses as dma-unit-refusal" },
+    };
+    size_t index;
+
+    for (index = 0u; index < sizeof(rows) / sizeof(rows[0]); ++index) {
+        gbl_machine *machine = new_machine();
+        gbl_machine *before = NULL;
+        gbl_dma_step_result step = { 0 };
+        bool valid = machine != NULL;
+
+        if (valid) {
+            before = malloc(sizeof(*before));
+            valid = before != NULL;
+        }
+        if (valid) {
+            machine->ewram[0x100u] = UINT8_C(0x5A);
+            machine->ewram[0x101u] = UINT8_C(0xC3);
+            machine->ewram[0x102u] = UINT8_C(0x3C);
+            machine->ewram[0x103u] = UINT8_C(0xA5);
+            valid = configure_dma(machine, 0u, UINT32_C(0x02000100),
+                                  rows[index].destination, 1u,
+                                  UINT16_C(0x8000)) &&
+                    gbl_machine_dma_step(machine, 2u, &step) ==
+                        GBL_DMA_STATUS_OK;
+        }
+        if (valid) {
+            *before = *machine;
+            valid = gbl_machine_dma_step(machine, UINT64_C(64), &step) ==
+                        GBL_DMA_STATUS_UNIT_REFUSAL &&
+                    step.time_status ==
+                        GBL_TIME_STATUS_DMA_UNIT_REFUSAL &&
+                    strcmp(gbl_stop_time_status_name(step.time_status),
+                           "dma-unit-refusal") == 0 &&
+                    gbl_test_canonical_equal(before, machine) &&
+                    machine->ewram[0x100u] == UINT8_C(0x5A) &&
+                    machine->ewram[0x101u] == UINT8_C(0xC3) &&
+                    machine->ewram[0x102u] == UINT8_C(0x3C) &&
+                    machine->ewram[0x103u] == UINT8_C(0xA5) &&
+                    machine->dma_channels[0].read_latch == 0u;
+        }
+        test_case(valid, rows[index].name);
+        free(before);
+        free_machine(machine);
+    }
+    return true;
+}
+
 static bool test_dma_scheduler_dispatch_limit_is_atomic(void)
 {
     gbl_machine *machine = new_machine();
@@ -4449,6 +4528,15 @@ static bool run_io_destinations(void)
     return failure_count == 0u ? 0 : 1;
 }
 
+static bool run_io_refusals(void)
+{
+    check_count = 0u;
+    failure_count = 0u;
+    printf("TAP version 13\n1..10\n");
+    (void)test_dma_refused_io_destinations();
+    return failure_count == 0u ? 0 : 1;
+}
+
 static bool run_controls(void)
 {
     check_count = 0u;
@@ -4528,6 +4616,9 @@ int main(int argc, char **argv)
     }
     if (argc == 2 && strcmp(argv[1], "io_destinations") == 0) {
         return run_io_destinations();
+    }
+    if (argc == 2 && strcmp(argv[1], "io_refusals") == 0) {
+        return run_io_refusals();
     }
     if (argc == 2 && strcmp(argv[1], "controls") == 0) {
         return run_controls();
