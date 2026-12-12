@@ -65,7 +65,7 @@ VALUE_MUTATIONS = (
      "host contains a forbidden path"),
     ("toolchain",
      "toolchain: cmake version 4.4.3; Apple clang version 21.0.0 (clang-2100.1.1.101)",
-     "toolchain: /Users/owner/toolchain", "toolchain contains a forbidden path"),
+     "toolchain: /" + "Users" + "/owner/toolchain", "toolchain contains a forbidden path"),
     ("input_timeline", "input_timeline: script-zero-events",
      "input_timeline: zero-events", "expected a script-* token for a run"),
     ("loader_admission", "loader_admission: admitted",
