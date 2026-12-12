@@ -2,19 +2,20 @@
 """Phase 60 audio characterization on one owned workload.
 
 Subcommand ``characterize`` runs the headless ``phase60_session`` consumer in
-the normal configuration against the generated owned fixture and module: the
-sink accepts every frame and no throttle is applied. Each run prints one
-``gamebloke.phase60-session/1`` JSON line; the script stores the document under
-``configurations.normal`` and writes a sanitized
+three configurations against the same generated owned fixture and module:
+normal (accepting sink, no throttle), starved (sink accepts nothing), and slow
+(accepting sink with a bounded slow-motion sleep). Each run prints one
+``gamebloke.phase60-session/1`` JSON line; the script stores the three
+documents under ``configurations`` and writes a sanitized
 ``gamebloke.phase60-audio/1`` receipt.
 
 Subcommand ``validate`` checks a receipt against the pinned schema, the exact
 key allowlist, the pinned characterization ceiling, the path rules, and the
 structural counter consistency.
 
-The receipt characterizes one owned workload on one host. It is not the Deck
-and makes no audio-quality, real-time, presentation, speed-verdict, or
-threshold claim.
+The receipt characterizes one owned workload on one host under a slow-motion
+control. It is not the Deck and makes no audio-quality, real-time,
+presentation, speed-verdict, or threshold claim.
 """
 
 from __future__ import annotations
@@ -72,10 +73,13 @@ CEILING = {
     "threshold": None,
 }
 
-# (name, sink_accept, throttle_k) in run order. The normal configuration
-# accepts every frame and never sleeps.
+# (name, sink_accept, throttle_k) in run order. The slow configuration uses a
+# bounded multiple of the measured core time; the throttle never appears in the
+# core-time counter.
 CONFIGURATIONS = (
     ("normal", "all", 0),
+    ("starved", "none", 0),
+    ("slow", "all", SLOW_THROTTLE_K),
 )
 
 RECEIPT_KEYS = frozenset((
@@ -87,8 +91,10 @@ BINDING_KEYS = frozenset((
 BINDING_FIXTURE_KEYS = frozenset(("id", "sha256", "bytes"))
 HOST_KEYS = frozenset(("system", "machine"))
 RELATIONSHIP_KEYS = frozenset((
-    "guest_cycles", "normal_ratio_ppm", "normal_core_duty_permille",
-    "audio_frames_per_guest_frame", "audio_note", "note"))
+    "guest_cycles", "normal_ratio_ppm", "slow_ratio_ppm",
+    "normal_core_duty_permille", "slow_core_duty_permille",
+    "slow_wall_exceeds_core", "audio_frames_per_guest_frame", "audio_note",
+    "starved_overrun_warning_seen", "starved_overrun_runs", "note"))
 
 SESSION_KEYS = frozenset((
     "schema", "label", "build", "fixture", "profile", "schedule",
@@ -402,12 +408,11 @@ def check_session_document(document: Any, where: str) -> Dict[str, Any]:
 
 
 def check_configurations(configurations: Any) -> Dict[str, Dict[str, Any]]:
-    """Validate the configuration set and its cross-configuration facts."""
+    """Validate the three configurations and their cross-configuration facts."""
     names = {name for name, _, _ in CONFIGURATIONS}
     if not isinstance(configurations, dict) or set(configurations) != names:
         refuse("receipt-malformed",
-               "configurations does not name exactly the registered "
-               "configurations")
+               "configurations does not name exactly normal, starved, and slow")
     documents: Dict[str, Dict[str, Any]] = {}
     for name, sink, throttle in CONFIGURATIONS:
         document = check_session_document(
@@ -440,21 +445,45 @@ def check_configurations(configurations: Any) -> Dict[str, Dict[str, Any]]:
             normal["audio"]["queued_end"] != 0:
         refuse("configuration-inconsistent",
                "the normal configuration did not consume its whole queue")
+    starved = documents["starved"]
+    if starved["audio"]["consumed"] != 0 or \
+            starved["audio"]["queued_end"] != \
+            starved["audio"]["offered_total"] or \
+            starved["audio"]["queued_end"] <= 0:
+        refuse("configuration-inconsistent",
+               "the starved configuration did not leave a positive backlog")
+    slow = documents["slow"]
+    if slow["observation"]["wall_ns"] <= slow["observation"]["core_run_ns"]:
+        refuse("configuration-inconsistent",
+               "the slow-motion wall time does not exceed core time")
+    if slow["observation"]["ratio_ppm"] >= normal["observation"]["ratio_ppm"]:
+        refuse("configuration-inconsistent",
+               "the slow-motion ratio is not below the normal ratio")
     return documents
 
 
 def build_relationship(documents: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     normal = documents["normal"]
+    starved = documents["starved"]
+    slow = documents["slow"]
     return {
         "guest_cycles": normal["deterministic"]["guest_cycles_derived"],
         "normal_ratio_ppm": normal["observation"]["ratio_ppm"],
+        "slow_ratio_ppm": slow["observation"]["ratio_ppm"],
         "normal_core_duty_permille": normal["observation"][
             "core_duty_permille"],
+        "slow_core_duty_permille": slow["observation"]["core_duty_permille"],
+        "slow_wall_exceeds_core":
+            slow["observation"]["wall_ns"] > slow["observation"]["core_run_ns"],
         "audio_frames_per_guest_frame": AUDIO_FRAMES_PER_GUEST_FRAME,
         "audio_note": "the exact cadence is %d guest cycles per %d-cycle "
                       "sample" % (FRAME_CYCLES, CYCLES_PER_AUDIO_FRAME),
-        "note": "characterization of one host and one owned workload; not the "
-                "Deck, and not an audio-quality or real-time measurement",
+        "starved_overrun_warning_seen":
+            starved["audio"]["overrun_warning_seen"],
+        "starved_overrun_runs": starved["audio"]["overrun_runs"],
+        "note": "characterization of one host and one owned workload under a "
+                "slow-motion control; not the Deck, and not an audio-quality "
+                "or real-time measurement",
     }
 
 
@@ -462,6 +491,8 @@ def check_relationship(relationship: Any,
                        documents: Dict[str, Dict[str, Any]]) -> None:
     check_keys(relationship, RELATIONSHIP_KEYS, "relationship.")
     normal = documents["normal"]
+    starved = documents["starved"]
+    slow = documents["slow"]
     cycles = normal["deterministic"]["guest_cycles_derived"]
     if need(relationship, "guest_cycles", int, "relationship.") != cycles:
         refuse("receipt-malformed",
@@ -471,10 +502,24 @@ def check_relationship(relationship: Any,
         refuse("receipt-malformed",
                "relationship.normal_ratio_ppm differs from the normal "
                "observation")
+    if need(relationship, "slow_ratio_ppm", int, "relationship.") != \
+            slow["observation"]["ratio_ppm"]:
+        refuse("receipt-malformed",
+               "relationship.slow_ratio_ppm differs from the slow observation")
     if need(relationship, "normal_core_duty_permille", int,
             "relationship.") != normal["observation"]["core_duty_permille"]:
         refuse("receipt-malformed",
                "relationship.normal_core_duty_permille differs from the normal "
+               "observation")
+    if need(relationship, "slow_core_duty_permille", int,
+            "relationship.") != slow["observation"]["core_duty_permille"]:
+        refuse("receipt-malformed",
+               "relationship.slow_core_duty_permille differs from the slow "
+               "observation")
+    if need(relationship, "slow_wall_exceeds_core", bool, "relationship.") != \
+            (slow["observation"]["wall_ns"] > slow["observation"]["core_run_ns"]):
+        refuse("receipt-malformed",
+               "relationship.slow_wall_exceeds_core differs from the slow "
                "observation")
     if need(relationship, "audio_frames_per_guest_frame", int,
             "relationship.") != AUDIO_FRAMES_PER_GUEST_FRAME:
@@ -483,6 +528,16 @@ def check_relationship(relationship: Any,
                AUDIO_FRAMES_PER_GUEST_FRAME)
     if not need(relationship, "audio_note", str, "relationship."):
         refuse("receipt-malformed", "relationship.audio_note is empty")
+    if need(relationship, "starved_overrun_warning_seen", bool,
+            "relationship.") != starved["audio"]["overrun_warning_seen"]:
+        refuse("receipt-malformed",
+               "relationship.starved_overrun_warning_seen differs from the "
+               "starved observation")
+    if need(relationship, "starved_overrun_runs", int, "relationship.") != \
+            starved["audio"]["overrun_runs"]:
+        refuse("receipt-malformed",
+               "relationship.starved_overrun_runs differs from the starved "
+               "observation")
     if not need(relationship, "note", str, "relationship."):
         refuse("receipt-malformed", "relationship.note is empty")
 
@@ -648,9 +703,10 @@ def characterize_command(args: argparse.Namespace) -> int:
         refuse("output-unwritable", exc.__class__.__name__)
     relationship = receipt["relationship"]
     print("phase60-audio: characterized guest_cycles=%d normal_ratio_ppm=%d "
-          "normal_core_duty_permille=%d" %
+          "slow_ratio_ppm=%d starved_backlog=%d" %
           (relationship["guest_cycles"], relationship["normal_ratio_ppm"],
-           relationship["normal_core_duty_permille"]))
+           relationship["slow_ratio_ppm"],
+           documents["starved"]["audio"]["queued_end"]))
     return 0
 
 
