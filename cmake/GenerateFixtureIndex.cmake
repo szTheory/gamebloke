@@ -85,6 +85,27 @@ if(DEFINED GBL_CONTROL_DMA_UNIT_REFUSAL_IMAGE AND
   get_filename_component(GBL_CONTROL_DMA_UNIT_REFUSAL_IMAGE
     "${GBL_CONTROL_DMA_UNIT_REFUSAL_IMAGE}" ABSOLUTE)
 endif()
+set(dma_bg_scroll_control_supplied FALSE)
+if(DEFINED GBL_CONTROL_DMA_BG_SCROLL_IMAGE AND
+    NOT "${GBL_CONTROL_DMA_BG_SCROLL_IMAGE}" STREQUAL "")
+  set(dma_bg_scroll_control_supplied TRUE)
+  get_filename_component(GBL_CONTROL_DMA_BG_SCROLL_IMAGE
+    "${GBL_CONTROL_DMA_BG_SCROLL_IMAGE}" ABSOLUTE)
+endif()
+set(dma_sound_fifo_control_supplied FALSE)
+if(DEFINED GBL_CONTROL_DMA_SOUND_FIFO_IMAGE AND
+    NOT "${GBL_CONTROL_DMA_SOUND_FIFO_IMAGE}" STREQUAL "")
+  set(dma_sound_fifo_control_supplied TRUE)
+  get_filename_component(GBL_CONTROL_DMA_SOUND_FIFO_IMAGE
+    "${GBL_CONTROL_DMA_SOUND_FIFO_IMAGE}" ABSOLUTE)
+endif()
+set(dma_unmapped_refusal_control_supplied FALSE)
+if(DEFINED GBL_CONTROL_DMA_UNMAPPED_REFUSAL_IMAGE AND
+    NOT "${GBL_CONTROL_DMA_UNMAPPED_REFUSAL_IMAGE}" STREQUAL "")
+  set(dma_unmapped_refusal_control_supplied TRUE)
+  get_filename_component(GBL_CONTROL_DMA_UNMAPPED_REFUSAL_IMAGE
+    "${GBL_CONTROL_DMA_UNMAPPED_REFUSAL_IMAGE}" ABSOLUTE)
+endif()
 if(timer0_control_pass_supplied)
   if(NOT DEFINED GBL_CONTROL_TIMER0_GENERATOR_COMPILER OR
       "${GBL_CONTROL_TIMER0_GENERATOR_COMPILER}" STREQUAL "")
@@ -236,6 +257,15 @@ if(NOT DEFINED GBL_CONTROL_MANIFEST OR "${GBL_CONTROL_MANIFEST}" STREQUAL "")
   if(dma_unit_refusal_control_supplied)
     list(APPEND control_ids synthetic-control-dma-unit-refusal)
   endif()
+  if(dma_bg_scroll_control_supplied)
+    list(APPEND control_ids synthetic-control-dma-bg-scroll)
+  endif()
+  if(dma_sound_fifo_control_supplied)
+    list(APPEND control_ids synthetic-control-dma-sound-fifo)
+  endif()
+  if(dma_unmapped_refusal_control_supplied)
+    list(APPEND control_ids synthetic-control-dma-unmapped-refusal)
+  endif()
   foreach(control_id IN LISTS control_ids)
     set(control_channel_member "")
     set(control_license
@@ -330,6 +360,19 @@ if(NOT DEFINED GBL_CONTROL_MANIFEST OR "${GBL_CONTROL_MANIFEST}" STREQUAL "")
     elseif(control_id STREQUAL "synthetic-control-dma-unit-refusal")
       set(control_image "${GBL_CONTROL_DMA_UNIT_REFUSAL_IMAGE}")
       set(control_source_path "generated/fixtures/owned-dma-unit-refusal.gba")
+      set(control_bios "none")
+    elseif(control_id STREQUAL "synthetic-control-dma-bg-scroll")
+      set(control_image "${GBL_CONTROL_DMA_BG_SCROLL_IMAGE}")
+      set(control_source_path "generated/fixtures/owned-dma-bg-scroll.gba")
+      set(control_bios "none")
+    elseif(control_id STREQUAL "synthetic-control-dma-sound-fifo")
+      set(control_image "${GBL_CONTROL_DMA_SOUND_FIFO_IMAGE}")
+      set(control_source_path "generated/fixtures/owned-dma-sound-fifo.gba")
+      set(control_bios "none")
+    elseif(control_id STREQUAL "synthetic-control-dma-unmapped-refusal")
+      set(control_image "${GBL_CONTROL_DMA_UNMAPPED_REFUSAL_IMAGE}")
+      set(control_source_path
+        "generated/fixtures/owned-dma-unmapped-refusal.gba")
       set(control_bios "none")
     else()
       set(control_image "${GBL_CONTROL_ZERO_CASE_IMAGE}")
@@ -520,6 +563,18 @@ endif()
 if(dma_unit_refusal_control_supplied)
   list(APPEND control_checks
     "synthetic-control-dma-unit-refusal|${GBL_CONTROL_DMA_UNIT_REFUSAL_IMAGE}")
+endif()
+if(dma_bg_scroll_control_supplied)
+  list(APPEND control_checks
+    "synthetic-control-dma-bg-scroll|${GBL_CONTROL_DMA_BG_SCROLL_IMAGE}")
+endif()
+if(dma_sound_fifo_control_supplied)
+  list(APPEND control_checks
+    "synthetic-control-dma-sound-fifo|${GBL_CONTROL_DMA_SOUND_FIFO_IMAGE}")
+endif()
+if(dma_unmapped_refusal_control_supplied)
+  list(APPEND control_checks
+    "synthetic-control-dma-unmapped-refusal|${GBL_CONTROL_DMA_UNMAPPED_REFUSAL_IMAGE}")
 endif()
 if(DEFINED GBL_CONTROL_REGISTER_ARM_ZERO_IMAGE AND
     NOT "${GBL_CONTROL_REGISTER_ARM_ZERO_IMAGE}" STREQUAL "")

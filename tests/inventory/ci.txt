@@ -943,7 +943,11 @@ diagnostics.execute diagnostics,integration skip-ok
 diagnostics.execution_set diagnostics,gate,integration skip-ok
 dma.arbitration core,dma,unit
 dma.controls core,dma,unit
+dma.destinations core,dma,gate,integration
 dma.events core,dma,unit
+dma.io_boundaries core,dma,gate,unit
+dma.io_destinations core,dma,unit
+dma.io_refusals core,dma,unit
 dma.latch core,dma,unit
 dma.ppu.access core,dma,ppu,unit
 dma.ppu.access-controls core,dma,ppu,unit
@@ -997,6 +1001,7 @@ gates.phase54.owner-session.unit gate,records,unit
 gates.phase54.replay.unit gate,records,unit
 gates.phase55.evidence.unit gate,records,unit
 gates.phase56.replay.unit gate,records,unit
+gates.phase58.replay.unit gate,records,unit
 gates.python.nc.broken_arm control,gate
 gates.python.nc.broken_compare control,gate
 gates.python.nc.broken_compare_guard control,gate
