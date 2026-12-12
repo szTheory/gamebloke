@@ -438,6 +438,10 @@ static uint32_t gbl_bus_latch_replication(uint32_t value, uint8_t width)
 static gbl_bus_outcome gbl_bus_fallback_priority(gbl_bus_outcome left,
                                                 gbl_bus_outcome right)
 {
+    if (left == GBL_BUS_OUTCOME_IO_POWER_SUBSET ||
+        right == GBL_BUS_OUTCOME_IO_POWER_SUBSET) {
+        return GBL_BUS_OUTCOME_IO_POWER_SUBSET;
+    }
     if (left == GBL_BUS_OUTCOME_IO_UNIMPLEMENTED ||
         right == GBL_BUS_OUTCOME_IO_UNIMPLEMENTED) {
         return GBL_BUS_OUTCOME_IO_UNIMPLEMENTED;
