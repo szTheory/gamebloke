@@ -944,6 +944,9 @@ diagnostics.execution_set diagnostics,gate,integration skip-ok
 dma.arbitration core,dma,unit
 dma.controls core,dma,unit
 dma.events core,dma,unit
+dma.io_boundaries core,dma,gate,unit
+dma.io_destinations core,dma,unit
+dma.io_refusals core,dma,unit
 dma.latch core,dma,unit
 dma.ppu.access core,dma,ppu,unit
 dma.ppu.access-controls core,dma,ppu,unit

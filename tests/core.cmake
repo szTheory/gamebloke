@@ -567,6 +567,24 @@ foreach(selector IN ITEMS triggers order refusal access access-controls)
     COMMAND $<TARGET_FILE:dma_test> ppu.${selector})
 endforeach()
 
+# DMA-01: verify the v0.2.7 DMA destination allowlist at the unit level. These
+# selectors run in both the ci and asan lanes, so both inventories list them.
+gbl_add_test(
+  NAME dma.io_destinations
+  LABELS core dma unit
+  COMMAND $<TARGET_FILE:dma_test> io_destinations)
+gbl_add_test(
+  NAME dma.io_refusals
+  LABELS core dma unit
+  COMMAND $<TARGET_FILE:dma_test> io_refusals)
+gbl_add_test(
+  NAME dma.io_boundaries
+  LABELS core dma gate unit
+  COMMAND $<TARGET_FILE:dma_test> io_boundaries)
+set_tests_properties(dma.io_destinations PROPERTIES TIMEOUT 60)
+set_tests_properties(dma.io_refusals PROPERTIES TIMEOUT 60)
+set_tests_properties(dma.io_boundaries PROPERTIES TIMEOUT 60)
+
 # These runner checks use only synthetic-control fixtures. Give each case its
 # own scratch path because CTest may run them concurrently.
 foreach(selector IN ITEMS observation output output-controls production

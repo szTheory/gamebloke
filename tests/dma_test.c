@@ -2134,6 +2134,120 @@ static bool test_dma_refused_io_destinations(void)
     return true;
 }
 
+/* Runs one DMA unit against a destination and reports whether it completed
+ * with the expected aligned destination and width. */
+static bool dma_io_destination_completes(uint32_t destination, uint8_t width,
+                                         uint16_t control)
+{
+    gbl_machine *machine = new_machine();
+    gbl_dma_step_result step = { 0 };
+    bool valid = machine != NULL;
+
+    if (valid) {
+        machine->ewram[0x100u] = UINT8_C(0x5A);
+        machine->ewram[0x101u] = UINT8_C(0xC3);
+        machine->ewram[0x102u] = UINT8_C(0x3C);
+        machine->ewram[0x103u] = UINT8_C(0xA5);
+        valid = configure_dma(machine, 0u, UINT32_C(0x02000100),
+                              destination, 1u, control) &&
+                gbl_machine_dma_step(machine, GBL_DMA_STARTUP_CYCLES,
+                                     &step) == GBL_DMA_STATUS_OK &&
+                gbl_machine_dma_step(machine, UINT64_C(64), &step) ==
+                    GBL_DMA_STATUS_OK &&
+                step.unit_completed &&
+                step.destination_address == destination &&
+                step.width == width;
+    }
+    free_machine(machine);
+    return valid;
+}
+
+/* Runs one DMA unit against a destination and reports whether it refused
+ * atomically as dma-unit-refusal. */
+static bool dma_io_destination_refuses(uint32_t destination, uint16_t control)
+{
+    gbl_machine *machine = new_machine();
+    gbl_machine *before = NULL;
+    gbl_dma_step_result step = { 0 };
+    bool valid = machine != NULL;
+
+    if (valid) {
+        before = malloc(sizeof(*before));
+        valid = before != NULL;
+    }
+    if (valid) {
+        machine->ewram[0x100u] = UINT8_C(0x5A);
+        machine->ewram[0x101u] = UINT8_C(0xC3);
+        machine->ewram[0x102u] = UINT8_C(0x3C);
+        machine->ewram[0x103u] = UINT8_C(0xA5);
+        valid = configure_dma(machine, 0u, UINT32_C(0x02000100),
+                              destination, 1u, control) &&
+                gbl_machine_dma_step(machine, GBL_DMA_STARTUP_CYCLES,
+                                     &step) == GBL_DMA_STATUS_OK;
+    }
+    if (valid) {
+        *before = *machine;
+        valid = gbl_machine_dma_step(machine, UINT64_C(64), &step) ==
+                    GBL_DMA_STATUS_UNIT_REFUSAL &&
+                step.time_status == GBL_TIME_STATUS_DMA_UNIT_REFUSAL &&
+                strcmp(gbl_stop_time_status_name(step.time_status),
+                       "dma-unit-refusal") == 0 &&
+                gbl_test_canonical_equal(before, machine);
+    }
+    free(before);
+    free_machine(machine);
+    return valid;
+}
+
+/* DMA-01: paired controls prove the exact allowlist edges. The destination is
+ * aligned down to the transfer width at activation, so the first refused
+ * address after each accepted end is 0x04000058 (PPU) and 0x040000AA (sound).
+ * A one-address narrowing fails the accept side; a widening past the aligned
+ * edge fails the refuse side. */
+static bool test_dma_destination_boundary_controls(void)
+{
+    bool valid;
+
+    valid = dma_io_destination_completes(UINT32_C(0x04000056), 2u,
+                                         UINT16_C(0x8000)) &&
+            dma_io_destination_refuses(UINT32_C(0x04000058),
+                                       UINT16_C(0x8000));
+    test_case(valid,
+              "PPU end 0x04000056 completes while first refused 0x04000058 refuses");
+
+    valid = dma_io_destination_refuses(UINT32_C(0x0400005F),
+                                       UINT16_C(0x8000)) &&
+            dma_io_destination_completes(UINT32_C(0x04000060), 2u,
+                                         UINT16_C(0x8000));
+    test_case(valid,
+              "PPU gap 0x0400005F refuses while sound start 0x04000060 completes");
+
+    valid = dma_io_destination_completes(UINT32_C(0x040000A8), 2u,
+                                         UINT16_C(0x8000)) &&
+            dma_io_destination_refuses(UINT32_C(0x040000AA),
+                                       UINT16_C(0x8000));
+    test_case(valid,
+              "sound end 0x040000A8 completes while first refused 0x040000AA refuses");
+
+    valid = dma_io_destination_refuses(UINT32_C(0x040000AF),
+                                       UINT16_C(0x8000)) &&
+            dma_io_destination_completes(UINT32_C(0x04000010), 2u,
+                                         UINT16_C(0x8000));
+    test_case(valid,
+              "sound gap 0x040000AF refuses while PPU 0x04000010 completes");
+
+    valid = dma_io_destination_refuses(UINT32_C(0x04000058),
+                                       UINT16_C(0x8000)) &&
+            dma_io_destination_refuses(UINT32_C(0x040000AA),
+                                       UINT16_C(0x8000)) &&
+            dma_io_destination_completes(UINT32_C(0x040000A0), 2u,
+                                         UINT16_C(0x8000));
+    test_case(valid,
+              "PPU and sound first-refused gaps refuse while FIFO A 0x040000A0 completes");
+
+    return true;
+}
+
 static bool test_dma_scheduler_dispatch_limit_is_atomic(void)
 {
     gbl_machine *machine = new_machine();
@@ -4537,6 +4651,15 @@ static bool run_io_refusals(void)
     return failure_count == 0u ? 0 : 1;
 }
 
+static bool run_io_boundaries(void)
+{
+    check_count = 0u;
+    failure_count = 0u;
+    printf("TAP version 13\n1..5\n");
+    (void)test_dma_destination_boundary_controls();
+    return failure_count == 0u ? 0 : 1;
+}
+
 static bool run_controls(void)
 {
     check_count = 0u;
@@ -4619,6 +4742,9 @@ int main(int argc, char **argv)
     }
     if (argc == 2 && strcmp(argv[1], "io_refusals") == 0) {
         return run_io_refusals();
+    }
+    if (argc == 2 && strcmp(argv[1], "io_boundaries") == 0) {
+        return run_io_boundaries();
     }
     if (argc == 2 && strcmp(argv[1], "controls") == 0) {
         return run_controls();
