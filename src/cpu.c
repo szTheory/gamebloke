@@ -5300,6 +5300,20 @@ static bool gbl_cpu_prepare_time_prefix(
     return *status == GBL_TIME_STATUS_OK;
 }
 
+static bool gbl_cpu_advance_time_operation(
+    const gbl_machine *machine,
+    const gbl_time_operation operations[GBL_TIME_OPERATION_MAX],
+    size_t count, gbl_machine_time_preview *candidate,
+    gbl_time_status *status)
+{
+    /* The builder appends exactly one operation, then advances the one
+     * candidate it has kept since the zero-operation initialization. */
+    return count != 0u &&
+           gbl_machine_prepare_operations_from(machine, candidate,
+                                               &operations[count - 1u], 1u,
+                                               status);
+}
+
 static bool gbl_cpu_build_time_operations(
     const gbl_machine *machine, gbl_cpu_unit *unit,
     gbl_time_operation operations[GBL_TIME_OPERATION_MAX], size_t *count,
@@ -5326,6 +5340,9 @@ static bool gbl_cpu_build_time_operations(
     *count = 0u;
     unit->timing_prepared = false;
     unit->fetch_target_projected = false;
+    /* Initialize the one candidate for this instruction from the machine. Each
+     * appended operation then advances this candidate in place, so the whole
+     * prefix is never re-prepared. */
     if (!gbl_cpu_prepare_time_prefix(machine, operations, 0u, &candidate,
                                      time_status)) {
         return false;
@@ -5338,8 +5355,8 @@ static bool gbl_cpu_build_time_operations(
             return false;
         }
         internal_total = unit->internal_cycles;
-        if (!gbl_cpu_prepare_time_prefix(machine, operations, *count,
-                                         &candidate, time_status)) {
+        if (!gbl_cpu_advance_time_operation(machine, operations, *count,
+                                            &candidate, time_status)) {
             return false;
         }
     }
@@ -5353,8 +5370,8 @@ static bool gbl_cpu_build_time_operations(
             return false;
         }
         internal_total += unit->hle_internal_cycles;
-        if (!gbl_cpu_prepare_time_prefix(machine, operations, *count,
-                                         &candidate, time_status)) {
+        if (!gbl_cpu_advance_time_operation(machine, operations, *count,
+                                            &candidate, time_status)) {
             return false;
         }
         /* HLE source reads sample here: after the fixed dispatch/transfer
@@ -5384,8 +5401,8 @@ static bool gbl_cpu_build_time_operations(
             return false;
         }
         bus_total += quote.cycles;
-        if (!gbl_cpu_prepare_time_prefix(machine, operations, *count,
-                                         &candidate, time_status)) {
+        if (!gbl_cpu_advance_time_operation(machine, operations, *count,
+                                            &candidate, time_status)) {
             return false;
         }
         if (slot->operation == GBL_CPU_DATA_READ) {
@@ -5414,8 +5431,8 @@ static bool gbl_cpu_build_time_operations(
             return false;
         }
         internal_total += unit->post_data_internal_cycles;
-        if (!gbl_cpu_prepare_time_prefix(machine, operations, *count,
-                                         &candidate, time_status)) {
+        if (!gbl_cpu_advance_time_operation(machine, operations, *count,
+                                            &candidate, time_status)) {
             return false;
         }
     }
@@ -5428,8 +5445,8 @@ static bool gbl_cpu_build_time_operations(
         }
         ++bus_total;
         ++pipeline_total;
-        if (!gbl_cpu_prepare_time_prefix(machine, operations, *count,
-                                         &candidate, time_status)) {
+        if (!gbl_cpu_advance_time_operation(machine, operations, *count,
+                                            &candidate, time_status)) {
             return false;
         }
     }
@@ -5454,8 +5471,8 @@ static bool gbl_cpu_build_time_operations(
             return false;
         }
         bus_total += quote.cycles;
-        if (!gbl_cpu_prepare_time_prefix(machine, operations, *count,
-                                         &candidate, time_status)) {
+        if (!gbl_cpu_advance_time_operation(machine, operations, *count,
+                                            &candidate, time_status)) {
             return false;
         }
     }
@@ -5664,7 +5681,10 @@ static bool gbl_cpu_time_preview_matches_machine(
             return false;
         }
     }
-    for (index = 0u; index < machine->input_event_count; ++index) {
+    /* The consumed prefix before the cursor is dead: it is intentionally
+     * neither copied nor compared. */
+    for (index = preview->input_event_cursor;
+         index < preview->input_event_count; ++index) {
         const gbl_input_event *actual = &machine->input_events[index];
         const gbl_input_event *expected = &preview->input_events[index];
 

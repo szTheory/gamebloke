@@ -473,6 +473,21 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
     add_dependencies(libretro_hle_session
       gbl_owned_instruction_images gamebloke_libretro)
 
+    # Phase 60 audio characterization consumer: counts offered and accepted
+    # audio frames around a bounded retro_run schedule and prints one JSON
+    # line. Built in the ci lane only; it makes no claim and sets no threshold.
+    if(GBL_LANE STREQUAL "ci")
+      add_executable(phase60_session
+        tests/benchmarks/phase60_session.c
+        runner/sha256.c)
+      target_include_directories(phase60_session PRIVATE
+        runner third_party/libretro)
+      target_link_libraries(phase60_session PRIVATE
+        gbl_warnings ${CMAKE_DL_LIBS})
+      add_dependencies(phase60_session
+        gbl_owned_instruction_images gamebloke_libretro)
+    endif()
+
     set(GBL_DIAGNOSTIC_INDEX_DEPENDS "")
     set(GBL_DIAGNOSTIC_INDEX_EXTRA_OUTPUTS "")
     if(GBL_LANE STREQUAL "diagnostics")

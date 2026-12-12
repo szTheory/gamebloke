@@ -3118,7 +3118,10 @@ static void gbl_machine_time_load_preview(
     preview->input_generation = machine->input_generation;
     preview->input_event_count = machine->input_event_count;
     preview->input_event_cursor = machine->input_event_cursor;
-    for (index = 0u; index < machine->input_event_count; ++index) {
+    /* Entries before the cursor are consumed and never read again, so only the
+     * live prefix is copied; the reset already zeroed the rest. */
+    for (index = machine->input_event_cursor;
+         index < machine->input_event_count; ++index) {
         preview->input_events[index] = machine->input_events[index];
     }
     gbl_dma_bind_sound_channels(preview);
@@ -3817,31 +3820,37 @@ void gbl_machine_time_preview_assign(
             offsetof(gbl_machine_time_preview, ppu_memory_write_count));
 }
 
-static gbl_time_status gbl_machine_prepare_operations_audio_internal(
-    const gbl_machine *machine,
-    const gbl_time_operation *operations,
-    size_t operation_count, gbl_machine_time_preview *preview,
+static bool gbl_machine_prepare_operations_args_valid(
+    const gbl_machine *machine, const gbl_time_operation *operations,
+    size_t operation_count, const gbl_machine_time_preview *preview,
+    const uint8_t *staging, size_t staging_capacity)
+{
+    return machine != NULL && machine->initialized && preview != NULL &&
+           machine->event_count <= GBL_EVENT_CAPACITY &&
+           machine->input_event_count <= GBL_INPUT_EVENT_CAPACITY &&
+           machine->input_event_cursor <= machine->input_event_count &&
+           operation_count <= GBL_TIME_OPERATION_MAX &&
+           (operation_count == 0u || operations != NULL) &&
+           (staging != NULL || staging_capacity == 0u);
+}
+
+/* Advance an already-initialized candidate in place by one operation prefix.
+ * The candidate is the source of truth for the transaction dispatch counter,
+ * so an incremental caller keeps the candidate it has advanced so far instead
+ * of re-preparing the whole prefix from the machine. The helper refreshes the
+ * prepared views and returns without publishing to a second preview: the
+ * caller either assigns the candidate or keeps advancing it. */
+static gbl_time_status gbl_machine_advance_operations_in_place(
+    const gbl_machine *machine, gbl_machine_time_preview *candidate,
+    const gbl_time_operation *operations, size_t operation_count,
     uint8_t *staging, size_t staging_capacity, size_t *staged_bytes_out,
     gbl_audio_sample_provider provider, void *provider_context,
     uint64_t capture_end_cycle)
 {
-    gbl_machine_time_preview candidate;
-    size_t dispatched = machine != NULL && machine->dma_transaction_active
-                            ? machine->dma_transaction_dispatched
-                            : 0u;
+    size_t dispatched = candidate->dma_transaction_dispatched;
     size_t staged_bytes = 0u;
     size_t index;
 
-    if (machine == NULL || !machine->initialized || preview == NULL ||
-        machine->event_count > GBL_EVENT_CAPACITY ||
-        machine->input_event_count > GBL_INPUT_EVENT_CAPACITY ||
-        machine->input_event_cursor > machine->input_event_count ||
-        operation_count > GBL_TIME_OPERATION_MAX ||
-        (operation_count != 0u && operations == NULL) ||
-        (staging == NULL && staging_capacity != 0u)) {
-        return GBL_TIME_STATUS_INVALID_ARGUMENT;
-    }
-    gbl_machine_time_copy_preview_for_assign(machine, &candidate);
     for (index = 0u; index < operation_count; ++index) {
         const gbl_time_operation *operation = &operations[index];
         uint64_t target;
@@ -3868,11 +3877,11 @@ static gbl_time_status gbl_machine_prepare_operations_audio_internal(
                                        operation->width)) {
             return GBL_TIME_STATUS_INVALID_ARGUMENT;
         }
-        if (operation->cycles > UINT64_MAX - candidate.master_cycles) {
+        if (operation->cycles > UINT64_MAX - candidate->master_cycles) {
             return GBL_TIME_STATUS_CYCLE_OVERFLOW;
         }
-        target = candidate.master_cycles + operation->cycles;
-        status = gbl_preview_advance_to(machine, &candidate, target,
+        target = candidate->master_cycles + operation->cycles;
+        status = gbl_preview_advance_to(machine, candidate, target,
                                         &dispatched, staging,
                                         staging_capacity, &staged_bytes,
                                         provider, provider_context,
@@ -3883,21 +3892,21 @@ static gbl_time_status gbl_machine_prepare_operations_audio_internal(
         if (operation->kind == GBL_TIME_OPERATION_BUS_WRITE) {
             if (gbl_ppu_operation_touches_video(operation->address,
                                                 operation->width)) {
-                if (candidate.ppu_memory_write_count >=
+                if (candidate->ppu_memory_write_count >=
                     GBL_TIME_OPERATION_MAX) {
                     return GBL_TIME_STATUS_EVENT_CAPACITY;
                 }
-                candidate.ppu_memory_writes[
-                    candidate.ppu_memory_write_count++] =
+                candidate->ppu_memory_writes[
+                    candidate->ppu_memory_write_count++] =
                     (gbl_ppu_memory_write){
-                        candidate.master_cycles, operation->address,
+                        candidate->master_cycles, operation->address,
                         operation->value,
-                        candidate.ppu.dispcnt, operation->width,
+                        candidate->ppu.dispcnt, operation->width,
                         (uint8_t)gbl_bus_region_for_address(
                             operation->address)
                     };
             }
-            status = gbl_preview_bus_write(&candidate, operation->address,
+            status = gbl_preview_bus_write(candidate, operation->address,
                                            operation->width,
                                            operation->value);
             if (status != GBL_TIME_STATUS_OK) {
@@ -3905,19 +3914,69 @@ static gbl_time_status gbl_machine_prepare_operations_audio_internal(
             }
         }
     }
-    gbl_machine_copy_bytes(candidate.ppu_affine_prepared,
-                           candidate.ppu.affine,
-                           sizeof(candidate.ppu_affine_prepared));
-    gbl_ppu_bind_prepared_registers(&candidate);
-    candidate.audio_prepared = candidate.audio;
-    candidate.audio_fifo_reset_mask_prepared =
-        candidate.audio_fifo_reset_mask;
-    gbl_dma_bind_sound_channels(&candidate);
-    gbl_machine_time_preview_assign(preview, &candidate);
+    gbl_machine_copy_bytes(candidate->ppu_affine_prepared,
+                           candidate->ppu.affine,
+                           sizeof(candidate->ppu_affine_prepared));
+    gbl_ppu_bind_prepared_registers(candidate);
+    candidate->audio_prepared = candidate->audio;
+    candidate->audio_fifo_reset_mask_prepared =
+        candidate->audio_fifo_reset_mask;
+    gbl_dma_bind_sound_channels(candidate);
     if (staged_bytes_out != NULL) {
         *staged_bytes_out = staged_bytes;
     }
     return GBL_TIME_STATUS_OK;
+}
+
+static gbl_time_status gbl_machine_prepare_operations_audio_internal(
+    const gbl_machine *machine,
+    const gbl_time_operation *operations,
+    size_t operation_count, gbl_machine_time_preview *preview,
+    uint8_t *staging, size_t staging_capacity, size_t *staged_bytes_out,
+    gbl_audio_sample_provider provider, void *provider_context,
+    uint64_t capture_end_cycle)
+{
+    gbl_machine_time_preview candidate;
+    gbl_time_status status;
+
+    if (!gbl_machine_prepare_operations_args_valid(
+            machine, operations, operation_count, preview, staging,
+            staging_capacity)) {
+        return GBL_TIME_STATUS_INVALID_ARGUMENT;
+    }
+    gbl_machine_time_copy_preview_for_assign(machine, &candidate);
+    status = gbl_machine_advance_operations_in_place(
+        machine, &candidate, operations, operation_count, staging,
+        staging_capacity, staged_bytes_out, provider, provider_context,
+        capture_end_cycle);
+    if (status != GBL_TIME_STATUS_OK) {
+        return status;
+    }
+    gbl_machine_time_preview_assign(preview, &candidate);
+    return GBL_TIME_STATUS_OK;
+}
+
+/* Advance a caller-owned preview in place. The preview must already hold the
+ * machine state, so the CPU time builder can keep one candidate per
+ * instruction and advance it by each appended operation instead of
+ * re-preparing the whole prefix. */
+bool gbl_machine_prepare_operations_from(
+    const gbl_machine *machine, gbl_machine_time_preview *preview,
+    const gbl_time_operation *operations, size_t operation_count,
+    gbl_time_status *status_out)
+{
+    gbl_time_status status = GBL_TIME_STATUS_INVALID_ARGUMENT;
+
+    if (gbl_machine_prepare_operations_args_valid(
+            machine, operations, operation_count, preview, NULL, 0u)) {
+        status = gbl_machine_advance_operations_in_place(
+            machine, preview, operations, operation_count, NULL, 0u, NULL,
+            NULL, NULL, UINT64_MAX);
+    }
+    if (status_out != NULL) {
+        *status_out = status;
+    }
+    return status == GBL_TIME_STATUS_OK;
 }
 
 gbl_time_status gbl_machine_prepare_operations_audio_with_provider(
@@ -4334,7 +4393,10 @@ bool gbl_machine_commit_time_checked(
     machine->input_generation = preview->input_generation;
     machine->input_event_count = preview->input_event_count;
     machine->input_event_cursor = preview->input_event_cursor;
-    for (index = 0u; index < GBL_INPUT_EVENT_CAPACITY; ++index) {
+    /* Consumed entries before the cursor are dead: leave the machine's own
+     * bytes untouched instead of zeroing them. */
+    for (index = preview->input_event_cursor;
+         index < preview->input_event_count; ++index) {
         machine->input_events[index] = preview->input_events[index];
     }
     return true;

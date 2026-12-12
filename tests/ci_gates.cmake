@@ -339,6 +339,57 @@ if(GBL_LANE STREQUAL "ci")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase41.measure.unit PROPERTIES TIMEOUT 60)
 
+  # Phase 60 portable Deck baseline receipt: a scripted ABBA run of the bounded
+  # owned workload on the generated fixture. It is Linux x86_64 only; other
+  # hosts print the SKIPPED line and pass, so the receipt is never fabricated
+  # from a different host class.
+  gbl_add_test(
+    NAME perf.phase60.baseline
+    LABELS core integration perf
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/tests/gates/phase60_measure.py"
+      baseline
+      --runner "$<TARGET_FILE:gamebloke-run>"
+      --fixture "${GBL_FIXTURE_DIR}/owned-hle-input.gba"
+      --build-dir "${CMAKE_BINARY_DIR}"
+      --output "${CMAKE_BINARY_DIR}/phase60/baseline-receipt.json"
+      --pairs 3 --frames 6
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    SKIPPABLE)
+  set_tests_properties(perf.phase60.baseline PROPERTIES TIMEOUT 60)
+
+  # Phase 60 audio characterization: one owned fixture and module in three
+  # configurations (normal, starved sink, slow motion). It records timing and
+  # queue counters only and writes a sanitized receipt with a pinned ceiling.
+  gbl_add_test(
+    NAME perf.phase60.audio
+    LABELS audio core integration perf
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/tests/gates/phase60_audio.py"
+      characterize
+      --module "$<TARGET_FILE:gamebloke_libretro>"
+      --harness "$<TARGET_FILE:phase60_session>"
+      --fixture "${GBL_FIXTURE_DIR}/owned-hle-input.gba"
+      --output "${CMAKE_BINARY_DIR}/phase60/audio-receipt.json"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(perf.phase60.audio PROPERTIES TIMEOUT 60)
+
+  # Phase 60 baseline receipt validator: hermetic refusal controls for paths,
+  # guest-work mismatch, ceiling claims, host class, and unknown fields.
+  gbl_add_test(
+    NAME gates.phase60.measure.unit
+    LABELS gate perf unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase60_measure
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase60.measure.unit PROPERTIES TIMEOUT 60)
+
+  # Phase 60 audio characterization validator: hermetic refusal controls for
+  # ceiling claims, paths, configurations, and inconsistent counters.
+  gbl_add_test(
+    NAME gates.phase60.audio.unit
+    LABELS audio gate perf unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase60_audio
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase60.audio.unit PROPERTIES TIMEOUT 60)
+
   # Phase 43 profile harness unit tests: hermetic, no private evidence, no speed check.
   gbl_add_test(
     NAME gates.phase43.profile.unit

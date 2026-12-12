@@ -74,6 +74,13 @@ gbl_time_status gbl_machine_prepare_operations_audio_with_provider(
     size_t operation_count, gbl_machine_time_preview *preview,
     uint8_t *staging, size_t staging_capacity, size_t *staged_bytes,
     gbl_audio_sample_provider provider, void *provider_context);
+/* Advance a caller-owned preview in place by the operation prefix. The preview
+ * must already hold the machine state (a zero-operation prepare); a caller
+ * that keeps it between calls builds one candidate incrementally. */
+bool gbl_machine_prepare_operations_from(
+    const gbl_machine *machine, gbl_machine_time_preview *preview,
+    const gbl_time_operation *operations, size_t operation_count,
+    gbl_time_status *status_out);
 bool gbl_machine_commit_time_checked(
     gbl_machine *machine, const gbl_machine_time_preview *preview);
 void gbl_machine_time_preview_reset(gbl_machine_time_preview *preview);
