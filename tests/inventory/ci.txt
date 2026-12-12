@@ -183,6 +183,7 @@ cpu.trace_capacity core,cpu,unit
 cpu.tracer core,cpu,unit
 cpu.unit_boundaries core,cpu,unit
 cpu.waitcnt core,cpu,unit
+deck.es-de.snippet docs,gate
 determinism.interleave.controls determinism,gate,integration
 determinism.phase10 determinism,gate,integration
 determinism.phase10.controls determinism,gate,integration
@@ -978,6 +979,7 @@ fetch.nc.usage control,fetch
 fetch.pos.fetch_ok fetch,positive
 fetch.pos.idempotent fetch,positive
 fetch.untracked fetch,gate
+gates.feedback.bundle gate,unit
 gates.hle.evidence.unit gate,records,unit
 gates.hle.parity.unit gate,parity,records
 gates.phase37.arm.unit gate,unit
@@ -1076,6 +1078,7 @@ keypad.timeline core,time,timer,unit
 libfuturo.rgb24 gate,unit
 libretro.core.identity core,integration,libretro
 libretro.core.identity.nc.stale control,libretro
+libretro.frontend.stop-message core,integration,libretro
 libretro.package.layout gate,integration,libretro
 linux.snapshot control,linux
 loader.diagnostics core,loader,unit

@@ -332,6 +332,16 @@ if(GBL_LANE STREQUAL "ci")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase44.trace.unit PROPERTIES TIMEOUT 45)
 
+  # Phase 57 feedback bundle gate: hermetic over synthetic inputs in the build
+  # tree. It drives the real script and asserts the allowlist, every refusal
+  # code, and a non-vacuous redaction control.
+  gbl_add_test(
+    NAME gates.feedback.bundle
+    LABELS gate unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_feedback_bundle
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.feedback.bundle PROPERTIES TIMEOUT 60)
+
   # Phase 48 local/private replay record gate: hermetic over the tracked
   # 48-REPLAY.md (no private evidence, Docker, host runner or network). It runs
   # in the ci OR hygiene block above so a .planning/-only pull request runs it.

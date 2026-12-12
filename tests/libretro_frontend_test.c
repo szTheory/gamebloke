@@ -107,6 +107,9 @@ typedef struct frontend_state {
     unsigned duplicate_delivery_markers;
     unsigned incomplete_delivery_markers;
     unsigned complete_frame_markers;
+    unsigned message_notices;
+    char captured_message[128];
+    unsigned captured_message_frames;
 } frontend_state;
 
 typedef enum can_dupe_reply {
@@ -367,6 +370,15 @@ static bool test_environment(unsigned command, void *data)
                 strcmp(descriptors[index].description, expected_labels[index]) == 0;
         }
         return frontend.input_descriptors_ok;
+    }
+    if (command == RETRO_ENVIRONMENT_SET_MESSAGE) {
+        const struct retro_message *message = data;
+        if (message == NULL || message->msg == NULL) return false;
+        (void)snprintf(frontend.captured_message,
+                       sizeof(frontend.captured_message), "%s", message->msg);
+        frontend.captured_message_frames = message->frames;
+        ++frontend.message_notices;
+        return true;
     }
     if (command == RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME) return true;
     return false;
@@ -1545,6 +1557,177 @@ static bool run_audio_contract(core_api *api,
     return true;
 }
 
+typedef struct stop_message_case {
+    const char *fixture;
+    const char *expected;
+    const char *label;
+} stop_message_case;
+
+static void reset_stop_message_observation(void)
+{
+    guest_stop_notices = 0u;
+    guest_stop_reason_observed = false;
+    captured_stop_line[0] = '\0';
+    captured_stop_line_valid = false;
+    frontend.message_notices = 0u;
+    frontend.captured_message[0] = '\0';
+    frontend.captured_message_frames = 0u;
+}
+
+/* The on-screen text must be a fixed class string: no path separator, no
+ * commercial filename, no percent escape, and no hex address. */
+static bool stop_message_text_is_safe(const char *text)
+{
+    return text != NULL && strpbrk(text, "/\\%") == NULL &&
+           strstr(text, ".gba") == NULL && strstr(text, "0x") == NULL;
+}
+
+static bool run_stop_message_case(core_api *api, const char *directory,
+                                  const stop_message_case *test)
+{
+    char path[4096];
+    struct retro_game_info game = { 0 };
+    uint8_t *content;
+    size_t content_size = 0u;
+    unsigned frame;
+
+    (void)snprintf(path, sizeof(path), "%s/%s", directory, test->fixture);
+    reset_stop_message_observation();
+    content = read_content(path, &content_size);
+    if (content == NULL) {
+        fprintf(stderr, "libretro-test: cannot read stop-message fixture %s\n",
+                path);
+        return false;
+    }
+    game.path = path;
+    game.data = content;
+    game.size = content_size;
+    if (!api->load_game(&game)) {
+        fprintf(stderr, "libretro-test: stop-message load refused %s\n",
+                test->fixture);
+        memset(content, 0, content_size);
+        free(content);
+        return false;
+    }
+    for (frame = 0u; frame < 20u && frontend.message_notices == 0u; ++frame) {
+        api->run();
+    }
+    run_frames(api, 3u);
+    api->unload_game();
+    memset(content, 0, content_size);
+    free(content);
+    if (frontend.message_notices != 1u) {
+        fprintf(stderr,
+                "libretro-test: %s emitted %u notices, expected one\n",
+                test->fixture, frontend.message_notices);
+        return false;
+    }
+    if (guest_stop_notices != 1u || !captured_stop_line_valid) {
+        fprintf(stderr,
+                "libretro-test: %s did not log one guest stop line\n",
+                test->fixture);
+        return false;
+    }
+    if (strcmp(frontend.captured_message, test->expected) != 0) {
+        fprintf(stderr,
+                "libretro-test: %s notice text \"%s\" != \"%s\"\n",
+                test->fixture, frontend.captured_message, test->expected);
+        return false;
+    }
+    if (frontend.captured_message_frames == 0u) {
+        fprintf(stderr, "libretro-test: %s notice had zero frames\n",
+                test->fixture);
+        return false;
+    }
+    if (!stop_message_text_is_safe(frontend.captured_message)) {
+        fprintf(stderr, "libretro-test: %s notice leaked a path or address\n",
+                test->fixture);
+        return false;
+    }
+    printf("PASS libretro.frontend.stop-message class=%s text=\"%s\"\n",
+           test->label, frontend.captured_message);
+    return true;
+}
+
+static bool run_stop_message_control(core_api *api, const char *directory,
+                                     const char *fixture)
+{
+    char path[4096];
+    struct retro_game_info game = { 0 };
+    uint8_t *content;
+    size_t content_size = 0u;
+
+    (void)snprintf(path, sizeof(path), "%s/%s", directory, fixture);
+    reset_stop_message_observation();
+    content = read_content(path, &content_size);
+    if (content == NULL) {
+        fprintf(stderr, "libretro-test: cannot read stop-message control %s\n",
+                path);
+        return false;
+    }
+    game.path = path;
+    game.data = content;
+    game.size = content_size;
+    if (!api->load_game(&game)) {
+        fprintf(stderr, "libretro-test: stop-message control refused %s\n",
+                fixture);
+        memset(content, 0, content_size);
+        free(content);
+        return false;
+    }
+    run_frames(api, 3u);
+    api->unload_game();
+    memset(content, 0, content_size);
+    free(content);
+    if (frontend.message_notices != 0u || guest_stop_notices != 0u) {
+        fprintf(stderr,
+                "libretro-test: non-stopping control emitted notices=%u stops=%u\n",
+                frontend.message_notices, guest_stop_notices);
+        return false;
+    }
+    printf("PASS libretro.frontend.stop-message class=control text=none\n");
+    return true;
+}
+
+static bool run_stop_message(core_api *api, const char *directory)
+{
+    static const stop_message_case cases[] = {
+        { "owned-arm-swi.gba", "Gamebloke stopped: unsupported SWI",
+          "unsupported-swi" },
+        { "owned-dma-unit-refusal.gba",
+          "Gamebloke stopped: time refusal (DMA)", "time-refusal-dma" },
+        { "owned-arm-coprocessor.gba",
+          "Gamebloke stopped: unsupported coprocessor",
+          "unsupported-coprocessor" },
+        { "owned-arm-undefined.gba", "Gamebloke stopped: see the log",
+          "generic" }
+    };
+    size_t index;
+
+    frontend.allow_pixel_format = true;
+    frontend.offer_log_interface = true;
+    stop_record_no_hle = true;
+    api->set_environment(test_environment);
+    api->set_video_refresh(test_video_refresh);
+    api->set_audio_sample(NULL);
+    api->set_audio_sample_batch(NULL);
+    api->set_input_poll(test_input_poll);
+    api->set_input_state(test_input_state);
+    api->init();
+    for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+        if (!run_stop_message_case(api, directory, &cases[index])) {
+            api->deinit();
+            return false;
+        }
+    }
+    if (!run_stop_message_control(api, directory, "owned-arm-loop.gba")) {
+        api->deinit();
+        return false;
+    }
+    api->deinit();
+    return true;
+}
+
 static int run_tracer(const char *module_path, const char *content_path,
                       const char *mode)
 {
@@ -1592,6 +1775,13 @@ static int run_tracer(const char *module_path, const char *content_path,
         fputs("libretro-test: system identity/geometry/timing mismatch\n", stderr);
         (void)dlclose(library);
         return 1;
+    }
+    if (strcmp(mode, "stop-message") == 0) {
+        /* The third argument is an owned-fixture directory, not a content
+         * file, so this mode branches before the bounded content read. */
+        bool stop_message_ok = run_stop_message(&api, content_path);
+        (void)dlclose(library);
+        return stop_message_ok ? 0 : 1;
     }
     if (strcmp(mode, "audio") == 0 || strcmp(mode, "duplicate") == 0) {
 #if defined(GBL_LIBRETRO_AUDIO_EXPECTED_SHA256)
@@ -2018,11 +2208,12 @@ int main(int argc, char **argv)
          strcmp(argv[1], "audio") == 0 ||
          strcmp(argv[1], "duplicate") == 0 ||
          strcmp(argv[1], "stop-record") == 0 ||
+         strcmp(argv[1], "stop-message") == 0 ||
          strcmp(argv[1], "negative-input") == 0 ||
          strcmp(argv[1], "negative-color") == 0)) {
         return run_tracer(argv[2], argv[3], argv[1]);
     }
-    fprintf(stderr, "usage: %s identity MODULE EXPECTED_VERSION | {tracer|live|audio|duplicate|stop-record|negative-input|negative-color} MODULE CONTENT.gba\n",
+    fprintf(stderr, "usage: %s identity MODULE EXPECTED_VERSION | {tracer|live|audio|duplicate|stop-record|stop-message|negative-input|negative-color} MODULE CONTENT.gba\n",
             argv[0]);
     return 2;
 }

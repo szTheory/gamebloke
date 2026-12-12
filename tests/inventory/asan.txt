@@ -908,6 +908,7 @@ keypad.condition core,time,timer,unit
 keypad.refusal core,time,timer,unit
 keypad.timeline core,time,timer,unit
 libfuturo.rgb24 gate,unit
+libretro.frontend.stop-message core,integration,libretro
 loader.diagnostics core,loader,unit
 loader.integration core,integration,loader,unit
 loader.lengths core,loader,unit

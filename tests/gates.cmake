@@ -513,6 +513,19 @@ foreach(case IN ITEMS strict_clean real_docs)
     COMMAND ${GBL_EVID_DRIVER} "-DCASE=${case}" -P "${GBL_JSON_CASE}")
 endforeach()
 
+# ---- Deck ES-DE path (Phase 57) ---------------------------------------------
+# The tracked custom-system snippet and the Steam Deck guide section are
+# validated together. Five controls prove the gate rejects a missing %ROM%, a
+# wrong core name, a missing extension, a missing system name, and a missing
+# guide core path. The gate is hermetic: it reads SRC and writes only under BIN.
+gbl_add_test(
+  NAME deck.es-de.snippet
+  LABELS docs gate
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+    -P "${CMAKE_SOURCE_DIR}/tests/gates/es_de_snippet.cmake")
+set_tests_properties(deck.es-de.snippet PROPERTIES TIMEOUT 60)
+
 # The digest-authority configure controls also run in the hygiene lane. CI gets
 # this test from tests/core.cmake, so keep this registration lane-specific.
 if(GBL_LANE STREQUAL "hygiene")
