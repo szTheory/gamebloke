@@ -454,7 +454,8 @@ typedef enum gbl_bus_outcome {
     GBL_BUS_OUTCOME_IO_DMA_SUBSET = 12,
     GBL_BUS_OUTCOME_IO_WAITCNT_SUBSET = 13,
     GBL_BUS_OUTCOME_IO_PPU_SUBSET = 14,
-    GBL_BUS_OUTCOME_IO_AUDIO_SUBSET = 15
+    GBL_BUS_OUTCOME_IO_AUDIO_SUBSET = 15,
+    GBL_BUS_OUTCOME_IO_POWER_SUBSET = 16
 } gbl_bus_outcome;
 
 typedef enum gbl_bus_access_class {

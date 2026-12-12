@@ -533,6 +533,11 @@ static bool gbl_bus_is_waitcnt_byte(uint32_t address)
            address == UINT32_C(0x04000205);
 }
 
+static bool gbl_bus_is_haltcnt_byte(uint32_t address)
+{
+    return address == GBL_HLE_HALTCNT_ADDRESS;
+}
+
 static uint8_t gbl_bus_dma_register_byte(
     const gbl_machine_time_preview *preview, uint32_t address)
 {
@@ -881,6 +886,15 @@ static gbl_bus_outcome gbl_bus_write_lane(gbl_machine *machine,
         }
         if (gbl_bus_is_waitcnt_byte(address)) {
             return GBL_BUS_OUTCOME_IO_WAITCNT_SUBSET;
+        }
+        if (gbl_bus_is_haltcnt_byte(address)) {
+            if ((machine->hle_service_mask & GBL_HLE_SERVICE_HALTCNT) != 0u) {
+                machine->power_state = (value & UINT8_C(0x80)) != 0u
+                                           ? GBL_MACHINE_POWER_STOPPED
+                                           : GBL_MACHINE_POWER_HALTED;
+                return GBL_BUS_OUTCOME_IO_POWER_SUBSET;
+            }
+            return GBL_BUS_OUTCOME_IO_UNIMPLEMENTED;
         }
         return GBL_BUS_OUTCOME_IO_UNIMPLEMENTED;
     case GBL_BUS_REGION_ROM:
