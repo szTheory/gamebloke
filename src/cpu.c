@@ -159,9 +159,11 @@ typedef enum gbl_cpu_pc_read_context {
 
 /* Registry planner tags. `cpuset` and `cpufastset` name the implemented memory
  * SWI planners, `irq` names the asynchronous boundary planner, `halt` names the
- * Halt SWI planner, and `none` marks a registered-but-unimplemented service,
- * which takes a named terminal stop instead of a real planner. The lowercase
- * aliases let the registry tag token-paste to an enum value. */
+ * Halt SWI planner and also marks the `haltcnt` register row, and `none` marks
+ * a registered-but-unimplemented service, which takes a named terminal stop
+ * instead of a real planner. `irq` and `register` rows carry GBL_HLE_NO_SWI
+ * and are skipped by SWI lookup. The lowercase aliases let the registry tag
+ * token-paste to an enum value. */
 typedef enum gbl_hle_planner {
     GBL_HLE_PLANNER_NONE = 0,
     GBL_HLE_PLANNER_CPUSET = 1,
@@ -2589,8 +2591,8 @@ static bool gbl_cpu_prepare_thumb_multiple_transfer(
 
 /* Closed-registry lookup: returns the mask bit for a service number, or 0 when
  * the service is not registered. The registry is the only source of service
- * numbers; an unknown SWI never maps to a bit. An `irq` row carries
- * GBL_HLE_NO_SWI and is skipped. */
+ * numbers; an unknown SWI never maps to a bit. `irq` and `register` rows carry
+ * GBL_HLE_NO_SWI and are skipped by SWI lookup. */
 static uint32_t gbl_cpu_hle_service_mask(uint32_t service)
 {
     uint32_t mask = 0u;
@@ -2606,7 +2608,8 @@ static uint32_t gbl_cpu_hle_service_mask(uint32_t service)
 }
 
 /* The planner tag for a registered service. Only a registered SWI resolves;
- * every other service reports `none`. */
+ * every other service, including `irq` and `register` rows that carry
+ * GBL_HLE_NO_SWI, reports `none`. */
 static gbl_hle_planner gbl_cpu_hle_service_planner(uint32_t service)
 {
     gbl_hle_planner planner = GBL_HLE_PLANNER_NONE;

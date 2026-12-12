@@ -13,11 +13,12 @@
  *
  * The planner tag is `cpuset` for the implemented CpuSet SWI planner,
  * `cpufastset` for the implemented CpuFastSet SWI planner, `halt` for the
- * implemented Halt SWI planner, `intrwait` and `vblankintrwait` for the
- * implemented flag-word wait planners, `irq` for the implemented asynchronous
- * boundary trampoline planner, and `none` for a registered-but-unimplemented
- * service; `none` dispatches to a named terminal stop, never a real planner.
- * `irq` rows carry GBL_HLE_NO_SWI. */
+ * implemented Halt SWI planner (which also marks the `haltcnt` register row),
+ * `intrwait` and `vblankintrwait` for the implemented flag-word wait planners,
+ * `irq` for the implemented asynchronous boundary trampoline planner, and
+ * `none` for a registered-but-unimplemented service; `none` dispatches to a
+ * named terminal stop, never a real planner. `irq` and `register` rows carry
+ * GBL_HLE_NO_SWI and are skipped by SWI dispatch. */
 #define GBL_HLE_SERVICE_TABLE(X) \
     X(cpuset, swi, 11u, GBL_HLE_SERVICE_CPUSET, cpuset) \
     X(cpufastset, swi, 12u, GBL_HLE_SERVICE_CPUFASTSET, cpufastset) \
@@ -28,6 +29,7 @@
     X(div, swi, 6u, GBL_HLE_SERVICE_DIV, div) \
     X(sqrt, swi, 8u, GBL_HLE_SERVICE_SQRT, sqrt) \
     X(lz77uncompvram, swi, 18u, GBL_HLE_SERVICE_LZ77UNCOMPVRAM, lz77) \
-    X(registerramreset, swi, 1u, GBL_HLE_SERVICE_REGISTERRAMRESET, registerramreset)
+    X(registerramreset, swi, 1u, GBL_HLE_SERVICE_REGISTERRAMRESET, registerramreset) \
+    X(haltcnt, register, GBL_HLE_NO_SWI, GBL_HLE_SERVICE_HALTCNT, halt)
 
 #endif

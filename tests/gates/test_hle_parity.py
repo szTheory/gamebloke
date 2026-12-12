@@ -40,6 +40,11 @@ R3_DEF_RE = re.compile(
 R3_EFFECT_RE = re.compile(
     r"gbl_cpu_add_literal_register_effect\(\s*unit,\s*\(uint8_t\)3u,"
     r"[^;]*GBL_HLE_CPUSET_R3_RESULT")
+# The `haltcnt` register service's C address must equal the contract's pinned
+# register.address, so the guest-writable register and the seam stay aligned.
+HALTCNT_ADDRESS_RE = re.compile(
+    r"#define\s+GBL_HLE_HALTCNT_ADDRESS\s+"
+    r"UINT32_C\(\s*(0[xX][0-9A-Fa-f]+|\d+)[uUlL]*\s*\)")
 
 BOOT_DEF_RE = re.compile(
     r"#define\s+(GBL_HLE_BOOT_[A-Z0-9_]+)\s+"
@@ -78,6 +83,7 @@ MASK_BITS = {
     "sqrt": 7,
     "lz77uncompvram": 8,
     "registerramreset": 9,
+    "haltcnt": 10,
 }
 # Explicit planner-tag mapping: `cpuset`, `cpufastset`, `irq`, `halt`,
 # `intrwait`, and `vblankintrwait` are implemented planners; every other
@@ -95,6 +101,7 @@ PLANNERS = {
     "sqrt": "sqrt",
     "lz77uncompvram": "lz77",
     "registerramreset": "registerramreset",
+    "haltcnt": "halt",
 }
 NONE_PLANNER = "none"
 
@@ -157,6 +164,83 @@ def parse_table(text: str) -> Tuple[List[Tuple[str, str, str, str, str]], List[s
     return rows, findings
 
 
+def json_int(value: object) -> int:
+    """Coerce a contract integer or numeric string to an int."""
+    if isinstance(value, bool):
+        raise TypeError("boolean is not an integer value")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        return int(value.strip(), 0)
+    raise TypeError("value is neither an integer nor a numeric string")
+
+
+# Every `register` service's pinned object fields. The address is compared to
+# the matching C constant; the width and halt/stop byte values are pinned here.
+REGISTER_PINS = {
+    "haltcnt": {
+        "address": 0x04000301,
+        "width": 1,
+        "halt_value": 0x00,
+        "stop_value": 0x80,
+    },
+}
+
+
+def check_register_services(contract_text: str, mask_text: str) -> List[str]:
+    """Every finding for the contract's `register` entries against the header."""
+    findings: List[str] = []
+    try:
+        services = json.loads(contract_text)["services"]
+    except (ValueError, KeyError, TypeError) as exc:
+        return ["contract: cannot parse services: %s" % exc]
+
+    found_address = HALTCNT_ADDRESS_RE.search(mask_text)
+    c_address = int(found_address.group(1), 0) if found_address else None
+
+    for entry in services:
+        if not isinstance(entry, dict) or entry.get("kind") != "register":
+            continue
+        name = entry.get("name")
+        register = entry.get("register")
+        if not isinstance(register, dict):
+            findings.append("contract: %s register object is missing" % name)
+            continue
+        pins = REGISTER_PINS.get(name)
+        if pins is None:
+            continue
+        if c_address is None:
+            findings.append(
+                "mask: GBL_HLE_HALTCNT_ADDRESS definition is missing")
+        else:
+            try:
+                address = json_int(register.get("address"))
+            except (TypeError, ValueError):
+                findings.append(
+                    "contract: haltcnt register.address is not an integer")
+            else:
+                if address != c_address:
+                    findings.append(
+                        "haltcnt register address is %s, expected %s"
+                        % (format(address, "#x"), format(c_address, "#x")))
+        for key in ("width", "halt_value", "stop_value"):
+            expected = pins[key]
+            try:
+                value = json_int(register.get(key))
+            except (TypeError, ValueError):
+                findings.append(
+                    "contract: haltcnt register.%s is missing or not an integer"
+                    % key)
+                continue
+            if value != expected:
+                shown = value if key == "width" else format(value, "#x")
+                want = expected if key == "width" else format(expected, "#x")
+                findings.append(
+                    "contract: haltcnt register.%s is %s, expected %s"
+                    % (key, shown, want))
+    return findings
+
+
 def check_parity(table_text: str, contract_text: str, mask_text: str,
                  cpu_text: str | None = None) -> List[str]:
     """Every finding for a table/contract/mask triple; empty means the gate passes."""
@@ -177,7 +261,7 @@ def check_parity(table_text: str, contract_text: str, mask_text: str,
             findings.append("contract: malformed service entry")
             continue
         kind = entry["kind"]
-        if kind not in ("swi", "irq"):
+        if kind not in ("swi", "irq", "register"):
             findings.append(
                 "contract: bad kind for %s: %r" % (entry["name"], kind))
             continue
@@ -185,6 +269,9 @@ def check_parity(table_text: str, contract_text: str, mask_text: str,
             findings.append(
                 "contract: swi service without SWI: %s" % entry["name"])
             continue
+        if kind == "register" and "swi" in entry:
+            findings.append(
+                "contract: register service with SWI: %s" % entry["name"])
         expected[entry["name"]] = (
             kind, int(entry["swi"]) if kind == "swi" else None)
 
@@ -216,6 +303,9 @@ def check_parity(table_text: str, contract_text: str, mask_text: str,
                 % (name, act_swi, exp_swi))
         if exp_kind == "irq" and act_swi is not None:
             findings.append("table: irq row %s carries an SWI number" % name)
+        if exp_kind == "register" and act_swi is not None:
+            findings.append(
+                "table: register row %s carries an SWI number" % name)
 
     for name, (_kind, _swi, mask, planner) in actual.items():
         expected_mask = "GBL_HLE_SERVICE_%s" % name.upper()
@@ -240,6 +330,8 @@ def check_parity(table_text: str, contract_text: str, mask_text: str,
             findings.append(
                 "table: %s planner tag is %r, expected %r"
                 % (name, planner, expected_planner))
+
+    findings.extend(check_register_services(contract_text, mask_text))
 
     if cpu_text is not None:
         cpuset_entry = None
@@ -506,6 +598,64 @@ class HleParityTests(unittest.TestCase):
                      "GBL_HLE_SERVICE_HALT, none)")
         findings = check_parity(table, real(CONTRACT), real(MASK_HEADER))
         self.assertTrue(any("halt planner tag" in finding
+                            for finding in findings), findings)
+
+    def test_haltcnt_mask_bit_fails(self) -> None:
+        mask = edit(real(MASK_HEADER), "UINT32_C(1u << 10)",
+                    "UINT32_C(1u << 9)")
+        findings = check_parity(real(HEADER), real(CONTRACT), mask)
+        self.assertTrue(any("GBL_HLE_SERVICE_HALTCNT is bit 9, expected bit 10"
+                            in finding for finding in findings), findings)
+
+    def test_haltcnt_planner_tag_fails(self) -> None:
+        table = edit(real(HEADER), "GBL_HLE_SERVICE_HALTCNT, halt)",
+                     "GBL_HLE_SERVICE_HALTCNT, none)")
+        findings = check_parity(table, real(CONTRACT), real(MASK_HEADER))
+        self.assertTrue(any("haltcnt planner tag" in finding
+                            for finding in findings), findings)
+
+    def test_haltcnt_register_address_fails(self) -> None:
+        contract = edit(real(CONTRACT), '"address": "0x04000301"',
+                        '"address": "0x04000300"')
+        findings = check_parity(real(HEADER), contract, real(MASK_HEADER))
+        self.assertTrue(any("haltcnt register address is 0x4000300, "
+                            "expected 0x4000301" in finding
+                            for finding in findings), findings)
+
+    def test_haltcnt_stop_value_drift_fails(self) -> None:
+        contract = edit(real(CONTRACT), '"stop_value": "0x80"',
+                        '"stop_value": "0x81"')
+        findings = check_parity(real(HEADER), contract, real(MASK_HEADER))
+        self.assertTrue(any("haltcnt register.stop_value" in finding
+                            for finding in findings), findings)
+
+    def test_haltcnt_contract_kind_drift_fails(self) -> None:
+        contract = edit(real(CONTRACT),
+                        '"name": "haltcnt",\n      "kind": "register",',
+                        '"name": "haltcnt",\n      "kind": "swi",')
+        findings = check_parity(real(HEADER), contract, real(MASK_HEADER))
+        self.assertTrue(any("swi service without SWI: haltcnt" in finding
+                            for finding in findings), findings)
+
+    def test_haltcnt_row_with_swi_fails(self) -> None:
+        table = edit(real(HEADER), "X(haltcnt, register, GBL_HLE_NO_SWI",
+                     "X(haltcnt, register, 6u")
+        findings = check_parity(table, real(CONTRACT), real(MASK_HEADER))
+        self.assertTrue(any("register row haltcnt carries an SWI number"
+                            in finding for finding in findings), findings)
+
+    def test_haltcnt_missing_register_object_fails(self) -> None:
+        contract = edit(
+            real(CONTRACT),
+            '      "register": {\n'
+            '        "address": "0x04000301",\n'
+            '        "width": 1,\n'
+            '        "halt_value": "0x00",\n'
+            '        "stop_value": "0x80"\n'
+            '      },\n',
+            "")
+        findings = check_parity(real(HEADER), contract, real(MASK_HEADER))
+        self.assertTrue(any("haltcnt register object is missing" in finding
                             for finding in findings), findings)
 
     def test_intrwait_planner_tag_fails(self) -> None:
