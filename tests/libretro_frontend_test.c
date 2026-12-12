@@ -1649,11 +1649,58 @@ static bool run_stop_message_case(core_api *api, const char *directory,
     return true;
 }
 
+static bool run_stop_message_control(core_api *api, const char *directory,
+                                     const char *fixture)
+{
+    char path[4096];
+    struct retro_game_info game = { 0 };
+    uint8_t *content;
+    size_t content_size = 0u;
+
+    (void)snprintf(path, sizeof(path), "%s/%s", directory, fixture);
+    reset_stop_message_observation();
+    content = read_content(path, &content_size);
+    if (content == NULL) {
+        fprintf(stderr, "libretro-test: cannot read stop-message control %s\n",
+                path);
+        return false;
+    }
+    game.path = path;
+    game.data = content;
+    game.size = content_size;
+    if (!api->load_game(&game)) {
+        fprintf(stderr, "libretro-test: stop-message control refused %s\n",
+                fixture);
+        memset(content, 0, content_size);
+        free(content);
+        return false;
+    }
+    run_frames(api, 3u);
+    api->unload_game();
+    memset(content, 0, content_size);
+    free(content);
+    if (frontend.message_notices != 0u || guest_stop_notices != 0u) {
+        fprintf(stderr,
+                "libretro-test: non-stopping control emitted notices=%u stops=%u\n",
+                frontend.message_notices, guest_stop_notices);
+        return false;
+    }
+    printf("PASS libretro.frontend.stop-message class=control text=none\n");
+    return true;
+}
+
 static bool run_stop_message(core_api *api, const char *directory)
 {
     static const stop_message_case cases[] = {
         { "owned-arm-swi.gba", "Gamebloke stopped: unsupported SWI",
-          "unsupported-swi" }
+          "unsupported-swi" },
+        { "owned-dma-unit-refusal.gba",
+          "Gamebloke stopped: time refusal (DMA)", "time-refusal-dma" },
+        { "owned-arm-coprocessor.gba",
+          "Gamebloke stopped: unsupported coprocessor",
+          "unsupported-coprocessor" },
+        { "owned-arm-undefined.gba", "Gamebloke stopped: see the log",
+          "generic" }
     };
     size_t index;
 
@@ -1672,6 +1719,10 @@ static bool run_stop_message(core_api *api, const char *directory)
             api->deinit();
             return false;
         }
+    }
+    if (!run_stop_message_control(api, directory, "owned-arm-loop.gba")) {
+        api->deinit();
+        return false;
     }
     api->deinit();
     return true;

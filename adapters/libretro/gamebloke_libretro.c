@@ -719,6 +719,11 @@ RETRO_API void retro_run(void)
                 continue;
             }
             {
+                if (!gbl_retro_terminal_reported) {
+                    gbl_retro_notice(gbl_retro_stop_notice(
+                        gbl_retro_machine->cpu.stop_reason,
+                        GBL_TIME_STATUS_OK));
+                }
                 gbl_retro_terminal_reported = true;
                 gbl_retro_message(RETRO_LOG_ERROR,
                     "Gamebloke CPU made no progress at the frame deadline"
