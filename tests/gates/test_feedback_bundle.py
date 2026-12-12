@@ -9,6 +9,7 @@ No private content, network, Docker or host runner is needed.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -17,7 +18,24 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "feedback-bundle.sh"
+DOC = REPO_ROOT / "docs" / "feedback.md"
 BUILD_ROOT = REPO_ROOT / "build"
+
+BUNDLE_FILES = (
+    "README.txt",
+    "manifest.txt",
+    "build-info.txt",
+    "core.txt",
+    "options.txt",
+    "platform.txt",
+    "last-stop.txt",
+    "retroarch.log",
+)
+
+REFUSED_EXTENSIONS = (
+    ".gba", ".agb", ".bin", ".sav", ".srm", ".dsv", ".state", ".st",
+    ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".mp4", ".webm",
+)
 
 # Built at runtime so the tracked source contains no contiguous home path,
 # email address, credential shape, content file name or private-key header.
@@ -115,10 +133,7 @@ class PositiveBundleTests(BundleCase):
         self.assert_no_secret_output(result)
 
         files = self.bundle_files()
-        self.assertEqual(
-            set(files),
-            {"README.txt", "manifest.txt", "build-info.txt", "core.txt",
-             "options.txt", "platform.txt", "last-stop.txt", "retroarch.log"})
+        self.assertEqual(set(files), set(BUNDLE_FILES))
         for path in self.out.iterdir():
             self.assertTrue(path.is_file(), path.name)
             self.assertFalse(path.is_symlink(), path.name)
@@ -210,9 +225,7 @@ class RefusalTests(BundleCase):
         return result
 
     def test_refused_extensions(self) -> None:
-        for ext in (".gba", ".agb", ".bin", ".sav", ".srm", ".dsv", ".state",
-                    ".st", ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".mp4",
-                    ".webm"):
+        for ext in REFUSED_EXTENSIONS:
             with self.subTest(ext=ext):
                 payload = self.work / ("payload" + ext)
                 payload.write_text("not content\n", encoding="utf-8")
@@ -321,6 +334,36 @@ class RefusalTests(BundleCase):
                              "--option", "gamebloke_x=a b")
         self.assertEqual(result.returncode, 2)
         self.assertFalse(self.out.exists())
+
+
+class DocumentationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.text = DOC.read_text(encoding="utf-8")
+
+    def test_names_every_bundle_file(self) -> None:
+        for name in BUNDLE_FILES:
+            self.assertIn(name, self.text, name)
+
+    def test_names_every_refused_extension(self) -> None:
+        for ext in REFUSED_EXTENSIONS:
+            pattern = (r"(?<![A-Za-z0-9_.])" + re.escape(ext)
+                       + r"(?![A-Za-z0-9_])")
+            self.assertRegex(self.text, pattern, ext)
+
+    def test_contains_usage_line(self) -> None:
+        self.assertIn("sh scripts/feedback-bundle.sh", self.text)
+
+    def test_contains_residual_risk_and_evidence_ceiling(self) -> None:
+        flat = " ".join(self.text.lower().split())
+        self.assertIn("review the bundle before sharing it", flat)
+        self.assertIn(
+            "no compatibility, accuracy, playability, real-time, or "
+            "presentation claim", flat)
+
+    def test_contains_no_home_path_or_email(self) -> None:
+        self.assertNotRegex(self.text, r"/(Users|home)/[A-Za-z0-9._-]+")
+        self.assertNotRegex(self.text,
+                            r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}")
 
 
 if __name__ == "__main__":

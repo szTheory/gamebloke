@@ -978,6 +978,7 @@ fetch.nc.usage control,fetch
 fetch.pos.fetch_ok fetch,positive
 fetch.pos.idempotent fetch,positive
 fetch.untracked fetch,gate
+gates.feedback.bundle gate,unit
 gates.hle.evidence.unit gate,records,unit
 gates.hle.parity.unit gate,parity,records
 gates.phase37.arm.unit gate,unit
