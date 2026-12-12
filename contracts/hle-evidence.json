@@ -21,6 +21,7 @@
     "cpu.hle.cpufastset",
     "cpu.hle.determinism",
     "cpu.hle.div",
+    "cpu.hle.g4",
     "cpu.hle.haltcnt",
     "cpu.hle.irq",
     "cpu.hle.lz77",

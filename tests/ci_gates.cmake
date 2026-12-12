@@ -136,6 +136,18 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
     COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase58_replay
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase58.replay.unit PROPERTIES TIMEOUT 60)
+
+  # The Phase 59 HLE authorization gate reads the tracked authorization record,
+  # the registry, mask, profile, and named-stop sources, and needs no build
+  # tree. It shares this ci+hygiene block so a .planning/-only or contract-only
+  # pull request still runs it; the `records` label keeps the hygiene preset
+  # selecting it.
+  gbl_add_test(
+    NAME gates.phase59.authorization.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase59_authorization
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase59.authorization.unit PROPERTIES TIMEOUT 60)
 endif()
 
 # hygiene-safe: the Phase 46 HLE registry parity gate compares the hand-maintained

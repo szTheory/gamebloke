@@ -18159,6 +18159,71 @@ static void test_hle_arm_unsupported_stop(void)
     gbl_machine_dispose(&machine);
 }
 
+/* The G4 authorized batch refuses any SWI outside the closed registry with a
+ * named terminal stop. SWI #0x0A has no registry row, so the full authorized
+ * mask must stop `unsupported-hle-swi` with zero effects, while mask 0 keeps the
+ * exact no-BIOS SWI path. */
+static void test_hle_g4_unregistered_swi_is_refused(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_machine zero_machine = { 0 };
+    gbl_run_result result;
+    bool loaded;
+
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xEF0A0000)); /* SWI #0x0A: unregistered */
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "g4 unregistered-SWI image loads");
+    if (!loaded) {
+        return;
+    }
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_MASK_ALL) ==
+                  GBL_TIME_STATUS_OK,
+              "full authorized mask installs before the unregistered SWI");
+    prepare_arm_instruction(&machine, UINT32_C(0xEF0A0000),
+                            TEST_CPSR_SYSTEM);
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 0u && result.instructions == 0u &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason ==
+                      GBL_CPU_STOP_UNSUPPORTED_HLE_SWI &&
+                  strcmp(gbl_stop_name(machine.cpu.stop_reason),
+                         "unsupported-hle-swi") == 0,
+              "unregistered SWI under the full mask stops unsupported-hle-swi with zero effects");
+    test_case(machine.cpu.execution_address == UINT32_C(0x08000000),
+              "unregistered SWI refusal leaves the PC at the SWI");
+    gbl_machine_dispose(&machine);
+
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xEF0A0000));
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    loaded = machine_load(&zero_machine, image);
+    test_case(loaded, "g4 mask-zero control image loads");
+    if (!loaded) {
+        return;
+    }
+    prepare_arm_instruction(&zero_machine, UINT32_C(0xEF0A0000),
+                            TEST_CPSR_SYSTEM);
+    test_case(zero_machine.hle_service_mask == 0u,
+              "mask-zero control leaves HLE disabled");
+    test_case(run_units(&zero_machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  zero_machine.cpu.stop_reason == GBL_CPU_STOP_SWI_NO_BIOS &&
+                  strcmp(gbl_stop_name(zero_machine.cpu.stop_reason),
+                         "swi-no-bios") == 0,
+              "mask-zero unregistered SWI keeps the swi-no-bios stop");
+    gbl_machine_dispose(&zero_machine);
+
+    test_case(strcmp(gbl_stop_name(GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED),
+                     "hle-service-not-implemented") == 0,
+              "named stop table keeps hle-service-not-implemented");
+}
+
 /* Load an ARM EF0C0000 (SWI #0x0C0000 -> cpufastset) image and prime r0/r1/r2.
  * prepare_arm_instruction preloads the pipeline so one unit retires the SWI
  * and the next instruction is fetched but not executed. */
@@ -21771,6 +21836,9 @@ static const cpu_test_function hle_haltcnt_functions[] = {
     test_hle_haltcnt_bit_isolation,
     test_hle_haltcnt_trace_outcome
 };
+static const cpu_test_function hle_g4_functions[] = {
+    test_hle_g4_unregistered_swi_is_refused
+};
 static const cpu_test_function hle_lz77_functions[] = {
     test_hle_lz77_literals,
     test_hle_lz77_back_reference,
@@ -21847,6 +21915,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("hle.lz77", 10u, hle_lz77_functions),
     CPU_TEST_GROUP("hle.rrr", 8u, hle_rrr_functions),
     CPU_TEST_GROUP("hle.haltcnt", 14u, hle_haltcnt_functions),
+    CPU_TEST_GROUP("hle.g4", 8u, hle_g4_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
