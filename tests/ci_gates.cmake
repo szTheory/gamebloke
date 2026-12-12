@@ -126,6 +126,19 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase56.replay.unit PROPERTIES TIMEOUT 60)
 
+  # The Phase 61 owner-session record gate reads the tracked 61-OWNER-SESSION.md
+  # and needs no build tree. It accepts the unfilled blocking-human template and
+  # a fully owner-filled observed record, and rejects any synthesized session,
+  # remaining placeholder, private content, or overclaim, so a .planning/-only
+  # pull request still runs it; the `records` label keeps the hygiene preset
+  # selecting it.
+  gbl_add_test(
+    NAME gates.phase61.owner-session.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase61_owner_session
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase61.owner-session.unit PROPERTIES TIMEOUT 60)
+
   # The Phase 58 local/private replay record gate reads the tracked 58-REPLAY.md
   # and needs no build tree. It shares this ci+hygiene block so a .planning/-only
   # pull request still runs it; the `records` label keeps the hygiene preset
