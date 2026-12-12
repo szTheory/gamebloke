@@ -41,8 +41,8 @@ function(gbl__mutate_bus bus_source machine_source mutation)
     gbl_text_mutate("${bus_source}" "${find}" "${replace}")
   elseif(mutation STREQUAL "clock_overflow")
     gbl_text_mutate("${machine_source}"
-      "if (operation->cycles > UINT64_MAX - candidate.master_cycles) {"
-      "if (candidate.master_cycles < UINT64_MAX && operation->cycles > UINT64_MAX - candidate.master_cycles) {")
+      "if (operation->cycles > UINT64_MAX - candidate->master_cycles) {"
+      "if (candidate->master_cycles < UINT64_MAX && operation->cycles > UINT64_MAX - candidate->master_cycles) {")
   else()
     message(FATAL_ERROR "mutation: unknown case '${mutation}'")
   endif()

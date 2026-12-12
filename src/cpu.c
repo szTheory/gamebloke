@@ -5681,7 +5681,10 @@ static bool gbl_cpu_time_preview_matches_machine(
             return false;
         }
     }
-    for (index = 0u; index < machine->input_event_count; ++index) {
+    /* The consumed prefix before the cursor is dead: it is intentionally
+     * neither copied nor compared. */
+    for (index = preview->input_event_cursor;
+         index < preview->input_event_count; ++index) {
         const gbl_input_event *actual = &machine->input_events[index];
         const gbl_input_event *expected = &preview->input_events[index];
 

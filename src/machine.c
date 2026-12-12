@@ -3118,7 +3118,10 @@ static void gbl_machine_time_load_preview(
     preview->input_generation = machine->input_generation;
     preview->input_event_count = machine->input_event_count;
     preview->input_event_cursor = machine->input_event_cursor;
-    for (index = 0u; index < machine->input_event_count; ++index) {
+    /* Entries before the cursor are consumed and never read again, so only the
+     * live prefix is copied; the reset already zeroed the rest. */
+    for (index = machine->input_event_cursor;
+         index < machine->input_event_count; ++index) {
         preview->input_events[index] = machine->input_events[index];
     }
     gbl_dma_bind_sound_channels(preview);
@@ -4390,7 +4393,10 @@ bool gbl_machine_commit_time_checked(
     machine->input_generation = preview->input_generation;
     machine->input_event_count = preview->input_event_count;
     machine->input_event_cursor = preview->input_event_cursor;
-    for (index = 0u; index < GBL_INPUT_EVENT_CAPACITY; ++index) {
+    /* Consumed entries before the cursor are dead: leave the machine's own
+     * bytes untouched instead of zeroing them. */
+    for (index = preview->input_event_cursor;
+         index < preview->input_event_count; ++index) {
         machine->input_events[index] = preview->input_events[index];
     }
     return true;
