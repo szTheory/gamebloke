@@ -585,6 +585,17 @@ set_tests_properties(dma.io_destinations PROPERTIES TIMEOUT 60)
 set_tests_properties(dma.io_refusals PROPERTIES TIMEOUT 60)
 set_tests_properties(dma.io_boundaries PROPERTIES TIMEOUT 60)
 
+# DMA-02: prove the allowlist end to end with owned guests. Each fixture class
+# has a load-bearing negative control. Runs in the ci and asan lanes, so both
+# inventories list it.
+gbl_add_test(
+  NAME dma.destinations
+  LABELS core dma gate integration
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+    -P "${CMAKE_SOURCE_DIR}/tests/gates/dma_destinations.cmake")
+set_tests_properties(dma.destinations PROPERTIES TIMEOUT 60)
+
 # These runner checks use only synthetic-control fixtures. Give each case its
 # own scratch path because CTest may run them concurrently.
 foreach(selector IN ITEMS observation output output-controls production
