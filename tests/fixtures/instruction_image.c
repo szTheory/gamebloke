@@ -909,6 +909,45 @@ static bool make_dma_sound_fifo_image(uint8_t image[IMAGE_SIZE])
                                            UINT32_C(0x5802));
 }
 
+/* ARM-only owned fixture: program DMA0 for an immediate 16-bit transfer from
+ * EWRAM to 0x04000058, the I/O gap between the PPU window end (0x04000056)
+ * and the sound window start (0x04000060). The transfer guard refuses it and
+ * the runner stops on the named dma-unit-refusal status. No mailbox is needed:
+ * the refusal is terminal. */
+static bool make_dma_unmapped_refusal_image(uint8_t image[IMAGE_SIZE])
+{
+    arm_image_builder builder = { 0 };
+    const uint32_t dma_base = UINT32_C(0x040000B0);
+    const uint32_t source_address = UINT32_C(0x02000000);
+    const uint32_t destination_address = UINT32_C(0x04000058);
+    const uint32_t count = UINT32_C(1);
+    const uint32_t control = UINT32_C(0x8000); /* enable, 16-bit, immediate */
+
+    memset(image, 0, IMAGE_SIZE);
+    put_direct_start_branch(image);
+    /* Redirect the entry branch to the DMA program after the header. */
+    put_u32(image, ARM_ENTRY_OFFSET,
+            UINT32_C(0xEA000000) |
+                ((uint32_t)((DMA_DESTINATION_CODE_OFFSET - 8u) / 4u)));
+
+    builder.image = image;
+    builder.cursor = DMA_DESTINATION_CODE_OFFSET;
+    builder.capacity = IMAGE_SIZE;
+    builder.okay = true;
+
+    arm_load_literal(&builder, 0u, dma_base, ARM_CONDITION_AL);
+    arm_load_literal(&builder, 1u, source_address, ARM_CONDITION_AL);
+    arm_load_literal(&builder, 2u, destination_address, ARM_CONDITION_AL);
+    arm_load_literal(&builder, 3u, count, ARM_CONDITION_AL);
+    arm_load_literal(&builder, 4u, control, ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xE5801000)); /* STR r1, [r0] DMA0SAD */
+    arm_emit(&builder, UINT32_C(0xE5802004)); /* STR r2, [r0, #4] DMA0DAD */
+    arm_emit(&builder, UINT32_C(0xE5803008)); /* STR r3, [r0, #8] DMA0CNT_L */
+    arm_emit(&builder, UINT32_C(0xE1C040BA)); /* STRH r4, [r0, #0xA] CNT_H */
+    arm_emit(&builder, UINT32_C(0xEAFFFFFE)); /* B . (bounded after refusal) */
+    return arm_finish(&builder);
+}
+
 static void make_register_arm_image(uint8_t image[IMAGE_SIZE], uint32_t value)
 {
     memset(image, 0, IMAGE_SIZE);
@@ -1019,6 +1058,14 @@ static bool generate_all(const char *directory, bool include_local_timer0,
         return false;
     }
     okay = write_image(directory, "owned-dma-sound-fifo.gba", image) && okay;
+
+    if (!make_dma_unmapped_refusal_image(image)) {
+        fputs("instruction-image: could not assemble DMA unmapped-refusal guest\n",
+              stderr);
+        return false;
+    }
+    okay = write_image(directory, "owned-dma-unmapped-refusal.gba", image) &&
+           okay;
 
     /* Owned input-proof guests: the enabled image draws the sampled key state,
      * the disabled control writes the raw key but always draws neutral. Both

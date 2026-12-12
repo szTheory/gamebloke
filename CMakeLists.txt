@@ -418,6 +418,7 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
       owned-dma-unit-refusal.gba
       owned-dma-bg-scroll.gba
       owned-dma-sound-fifo.gba
+      owned-dma-unmapped-refusal.gba
       owned-hle-input.gba
       owned-hle-input-disabled.gba
       owned-hle-frame-stop.gba
@@ -600,6 +601,7 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
         "-DGBL_CONTROL_DMA_UNIT_REFUSAL_IMAGE=${GBL_FIXTURE_DIR}/owned-dma-unit-refusal.gba"
         "-DGBL_CONTROL_DMA_BG_SCROLL_IMAGE=${GBL_FIXTURE_DIR}/owned-dma-bg-scroll.gba"
         "-DGBL_CONTROL_DMA_SOUND_FIFO_IMAGE=${GBL_FIXTURE_DIR}/owned-dma-sound-fifo.gba"
+        "-DGBL_CONTROL_DMA_UNMAPPED_REFUSAL_IMAGE=${GBL_FIXTURE_DIR}/owned-dma-unmapped-refusal.gba"
         "-DGBL_CONTROL_FAIL_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-fail.gba"
         "-DGBL_CONTROL_SKIP_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-pass.gba"
         "-DGBL_CONTROL_ZERO_CASE_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-pass-zero-case.gba"
