@@ -2,6 +2,7 @@
 #include "../src/audio_internal.h"
 #include "../src/dma_internal.h"
 #include "../src/ppu_internal.h"
+#include "../src/stop_names.h"
 #include "state_check.h"
 
 #include <stdbool.h>
@@ -1968,6 +1969,89 @@ static bool test_dma_refusal_transactions_are_atomic(void)
               "stale request generation is refused without creating a readiness edge");
     free_machine(machine);
     free(before);
+    return true;
+}
+
+/* DMA-01: the v0.2.7 destination allowlist accepts the PPU window
+ * (0x04000000-0x04000056) and the sound window (0x04000060-0x040000A8) with
+ * the existing per-unit source and destination quotes. */
+static bool test_dma_allowed_io_destinations(void)
+{
+    static const struct {
+        uint32_t destination;
+        uint8_t width;
+        uint16_t control;
+        const char *name;
+    } rows[] = {
+        { UINT32_C(0x04000000), 2u, UINT16_C(0x8000),
+          "DMA destination 0x04000000 (PPU window start) completes with quoted unit timing" },
+        { UINT32_C(0x04000010), 2u, UINT16_C(0x8000),
+          "DMA destination 0x04000010 (BG scroll) completes with quoted unit timing" },
+        { UINT32_C(0x04000056), 2u, UINT16_C(0x8000),
+          "DMA destination 0x04000056 (PPU window end) completes with quoted unit timing" },
+        { UINT32_C(0x04000060), 2u, UINT16_C(0x8000),
+          "DMA destination 0x04000060 (sound window start) completes with quoted unit timing" },
+        { UINT32_C(0x040000A0), 4u, UINT16_C(0x8400),
+          "DMA destination 0x040000A0 (FIFO A word) completes and advances the FIFO by one word" },
+        { UINT32_C(0x040000A8), 2u, UINT16_C(0x8000),
+          "DMA destination 0x040000A8 (sound window end) completes with quoted unit timing" },
+    };
+    size_t index;
+
+    for (index = 0u; index < sizeof(rows) / sizeof(rows[0]); ++index) {
+        gbl_machine *machine = new_machine();
+        gbl_dma_step_result step = { 0 };
+        gbl_cycle_cost source_quote = { 0 };
+        gbl_cycle_cost destination_quote = { 0 };
+        bool valid = machine != NULL;
+
+        if (valid) {
+            machine->ewram[0x100u] = UINT8_C(0x5A);
+            machine->ewram[0x101u] = UINT8_C(0xC3);
+            machine->ewram[0x102u] = UINT8_C(0x3C);
+            machine->ewram[0x103u] = UINT8_C(0xA5);
+            valid = configure_dma(machine, 0u, UINT32_C(0x02000100),
+                                  rows[index].destination, 1u,
+                                  rows[index].control) &&
+                    gbl_bus_quote(machine, UINT32_C(0x02000100),
+                                  GBL_BUS_DIRECTION_READ, rows[index].width,
+                                  GBL_BUS_CLASS_NONSEQUENTIAL,
+                                  GBL_BUS_ROLE_DATA, &source_quote) &&
+                    gbl_bus_quote(machine, rows[index].destination,
+                                  GBL_BUS_DIRECTION_WRITE, rows[index].width,
+                                  GBL_BUS_CLASS_NONSEQUENTIAL,
+                                  GBL_BUS_ROLE_DATA, &destination_quote) &&
+                    source_quote.cycles != 0u &&
+                    destination_quote.cycles != 0u;
+        }
+        if (valid) {
+            uint64_t start_cycles;
+
+            valid = gbl_machine_dma_step(machine, GBL_DMA_STARTUP_CYCLES,
+                                         &step) == GBL_DMA_STATUS_OK;
+            start_cycles = machine->master_cycles;
+            valid = valid &&
+                    gbl_machine_dma_step(
+                        machine,
+                        source_quote.cycles + destination_quote.cycles,
+                        &step) == GBL_DMA_STATUS_OK &&
+                    step.unit_completed &&
+                    step.destination_address == rows[index].destination &&
+                    step.width == rows[index].width &&
+                    step.source_cycles == source_quote.cycles &&
+                    step.destination_cycles == destination_quote.cycles;
+            if (valid && rows[index].destination == UINT32_C(0x040000A0)) {
+                valid = machine->audio.fifo[0].count == 4u;
+            }
+            if (valid && rows[index].destination == UINT32_C(0x04000010)) {
+                valid = step.completion_cycle ==
+                        start_cycles + source_quote.cycles +
+                            destination_quote.cycles;
+            }
+        }
+        test_case(valid, rows[index].name);
+        free_machine(machine);
+    }
     return true;
 }
 
@@ -4356,6 +4440,15 @@ static bool run_refusal(void)
     return failure_count == 0u ? 0 : 1;
 }
 
+static bool run_io_destinations(void)
+{
+    check_count = 0u;
+    failure_count = 0u;
+    printf("TAP version 13\n1..6\n");
+    (void)test_dma_allowed_io_destinations();
+    return failure_count == 0u ? 0 : 1;
+}
+
 static bool run_controls(void)
 {
     check_count = 0u;
@@ -4432,6 +4525,9 @@ int main(int argc, char **argv)
     }
     if (argc == 2 && strcmp(argv[1], "refusal") == 0) {
         return run_refusal();
+    }
+    if (argc == 2 && strcmp(argv[1], "io_destinations") == 0) {
+        return run_io_destinations();
     }
     if (argc == 2 && strcmp(argv[1], "controls") == 0) {
         return run_controls();
