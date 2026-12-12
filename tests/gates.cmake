@@ -433,7 +433,9 @@ foreach(case IN ITEMS
     bad_machine bad_schema claim_mismatch empty_limits label_without_dispute manifest_digest
     missing_digest missing_field missing_reason missing_refusal pass_without_digest pass_without_run
     ran_state_mismatch semantic_time undisclosed_dispute unknown_dispute unknown_fixture
-    unknown_status usage)
+    unknown_status usage
+    phase8_stop_bad_exception phase8_stop_collapse phase8_stop_missing_field
+    phase8_stop_missing_on_stop phase8_stop_null_on_stop phase8_stop_wrong_type)
   gbl_add_test(
     NAME result.nc.${case}
     LABELS control result
