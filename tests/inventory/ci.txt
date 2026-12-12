@@ -128,6 +128,8 @@ cpu.hle core,cpu,unit
 cpu.hle.cpufastset core,cpu,unit
 cpu.hle.determinism core,cpu,unit
 cpu.hle.div core,cpu,unit
+cpu.hle.g4 core,cpu,unit
+cpu.hle.haltcnt core,cpu,unit
 cpu.hle.irq core,cpu,unit
 cpu.hle.lz77 core,cpu,unit
 cpu.hle.rrr core,cpu,unit
@@ -1002,6 +1004,7 @@ gates.phase54.replay.unit gate,records,unit
 gates.phase55.evidence.unit gate,records,unit
 gates.phase56.replay.unit gate,records,unit
 gates.phase58.replay.unit gate,records,unit
+gates.phase59.authorization.unit gate,records,unit
 gates.python.nc.broken_arm control,gate
 gates.python.nc.broken_compare control,gate
 gates.python.nc.broken_compare_guard control,gate
@@ -1019,11 +1022,15 @@ hle.nc.bad_identity_basis control,hle
 hle.nc.bad_identity_sources control,hle
 hle.nc.bad_kind control,hle
 hle.nc.bad_schema control,hle
+hle.nc.bad_schema_two control,hle
 hle.nc.bad_swi control,hle
 hle.nc.duplicate_name control,hle
 hle.nc.empty_name control,hle
 hle.nc.irq_with_swi control,hle
 hle.nc.missing_services control,hle
+hle.nc.register_bad_address control,hle
+hle.nc.register_missing_register control,hle
+hle.nc.register_with_swi control,hle
 hle.nc.swi_missing_swi control,hle
 hle.nc.unknown_name control,hle
 hle.nc.usage control,hle

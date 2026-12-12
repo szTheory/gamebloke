@@ -3,6 +3,7 @@
 #include "../src/cpu_helpers.h"
 #include "../src/dma_internal.h"
 #include "../src/ppu_internal.h"
+#include "../src/stop_record.h"
 #include "state_check.h"
 
 #include <stdio.h>
@@ -18158,6 +18159,71 @@ static void test_hle_arm_unsupported_stop(void)
     gbl_machine_dispose(&machine);
 }
 
+/* The G4 authorized batch refuses any SWI outside the closed registry with a
+ * named terminal stop. SWI #0x0A has no registry row, so the full authorized
+ * mask must stop `unsupported-hle-swi` with zero effects, while mask 0 keeps the
+ * exact no-BIOS SWI path. */
+static void test_hle_g4_unregistered_swi_is_refused(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_machine zero_machine = { 0 };
+    gbl_run_result result;
+    bool loaded;
+
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xEF0A0000)); /* SWI #0x0A: unregistered */
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    loaded = machine_load(&machine, image);
+    test_case(loaded, "g4 unregistered-SWI image loads");
+    if (!loaded) {
+        return;
+    }
+    test_case(gbl_machine_set_hle_services(&machine,
+                                           GBL_HLE_SERVICE_MASK_ALL) ==
+                  GBL_TIME_STATUS_OK,
+              "full authorized mask installs before the unregistered SWI");
+    prepare_arm_instruction(&machine, UINT32_C(0xEF0A0000),
+                            TEST_CPSR_SYSTEM);
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.cycles == 0u && result.instructions == 0u &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason ==
+                      GBL_CPU_STOP_UNSUPPORTED_HLE_SWI &&
+                  strcmp(gbl_stop_name(machine.cpu.stop_reason),
+                         "unsupported-hle-swi") == 0,
+              "unregistered SWI under the full mask stops unsupported-hle-swi with zero effects");
+    test_case(machine.cpu.execution_address == UINT32_C(0x08000000),
+              "unregistered SWI refusal leaves the PC at the SWI");
+    gbl_machine_dispose(&machine);
+
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xEF0A0000));
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    loaded = machine_load(&zero_machine, image);
+    test_case(loaded, "g4 mask-zero control image loads");
+    if (!loaded) {
+        return;
+    }
+    prepare_arm_instruction(&zero_machine, UINT32_C(0xEF0A0000),
+                            TEST_CPSR_SYSTEM);
+    test_case(zero_machine.hle_service_mask == 0u,
+              "mask-zero control leaves HLE disabled");
+    test_case(run_units(&zero_machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  zero_machine.cpu.stop_reason == GBL_CPU_STOP_SWI_NO_BIOS &&
+                  strcmp(gbl_stop_name(zero_machine.cpu.stop_reason),
+                         "swi-no-bios") == 0,
+              "mask-zero unregistered SWI keeps the swi-no-bios stop");
+    gbl_machine_dispose(&zero_machine);
+
+    test_case(strcmp(gbl_stop_name(GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED),
+                     "hle-service-not-implemented") == 0,
+              "named stop table keeps hle-service-not-implemented");
+}
+
 /* Load an ARM EF0C0000 (SWI #0x0C0000 -> cpufastset) image and prime r0/r1/r2.
  * prepare_arm_instruction preloads the pipeline so one unit retires the SWI
  * and the next instruction is fetched but not executed. */
@@ -19893,6 +19959,220 @@ static void test_hle_halt_mask_zero_control(void)
     gbl_machine_dispose(&machine);
 }
 
+/* Build the owned HALTCNT fixture: a STRB r1,[r0] at 0x08000000 followed by a
+ * NOP at 0x08000004, with r0 set to the register address and r1 to the written
+ * byte. The image is loaded before the CPU is primed so the store has a real
+ * backing instruction. */
+static bool hle_prepare_haltcnt_store(gbl_machine *machine,
+                                      uint8_t image[TEST_IMAGE_SIZE],
+                                      uint32_t service_mask, uint8_t value)
+{
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xE5C01000)); /* STRB r1, [r0] */
+    write_word(image, 0x04u, UINT32_C(0xE1A00000)); /* NOP */
+    if (!machine_load(machine, image)) {
+        return false;
+    }
+    if (gbl_machine_set_hle_services(machine, service_mask) !=
+        GBL_TIME_STATUS_OK) {
+        return false;
+    }
+    prepare_arm_instruction(machine, UINT32_C(0xE5C01000), TEST_CPSR_SYSTEM);
+    machine->cpu.r0_7[0] = GBL_HLE_HALTCNT_ADDRESS;
+    machine->cpu.r0_7[1] = value;
+    return true;
+}
+
+static void test_hle_haltcnt_halt_wakes_on_pending(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    gbl_run_result resumed = { 0 };
+    bool prepared = hle_prepare_haltcnt_store(
+        &machine, image, GBL_HLE_SERVICE_HALTCNT, UINT8_C(0x00));
+
+    test_case(prepared,
+              "HALTCNT halt fixture loads and installs the store");
+    if (!prepared) {
+        return;
+    }
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.power_state == GBL_MACHINE_POWER_HALTED &&
+                  result.termination == GBL_RUN_PROGRESS &&
+                  result.reason == GBL_RUN_REASON_UNIT_LIMIT &&
+                  result.instructions == 1u &&
+                  !machine.cpu.stopped,
+              "a HALTCNT 0x00 byte write enters HALTED and retires the store");
+    machine.interrupt_flags = UINT16_C(0x0008);
+    machine.interrupt_enable = UINT16_C(0x0008);
+    machine.interrupt_master_enable = 0u;
+    machine.cpu.cpsr = TEST_CPSR_SYSTEM | UINT32_C(0x00000080);
+    test_case(run_units(&machine, UINT64_C(64), 1u, &resumed) &&
+                  machine.power_state == GBL_MACHINE_POWER_RUNNING &&
+                  resumed.power_cause == GBL_CPU_POWER_CAUSE_WAKE_PENDING &&
+                  resumed.wake_source_mask == UINT16_C(0x0008) &&
+                  resumed.wait_cycles == 0u,
+              "a pending (IE & IF) wakes HALTCNT with IME=0 and CPSR.I=1 and zero wait cycles");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_haltcnt_stop_records_named_stop(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    gbl_stop_record record = { 0 };
+    bool prepared = hle_prepare_haltcnt_store(
+        &machine, image, GBL_HLE_SERVICE_HALTCNT, UINT8_C(0x80));
+
+    test_case(prepared,
+              "HALTCNT stop fixture loads and installs the store");
+    if (!prepared) {
+        return;
+    }
+    /* The run loop checks the STOPPED power state at the top of the next
+     * iteration, so the store and the named stop are observed in one run:
+     * the store retires and the following step records the stop. */
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.power_state == GBL_MACHINE_POWER_STOPPED &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.power_cause == GBL_CPU_POWER_CAUSE_STOP_REQUESTED &&
+                  result.instructions == 1u &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_STOP_REQUESTED,
+              "a HALTCNT 0x80 byte write retires the store and the next step records stop-requested");
+    gbl_stop_capture(&record, &machine, true, "guest-stop",
+                     GBL_TIME_STATUS_OK);
+    test_case(record.present &&
+                  strcmp(record.kind, "stop-requested") == 0 &&
+                  strcmp(record.subreason, "none") == 0 &&
+                  record.cpsr_mode == UINT8_C(0x1F) &&
+                  record.pc == UINT32_C(0x08000004) &&
+                  record.opcode_valid &&
+                  record.opcode == UINT32_C(0xE1A00000) &&
+                  record.width == 4u,
+              "the shared stop record names stop-requested at the next instruction");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_haltcnt_mask_zero_control(void)
+{
+    static const uint8_t values[] = { UINT8_C(0x00), UINT8_C(0x80) };
+    size_t index;
+
+    for (index = 0u; index < sizeof(values) / sizeof(values[0]); ++index) {
+        uint8_t image[TEST_IMAGE_SIZE];
+        gbl_machine machine = { 0 };
+        gbl_run_result result = { 0 };
+        bool prepared = hle_prepare_haltcnt_store(
+            &machine, image, 0u, values[index]);
+
+        test_case(prepared &&
+                      run_units(&machine, UINT64_C(64), 2u, &result) &&
+                      machine.power_state == GBL_MACHINE_POWER_RUNNING &&
+                      !machine.cpu.stopped &&
+                      result.instructions == 2u,
+                  "a mask-0 HALTCNT write is inert and two instructions retire");
+        gbl_machine_dispose(&machine);
+    }
+}
+
+static void test_hle_haltcnt_bit_isolation(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    gbl_stop_record record = { 0 };
+    bool prepared = hle_prepare_haltcnt_store(
+        &machine, image, GBL_HLE_SERVICE_HALT, UINT8_C(0x00));
+
+    test_case(prepared && run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.power_state == GBL_MACHINE_POWER_RUNNING &&
+                  result.instructions == 1u,
+              "the Halt SWI bit alone does not honor the HALTCNT register write");
+    gbl_machine_dispose(&machine);
+
+    machine = (gbl_machine){ 0 };
+    prepared = hle_prepare_haltcnt_store(
+        &machine, image, GBL_HLE_SERVICE_HALTCNT, UINT8_C(0x00));
+    test_case(prepared && run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.power_state == GBL_MACHINE_POWER_HALTED,
+              "the haltcnt bit alone honors the HALTCNT register write");
+    gbl_machine_dispose(&machine);
+
+    machine = (gbl_machine){ 0 };
+    make_empty_image(image);
+    write_word(image, 0x00u, UINT32_C(0xEF020000)); /* Halt SWI */
+    write_word(image, 0x04u, UINT32_C(0xE1A00000));
+    prepared = machine_load(&machine, image) &&
+               gbl_machine_set_hle_services(
+                   &machine, GBL_HLE_SERVICE_HALTCNT) == GBL_TIME_STATUS_OK;
+    if (prepared) {
+        prepare_arm_instruction(&machine, UINT32_C(0xEF020000),
+                                TEST_CPSR_SYSTEM);
+    }
+    test_case(prepared && run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_UNSUPPORTED_HLE_SWI,
+              "the haltcnt bit alone does not dispatch the Halt SWI");
+    if (prepared) {
+        gbl_stop_capture(&record, &machine, true, "guest-stop",
+                         GBL_TIME_STATUS_OK);
+    }
+    test_case(prepared && record.present &&
+                  strcmp(record.kind, "unsupported-hle-swi") == 0,
+              "the Halt SWI without its bit is named unsupported-hle-swi");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_haltcnt_trace_outcome(void)
+{
+    static const struct {
+        uint32_t service_mask;
+        gbl_bus_outcome outcome;
+        const char *description;
+    } cases[] = {
+        { GBL_HLE_SERVICE_HALTCNT, GBL_BUS_OUTCOME_IO_POWER_SUBSET,
+          "an honored HALTCNT store traces IO_POWER_SUBSET" },
+        { 0u, GBL_BUS_OUTCOME_IO_UNIMPLEMENTED,
+          "a mask-0 HALTCNT store traces IO_UNIMPLEMENTED" }
+    };
+    size_t index;
+
+    for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+        uint8_t image[TEST_IMAGE_SIZE];
+        gbl_machine machine = { 0 };
+        gbl_run_result result = { 0 };
+        gbl_trace_record records[8] = { { 0 } };
+        gbl_trace_buffer trace = { records, 8u, 0u, UINT64_C(17) };
+        bool prepared = hle_prepare_haltcnt_store(
+            &machine, image, cases[index].service_mask, UINT8_C(0x00));
+        bool found = false;
+        size_t record_index;
+
+        if (prepared &&
+            run_traced_units(&machine, UINT64_C(64), 1u, GBL_TRACE_BUS,
+                             &trace, &result)) {
+            for (record_index = 0u; record_index < trace.count;
+                 ++record_index) {
+                const gbl_trace_record *record = &records[record_index];
+
+                if (record->category == GBL_TRACE_BUS &&
+                    record->address == GBL_HLE_HALTCNT_ADDRESS) {
+                    found = record->width == 1u &&
+                            record->bus_outcome == cases[index].outcome;
+                }
+            }
+        }
+        test_case(prepared && found, cases[index].description);
+        gbl_machine_dispose(&machine);
+    }
+}
+
 static void test_hle_intrwait_discards_and_waits(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
@@ -21549,6 +21829,16 @@ static const cpu_test_function hle_rrr_functions[] = {
     test_hle_rrr_resets_io_state,
     test_hle_rrr_zero_flags_only_blanks
 };
+static const cpu_test_function hle_haltcnt_functions[] = {
+    test_hle_haltcnt_halt_wakes_on_pending,
+    test_hle_haltcnt_stop_records_named_stop,
+    test_hle_haltcnt_mask_zero_control,
+    test_hle_haltcnt_bit_isolation,
+    test_hle_haltcnt_trace_outcome
+};
+static const cpu_test_function hle_g4_functions[] = {
+    test_hle_g4_unregistered_swi_is_refused
+};
 static const cpu_test_function hle_lz77_functions[] = {
     test_hle_lz77_literals,
     test_hle_lz77_back_reference,
@@ -21624,6 +21914,8 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("hle.sqrt", 4u, hle_sqrt_functions),
     CPU_TEST_GROUP("hle.lz77", 10u, hle_lz77_functions),
     CPU_TEST_GROUP("hle.rrr", 8u, hle_rrr_functions),
+    CPU_TEST_GROUP("hle.haltcnt", 14u, hle_haltcnt_functions),
+    CPU_TEST_GROUP("hle.g4", 8u, hle_g4_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,

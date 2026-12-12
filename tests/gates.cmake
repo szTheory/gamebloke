@@ -251,13 +251,19 @@ gbl_add_test(
     -P "${CMAKE_SOURCE_DIR}/cmake/CheckHleServices.cmake")
 
 foreach(case IN ITEMS
-    bad_schema missing_services empty_name duplicate_name unknown_name bad_swi
-    bad_kind irq_with_swi swi_missing_swi
+    bad_schema bad_schema_two missing_services empty_name duplicate_name
+    unknown_name bad_swi bad_kind irq_with_swi register_with_swi
+    register_missing_register register_bad_address swi_missing_swi
     bad_encoding bad_identity_basis bad_identity_sources bad_evidence_ceiling usage)
   gbl_add_test(
     NAME hle.nc.${case}
     LABELS control hle
     COMMAND ${GBL_EVID_DRIVER} "-DCASE=${case}" -P "${GBL_HLE_CASE}")
+endforeach()
+foreach(case IN ITEMS
+    bad_schema_two register_with_swi register_missing_register
+    register_bad_address)
+  set_tests_properties(hle.nc.${case} PROPERTIES TIMEOUT 60)
 endforeach()
 
 gbl_add_test(

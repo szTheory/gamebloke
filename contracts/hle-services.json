@@ -1,5 +1,5 @@
 {
-  "schema": "gamebloke.hle-services/2",
+  "schema": "gamebloke.hle-services/3",
   "services": [
     {
       "name": "cpuset",
@@ -58,7 +58,7 @@
         "GBATEK BIOS Functions",
         "GBA BIOS Reference, SWI 0x02 Halt"
       ],
-      "return": "Halt enters the existing HALTED power state when no interrupt is pending; it wakes on (IE AND IF) != 0 independent of IME and CPSR.I, returns immediately when an interrupt is already pending, and does not clear IF; it does not model HALTCNT.",
+      "return": "Halt enters the existing HALTED power state when no interrupt is pending; it wakes on (IE AND IF) != 0 independent of IME and CPSR.I, returns immediately when an interrupt is already pending, and does not clear IF; HALTCNT is modeled separately as the register service haltcnt.",
       "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
     },
     {
@@ -187,6 +187,23 @@
       },
       "return": "selected regions are zero-filled; IWRAM clears 0x7E00 bytes and preserves the top 0x200; DISPCNT is forced to 0x0080 unconditionally; bit 7 resets the display, DMA, timer, interrupt, and WAITCNT state; bit 6 resets the modeled audio state; SIO is not modeled; r0-r3 and caller flags are preserved",
       "cycles": "fixed project-selected 204 internal cycles, not hardware timing",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "haltcnt",
+      "kind": "register",
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK I/O Maps",
+        "GBATEK HALTCNT - Halt/Stop Control"
+      ],
+      "register": {
+        "address": "0x04000301",
+        "width": 1,
+        "halt_value": "0x00",
+        "stop_value": "0x80"
+      },
+      "return": "a guest write with bit 7 clear enters the existing HALTED power state until (IE AND IF) is nonzero, independent of IME and CPSR.I; a write with bit 7 set enters the existing STOPPED power state, which the next CPU step records as the named stop-requested terminal guest stop with power cause STOP_REQUESTED; other bits are ignored; the register is honored only when the haltcnt mask bit is enabled; this is a register path, not an SWI service",
       "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
     }
   ]

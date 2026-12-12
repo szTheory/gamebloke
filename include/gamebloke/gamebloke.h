@@ -454,7 +454,8 @@ typedef enum gbl_bus_outcome {
     GBL_BUS_OUTCOME_IO_DMA_SUBSET = 12,
     GBL_BUS_OUTCOME_IO_WAITCNT_SUBSET = 13,
     GBL_BUS_OUTCOME_IO_PPU_SUBSET = 14,
-    GBL_BUS_OUTCOME_IO_AUDIO_SUBSET = 15
+    GBL_BUS_OUTCOME_IO_AUDIO_SUBSET = 15,
+    GBL_BUS_OUTCOME_IO_POWER_SUBSET = 16
 } gbl_bus_outcome;
 
 typedef enum gbl_bus_access_class {
@@ -640,7 +641,9 @@ typedef enum gbl_cpu_stop_reason {
 
 /* HLE activation mask. One bit per registered service, in registry order:
  * bit 0 `cpuset`, bit 1 `cpufastset`, bit 2 `halt`, bit 3 `intrwait`, bit 4
- * `vblankintrwait`, bit 5 `irq`. The mask is host configuration, never guest
+ * `vblankintrwait`, bit 5 `irq`, bit 6 `div`, bit 7 `sqrt`, bit 8
+ * `lz77uncompvram`, bit 9 `registerramreset`, bit 10 `haltcnt` (the register
+ * form of the power service). The mask is host configuration, never guest
  * state: a zero mask selects the unchanged no-BIOS exception path. Unknown
  * bits are refused by the setter. */
 #define GBL_HLE_SERVICE_CPUSET UINT32_C(1u << 0)
@@ -653,14 +656,21 @@ typedef enum gbl_cpu_stop_reason {
 #define GBL_HLE_SERVICE_SQRT UINT32_C(1u << 7)
 #define GBL_HLE_SERVICE_LZ77UNCOMPVRAM UINT32_C(1u << 8)
 #define GBL_HLE_SERVICE_REGISTERRAMRESET UINT32_C(1u << 9)
+#define GBL_HLE_SERVICE_HALTCNT UINT32_C(1u << 10)
 #define GBL_HLE_SERVICE_MASK_ALL \
     (GBL_HLE_SERVICE_CPUSET | GBL_HLE_SERVICE_CPUFASTSET | \
      GBL_HLE_SERVICE_HALT | GBL_HLE_SERVICE_INTRWAIT | \
      GBL_HLE_SERVICE_VBLANKINTRWAIT | GBL_HLE_SERVICE_IRQ | \
      GBL_HLE_SERVICE_DIV | GBL_HLE_SERVICE_SQRT | \
-     GBL_HLE_SERVICE_LZ77UNCOMPVRAM | GBL_HLE_SERVICE_REGISTERRAMRESET)
+     GBL_HLE_SERVICE_LZ77UNCOMPVRAM | GBL_HLE_SERVICE_REGISTERRAMRESET | \
+     GBL_HLE_SERVICE_HALTCNT)
 
-/* Sentinel for a registry row with no SWI number (`irq` kind). */
+/* HALTCNT is a guest-writable register, not an SWI. The registry models it as
+ * the `register` kind so the mask bit and this address stay pinned to the
+ * contract entry. */
+#define GBL_HLE_HALTCNT_ADDRESS UINT32_C(0x04000301)
+
+/* Sentinel for a registry row with no SWI number (`irq` and `register` kinds). */
 #define GBL_HLE_NO_SWI UINT32_MAX
 
 /* Project-selected BIOS-boot emulation state, not Nintendo BIOS equivalence.

@@ -6,23 +6,29 @@
 # Script mode:   cmake -DSERVICES=<contracts/hle-services.json> -P cmake/CheckHleServices.cmake
 #
 # contracts/hle-services.json is the closed authority for authored HLE services.
-# It names each service, its kind (`swi` or `irq`), its SWI comment number,
-# accepted ISA encodings, identity basis, and the evidence ceiling. Adding a
-# service is a deliberate contract change, never a side effect of gate or
-# closure work.
+# It names each service, its kind (`swi`, `irq`, or `register`), its SWI comment
+# number, accepted ISA encodings, identity basis, and the evidence ceiling.
+# Adding a service is a deliberate contract change, never a side effect of gate
+# or closure work.
 #
 # Reason codes (printed as `hle: <code>: <detail>`, every finding reported):
 #   usage                    script mode without -DSERVICES=
-#   bad-schema               schema is not exactly gamebloke.hle-services/2
+#   bad-schema               schema is not exactly gamebloke.hle-services/3
 #   missing-field            services absent, not an array, or empty; an entry that
 #                            is not an object; a missing name, kind, swi, encodings,
 #                            or identity_basis; a pinned service absent
 #   bad-name                 a name that is empty or not ^[A-Za-z0-9_]+$
 #   duplicate-name           two entries share a name
 #   unknown-name             a service outside the pinned closed set
-#   bad-kind                 kind is not `swi` or `irq`, or differs from the pin
+#   bad-kind                 kind is not `swi`, `irq`, or `register`, or differs
+#                            from the pin
 #   swi-missing-swi          a `swi` row carries no swi key
 #   irq-with-swi             an `irq` row carries a swi key
+#   register-with-swi        a `register` row carries a swi key
+#   register-missing-register
+#                            a `register` row has no register object
+#   register-bad-address     a `register` row's register.address is not the
+#                            pinned address
 #   bad-swi                  swi is not the number pinned for the service
 #   bad-encoding             encodings.thumb or encodings.arm is not the pinned
 #                            encoding for the service
@@ -46,12 +52,13 @@ include("${CMAKE_CURRENT_LIST_DIR}/GblJson.cmake")
 # The closed set. Pinning it here means deleting or renaming a service fails the
 # gate instead of passing as a smaller registry.
 set(GBL_PIN_HLE_SERVICES
-  cpuset cpufastset halt intrwait vblankintrwait irq div sqrt lz77uncompvram registerramreset)
+  cpuset cpufastset halt intrwait vblankintrwait irq div sqrt lz77uncompvram registerramreset
+  haltcnt)
 
 # Pinned rows, keyed by service name: name|kind|swi|thumb|arm|identity sources.
 # The identity-source field uses `^` between labels so the row stays one CMake
-# list element. An `irq` row has no swi and no encodings; `-` marks an absent
-# field so every row keeps six columns.
+# list element. An `irq` or `register` row has no swi and no encodings; `-` marks
+# an absent field so every row keeps six columns.
 set(GBL_PIN_HLE_ROWS
   "cpuset|swi|11|DF0B|EF0B0000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x0B CpuSet"
   "cpufastset|swi|12|DF0C|EF0C0000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x0C CpuFastSet"
@@ -62,7 +69,8 @@ set(GBL_PIN_HLE_ROWS
   "div|swi|6|DF06|EF060000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x06 Div"
   "sqrt|swi|8|DF08|EF080000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x08 Sqrt"
   "lz77uncompvram|swi|18|DF12|EF120000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x12 LZ77UnCompVram"
-  "registerramreset|swi|1|DF01|EF010000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x01 RegisterRamReset")
+  "registerramreset|swi|1|DF01|EF010000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x01 RegisterRamReset"
+  "haltcnt|register|-|-|-|GBATEK I/O Maps^GBATEK HALTCNT - Halt/Stop Control")
 
 # gbl__hle_pin_row(<name> <found-out> <kind-out> <swi-out> <thumb-out>
 #                  <arm-out> <sources-out>): the pinned row for one service.
@@ -183,7 +191,7 @@ function(gbl_hle_services_read prefix file)
   gbl_json_load(doc "${file}")
 
   gbl_json_string(schema "${doc}" schema)
-  if(NOT "${schema}" STREQUAL "gamebloke.hle-services/2")
+  if(NOT "${schema}" STREQUAL "gamebloke.hle-services/3")
     gbl_finding(hle bad-schema "${file}")
   endif()
 
@@ -222,7 +230,8 @@ function(gbl_hle_services_read prefix file)
       gbl_json_string(kind "${doc}" services ${i} kind)
       if("${kind}" STREQUAL "<missing>")
         gbl_finding(hle missing-field "services[${i}].kind")
-      elseif(NOT "${kind}" STREQUAL "swi" AND NOT "${kind}" STREQUAL "irq")
+      elseif(NOT "${kind}" STREQUAL "swi" AND NOT "${kind}" STREQUAL "irq"
+          AND NOT "${kind}" STREQUAL "register")
         gbl_finding(hle bad-kind "services[${i}]: ${kind}")
       endif()
 
@@ -271,10 +280,27 @@ function(gbl_hle_services_read prefix file)
             endif()
           endif()
         else()
-          # An `irq` row has no SWI number and no ISA encodings.
+          # An `irq` or `register` row has no SWI number and no ISA encodings.
           gbl_json_type(swi_ty "${doc}" services ${i} swi)
           if(NOT "${swi_ty}" STREQUAL "MISSING")
-            gbl_finding(hle irq-with-swi "services[${i}].swi")
+            if("${row_kind}" STREQUAL "register")
+              gbl_finding(hle register-with-swi "services[${i}].swi")
+            else()
+              gbl_finding(hle irq-with-swi "services[${i}].swi")
+            endif()
+          endif()
+          if("${row_kind}" STREQUAL "register")
+            gbl_json_type(reg_ty "${doc}" services ${i} register)
+            if(NOT "${reg_ty}" STREQUAL "OBJECT")
+              gbl_finding(hle register-missing-register
+                "services[${i}].register")
+            else()
+              gbl_json_string(address "${doc}" services ${i} register address)
+              if(NOT "${address}" STREQUAL "0x04000301")
+                gbl_finding(hle register-bad-address
+                  "services[${i}].register.address")
+              endif()
+            endif()
           endif()
         endif()
       endif()

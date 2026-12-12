@@ -318,6 +318,10 @@ function(gbl__copy_cpu_inputs sandbox)
     "${sandbox}/src/audio_internal.h")
   file(COPY_FILE "${SRC}/src/dma_internal.h"
     "${sandbox}/src/dma_internal.h")
+  file(COPY_FILE "${SRC}/src/stop_record.h"
+    "${sandbox}/src/stop_record.h")
+  file(COPY_FILE "${SRC}/src/stop_names.h"
+    "${sandbox}/src/stop_names.h")
   file(COPY_FILE "${SRC}/include/gamebloke/gamebloke.h"
     "${sandbox}/include/gamebloke/gamebloke.h")
   foreach(test_header IN ITEMS check.h state_check.h)

@@ -15,11 +15,11 @@ Synchronized tables require both outer pipes on every row, the documented
 headers and separators, and a blank line or heading after the table (or end of
 document). Every Unmodeled ID must occur exactly once.
 
-profile_version: 5
+profile_version: 6
 contract_version: 16
 
 `profile_version` is the `agb-hle` lineage's own revision, starting at 1 and
-now at 5; `contract_version` names the shared capability-policy contract its
+now at 6; `contract_version` names the shared capability-policy contract its
 cloned v16 sections implement. Both are independent of the software package
 version.
 
@@ -42,13 +42,15 @@ running. No result may claim boot-ROM behavior.
 
 ## BIOS provider
 
-This profile declares `hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset`
+This profile declares `hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt`
 as its BIOS provider, so the claim names the authored HLE services instead of a
 BIOS. ARM and Thumb SWI dispatch, the `hle:cpuset` copy/fill, the
 `hle:cpufastset` copy/fill, the `hle:irq` trampoline, the Halt, IntrWait,
 and VBlankIntrWait wait services, the Div and Sqrt arithmetic services, the LZ77UnCompVram
-decompression service, and RegisterRamReset are implemented under the opt-in `agb-hle` profile. The core dispatches only a registered service that is implemented,
-without fetching a BIOS vector or entering SVC mode.
+decompression service, RegisterRamReset, and the HALTCNT register service are
+implemented under the opt-in `agb-hle` profile. The core dispatches only a
+registered service that is implemented, without fetching a BIOS vector or
+entering SVC mode.
 
 CpuFastSet uses its own planner rather than the CpuSet decode. It always
 transfers 32-bit units: `r2` bits 0-20 are the word count, bit 24 selects
@@ -73,6 +75,15 @@ wait on the 16-bit flag word at 0x03007FF8 while the guest handler runs, and
 clear matched bits on return; a masked wait ends in the bounded cycle-budget
 wait timeout. VBlankIntrWait is IntrWait(1, 1). These rules describe the
 authored HLE behavior and claim no Nintendo BIOS equivalence.
+
+HALTCNT at 0x04000301 is the register form of the same power service, not a new
+SWI. When the `haltcnt` mask bit is enabled, a guest byte write with bit 7 clear
+enters the HALTED power state until `(IE AND IF) != 0`, independent of `IME` and
+`CPSR.I`; a write with bit 7 set enters the STOPPED power state, which the next
+CPU step records as the named `stop-requested` terminal guest stop with power
+cause STOP_REQUESTED. Other bits are ignored. This is a register write, not an
+SWI service; these rules are project-selected, specification-based behavior and
+claim no Nintendo BIOS equivalence.
 
 Div and Sqrt are project-selected, specification-based arithmetic services.
 Div reads signed `r0` and `r1`, returns the quotient truncated toward zero in
@@ -110,7 +121,7 @@ change `IME` or `IE`, and does not install a default handler. The guest handler
 owns those effects, so this profile claims no Nintendo BIOS equivalence for the
 dispatcher.
 
-The runner accepts at most twelve provider tokens, so this v5 list is within
+The runner accepts at most twelve provider tokens, so this v6 list is within
 the run-time bound. The service identity is `secondary-source-qualified` and the
 cycle policy is project-selected, not hardware timing. The exact v14.0 evidence
 ceiling — one build/host for one owner-authorized local Golden Sun replay
@@ -129,7 +140,7 @@ forms are:
 
 For profile validation, every name inside an `hle:` list is checked against the
 closed registry in `contracts/hle-services.json`; this profile's `hle.services`
-list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `div`, `sqrt`, `lz77uncompvram`, `registerramreset`.
+list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `div`, `sqrt`, `lz77uncompvram`, `registerramreset`, `haltcnt`.
 Each name's SWI identity and evidence ceiling live in that registry. The grammar
 alone still accepts any `[A-Za-z0-9_]+` name. Older milestone labels for BIOS
 options are not accepted.

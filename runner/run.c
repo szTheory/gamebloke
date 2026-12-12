@@ -475,7 +475,9 @@ static bool gbl_runner_bios_provider_valid(const char *value)
 
 /* Looks up one `hle:` list token by exact name in the closed registry table.
  * The token is a bounded span, not a NUL-terminated string, so this never reads
- * past the caller's provider buffer. Returns false for an unregistered name. */
+ * past the caller's provider buffer. Every registered row resolves to its mask
+ * bit, including `irq` and `register` rows that carry GBL_HLE_NO_SWI and are
+ * skipped by SWI lookup. Returns false for an unregistered name. */
 static bool gbl_runner_hle_service_lookup(const char *token, size_t length,
                                           uint32_t *mask_out)
 {

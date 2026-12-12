@@ -503,6 +503,16 @@ foreach(selector IN ITEMS arithmetic arm_alu arm_block arm_block_banks arm_block
     COMMAND $<TARGET_FILE:cpu_test> ${selector})
 endforeach()
 gbl_add_test(
+  NAME cpu.hle.haltcnt
+  LABELS cpu core unit
+  COMMAND $<TARGET_FILE:cpu_test> hle.haltcnt)
+set_tests_properties(cpu.hle.haltcnt PROPERTIES TIMEOUT 60)
+gbl_add_test(
+  NAME cpu.hle.g4
+  LABELS cpu core unit
+  COMMAND $<TARGET_FILE:cpu_test> hle.g4)
+set_tests_properties(cpu.hle.g4 PROPERTIES TIMEOUT 60)
+gbl_add_test(
   NAME cpu.hle.determinism
   LABELS cpu core unit
   COMMAND $<TARGET_FILE:cpu_test> hle.determinism)
