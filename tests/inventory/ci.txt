@@ -1019,11 +1019,15 @@ hle.nc.bad_identity_basis control,hle
 hle.nc.bad_identity_sources control,hle
 hle.nc.bad_kind control,hle
 hle.nc.bad_schema control,hle
+hle.nc.bad_schema_two control,hle
 hle.nc.bad_swi control,hle
 hle.nc.duplicate_name control,hle
 hle.nc.empty_name control,hle
 hle.nc.irq_with_swi control,hle
 hle.nc.missing_services control,hle
+hle.nc.register_bad_address control,hle
+hle.nc.register_missing_register control,hle
+hle.nc.register_with_swi control,hle
 hle.nc.swi_missing_swi control,hle
 hle.nc.unknown_name control,hle
 hle.nc.usage control,hle

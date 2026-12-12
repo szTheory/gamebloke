@@ -52,7 +52,7 @@ if(CASE STREQUAL "copy")
   services_copy(f copy)
   gbl_expect_pass(
     COMMAND "${CMAKE_COMMAND}" "-DSERVICES=${f}" -P "${CHECK}"
-    REGEX "hle: ok \\(10 entries\\)")
+    REGEX "hle: ok \\(11 entries\\)")
   # A negation that attaches to the primary-source phrase is not a claim.
   services_copy(f safe_ceiling)
   gbl_json_mutate_set("${f}"
@@ -60,7 +60,7 @@ if(CASE STREQUAL "copy")
     services 0 evidence_ceiling)
   gbl_expect_pass(
     COMMAND "${CMAKE_COMMAND}" "-DSERVICES=${f}" -P "${CHECK}"
-    REGEX "hle: ok \\(10 entries\\)")
+    REGEX "hle: ok \\(11 entries\\)")
   # Every coordinated clause may carry its own negation.
   services_copy(f safe_coordinated_ceiling)
   gbl_json_mutate_set("${f}"
@@ -68,11 +68,16 @@ if(CASE STREQUAL "copy")
     services 0 evidence_ceiling)
   gbl_expect_pass(
     COMMAND "${CMAKE_COMMAND}" "-DSERVICES=${f}" -P "${CHECK}"
-    REGEX "hle: ok \\(10 entries\\)")
+    REGEX "hle: ok \\(11 entries\\)")
 
 elseif(CASE STREQUAL "bad_schema")
   services_copy(f schema)
   gbl_json_mutate_set("${f}" "\"gamebloke.hle-services/1\"" schema)
+  expect_code(bad-schema "${f}")
+
+elseif(CASE STREQUAL "bad_schema_two")
+  services_copy(f schema_two)
+  gbl_json_mutate_set("${f}" "\"gamebloke.hle-services/2\"" schema)
   expect_code(bad-schema "${f}")
 
 elseif(CASE STREQUAL "missing_services")
@@ -113,6 +118,23 @@ elseif(CASE STREQUAL "irq_with_swi")
   services_copy(f irq)
   gbl_json_mutate_set("${f}" "9" services 5 swi)
   expect_code(irq-with-swi "${f}")
+
+elseif(CASE STREQUAL "register_with_swi")
+  # The `haltcnt` register entry is index 10; an SWI would make it look like a
+  # service it is not.
+  services_copy(f register_swi)
+  gbl_json_mutate_set("${f}" "6" services 10 swi)
+  expect_code(register-with-swi "${f}")
+
+elseif(CASE STREQUAL "register_missing_register")
+  services_copy(f register_missing)
+  gbl_json_mutate_remove("${f}" services 10 register)
+  expect_code(register-missing-register "${f}")
+
+elseif(CASE STREQUAL "register_bad_address")
+  services_copy(f register_address)
+  gbl_json_mutate_set("${f}" "\"0x04000300\"" services 10 register address)
+  expect_code(register-bad-address "${f}")
 
 elseif(CASE STREQUAL "swi_missing_swi")
   services_copy(f swi)
