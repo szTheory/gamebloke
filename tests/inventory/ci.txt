@@ -183,6 +183,7 @@ cpu.trace_capacity core,cpu,unit
 cpu.tracer core,cpu,unit
 cpu.unit_boundaries core,cpu,unit
 cpu.waitcnt core,cpu,unit
+deck.es-de.snippet docs,gate
 determinism.interleave.controls determinism,gate,integration
 determinism.phase10 determinism,gate,integration
 determinism.phase10.controls determinism,gate,integration

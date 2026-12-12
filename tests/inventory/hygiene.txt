@@ -17,6 +17,7 @@ contract.nc.state_set contract,control
 contract.nc.usage contract,control
 contract.nc.weakened_state_rule contract,control
 contract.pos.copy contract,positive
+deck.es-de.snippet docs,gate
 diagnostics.final.controls control,diagnostics
 fetch.nc.bad_dest control,fetch
 fetch.nc.bad_digest control,fetch
