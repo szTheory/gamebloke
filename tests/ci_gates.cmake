@@ -339,6 +339,24 @@ if(GBL_LANE STREQUAL "ci")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase41.measure.unit PROPERTIES TIMEOUT 60)
 
+  # Phase 60 portable Deck baseline receipt: a scripted ABBA run of the bounded
+  # owned workload on the generated fixture. It is Linux x86_64 only; other
+  # hosts print the SKIPPED line and pass, so the receipt is never fabricated
+  # from a different host class.
+  gbl_add_test(
+    NAME perf.phase60.baseline
+    LABELS core integration perf
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/tests/gates/phase60_measure.py"
+      baseline
+      --runner "$<TARGET_FILE:gamebloke-run>"
+      --fixture "${GBL_FIXTURE_DIR}/owned-hle-input.gba"
+      --build-dir "${CMAKE_BINARY_DIR}"
+      --output "${CMAKE_BINARY_DIR}/phase60/baseline-receipt.json"
+      --pairs 3 --frames 6
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    SKIPPABLE)
+  set_tests_properties(perf.phase60.baseline PROPERTIES TIMEOUT 60)
+
   # Phase 43 profile harness unit tests: hermetic, no private evidence, no speed check.
   gbl_add_test(
     NAME gates.phase43.profile.unit
