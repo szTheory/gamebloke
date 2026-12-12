@@ -7,9 +7,8 @@
  * accuracy claim. */
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
 
 #include "gamebloke/gamebloke.h"
 #include "stop_names.h"
@@ -41,22 +40,30 @@ static inline bool gbl_stop_read_opcode(const gbl_machine *machine,
     gbl_machine *scratch;
     gbl_bus_result read;
     bool valid = false;
+    size_t index;
 
-    if (machine == NULL || opcode_out == NULL) {
+    if (machine == NULL || opcode_out == NULL ||
+        machine->allocator.allocate == NULL ||
+        machine->allocator.release == NULL) {
         return false;
     }
-    scratch = malloc(sizeof *scratch);
+    scratch = machine->allocator.allocate(machine->allocator.context,
+                                          sizeof *scratch);
     if (scratch == NULL) {
         return false;
     }
-    memcpy(scratch, machine, sizeof *scratch);
+    for (index = 0u; index < sizeof *scratch; ++index) {
+        ((unsigned char *)scratch)[index] =
+            ((const unsigned char *)machine)[index];
+    }
     read = gbl_bus_read(scratch, address, width,
                         GBL_BUS_CLASS_NONSEQUENTIAL);
     if (read.status == GBL_BUS_STATUS_OK) {
         *opcode_out = read.value;
         valid = true;
     }
-    free(scratch);
+    machine->allocator.release(machine->allocator.context, scratch,
+                               sizeof *scratch);
     return valid;
 }
 
@@ -73,7 +80,7 @@ static inline void gbl_stop_capture(gbl_stop_record *out,
     if (out == NULL || machine == NULL) {
         return;
     }
-    memset(out, 0, sizeof *out);
+    *out = (gbl_stop_record){ 0 };
     out->present = stopped;
     out->reason = reason;
     out->kind = gbl_stop_name(machine->cpu.stop_reason);
