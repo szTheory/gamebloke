@@ -59,22 +59,6 @@ static const char *gbl_runner_mailbox_name(gbl_mailbox_status status)
     return "malformed";
 }
 
-static const char *gbl_runner_exception_name(gbl_exception_kind kind)
-{
-    switch (kind) {
-    case GBL_EXCEPTION_NONE: return "none";
-    case GBL_EXCEPTION_RESET: return "reset";
-    case GBL_EXCEPTION_UNDEFINED: return "undefined";
-    case GBL_EXCEPTION_SWI: return "swi";
-    case GBL_EXCEPTION_PREFETCH_ABORT: return "prefetch_abort";
-    case GBL_EXCEPTION_DATA_ABORT: return "data_abort";
-    case GBL_EXCEPTION_IRQ: return "irq";
-    case GBL_EXCEPTION_FIQ: return "fiq";
-    case GBL_EXCEPTION_COPROCESSOR: return "coprocessor";
-    }
-    return NULL;
-}
-
 static const char *gbl_runner_power_state_name(gbl_machine_power_state state)
 {
     switch (state) {
@@ -1243,11 +1227,55 @@ static bool gbl_runner_write_limits(FILE *output,
     return fputc(']', output) != EOF;
 }
 
+static bool gbl_runner_write_phase8_stop(
+    FILE *output, const gbl_runner_phase8_observation *obs)
+{
+    const gbl_stop_record *stop = &obs->stop;
+
+    if (!obs->observed || !stop->present) {
+        return fputs("null", output) != EOF;
+    }
+    if (fputs("{\"reason\":", output) == EOF ||
+        !gbl_runner_json_string(
+            output, stop->reason != NULL ? stop->reason : "none") ||
+        fputs(",\"kind\":", output) == EOF ||
+        !gbl_runner_json_string(output, stop->kind) ||
+        fputs(",\"subreason\":", output) == EOF ||
+        !gbl_runner_json_string(output, stop->subreason) ||
+        fprintf(output,
+                ",\"pc\":\"0x%08" PRIx32 "\",\"opcode\":\"0x%08" PRIx32
+                "\",\"width\":%u,\"cpsr_mode\":",
+                stop->pc, stop->opcode, (unsigned int)stop->width) < 0 ||
+        !gbl_runner_json_string(output, gbl_stop_mode_name(stop->cpsr_mode)) ||
+        fputs(",\"last_exception\":{\"kind\":", output) == EOF ||
+        !gbl_runner_json_string(
+            output, gbl_stop_exception_name(stop->last_exception.kind)) ||
+        fprintf(output,
+                ",\"current_address\":\"0x%08" PRIx32
+                "\",\"next_address\":\"0x%08" PRIx32
+                "\",\"fault_address\":\"0x%08" PRIx32
+                "\",\"thumb_state\":%s},\"swi\":",
+                stop->last_exception.current_address,
+                stop->last_exception.next_address,
+                stop->last_exception.fault_address,
+                stop->last_exception.thumb_state ? "true" : "false") < 0) {
+        return false;
+    }
+    if (stop->swi_valid) {
+        if (fprintf(output, "\"0x%02" PRIx32 "\"", stop->swi) < 0) {
+            return false;
+        }
+    } else if (fputs("null", output) == EOF) {
+        return false;
+    }
+    return fputc('}', output) != EOF;
+}
+
 static bool gbl_runner_write_phase8(FILE *output,
                                     const gbl_runner_phase8_observation *obs)
 {
     const char *exception = obs->observed
-                                ? gbl_runner_exception_name(obs->last_exception)
+                                ? gbl_stop_exception_name(obs->last_exception)
                                 : NULL;
     const char *power_state = obs->observed
                                   ? gbl_runner_power_state_name(obs->power_state)
@@ -1337,7 +1365,7 @@ static bool gbl_runner_write_phase8(FILE *output,
         if (fprintf(output, "%u,\"keycnt\":%u,\"condition\":%s,"
                             "\"irq_condition\":%s,\"applied_events\":%zu,"
                             "\"pending_events\":%zu},\"wait_cycles\":\"%"
-                            PRIu64 "\"}",
+                            PRIu64 "\",\"stop\":",
                     (unsigned int)obs->keyinput,
                     (unsigned int)obs->key_control,
                     obs->key_condition ? "true" : "false",
@@ -1348,11 +1376,14 @@ static bool gbl_runner_write_phase8(FILE *output,
         }
     } else if (fputs("null,\"keycnt\":null,\"condition\":null,"
                      "\"irq_condition\":null,\"applied_events\":null,"
-                     "\"pending_events\":null},\"wait_cycles\":null}",
+                     "\"pending_events\":null},\"wait_cycles\":null,\"stop\":",
                      output) == EOF) {
         return false;
     }
-    return true;
+    if (!gbl_runner_write_phase8_stop(output, obs)) {
+        return false;
+    }
+    return fputc('}', output) != EOF;
 }
 
 static bool gbl_runner_write_phase9(

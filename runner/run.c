@@ -1947,31 +1947,6 @@ static bool gbl_runner_run_accounting(const gbl_run_result *run_result,
     return total_cycles == run_result->cycles;
 }
 
-static const char *gbl_runner_time_status_name(gbl_time_status status)
-{
-    switch (status) {
-    case GBL_TIME_STATUS_OK: return "ok";
-    case GBL_TIME_STATUS_INVALID_ARGUMENT: return "invalid-argument";
-    case GBL_TIME_STATUS_BACKWARD: return "backward";
-    case GBL_TIME_STATUS_CYCLE_OVERFLOW: return "cycle-overflow";
-    case GBL_TIME_STATUS_SEQUENCE_EXHAUSTED: return "sequence-exhausted";
-    case GBL_TIME_STATUS_GENERATION_EXHAUSTED: return "generation-exhausted";
-    case GBL_TIME_STATUS_EVENT_CAPACITY: return "event-capacity";
-    case GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT: return "event-dispatch-limit";
-    case GBL_TIME_STATUS_INPUT_CAPACITY: return "input-capacity";
-    case GBL_TIME_STATUS_INPUT_OVERLAP: return "input-overlap";
-    case GBL_TIME_STATUS_INPUT_MASK: return "input-mask";
-    case GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT: return "audio-capture-limit";
-    case GBL_TIME_STATUS_DMA_UNIT_REFUSAL: return "dma-unit-refusal";
-    case GBL_TIME_STATUS_DMA_UNSUPPORTED: return "dma-unsupported";
-    case GBL_TIME_STATUS_DMA_EVENT_DISPATCH_LIMIT:
-        return "dma-event-dispatch-limit";
-    case GBL_TIME_STATUS_DMA_INVALID_ARGUMENT: return "dma-invalid-argument";
-    case GBL_TIME_STATUS_DMA_ALLOCATION: return "dma-allocation";
-    default: return "unknown";
-    }
-}
-
 void gbl_runner_classify_guest_stop(gbl_runner_result *result,
                                     const gbl_machine *machine,
                                     gbl_run_reason reason)
@@ -1988,6 +1963,8 @@ void gbl_runner_classify_guest_stop(gbl_runner_result *result,
         name = "undefined-instruction";
     } else if (reason == GBL_RUN_REASON_BUS_ERROR) {
         name = "bus-error";
+    } else if (reason == GBL_RUN_REASON_COUNTER_OVERFLOW) {
+        name = "counter-overflow";
     } else if (reason == GBL_RUN_REASON_GUEST_STOP) {
         switch (machine->cpu.stop_reason) {
         case GBL_CPU_STOP_RESET_NO_BIOS: name = "no-bios-reset"; break;
@@ -2063,6 +2040,44 @@ void gbl_runner_classify_guest_stop(gbl_runner_result *result,
     result->status = GBL_RUNNER_GUEST_STOP;
     gbl_runner_set_reason(result, name);
     gbl_runner_set_termination(result, name);
+}
+
+void gbl_runner_capture_stop(gbl_runner_result *result,
+                             const gbl_machine *machine,
+                             const gbl_run_result *run_result)
+{
+    gbl_stop_capture(&result->phase8.stop, machine,
+                     run_result->termination == GBL_RUN_STOPPED,
+                     result->reason, run_result->time_refusal_status);
+}
+
+/* Reason-first terminal classification. A non-OK time status always wins and
+ * names its sub-reason, including on a counter overflow or an invalid CPU
+ * state. With an OK status, the CPU-state and internal-error reasons keep
+ * their existing classes, and a guest stop uses the named guest-stop table. */
+void gbl_runner_classify_stop(gbl_runner_result *result,
+                              const gbl_machine *machine,
+                              const gbl_run_result *run_result)
+{
+    if (run_result->time_refusal_status != GBL_TIME_STATUS_OK) {
+        result->status = GBL_RUNNER_HARNESS_FAIL;
+        gbl_runner_set_reason(result, "cpu-time-refused");
+        gbl_runner_set_termination(result, "harness-failure");
+        (void)snprintf(result->time_refusal, sizeof result->time_refusal, "%s",
+                       gbl_stop_time_status_name(
+                           run_result->time_refusal_status));
+    } else if (run_result->reason == GBL_RUN_REASON_INVALID_CPU_STATE) {
+        result->status = GBL_RUNNER_HARNESS_FAIL;
+        gbl_runner_set_reason(result, "cpu-state-failed");
+        gbl_runner_set_termination(result, "harness-failure");
+    } else if (run_result->reason == GBL_RUN_REASON_INTERNAL_ERROR) {
+        result->status = GBL_RUNNER_HARNESS_FAIL;
+        gbl_runner_set_reason(result, "cpu-internal-error");
+        gbl_runner_set_termination(result, "harness-failure");
+    } else {
+        gbl_runner_classify_guest_stop(result, machine, run_result->reason);
+    }
+    gbl_runner_capture_stop(result, machine, run_result);
 }
 
 static void gbl_runner_classify_terminal(gbl_runner_result *result)
@@ -2718,27 +2733,7 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
             break;
         }
         if (run_result.termination == GBL_RUN_STOPPED) {
-            if (run_result.reason == GBL_RUN_REASON_INVALID_CPU_STATE ||
-                run_result.reason == GBL_RUN_REASON_COUNTER_OVERFLOW) {
-                result->status = GBL_RUNNER_HARNESS_FAIL;
-                gbl_runner_set_reason(result, "cpu-state-failed");
-                gbl_runner_set_termination(result, "harness-failure");
-            } else if (run_result.reason == GBL_RUN_REASON_TIME_REFUSAL) {
-                result->status = GBL_RUNNER_HARNESS_FAIL;
-                gbl_runner_set_reason(result, "cpu-time-refused");
-                gbl_runner_set_termination(result, "harness-failure");
-                (void)snprintf(result->time_refusal,
-                               sizeof(result->time_refusal), "%s",
-                               gbl_runner_time_status_name(
-                                   run_result.time_refusal_status));
-            } else if (run_result.reason == GBL_RUN_REASON_INTERNAL_ERROR) {
-                result->status = GBL_RUNNER_HARNESS_FAIL;
-                gbl_runner_set_reason(result, "cpu-internal-error");
-                gbl_runner_set_termination(result, "harness-failure");
-            } else {
-                gbl_runner_classify_guest_stop(result, machine,
-                                               run_result.reason);
-            }
+            gbl_runner_classify_stop(result, machine, &run_result);
             break;
         }
         if (run_result.termination != GBL_RUN_PROGRESS &&

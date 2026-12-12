@@ -1,6 +1,7 @@
 #include "gamebloke/gamebloke.h"
 #include "audio_internal.h"
 #include "libretro.h"
+#include "stop_record.h"
 
 #include <inttypes.h>
 #include <stdarg.h>
@@ -42,87 +43,9 @@ static bool gbl_retro_audio_overflow_reported;
 static bool gbl_retro_audio_invalid_batch_reported;
 static bool gbl_retro_audio_capture_failure_reported;
 
-/* First-stop diagnostics: short stable names for the log line. These are
- * project machine states, not BIOS equivalence or compatibility claims. */
-static const char *gbl_retro_stop_name(gbl_cpu_stop_reason reason)
-{
-    switch (reason) {
-    case GBL_CPU_STOP_NONE: return "none";
-    case GBL_CPU_STOP_UNSUPPORTED_INSTRUCTION: return "unsupported-instruction";
-    case GBL_CPU_STOP_BUS_ERROR: return "bus-error";
-    case GBL_CPU_STOP_COUNTER_OVERFLOW: return "counter-overflow";
-    case GBL_CPU_STOP_RESET_NO_BIOS: return "reset-no-bios";
-    case GBL_CPU_STOP_UNDEFINED_NO_BIOS: return "undefined-no-bios";
-    case GBL_CPU_STOP_SWI_NO_BIOS: return "swi-no-bios";
-    case GBL_CPU_STOP_PREFETCH_ABORT_NO_BIOS: return "prefetch-abort-no-bios";
-    case GBL_CPU_STOP_DATA_ABORT_NO_BIOS: return "data-abort-no-bios";
-    case GBL_CPU_STOP_IRQ_NO_BIOS: return "irq-no-bios";
-    case GBL_CPU_STOP_FIQ_NO_BIOS: return "fiq-no-bios";
-    case GBL_CPU_STOP_COPROCESSOR_NO_BIOS: return "coprocessor-no-bios";
-    case GBL_CPU_STOP_UNPREDICTABLE_INSTRUCTION: return "unpredictable-instruction";
-    case GBL_CPU_STOP_LATER_ARCHITECTURE_INSTRUCTION:
-        return "later-architecture-instruction";
-    case GBL_CPU_STOP_INTERNAL_ERROR: return "internal-error";
-    case GBL_CPU_STOP_STOP_REQUESTED: return "stop-requested";
-    case GBL_CPU_STOP_HALT_DEADLOCK: return "halt-deadlock";
-    case GBL_CPU_STOP_UNSUPPORTED_HLE_SWI: return "unsupported-hle-swi";
-    case GBL_CPU_STOP_HLE_CPUSET_GUARD: return "hle-cpuset-guard";
-    case GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED:
-        return "hle-service-not-implemented";
-    case GBL_CPU_STOP_HLE_IRQ_HANDLER_ZERO: return "hle-irq-handler-zero";
-    case GBL_CPU_STOP_HLE_IRQ_STACK_INVALID: return "hle-irq-stack-invalid";
-    case GBL_CPU_STOP_HLE_IRQ_HANDLER_BIOS: return "hle-irq-handler-bios";
-    case GBL_CPU_STOP_HLE_IRQ_HANDLER_IO: return "hle-irq-handler-io";
-    case GBL_CPU_STOP_HLE_IRQ_HANDLER_UNALIGNED:
-        return "hle-irq-handler-unaligned";
-    case GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED: return "hle-irq-handler-unmapped";
-    case GBL_CPU_STOP_HLE_IRQ_NESTED: return "hle-irq-nested";
-    case GBL_CPU_STOP_HLE_CPUFASTSET_GUARD: return "hle-cpufastset-guard";
-    case GBL_CPU_STOP_HLE_DIV_ZERO: return "hle-div-zero";
-    case GBL_CPU_STOP_HLE_LZ77_GUARD: return "hle-lz77-guard";
-    default: return "unknown";
-    }
-}
-
-static const char *gbl_retro_mode_name(uint32_t cpsr)
-{
-    switch (cpsr & UINT32_C(0x1F)) {
-    case 0x10u: return "user";
-    case 0x11u: return "fiq";
-    case 0x12u: return "irq";
-    case 0x13u: return "supervisor";
-    case 0x17u: return "abort";
-    case 0x1Bu: return "undefined";
-    case 0x1Fu: return "system";
-    default: return "unknown";
-    }
-}
-
-static const char *gbl_retro_time_status_name(gbl_time_status status)
-{
-    switch (status) {
-    case GBL_TIME_STATUS_OK: return "ok";
-    case GBL_TIME_STATUS_INVALID_ARGUMENT: return "invalid-argument";
-    case GBL_TIME_STATUS_BACKWARD: return "backward";
-    case GBL_TIME_STATUS_CYCLE_OVERFLOW: return "cycle-overflow";
-    case GBL_TIME_STATUS_SEQUENCE_EXHAUSTED: return "sequence-exhausted";
-    case GBL_TIME_STATUS_GENERATION_EXHAUSTED: return "generation-exhausted";
-    case GBL_TIME_STATUS_EVENT_CAPACITY: return "event-capacity";
-    case GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT: return "event-dispatch-limit";
-    case GBL_TIME_STATUS_INPUT_CAPACITY: return "input-capacity";
-    case GBL_TIME_STATUS_INPUT_OVERLAP: return "input-overlap";
-    case GBL_TIME_STATUS_INPUT_MASK: return "input-mask";
-    case GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT: return "audio-capture-limit";
-    case GBL_TIME_STATUS_DMA_UNIT_REFUSAL: return "dma-unit-refusal";
-    case GBL_TIME_STATUS_DMA_UNSUPPORTED: return "dma-unsupported";
-    case GBL_TIME_STATUS_DMA_EVENT_DISPATCH_LIMIT:
-        return "dma-event-dispatch-limit";
-    case GBL_TIME_STATUS_DMA_INVALID_ARGUMENT: return "dma-invalid-argument";
-    case GBL_TIME_STATUS_DMA_ALLOCATION: return "dma-allocation";
-    default: return "unknown";
-    }
-}
-
+/* First-stop diagnostics: the stop-kind, mode, time-status, and SWI-decode
+ * vocabulary lives in the shared stop headers so the log line and the runner
+ * result cannot drift. The log's own exception rendering stays hyphenated. */
 static const char *gbl_retro_exception_name(gbl_exception_kind kind)
 {
     switch (kind) {
@@ -702,7 +625,11 @@ RETRO_API void retro_run(void)
             result.termination == GBL_RUN_STOPPED) {
             if (!gbl_retro_terminal_reported) {
                 const gbl_cpu_state *cpu = &gbl_retro_machine->cpu;
-                const gbl_cpu_pipeline_entry *head = &cpu->pipeline[0];
+                gbl_stop_record stop_record;
+
+                gbl_stop_capture(&stop_record, gbl_retro_machine,
+                                 result.termination == GBL_RUN_STOPPED, NULL,
+                                 result.time_refusal_status);
                 gbl_retro_message(RETRO_LOG_ERROR,
                     "Gamebloke guest stopped (run=%u termination=%u reason=%u"
                     " stop=%u/%s mode=%s pc=0x%08" PRIX32
@@ -710,64 +637,25 @@ RETRO_API void retro_run(void)
                     " time_refusal=%s).",
                     (unsigned)run_status, (unsigned)result.termination,
                     (unsigned)result.reason, (unsigned)cpu->stop_reason,
-                    gbl_retro_stop_name(cpu->stop_reason),
-                    gbl_retro_mode_name(cpu->cpsr), cpu->execution_address,
-                    head->valid ? head->opcode : UINT32_C(0),
-                    head->valid ? (unsigned)head->width : 0u, result.cycles,
-                    gbl_retro_time_status_name(result.time_refusal_status));
-                if (cpu->last_exception.kind != GBL_EXCEPTION_NONE) {
-                    /* Re-read the faulting instruction from the stopped
-                     * machine so a SWI names its service. This is diagnostic
-                     * only: the run has already terminated, and the read is
-                     * skipped for any address that is not plain memory. */
-                    uint32_t faulting_opcode = 0u;
-                    bool faulting_valid = false;
-                    uint32_t swi_number = 0u;
-                    bool swi_valid = false;
-                    const uint32_t faulting_address =
-                        cpu->last_exception.fault_address;
-                    const gbl_exception_kind kind = cpu->last_exception.kind;
-                    if ((kind == GBL_EXCEPTION_SWI ||
-                         kind == GBL_EXCEPTION_UNDEFINED) &&
-                        faulting_address < UINT32_C(0x0E000000)) {
-                        const uint8_t width = cpu->last_exception.thumb_state
-                                                  ? 2u
-                                                  : 4u;
-                        const gbl_bus_result read = gbl_bus_read(
-                            gbl_retro_machine, faulting_address, width,
-                            GBL_BUS_CLASS_NONSEQUENTIAL);
-                        if (read.status == GBL_BUS_STATUS_OK) {
-                            faulting_opcode = read.value;
-                            faulting_valid = true;
-                            if (kind == GBL_EXCEPTION_SWI) {
-                                if (width == 2u &&
-                                    (faulting_opcode & UINT32_C(0xFF00)) ==
-                                        UINT32_C(0xDF00)) {
-                                    swi_number = faulting_opcode & 0xFFu;
-                                    swi_valid = true;
-                                } else if (width == 4u &&
-                                           (faulting_opcode &
-                                            UINT32_C(0x0F000000)) ==
-                                               UINT32_C(0x0F000000)) {
-                                    swi_number =
-                                        (faulting_opcode >> 16) & 0xFFu;
-                                    swi_valid = true;
-                                }
-                            }
-                        }
-                    }
+                    stop_record.kind,
+                    gbl_stop_mode_name(stop_record.cpsr_mode),
+                    stop_record.pc, stop_record.opcode,
+                    (unsigned int)stop_record.width, result.cycles,
+                    gbl_stop_time_status_name(result.time_refusal_status));
+                if (stop_record.last_exception.kind != GBL_EXCEPTION_NONE) {
                     gbl_retro_message(RETRO_LOG_ERROR,
                         "Gamebloke last exception (kind=%s current=0x%08" PRIX32
                         " next=0x%08" PRIX32 " fault=0x%08" PRIX32
                         " thumb=%u opcode=0x%08" PRIX32 " opcode_valid=%u"
                         " swi=0x%02" PRIX32 " swi_valid=%u).",
-                        gbl_retro_exception_name(kind),
-                        cpu->last_exception.current_address,
-                        cpu->last_exception.next_address,
-                        cpu->last_exception.fault_address,
-                        cpu->last_exception.thumb_state ? 1u : 0u,
-                        faulting_opcode, faulting_valid ? 1u : 0u,
-                        swi_number, swi_valid ? 1u : 0u);
+                        gbl_retro_exception_name(
+                            stop_record.last_exception.kind),
+                        stop_record.last_exception.current_address,
+                        stop_record.last_exception.next_address,
+                        stop_record.last_exception.fault_address,
+                        stop_record.last_exception.thumb_state ? 1u : 0u,
+                        stop_record.opcode, stop_record.opcode_valid ? 1u : 0u,
+                        stop_record.swi, stop_record.swi_valid ? 1u : 0u);
                 }
                 gbl_retro_terminal_reported = true;
             }
@@ -793,8 +681,8 @@ RETRO_API void retro_run(void)
                     " (stop=%u/%s mode=%s pc=0x%08" PRIX32
                     " instruction=0x%08" PRIX32 " width=%u).",
                     (unsigned)gbl_retro_machine->cpu.stop_reason,
-                    gbl_retro_stop_name(gbl_retro_machine->cpu.stop_reason),
-                    gbl_retro_mode_name(gbl_retro_machine->cpu.cpsr),
+                    gbl_stop_name(gbl_retro_machine->cpu.stop_reason),
+                    gbl_stop_mode_name(gbl_retro_machine->cpu.cpsr),
                     gbl_retro_machine->cpu.execution_address,
                     gbl_retro_machine->cpu.pipeline[0].valid
                         ? gbl_retro_machine->cpu.pipeline[0].opcode

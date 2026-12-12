@@ -850,6 +850,7 @@ if(NOT pass_dispute_count EQUAL 1 OR
     "runner-case: actual disputed producer output lost its exact dispute disclosure")
 endif()
 expect_result_acceptance("registered-disputed-pass" "${pass_json}")
+expect_json_type("${pass_json}" NULL phase8 stop)
 
 # Exercise the actual request/validator path with JSON-special filename bytes.
 # This is a local synthetic control, never a new fixture authority.

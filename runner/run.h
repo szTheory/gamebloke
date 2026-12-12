@@ -9,6 +9,7 @@
 #include "fixture_index.h"
 #include "gamebloke/gamebloke.h"
 #include "sha256.h"
+#include "stop_record.h"
 
 #define GBL_RUNNER_MAX_ROM_BYTES ((size_t)UINT32_C(0x02000000))
 #define GBL_RUNNER_MAX_PROFILE_BYTES ((size_t)(1024u * 1024u))
@@ -99,6 +100,7 @@ typedef struct gbl_runner_phase8_observation {
     size_t applied_input_events;
     size_t pending_input_events;
     uint64_t wait_cycles;
+    gbl_stop_record stop;
 } gbl_runner_phase8_observation;
 
 typedef struct gbl_runner_phase9_observation {
@@ -268,6 +270,15 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
 void gbl_runner_classify_guest_stop(gbl_runner_result *result,
                                     const gbl_machine *machine,
                                     gbl_run_reason reason);
+
+/* Internal host-test seam for the terminal stop classification and capture.
+ * These are not a stable embedding ABI. */
+void gbl_runner_classify_stop(gbl_runner_result *result,
+                              const gbl_machine *machine,
+                              const gbl_run_result *run_result);
+void gbl_runner_capture_stop(gbl_runner_result *result,
+                             const gbl_machine *machine,
+                             const gbl_run_result *run_result);
 
 typedef enum gbl_runner_hle_provider_status {
     GBL_RUNNER_HLE_PROVIDER_OK = 0,

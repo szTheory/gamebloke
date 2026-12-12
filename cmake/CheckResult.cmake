@@ -2669,6 +2669,172 @@ function(gbl_result_check file manifest registry vocab)
     endif()
   endif()
 
+  # ---- additive phase8.stop ----------------------------------------------------
+  # The stop record is an additive phase8 extension. A historical document may
+  # omit it, and a non-stopped result may carry null. A stopped result must
+  # carry an object so the named cause cannot collapse back to cpu-time-refused.
+  if(phase8_present AND "${phase8_type}" STREQUAL "OBJECT")
+    gbl_json_type(stop_type "${doc}" phase8 stop)
+    gbl_json_type(stop_top_status_type "${doc}" status)
+    gbl_json_type(stop_top_reason_type "${doc}" reason)
+    set(stop_top_status "")
+    set(stop_top_reason "")
+    if("${stop_top_status_type}" STREQUAL "STRING")
+      string(JSON stop_top_status GET "${doc}" status)
+    endif()
+    if("${stop_top_reason_type}" STREQUAL "STRING")
+      string(JSON stop_top_reason GET "${doc}" reason)
+    endif()
+    set(stop_expected FALSE)
+    if("${stop_top_status}" STREQUAL "GUEST_STOP")
+      set(stop_expected TRUE)
+    elseif("${stop_top_status}" STREQUAL "HARNESS_FAIL")
+      # Only the terminal CPU-stop classifications carry a stop record. Other
+      # HARNESS_FAIL reasons (trace, video, allocation, invalid options) are
+      # harness faults, not stopped guests, and have no stop to name.
+      if("${stop_top_reason}" STREQUAL "cpu-time-refused" OR
+          "${stop_top_reason}" STREQUAL "cpu-state-failed" OR
+          "${stop_top_reason}" STREQUAL "cpu-internal-error")
+        set(stop_expected TRUE)
+      endif()
+    endif()
+
+    if("${stop_type}" STREQUAL "MISSING")
+      if(stop_expected)
+        gbl_finding(result missing-field "phase8.stop")
+      endif()
+    elseif("${stop_type}" STREQUAL "NULL")
+      if(stop_expected)
+        gbl_finding(result bad-phase8-stop-type
+          "phase8.stop must be an object for a stopped result")
+      endif()
+    elseif(NOT "${stop_type}" STREQUAL "OBJECT")
+      gbl_finding(result bad-phase8-stop-type
+        "phase8.stop must be an object or null")
+    else()
+      foreach(field IN ITEMS reason kind subreason pc opcode cpsr_mode)
+        gbl_json_type(stop_${field}_type "${doc}" phase8 stop ${field})
+        if("${stop_${field}_type}" STREQUAL "MISSING")
+          gbl_finding(result missing-field "phase8.stop.${field}")
+        elseif(NOT "${stop_${field}_type}" STREQUAL "STRING")
+          gbl_finding(result bad-phase8-stop-type
+            "phase8.stop.${field} must be a string")
+        endif()
+      endforeach()
+      foreach(field IN ITEMS pc opcode)
+        if("${stop_${field}_type}" STREQUAL "STRING")
+          string(JSON stop_${field} GET "${doc}" phase8 stop ${field})
+          if(NOT "${stop_${field}}" MATCHES
+              "^0x[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]$")
+            gbl_finding(result bad-phase8-stop-type
+              "phase8.stop.${field} must be 0x plus eight lowercase hex digits")
+          endif()
+        endif()
+      endforeach()
+      gbl_json_type(stop_width_type "${doc}" phase8 stop width)
+      if("${stop_width_type}" STREQUAL "MISSING")
+        gbl_finding(result missing-field "phase8.stop.width")
+      elseif(NOT "${stop_width_type}" STREQUAL "NUMBER")
+        gbl_finding(result bad-phase8-stop-type
+          "phase8.stop.width must be 0, 2, or 4")
+      else()
+        string(JSON stop_width GET "${doc}" phase8 stop width)
+        if(NOT "${stop_width}" STREQUAL "0" AND
+            NOT "${stop_width}" STREQUAL "2" AND
+            NOT "${stop_width}" STREQUAL "4")
+          gbl_finding(result bad-phase8-stop-type
+            "phase8.stop.width must be 0, 2, or 4")
+        endif()
+      endif()
+      gbl_json_type(stop_exception_type "${doc}" phase8 stop last_exception)
+      if("${stop_exception_type}" STREQUAL "MISSING")
+        gbl_finding(result missing-field "phase8.stop.last_exception")
+      elseif(NOT "${stop_exception_type}" STREQUAL "OBJECT")
+        gbl_finding(result bad-phase8-stop-type
+          "phase8.stop.last_exception must be an object")
+      else()
+        gbl_json_type(stop_exception_kind_type "${doc}" phase8 stop
+          last_exception kind)
+        if("${stop_exception_kind_type}" STREQUAL "MISSING")
+          gbl_finding(result missing-field "phase8.stop.last_exception.kind")
+        elseif(NOT "${stop_exception_kind_type}" STREQUAL "STRING")
+          gbl_finding(result bad-phase8-stop-type
+            "phase8.stop.last_exception.kind must be a string")
+        else()
+          string(JSON stop_exception_kind GET "${doc}" phase8 stop
+            last_exception kind)
+          if(NOT "${stop_exception_kind}" MATCHES
+              "^(none|reset|undefined|swi|prefetch_abort|data_abort|irq|fiq|coprocessor)$")
+            gbl_finding(result bad-phase8-stop-type
+              "phase8.stop.last_exception.kind is not a known exception")
+          endif()
+        endif()
+        foreach(field IN ITEMS current_address next_address fault_address)
+          gbl_json_type(stop_exception_${field}_type "${doc}" phase8 stop
+            last_exception ${field})
+          if("${stop_exception_${field}_type}" STREQUAL "MISSING")
+            gbl_finding(result missing-field
+              "phase8.stop.last_exception.${field}")
+          elseif(NOT "${stop_exception_${field}_type}" STREQUAL "STRING")
+            gbl_finding(result bad-phase8-stop-type
+              "phase8.stop.last_exception.${field} must be a string")
+          else()
+            string(JSON stop_exception_${field} GET "${doc}" phase8 stop
+              last_exception ${field})
+            if(NOT "${stop_exception_${field}}" MATCHES
+                "^0x[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]$")
+              gbl_finding(result bad-phase8-stop-type
+                "phase8.stop.last_exception.${field} must be 0x plus eight lowercase hex digits")
+            endif()
+          endif()
+        endforeach()
+        gbl_json_type(stop_thumb_type "${doc}" phase8 stop last_exception
+          thumb_state)
+        if("${stop_thumb_type}" STREQUAL "MISSING")
+          gbl_finding(result missing-field
+            "phase8.stop.last_exception.thumb_state")
+        elseif(NOT "${stop_thumb_type}" STREQUAL "BOOLEAN")
+          gbl_finding(result bad-phase8-stop-type
+            "phase8.stop.last_exception.thumb_state must be a boolean")
+        endif()
+      endif()
+      gbl_json_type(stop_swi_type "${doc}" phase8 stop swi)
+      if("${stop_swi_type}" STREQUAL "MISSING")
+        gbl_finding(result missing-field "phase8.stop.swi")
+      elseif("${stop_swi_type}" STREQUAL "STRING")
+        string(JSON stop_swi GET "${doc}" phase8 stop swi)
+        if(NOT "${stop_swi}" MATCHES "^0x[0-9a-f][0-9a-f]$")
+          gbl_finding(result bad-phase8-stop-type
+            "phase8.stop.swi must be 0x plus two lowercase hex digits or null")
+        endif()
+      elseif(NOT "${stop_swi_type}" STREQUAL "NULL")
+        gbl_finding(result bad-phase8-stop-type
+          "phase8.stop.swi must be a 0x-prefixed string or null")
+      endif()
+
+      if("${stop_reason_type}" STREQUAL "STRING")
+        string(JSON stop_reason GET "${doc}" phase8 stop reason)
+        if("${stop_reason}" STREQUAL "cpu-time-refused" OR
+            "${stop_top_reason}" STREQUAL "cpu-time-refused")
+          gbl_json_type(stop_subreason_type "${doc}" phase8 stop subreason)
+          set(stop_subreason "")
+          if("${stop_subreason_type}" STREQUAL "STRING")
+            string(JSON stop_subreason GET "${doc}" phase8 stop subreason)
+          endif()
+          set(stop_time_names invalid-argument backward cycle-overflow
+            sequence-exhausted generation-exhausted event-capacity
+            event-dispatch-limit input-capacity input-overlap input-mask
+            audio-capture-limit dma-unit-refusal dma-unsupported
+            dma-event-dispatch-limit dma-invalid-argument dma-allocation)
+          if(NOT "${stop_subreason}" IN_LIST stop_time_names)
+            gbl_finding(result bad-phase8-stop-collapse
+              "phase8.stop.subreason must name a non-OK time status, not ${stop_subreason}")
+          endif()
+        endif()
+      endif()
+    endif()
+  endif()
+
   # ---- manifest-selected result channel ---------------------------------------
   # A result cannot opt into the more permissive register branch by adding JSON.
   # Only the canonical fixture row selects that channel; all legacy rows keep
