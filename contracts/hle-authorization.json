@@ -1,0 +1,94 @@
+{
+  "schema": "gamebloke.hle-authorization/1",
+  "authority": {
+    "v14_scope": {
+      "date": "2026-12-09",
+      "record": "workstreams/bios-less-service-path/milestones/v14.0-ROADMAP.md"
+    },
+    "v15_scope": {
+      "date": "2026-12-10",
+      "record": "workstreams/bios-less-service-path/milestones/v15.0-ROADMAP.md"
+    },
+    "g4_extension": {
+      "date": "2026-12-10",
+      "record": "workstreams/bios-less-service-path/milestones/v16.0-G4-EXTENSION.md"
+    }
+  },
+  "authorized": [
+    {
+      "name": "cpuset",
+      "authority": "v14_scope"
+    },
+    {
+      "name": "cpufastset",
+      "authority": "v15_scope"
+    },
+    {
+      "name": "halt",
+      "authority": "v15_scope"
+    },
+    {
+      "name": "intrwait",
+      "authority": "v15_scope"
+    },
+    {
+      "name": "vblankintrwait",
+      "authority": "v15_scope"
+    },
+    {
+      "name": "irq",
+      "authority": "v15_scope"
+    },
+    {
+      "name": "div",
+      "authority": "g4_extension"
+    },
+    {
+      "name": "sqrt",
+      "authority": "g4_extension"
+    },
+    {
+      "name": "lz77uncompvram",
+      "authority": "g4_extension"
+    },
+    {
+      "name": "registerramreset",
+      "authority": "g4_extension"
+    },
+    {
+      "name": "haltcnt",
+      "authority": "g4_extension"
+    }
+  ],
+  "batch": [
+    {
+      "name": "lz77uncompvram",
+      "record_name": "LZ77UnCompVram"
+    },
+    {
+      "name": "div",
+      "record_name": "Div"
+    },
+    {
+      "name": "registerramreset",
+      "record_name": "RegisterRamReset"
+    },
+    {
+      "name": "haltcnt",
+      "record_name": "HALTCNT"
+    },
+    {
+      "name": "sqrt",
+      "record_name": "Sqrt"
+    }
+  ],
+  "terms": [
+    "original-specification-based-hle-only",
+    "no-bios-bytes",
+    "owned-synthetic-fixtures-only",
+    "no-nintendo-bios-equivalence",
+    "no-compatibility-accuracy-playability-realtime-or-presentation-claim",
+    "agb-v16-and-mask-0-unchanged"
+  ],
+  "evidence_ceiling": "authorization bookkeeping only; no behavior, compatibility, accuracy, playability, real-time, or presentation claim"
+}
