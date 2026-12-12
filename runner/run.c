@@ -1963,6 +1963,8 @@ void gbl_runner_classify_guest_stop(gbl_runner_result *result,
         name = "undefined-instruction";
     } else if (reason == GBL_RUN_REASON_BUS_ERROR) {
         name = "bus-error";
+    } else if (reason == GBL_RUN_REASON_COUNTER_OVERFLOW) {
+        name = "counter-overflow";
     } else if (reason == GBL_RUN_REASON_GUEST_STOP) {
         switch (machine->cpu.stop_reason) {
         case GBL_CPU_STOP_RESET_NO_BIOS: name = "no-bios-reset"; break;

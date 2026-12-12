@@ -6418,6 +6418,43 @@ static void gbl_test_stop_result_base(gbl_runner_result *result)
     result->phase8.wait_cycles = 0u;
 }
 
+static bool gbl_test_stop_classify_case(
+    const char *directory, const char *name, gbl_run_termination termination,
+    gbl_run_reason reason, gbl_time_status status,
+    gbl_cpu_stop_reason stop_reason, const char *expected_reason,
+    const char *expected_time_refusal, const char *expected_subreason,
+    const char *expected_kind)
+{
+    gbl_machine machine = { 0 };
+    gbl_run_result run = { 0 };
+    gbl_runner_result result;
+    char json[4096];
+    char token[96];
+    bool okay;
+
+    machine.cpu.stop_reason = stop_reason;
+    gbl_test_stop_result_base(&result);
+    run.termination = termination;
+    run.reason = reason;
+    run.time_refusal_status = status;
+    gbl_runner_classify_stop(&result, &machine, &run);
+    (void)snprintf(token, sizeof token, "\"subreason\":\"%s\"",
+                   expected_subreason);
+    okay = strcmp(result.reason, expected_reason) == 0 &&
+           strcmp(result.time_refusal, expected_time_refusal) == 0 &&
+           result.phase8.stop.present == (termination == GBL_RUN_STOPPED) &&
+           strcmp(result.phase8.stop.kind, expected_kind) == 0 &&
+           strcmp(result.phase8.stop.subreason, expected_subreason) == 0 &&
+           gbl_test_stop_write_json(directory, name, &result, json,
+                                    sizeof json);
+    if (okay && termination == GBL_RUN_STOPPED) {
+        okay = strstr(json, token) != NULL;
+    } else if (okay) {
+        okay = strstr(json, "\"stop\":null") != NULL;
+    }
+    return okay;
+}
+
 static bool gbl_test_runner_stop_attribution(const char *directory)
 {
     static const struct {
@@ -6572,6 +6609,79 @@ static bool gbl_test_runner_stop_attribution(const char *directory)
         gbl_test_case(okay, "timeout records phase8.stop as null");
     }
 
+    gbl_test_case(
+        gbl_test_stop_classify_case(
+            directory, "stop-dma-unit-refusal.json", GBL_RUN_STOPPED,
+            GBL_RUN_REASON_TIME_REFUSAL, GBL_TIME_STATUS_DMA_UNIT_REFUSAL,
+            GBL_CPU_STOP_NONE, "cpu-time-refused", "dma-unit-refusal",
+            "dma-unit-refusal", "none"),
+        "dma-unit-refusal survives to time_refusal and phase8.stop.subreason");
+    gbl_test_case(
+        gbl_test_stop_classify_case(
+            directory, "stop-cycle-overflow.json", GBL_RUN_STOPPED,
+            GBL_RUN_REASON_COUNTER_OVERFLOW, GBL_TIME_STATUS_CYCLE_OVERFLOW,
+            GBL_CPU_STOP_COUNTER_OVERFLOW, "cpu-time-refused",
+            "cycle-overflow", "cycle-overflow", "counter-overflow"),
+        "counter-overflow keeps cycle-overflow in both named fields");
+    gbl_test_case(
+        gbl_test_stop_classify_case(
+            directory, "stop-invalid-state-ok.json", GBL_RUN_STOPPED,
+            GBL_RUN_REASON_INVALID_CPU_STATE, GBL_TIME_STATUS_OK,
+            GBL_CPU_STOP_NONE, "cpu-state-failed", "", "none", "none"),
+        "invalid CPU state with an OK status stays cpu-state-failed");
+    gbl_test_case(
+        gbl_test_stop_classify_case(
+            directory, "stop-invalid-state-refused.json", GBL_RUN_STOPPED,
+            GBL_RUN_REASON_INVALID_CPU_STATE,
+            GBL_TIME_STATUS_INVALID_ARGUMENT, GBL_CPU_STOP_NONE,
+            "cpu-time-refused", "invalid-argument", "invalid-argument",
+            "none"),
+        "a non-OK status wins over an invalid CPU state");
+    gbl_test_case(
+        gbl_test_stop_classify_case(
+            directory, "stop-backward.json", GBL_RUN_STOPPED,
+            GBL_RUN_REASON_TIME_REFUSAL, GBL_TIME_STATUS_BACKWARD,
+            GBL_CPU_STOP_NONE, "cpu-time-refused", "backward", "backward",
+            "none") &&
+            gbl_test_stop_classify_case(
+                directory, "stop-invalid-argument.json", GBL_RUN_STOPPED,
+                GBL_RUN_REASON_TIME_REFUSAL,
+                GBL_TIME_STATUS_INVALID_ARGUMENT, GBL_CPU_STOP_NONE,
+                "cpu-time-refused", "invalid-argument", "invalid-argument",
+                "none"),
+        "backward and invalid-argument time refusals keep their exact names");
+    gbl_test_case(
+        gbl_test_stop_classify_case(
+            directory, "stop-counter-overflow-ok.json", GBL_RUN_STOPPED,
+            GBL_RUN_REASON_COUNTER_OVERFLOW, GBL_TIME_STATUS_OK,
+            GBL_CPU_STOP_COUNTER_OVERFLOW, "counter-overflow", "", "none",
+            "counter-overflow"),
+        "a stopped counter overflow with an OK status is named counter-overflow");
+    {
+        gbl_machine machine = { 0 };
+        gbl_run_result run = { 0 };
+        gbl_runner_result result;
+        char json[4096];
+        bool okay;
+
+        gbl_test_stop_result_base(&result);
+        result.status = GBL_RUNNER_TIMEOUT;
+        (void)snprintf(result.reason, sizeof result.reason, "%s",
+                       "cycle-budget");
+        (void)snprintf(result.termination, sizeof result.termination, "%s",
+                       "timeout");
+        run.termination = GBL_RUN_TIMEOUT;
+        run.reason = GBL_RUN_REASON_NONE;
+        run.time_refusal_status = GBL_TIME_STATUS_OK;
+        gbl_runner_capture_stop(&result, &machine, &run);
+        okay = !result.phase8.stop.present &&
+               gbl_test_stop_write_json(directory, "stop-timeout-null.json",
+                                        &result, json, sizeof json) &&
+               strstr(json, "\"stop\":null") != NULL;
+        gbl_test_case(okay,
+                      "a timeout keeps no stop record and serializes null");
+    }
+
     return true;
 }
 
@@ -6623,9 +6733,9 @@ int main(int argc, char **argv)
         }
         gbl_test_number = 0u;
         gbl_test_failures = 0u;
-        printf("1..4\n");
+        printf("1..11\n");
         (void)gbl_test_runner_stop_attribution(argv[2]);
-        return gbl_test_failures == 0u && gbl_test_number == 4u ? 0 : 1;
+        return gbl_test_failures == 0u && gbl_test_number == 11u ? 0 : 1;
     }
 #ifdef GBL_RUNNER_TEST_LOCAL_PLAYABLE0
     if (argc == 4 && strcmp(argv[1], "playable0") == 0 &&
