@@ -1333,6 +1333,7 @@ signature.pos.digests_copy positive,signature
 signature.pos.owner_file_match positive,signature
 signature.signal signature,unit
 signature.tree gate,signature
+stop.attribution gate,integration,runner
 stop.attribution.record gate,runner,unit
 time.events.boundary core,time,timer,unit
 time.events.order core,time,timer,unit

@@ -137,6 +137,20 @@ gbl_add_test(
     "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
     -P "${CMAKE_SOURCE_DIR}/tests/gates/hle_runner_cpufastset.cmake")
 
+set(stop_attribution_args
+  "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}")
+if(GBL_LANE STREQUAL "ci")
+  list(APPEND stop_attribution_args
+    "-DCONSUMER=$<TARGET_FILE:libretro_frontend_test>"
+    "-DMODULE=$<TARGET_FILE:gamebloke_libretro>")
+endif()
+gbl_add_test(
+  NAME stop.attribution
+  LABELS gate runner integration
+  COMMAND "${CMAKE_COMMAND}" ${stop_attribution_args}
+    -P "${CMAKE_SOURCE_DIR}/tests/gates/stop_attribution.cmake")
+set_tests_properties(stop.attribution PROPERTIES TIMEOUT 60)
+
 if(GBL_LANE STREQUAL "ci")
   find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
   gbl_add_test(

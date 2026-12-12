@@ -299,8 +299,23 @@ static bool audio_prefix_matches(const int16_t *actual, size_t actual_frames,
                   expected_frames * 2u * sizeof(int16_t)) == 0;
 }
 
+static bool stop_record_no_hle;
+
 static bool test_environment(unsigned command, void *data)
 {
+    if (command == RETRO_ENVIRONMENT_GET_VARIABLE) {
+        struct retro_variable *variable = data;
+
+        /* The stop-record cross-surface check compares against the runner's
+         * no-profile path, so force the byte-identical mask-0 delivery path
+         * instead of the core's HLE default. */
+        if (stop_record_no_hle && variable != NULL &&
+            strcmp(variable->key, "gamebloke_hle") == 0) {
+            variable->value = "none";
+            return true;
+        }
+        return false;
+    }
     if (command == RETRO_ENVIRONMENT_GET_CAN_DUPE) {
         bool *can_dupe = data;
         ++frontend.can_dupe_queries;
@@ -1613,6 +1628,7 @@ static int run_tracer(const char *module_path, const char *content_path,
         bool stop_record_ok = false;
         captured_stop_line[0] = '\0';
         captured_stop_line_valid = false;
+        stop_record_no_hle = true;
         frontend.allow_pixel_format = true;
         api.set_environment(test_environment);
         if (!api.load_game(&game)) {
