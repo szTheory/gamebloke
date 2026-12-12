@@ -41,6 +41,12 @@ gbl_add_test(
   LABELS runner unit
   COMMAND $<TARGET_FILE:runner_test>)
 gbl_add_test(
+  NAME stop.attribution.record
+  LABELS gate runner unit
+  COMMAND $<TARGET_FILE:runner_test> stop.attribution
+    "${CMAKE_BINARY_DIR}/runner-stop-attribution-record")
+set_tests_properties(stop.attribution.record PROPERTIES TIMEOUT 60)
+gbl_add_test(
   NAME runner.result_contract
   LABELS runner integration gate
   COMMAND "${CMAKE_COMMAND}"

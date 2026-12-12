@@ -141,6 +141,8 @@ static audio_batch_behavior audio_batch_mode = AUDIO_BATCH_FULL;
 static unsigned audio_overflow_notices;
 static unsigned guest_stop_notices;
 static bool guest_stop_reason_observed;
+static char captured_stop_line[512];
+static bool captured_stop_line_valid;
 static unsigned audio_load_notices;
 static can_dupe_reply can_dupe_answer = CAN_DUPE_UNAVAILABLE;
 
@@ -183,6 +185,9 @@ static void test_log(enum retro_log_level level, const char *format, ...)
     if (level == RETRO_LOG_ERROR) {
         if (strstr(message, "Gamebloke guest stopped") != NULL) {
             ++guest_stop_notices;
+            (void)snprintf(captured_stop_line, sizeof(captured_stop_line),
+                           "%s", message);
+            captured_stop_line_valid = true;
             if (strstr(message, "termination=2") != NULL &&
                 strstr(message, "reason=8") != NULL &&
                 strstr(message, " stop=") != NULL &&
@@ -1604,6 +1609,38 @@ static int run_tracer(const char *module_path, const char *content_path,
     game.data = content;
     game.size = content_size;
     api.init();
+    if (strcmp(mode, "stop-record") == 0) {
+        bool stop_record_ok = false;
+        captured_stop_line[0] = '\0';
+        captured_stop_line_valid = false;
+        frontend.allow_pixel_format = true;
+        api.set_environment(test_environment);
+        if (!api.load_game(&game)) {
+            fputs("libretro-test: stop-record mode could not load the diagnostic\n",
+                  stderr);
+            api.deinit();
+            memset(content, 0, content_size);
+            free(content);
+            (void)dlclose(library);
+            return 1;
+        }
+        for (frame = 0u; frame < 20u && !captured_stop_line_valid; ++frame) {
+            api.run();
+        }
+        if (captured_stop_line_valid) {
+            printf("libretro-stop-record: %s\n", captured_stop_line);
+            stop_record_ok = true;
+        } else {
+            fputs("libretro-test: stop-record mode observed no guest stop line\n",
+                  stderr);
+        }
+        api.unload_game();
+        api.deinit();
+        memset(content, 0, content_size);
+        free(content);
+        (void)dlclose(library);
+        return stop_record_ok ? 0 : 1;
+    }
     if (strcmp(mode, "duplicate") == 0) {
         bool duplicate_ok;
         frontend.allow_pixel_format = true;
@@ -1964,11 +2001,12 @@ int main(int argc, char **argv)
         (strcmp(argv[1], "tracer") == 0 || strcmp(argv[1], "live") == 0 ||
          strcmp(argv[1], "audio") == 0 ||
          strcmp(argv[1], "duplicate") == 0 ||
+         strcmp(argv[1], "stop-record") == 0 ||
          strcmp(argv[1], "negative-input") == 0 ||
          strcmp(argv[1], "negative-color") == 0)) {
         return run_tracer(argv[2], argv[3], argv[1]);
     }
-    fprintf(stderr, "usage: %s identity MODULE EXPECTED_VERSION | {tracer|live|audio|negative-input|negative-color} MODULE CONTENT.gba\n",
+    fprintf(stderr, "usage: %s identity MODULE EXPECTED_VERSION | {tracer|live|audio|duplicate|stop-record|negative-input|negative-color} MODULE CONTENT.gba\n",
             argv[0]);
     return 2;
 }

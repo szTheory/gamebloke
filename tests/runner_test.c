@@ -6363,6 +6363,218 @@ static bool gbl_test_execute_all(const char *fixture_directory,
     return true;
 }
 
+static bool gbl_test_stop_write_json(const char *directory, const char *name,
+                                     const gbl_runner_result *result,
+                                     char *json, size_t capacity)
+{
+    char path[GBL_RUNNER_TEST_PATH_CAPACITY];
+    FILE *output;
+    size_t count;
+    bool okay;
+
+    if (capacity < 2u ||
+        !gbl_test_path(path, sizeof path, directory, name)) {
+        return false;
+    }
+    output = fopen(path, "w+b");
+    if (output == NULL) {
+        return false;
+    }
+    okay = gbl_runner_write_json(output, result) && fflush(output) == 0 &&
+           fseek(output, 0L, SEEK_SET) == 0 &&
+           (count = fread(json, 1u, capacity - 1u, output)) > 0u;
+    (void)fclose(output);
+    if (!okay) {
+        return false;
+    }
+    json[count] = '\0';
+    return true;
+}
+
+static void gbl_test_stop_result_base(gbl_runner_result *result)
+{
+    memset(result, 0, sizeof *result);
+    result->ran = true;
+    result->trace_complete = true;
+    result->cycles = 24u;
+    result->instructions = 12u;
+    result->budget_cycles = 1000u;
+    result->has_rom_sha256 = true;
+    memset(result->rom_sha256, 'a', GBL_SHA256_HEX_CAPACITY - 1u);
+    result->phase8.observed = true;
+    result->phase8.interrupt_flags = 0u;
+    result->phase8.interrupt_enable = 0u;
+    result->phase8.interrupt_master_enable = 0u;
+    result->phase8.has_irq_sample = false;
+    result->phase8.last_exception = GBL_EXCEPTION_NONE;
+    result->phase8.power_state = GBL_MACHINE_POWER_RUNNING;
+    result->phase8.power_cause = GBL_CPU_POWER_CAUSE_NONE;
+    result->phase8.keyinput = UINT16_C(0x03FF);
+    result->phase8.key_control = 0u;
+    result->phase8.key_condition = false;
+    result->phase8.key_irq_condition = false;
+    result->phase8.applied_input_events = 0u;
+    result->phase8.pending_input_events = 0u;
+    result->phase8.wait_cycles = 0u;
+}
+
+static bool gbl_test_runner_stop_attribution(const char *directory)
+{
+    static const struct {
+        gbl_cpu_stop_reason reason;
+        const char *name;
+    } stop_names[] = {
+        { GBL_CPU_STOP_NONE, "none" },
+        { GBL_CPU_STOP_UNSUPPORTED_INSTRUCTION, "unsupported-instruction" },
+        { GBL_CPU_STOP_BUS_ERROR, "bus-error" },
+        { GBL_CPU_STOP_COUNTER_OVERFLOW, "counter-overflow" },
+        { GBL_CPU_STOP_RESET_NO_BIOS, "reset-no-bios" },
+        { GBL_CPU_STOP_UNDEFINED_NO_BIOS, "undefined-no-bios" },
+        { GBL_CPU_STOP_SWI_NO_BIOS, "swi-no-bios" },
+        { GBL_CPU_STOP_PREFETCH_ABORT_NO_BIOS, "prefetch-abort-no-bios" },
+        { GBL_CPU_STOP_DATA_ABORT_NO_BIOS, "data-abort-no-bios" },
+        { GBL_CPU_STOP_IRQ_NO_BIOS, "irq-no-bios" },
+        { GBL_CPU_STOP_FIQ_NO_BIOS, "fiq-no-bios" },
+        { GBL_CPU_STOP_COPROCESSOR_NO_BIOS, "coprocessor-no-bios" },
+        { GBL_CPU_STOP_UNPREDICTABLE_INSTRUCTION,
+          "unpredictable-instruction" },
+        { GBL_CPU_STOP_LATER_ARCHITECTURE_INSTRUCTION,
+          "later-architecture-instruction" },
+        { GBL_CPU_STOP_INTERNAL_ERROR, "internal-error" },
+        { GBL_CPU_STOP_STOP_REQUESTED, "stop-requested" },
+        { GBL_CPU_STOP_HALT_DEADLOCK, "halt-deadlock" },
+        { GBL_CPU_STOP_UNSUPPORTED_HLE_SWI, "unsupported-hle-swi" },
+        { GBL_CPU_STOP_HLE_CPUSET_GUARD, "hle-cpuset-guard" },
+        { GBL_CPU_STOP_HLE_SERVICE_NOT_IMPLEMENTED,
+          "hle-service-not-implemented" },
+        { GBL_CPU_STOP_HLE_IRQ_HANDLER_ZERO, "hle-irq-handler-zero" },
+        { GBL_CPU_STOP_HLE_IRQ_STACK_INVALID, "hle-irq-stack-invalid" },
+        { GBL_CPU_STOP_HLE_IRQ_HANDLER_BIOS, "hle-irq-handler-bios" },
+        { GBL_CPU_STOP_HLE_IRQ_HANDLER_IO, "hle-irq-handler-io" },
+        { GBL_CPU_STOP_HLE_IRQ_HANDLER_UNALIGNED,
+          "hle-irq-handler-unaligned" },
+        { GBL_CPU_STOP_HLE_IRQ_HANDLER_UNMAPPED,
+          "hle-irq-handler-unmapped" },
+        { GBL_CPU_STOP_HLE_IRQ_NESTED, "hle-irq-nested" },
+        { GBL_CPU_STOP_HLE_CPUFASTSET_GUARD, "hle-cpufastset-guard" },
+        { GBL_CPU_STOP_HLE_DIV_ZERO, "hle-div-zero" },
+        { GBL_CPU_STOP_HLE_LZ77_GUARD, "hle-lz77-guard" }
+    };
+    size_t index;
+    bool table_ok = true;
+
+    for (index = 0u; index < sizeof stop_names / sizeof stop_names[0];
+         ++index) {
+        const char *actual = gbl_stop_name(stop_names[index].reason);
+
+        if (strcmp(actual, stop_names[index].name) != 0) {
+            fprintf(stderr,
+                    "runner_test: stop-kind %u named %s, expected %s\n",
+                    (unsigned int)stop_names[index].reason, actual,
+                    stop_names[index].name);
+            table_ok = false;
+        }
+    }
+    gbl_test_case(table_ok,
+                  "stop-kind table names every gbl_cpu_stop_reason 0-29");
+    gbl_test_case(
+        strcmp(gbl_stop_exception_name(GBL_EXCEPTION_PREFETCH_ABORT),
+               "prefetch_abort") == 0 &&
+            strcmp(gbl_stop_exception_name(GBL_EXCEPTION_DATA_ABORT),
+                   "data_abort") == 0,
+        "exception vocabulary keeps the runner underscore names");
+
+    {
+        uint8_t image[192] = { 0 };
+        const uint32_t swi_opcode = UINT32_C(0xEF110000);
+        gbl_machine machine = { 0 };
+        gbl_test_allocator_state allocator_state = { 0 };
+        const gbl_allocator allocator = {
+            &allocator_state, gbl_test_allocate, gbl_test_release
+        };
+        gbl_run_result run = { 0 };
+        gbl_runner_result result;
+        char json[4096];
+        bool okay;
+
+        image[0] = (uint8_t)(swi_opcode & 0xFFu);
+        image[1] = (uint8_t)((swi_opcode >> 8u) & 0xFFu);
+        image[2] = (uint8_t)((swi_opcode >> 16u) & 0xFFu);
+        image[3] = (uint8_t)(swi_opcode >> 24u);
+        gbl_test_stop_result_base(&result);
+        run.termination = GBL_RUN_STOPPED;
+        run.reason = GBL_RUN_REASON_GUEST_STOP;
+        run.time_refusal_status = GBL_TIME_STATUS_OK;
+        okay = gbl_machine_init(&machine, &allocator) == GBL_BUS_STATUS_OK &&
+               gbl_load_rom(&machine, image, sizeof image).status ==
+                   GBL_LOAD_STATUS_OK;
+        if (okay) {
+            machine.cpu.stopped = true;
+            machine.cpu.stop_reason = GBL_CPU_STOP_SWI_NO_BIOS;
+            machine.cpu.cpsr = UINT32_C(0x13);
+            machine.cpu.execution_address = UINT32_C(0x00000008);
+            machine.cpu.pipeline[0] = (gbl_cpu_pipeline_entry){ 0 };
+            machine.cpu.last_exception = (gbl_cpu_last_exception){
+                GBL_EXCEPTION_SWI, UINT32_C(0x08000000),
+                UINT32_C(0x08000004), UINT32_C(0x08000000), false
+            };
+            result.phase8.last_exception = GBL_EXCEPTION_SWI;
+            gbl_runner_classify_guest_stop(&result, &machine, run.reason);
+            gbl_runner_capture_stop(&result, &machine, &run);
+            okay = result.status == GBL_RUNNER_GUEST_STOP &&
+                   result.phase8.stop.present &&
+                   strcmp(result.phase8.stop.kind, "swi-no-bios") == 0 &&
+                   result.phase8.stop.pc == UINT32_C(0x08000000) &&
+                   result.phase8.stop.opcode == swi_opcode &&
+                   result.phase8.stop.opcode_valid &&
+                   result.phase8.stop.width == 4u &&
+                   result.phase8.stop.cpsr_mode == UINT32_C(0x13) &&
+                   result.phase8.stop.last_exception.kind ==
+                       GBL_EXCEPTION_SWI &&
+                   result.phase8.stop.swi_valid &&
+                   result.phase8.stop.swi == UINT32_C(0x11) &&
+                   gbl_test_stop_write_json(directory, "stop-swi.json",
+                                            &result, json, sizeof json) &&
+                   strstr(json, "\"stop\":{") != NULL &&
+                   strstr(json, "\"kind\":\"swi-no-bios\"") != NULL &&
+                   strstr(json, "\"pc\":\"0x08000000\"") != NULL &&
+                   strstr(json, "\"swi\":\"0x11\"") != NULL;
+        }
+        if (machine.initialized) {
+            gbl_machine_dispose(&machine);
+        }
+        gbl_test_case(
+            okay,
+            "SWI stop records the faulting PC/opcode, width, mode, exception, and SWI");
+    }
+
+    {
+        gbl_machine machine = { 0 };
+        gbl_run_result run = { 0 };
+        gbl_runner_result result;
+        char json[4096];
+        bool okay;
+
+        gbl_test_stop_result_base(&result);
+        result.status = GBL_RUNNER_TIMEOUT;
+        (void)snprintf(result.reason, sizeof result.reason, "%s",
+                       "cycle-budget");
+        (void)snprintf(result.termination, sizeof result.termination, "%s",
+                       "timeout");
+        run.termination = GBL_RUN_TIMEOUT;
+        run.reason = GBL_RUN_REASON_NONE;
+        run.time_refusal_status = GBL_TIME_STATUS_OK;
+        gbl_runner_capture_stop(&result, &machine, &run);
+        okay = !result.phase8.stop.present &&
+               gbl_test_stop_write_json(directory, "stop-timeout.json",
+                                        &result, json, sizeof json) &&
+               strstr(json, "\"stop\":null") != NULL;
+        gbl_test_case(okay, "timeout records phase8.stop as null");
+    }
+
+    return true;
+}
+
 static bool gbl_test_prepare_refusal_inputs(const char *directory)
 {
     char path[GBL_RUNNER_TEST_PATH_CAPACITY];
@@ -6401,6 +6613,19 @@ int main(int argc, char **argv)
     if (argc == 3 && strcmp(argv[1], "prepare") == 0 &&
         argv[2][0] != '\0') {
         return gbl_test_prepare_refusal_inputs(argv[2]) ? 0 : 1;
+    }
+    if (argc == 3 && strcmp(argv[1], "stop.attribution") == 0 &&
+        argv[2][0] != '\0') {
+        if (mkdir(argv[2], 0700) != 0 && errno != EEXIST) {
+            fputs("runner_test: stop-attribution scratch setup failed\n",
+                  stderr);
+            return 2;
+        }
+        gbl_test_number = 0u;
+        gbl_test_failures = 0u;
+        printf("1..4\n");
+        (void)gbl_test_runner_stop_attribution(argv[2]);
+        return gbl_test_failures == 0u && gbl_test_number == 4u ? 0 : 1;
     }
 #ifdef GBL_RUNNER_TEST_LOCAL_PLAYABLE0
     if (argc == 4 && strcmp(argv[1], "playable0") == 0 &&
