@@ -357,6 +357,15 @@ if(GBL_LANE STREQUAL "ci")
     SKIPPABLE)
   set_tests_properties(perf.phase60.baseline PROPERTIES TIMEOUT 60)
 
+  # Phase 60 baseline receipt validator: hermetic refusal controls for paths,
+  # guest-work mismatch, ceiling claims, host class, and unknown fields.
+  gbl_add_test(
+    NAME gates.phase60.measure.unit
+    LABELS gate perf unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase60_measure
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase60.measure.unit PROPERTIES TIMEOUT 60)
+
   # Phase 43 profile harness unit tests: hermetic, no private evidence, no speed check.
   gbl_add_test(
     NAME gates.phase43.profile.unit

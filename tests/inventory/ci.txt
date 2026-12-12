@@ -1005,6 +1005,7 @@ gates.phase55.evidence.unit gate,records,unit
 gates.phase56.replay.unit gate,records,unit
 gates.phase58.replay.unit gate,records,unit
 gates.phase59.authorization.unit gate,records,unit
+gates.phase60.measure.unit gate,perf,unit
 gates.python.nc.broken_arm control,gate
 gates.python.nc.broken_compare control,gate
 gates.python.nc.broken_compare_guard control,gate
