@@ -127,6 +127,7 @@ check_input() { # role path
   if [ -L "$2" ]; then fail input-symlink "$1"; fi
   if [ ! -e "$2" ]; then fail input-missing "$1"; fi
   if [ ! -f "$2" ]; then fail input-not-regular "$1"; fi
+  if [ ! -r "$2" ]; then fail write-failed "$1"; fi
   size=$(wc -c < "$2" | tr -d ' ')
   if [ "$size" -gt "$MAX_BYTES" ]; then fail refused-too-large "$1"; fi
 }
@@ -215,7 +216,7 @@ recognize every private value a log may contain.
 EOF
 land "$work/raw" README.txt readme
 
-cp "$build_info" "$work/raw"
+cp "$build_info" "$work/raw" || fail write-failed build-info
 land "$work/raw" build-info.txt build-info
 
 if [ -n "$core_info" ]; then
@@ -241,7 +242,7 @@ if [ -n "$log" ]; then
   grep -F 'Gamebloke guest stopped' "$log" | tail -n 1 > "$work/raw" || :
   if [ ! -s "$work/raw" ]; then printf 'last_stop=none\n' > "$work/raw"; fi
   land "$work/raw" last-stop.txt log
-  cp "$log" "$work/raw"
+  cp "$log" "$work/raw" || fail write-failed log
   land "$work/raw" retroarch.log log
 else
   printf 'last_stop=none\n' > "$work/raw"

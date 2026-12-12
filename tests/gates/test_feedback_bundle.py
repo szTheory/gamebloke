@@ -8,6 +8,7 @@ No private content, network, Docker or host runner is needed.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -194,6 +195,132 @@ class RedactionControlTests(BundleCase):
         self.assertIn("[content]", last_stop)
         self.assertNotIn("owner", last_stop)
         self.assertNotIn("commercial", last_stop)
+
+
+class RefusalTests(BundleCase):
+    def base_args(self) -> tuple[str, ...]:
+        return ("--output", str(self.out), "--build-info", str(self.build_info))
+
+    def refuse(self, code: str, *args: str) -> subprocess.CompletedProcess[str]:
+        result = self.run_raw(*args)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("feedback-bundle: %s: " % code, result.stderr)
+        self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+        self.assert_no_secret_output(result)
+        return result
+
+    def test_refused_extensions(self) -> None:
+        for ext in (".gba", ".agb", ".bin", ".sav", ".srm", ".dsv", ".state",
+                    ".st", ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".mp4",
+                    ".webm"):
+            with self.subTest(ext=ext):
+                payload = self.work / ("payload" + ext)
+                payload.write_text("not content\n", encoding="utf-8")
+                self.refuse("refused-extension", *self.base_args(),
+                            "--log", str(payload))
+                self.assertFalse(self.out.exists(), ext)
+
+    def test_wrong_build_info_basename(self) -> None:
+        other = self.work / "build-info.txt"
+        other.write_text("version=1\n", encoding="utf-8")
+        self.refuse("refused-basename", "--output", str(self.out),
+                    "--build-info", str(other))
+        self.assertFalse(self.out.exists())
+
+    def test_wrong_core_info_basename(self) -> None:
+        other = self.work / "core.info"
+        other.write_text(CORE_INFO, encoding="utf-8")
+        self.refuse("refused-basename", *self.base_args(),
+                    "--core-info", str(other))
+        self.assertFalse(self.out.exists())
+
+    def test_missing_input(self) -> None:
+        self.refuse("input-missing", "--output", str(self.out),
+                    "--build-info", str(self.work / "missing" / "BUILD-INFO.txt"))
+        self.assertFalse(self.out.exists())
+
+    def test_directory_input_is_not_regular(self) -> None:
+        logs = self.work / "logs"
+        logs.mkdir()
+        self.refuse("input-not-regular", *self.base_args(), "--log", str(logs))
+        self.assertFalse(self.out.exists())
+
+    def test_symlinked_input(self) -> None:
+        sub = self.work / "sub"
+        sub.mkdir()
+        link = sub / "BUILD-INFO.txt"
+        os.symlink(self.build_info, link)
+        self.refuse("input-symlink", "--output", str(self.out),
+                    "--build-info", str(link))
+        self.assertFalse(self.out.exists())
+
+    def test_log_outside_allowed_directories(self) -> None:
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        log = outside / "retroarch.log"
+        log.write_text(self.log_text, encoding="utf-8")
+        self.refuse("refused-outside-allowed", *self.base_args(),
+                    "--log", str(log))
+        self.assertFalse(self.out.exists())
+
+    def test_allow_dir_permits_outside_log(self) -> None:
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        log = outside / "retroarch.log"
+        log.write_text(self.log_text, encoding="utf-8")
+        result = self.run_raw(*self.base_args(), "--log", str(log),
+                              "--allow-dir", str(outside))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.out / "retroarch.log").is_file())
+
+    def test_oversized_log(self) -> None:
+        big = self.work / "big.log"
+        big.write_bytes(b"A" * (1024 * 1024 + 1))
+        self.refuse("refused-too-large", *self.base_args(), "--log", str(big))
+        self.assertFalse(self.out.exists())
+
+    def test_private_key_log(self) -> None:
+        pem = self.work / "pem.log"
+        pem.write_text(PEM_HEADER + "\n" + "A" * 40 + "\n", encoding="utf-8")
+        self.refuse("refused-credential", *self.base_args(), "--log", str(pem))
+        self.assertFalse(self.out.exists())
+
+    def test_non_empty_output(self) -> None:
+        self.out.mkdir()
+        keep = self.out / "keep.txt"
+        keep.write_text("keep\n", encoding="utf-8")
+        self.refuse("output-not-empty", *self.base_args(), "--log", str(self.log))
+        self.assertEqual([path.name for path in self.out.iterdir()], ["keep.txt"])
+        self.assertEqual(keep.read_text(encoding="utf-8"), "keep\n")
+
+    def test_symlinked_output(self) -> None:
+        real = self.tmp / "realout"
+        real.mkdir()
+        os.symlink(real, self.out)
+        self.refuse("write-failed", *self.base_args())
+        self.assertTrue(self.out.is_symlink())
+        self.assertEqual(list(real.iterdir()), [])
+
+    def test_unknown_option_is_usage(self) -> None:
+        result = self.refuse("usage", *self.base_args(), "--bogus")
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(self.out.exists())
+
+    def test_missing_option_value_is_usage(self) -> None:
+        result = self.refuse("usage", "--output")
+        self.assertEqual(result.returncode, 2)
+
+    def test_invalid_option_name_is_usage(self) -> None:
+        result = self.refuse("usage", *self.base_args(),
+                             "--option", "Bad=value")
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(self.out.exists())
+
+    def test_invalid_option_value_is_usage(self) -> None:
+        result = self.refuse("usage", *self.base_args(),
+                             "--option", "gamebloke_x=a b")
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(self.out.exists())
 
 
 if __name__ == "__main__":
