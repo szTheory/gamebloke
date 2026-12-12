@@ -150,6 +150,12 @@ gbl_add_test(
   COMMAND "${CMAKE_COMMAND}" ${stop_attribution_args}
     -P "${CMAKE_SOURCE_DIR}/tests/gates/stop_attribution.cmake")
 set_tests_properties(stop.attribution PROPERTIES TIMEOUT 60)
+gbl_add_test(
+  NAME libretro.frontend.stop-message
+  LABELS core integration libretro
+  COMMAND "$<TARGET_FILE:libretro_frontend_test>" stop-message
+    "$<TARGET_FILE:gamebloke_libretro>" "${GBL_FIXTURE_DIR}")
+set_tests_properties(libretro.frontend.stop-message PROPERTIES TIMEOUT 60)
 
 if(GBL_LANE STREQUAL "ci")
   find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
