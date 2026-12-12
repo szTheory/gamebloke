@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "run.h"
+#include "../src/audio_internal.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -6455,6 +6456,239 @@ static bool gbl_test_stop_classify_case(
     return okay;
 }
 
+/* Shared assertion for the five host-level fixtures. The machine is already in
+ * the refused state; the fixture supplies the run result the production
+ * classifier would see. */
+static bool gbl_test_stop_host_result(const char *directory, const char *name,
+                                      gbl_machine *machine,
+                                      const gbl_run_result *run,
+                                      gbl_time_status expected)
+{
+    gbl_runner_result result;
+    const char *expected_name = gbl_stop_time_status_name(expected);
+    char json[4096];
+    char token[96];
+    bool okay;
+
+    machine->cpu.stop_reason = GBL_CPU_STOP_NONE;
+    machine->cpu.execution_address = UINT32_C(0x08000000);
+    machine->cpu.pipeline[0] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x08000000), UINT32_C(0xE1A00000), 4u, true
+    };
+    gbl_test_stop_result_base(&result);
+    gbl_runner_classify_stop(&result, machine, run);
+    (void)snprintf(token, sizeof token, "\"subreason\":\"%s\"", expected_name);
+    okay = result.status == GBL_RUNNER_HARNESS_FAIL &&
+           strcmp(result.reason, "cpu-time-refused") == 0 &&
+           strcmp(result.time_refusal, expected_name) == 0 &&
+           result.phase8.stop.present &&
+           strcmp(result.phase8.stop.kind, "none") == 0 &&
+           strcmp(result.phase8.stop.subreason, expected_name) == 0 &&
+           strcmp(result.phase8.stop.subreason, "cpu-time-refused") != 0 &&
+           result.phase8.stop.width == 4u &&
+           gbl_test_stop_write_json(directory, name, &result, json,
+                                    sizeof json) &&
+           strstr(json, token) != NULL;
+    return okay;
+}
+
+static bool gbl_test_stop_host_event_capacity(const char *directory,
+                                              const char *name)
+{
+    static const uint8_t masked_effect_registers[6] = {
+        UINT8_C(0x80), 0u, UINT8_C(0xA1), UINT8_C(0x5F),
+        UINT8_C(0xFF), UINT8_C(0xA5)
+    };
+    const gbl_time_operation operations[2] = {
+        { GBL_TIME_OPERATION_INTERNAL, 0u, 0u, 0u, UINT64_C(1) },
+        { GBL_TIME_OPERATION_BUS_WRITE, 2u, UINT32_C(0x04000102),
+          UINT32_C(0x0080), UINT64_C(1) }
+    };
+    gbl_machine machine = { 0 };
+    gbl_machine_time_preview preview = { 0 };
+    gbl_run_result run = { 0 };
+    bool okay = false;
+
+    if (gbl_machine_init(&machine, NULL) != GBL_BUS_STATUS_OK) {
+        return false;
+    }
+    machine.dispcnt = UINT16_C(0x0403);
+    machine.ppu.dispcnt = UINT16_C(0x0403);
+    memcpy(&machine.ppu.render_register_bytes[18],
+           masked_effect_registers, sizeof masked_effect_registers);
+    machine.vram[GBL_PPU_ROW_BYTES] = UINT8_C(0x34);
+    machine.vram[GBL_PPU_ROW_BYTES + 1u] = UINT8_C(0x12);
+    if (gbl_machine_advance_to(&machine, UINT64_C(1231)) ==
+        GBL_TIME_STATUS_OK) {
+        const gbl_event ppu_event = machine.events[0];
+        size_t index;
+
+        machine.event_count = GBL_EVENT_CAPACITY;
+        machine.events[0] = ppu_event;
+        for (index = 1u; index < GBL_EVENT_CAPACITY; ++index) {
+            machine.events[index] = (gbl_event){
+                .cycle = UINT64_MAX,
+                .sequence = (uint64_t)index,
+                .generation = 0u,
+                .priority = 1u,
+                .kind = (uint8_t)GBL_EVENT_KIND_TIMER_OVERFLOW,
+                .timer_index = 1u,
+                .live = true
+            };
+        }
+        machine.next_event_sequence = GBL_EVENT_CAPACITY;
+        if (gbl_machine_prepare_operations(&machine, operations, 2u,
+                                           &preview) ==
+            GBL_TIME_STATUS_EVENT_CAPACITY) {
+            run.termination = GBL_RUN_STOPPED;
+            run.reason = GBL_RUN_REASON_TIME_REFUSAL;
+            run.time_refusal_status = GBL_TIME_STATUS_EVENT_CAPACITY;
+            okay = gbl_test_stop_host_result(directory, name, &machine, &run,
+                                             GBL_TIME_STATUS_EVENT_CAPACITY);
+        }
+    }
+    gbl_machine_dispose(&machine);
+    return okay;
+}
+
+static bool gbl_test_stop_host_event_dispatch_limit(const char *directory,
+                                                    const char *name)
+{
+    gbl_machine machine = { 0 };
+    gbl_machine_time_preview preview = { 0 };
+    gbl_run_result run = { 0 };
+    const uint32_t timer_word =
+        (UINT32_C(0xC0) << 16u) | UINT32_C(0xFFFF);
+    bool okay = false;
+
+    if (gbl_machine_init(&machine, NULL) != GBL_BUS_STATUS_OK) {
+        return false;
+    }
+    if (gbl_bus_write(&machine, UINT32_C(0x04000100), 4u,
+                      GBL_BUS_CLASS_NONSEQUENTIAL,
+                      timer_word).status == GBL_BUS_STATUS_OK &&
+        gbl_machine_prepare_time(&machine, UINT64_C(6000), &preview) ==
+            GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT) {
+        run.termination = GBL_RUN_STOPPED;
+        run.reason = GBL_RUN_REASON_TIME_REFUSAL;
+        run.time_refusal_status = GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT;
+        okay = gbl_test_stop_host_result(
+            directory, name, &machine, &run,
+            GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT);
+    }
+    gbl_machine_dispose(&machine);
+    return okay;
+}
+
+static void gbl_test_stop_put_u32(uint8_t *image, size_t offset,
+                                  uint32_t value)
+{
+    image[offset] = (uint8_t)(value & UINT32_C(0xFF));
+    image[offset + 1u] = (uint8_t)((value >> 8u) & UINT32_C(0xFF));
+    image[offset + 2u] = (uint8_t)((value >> 16u) & UINT32_C(0xFF));
+    image[offset + 3u] = (uint8_t)(value >> 24u);
+}
+
+static bool gbl_test_stop_host_dma_unsupported(const char *directory,
+                                               const char *name)
+{
+    static uint8_t rom[0x200];
+    gbl_machine machine = { 0 };
+    const gbl_run_options options = {
+        .cycle_budget = 64u,
+        .unit_limit = 0u,
+        .category_mask = 0u,
+        .trace_buffer = NULL
+    };
+    gbl_run_result run = { 0 };
+    bool okay = false;
+
+    /* Entry branch to 0xC0, then a bounded B . loop. */
+    memset(rom, 0, sizeof rom);
+    gbl_test_stop_put_u32(rom, 0u, UINT32_C(0xEA00002E));
+    gbl_test_stop_put_u32(rom, 0xC0u, UINT32_C(0xEAFFFFFE));
+
+    if (gbl_machine_init(&machine, NULL) != GBL_BUS_STATUS_OK) {
+        return false;
+    }
+    machine.rom = rom;
+    machine.rom_length = sizeof rom;
+    /* A bus-writable sound-FIFO trigger is routed through the sound-burst
+     * path, which cannot return UNSUPPORTED for a valid control. Force the
+     * single-unit selector's unsupported-control condition so gbl_cpu_run
+     * exercises the production gbl_cpu_dma_refusal_status mapping. */
+    machine.dma_channels[0].pending = true;
+    machine.dma_channels[0].armed = false;
+    machine.dma_channels[0].control = 0u;
+    machine.dma_channels[0].remaining = 1u;
+    (void)gbl_cpu_run(&machine, &options, &run);
+    if (run.termination == GBL_RUN_STOPPED &&
+        run.reason == GBL_RUN_REASON_TIME_REFUSAL &&
+        run.time_refusal_status == GBL_TIME_STATUS_DMA_UNSUPPORTED) {
+        okay = gbl_test_stop_host_result(
+            directory, name, &machine, &run,
+            GBL_TIME_STATUS_DMA_UNSUPPORTED);
+    }
+    gbl_machine_dispose(&machine);
+    return okay;
+}
+
+static bool gbl_test_stop_host_audio_capture_limit(const char *directory,
+                                                   const char *name)
+{
+    uint8_t output[4] = { 0 };
+    gbl_machine machine = { 0 };
+    gbl_audio_capture capture = { 0 };
+    gbl_run_result run = { 0 };
+    bool okay = false;
+
+    if (gbl_machine_init(&machine, NULL) != GBL_BUS_STATUS_OK) {
+        return false;
+    }
+    if (gbl_audio_capture_begin(&machine, &capture, output, sizeof output) ==
+            GBL_TIME_STATUS_OK &&
+        gbl_machine_advance_to_audio(&machine, UINT64_C(1024), &capture) ==
+            GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT) {
+        run.termination = GBL_RUN_STOPPED;
+        run.reason = GBL_RUN_REASON_TIME_REFUSAL;
+        run.time_refusal_status = GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT;
+        okay = gbl_test_stop_host_result(
+            directory, name, &machine, &run,
+            GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT);
+    }
+    gbl_machine_dispose(&machine);
+    return okay;
+}
+
+static bool gbl_test_stop_host_cycle_overflow(const char *directory,
+                                              const char *name)
+{
+    const gbl_time_operation write_then_overflow[2] = {
+        { GBL_TIME_OPERATION_BUS_WRITE, 4u, UINT32_C(0x04000028),
+          UINT32_C(0x00010000), UINT64_C(1) },
+        { GBL_TIME_OPERATION_INTERNAL, 0u, 0u, 0u, UINT64_MAX }
+    };
+    gbl_machine machine = { 0 };
+    gbl_machine_time_preview preview = { 0 };
+    gbl_run_result run = { 0 };
+    bool okay = false;
+
+    if (gbl_machine_init(&machine, NULL) != GBL_BUS_STATUS_OK) {
+        return false;
+    }
+    if (gbl_machine_prepare_operations(&machine, write_then_overflow, 2u,
+                                       &preview) ==
+        GBL_TIME_STATUS_CYCLE_OVERFLOW) {
+        run.termination = GBL_RUN_STOPPED;
+        run.reason = GBL_RUN_REASON_COUNTER_OVERFLOW;
+        run.time_refusal_status = GBL_TIME_STATUS_CYCLE_OVERFLOW;
+        okay = gbl_test_stop_host_result(directory, name, &machine, &run,
+                                         GBL_TIME_STATUS_CYCLE_OVERFLOW);
+    }
+    gbl_machine_dispose(&machine);
+    return okay;
+}
+
 static bool gbl_test_runner_stop_attribution(const char *directory)
 {
     static const struct {
@@ -6682,6 +6916,23 @@ static bool gbl_test_runner_stop_attribution(const char *directory)
                       "a timeout keeps no stop record and serializes null");
     }
 
+    gbl_test_case(
+        gbl_test_stop_host_event_capacity(directory, "event-capacity.json"),
+        "event-capacity is named in time_refusal and phase8.stop.subreason");
+    gbl_test_case(
+        gbl_test_stop_host_event_dispatch_limit(
+            directory, "event-dispatch-limit.json"),
+        "event-dispatch-limit is named in time_refusal and phase8.stop.subreason");
+    gbl_test_case(
+        gbl_test_stop_host_dma_unsupported(directory, "dma-unsupported.json"),
+        "dma-unsupported reaches the production mapping through gbl_cpu_run");
+    gbl_test_case(
+        gbl_test_stop_host_audio_capture_limit(
+            directory, "audio-capture-limit.json"),
+        "audio-capture-limit is named in time_refusal and phase8.stop.subreason");
+    gbl_test_case(
+        gbl_test_stop_host_cycle_overflow(directory, "cycle-overflow.json"),
+        "cycle-overflow keeps the counter-overflow branch's named sub-reason");
     return true;
 }
 
@@ -6733,9 +6984,9 @@ int main(int argc, char **argv)
         }
         gbl_test_number = 0u;
         gbl_test_failures = 0u;
-        printf("1..11\n");
+        printf("1..16\n");
         (void)gbl_test_runner_stop_attribution(argv[2]);
-        return gbl_test_failures == 0u && gbl_test_number == 11u ? 0 : 1;
+        return gbl_test_failures == 0u && gbl_test_number == 16u ? 0 : 1;
     }
 #ifdef GBL_RUNNER_TEST_LOCAL_PLAYABLE0
     if (argc == 4 && strcmp(argv[1], "playable0") == 0 &&
