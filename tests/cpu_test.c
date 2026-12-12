@@ -19952,6 +19952,68 @@ static void test_hle_haltcnt_halt_wakes_on_pending(void)
     gbl_machine_dispose(&machine);
 }
 
+static void test_hle_haltcnt_stop_records_named_stop(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result = { 0 };
+    gbl_stop_record record = { 0 };
+    bool prepared = hle_prepare_haltcnt_store(
+        &machine, image, GBL_HLE_SERVICE_HALTCNT, UINT8_C(0x80));
+
+    test_case(prepared,
+              "HALTCNT stop fixture loads and installs the store");
+    if (!prepared) {
+        return;
+    }
+    /* The run loop checks the STOPPED power state at the top of the next
+     * iteration, so the store and the named stop are observed in one run:
+     * the store retires and the following step records the stop. */
+    test_case(run_units(&machine, UINT64_C(64), 1u, &result) &&
+                  machine.power_state == GBL_MACHINE_POWER_STOPPED &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  result.reason == GBL_RUN_REASON_GUEST_STOP &&
+                  result.power_cause == GBL_CPU_POWER_CAUSE_STOP_REQUESTED &&
+                  result.instructions == 1u &&
+                  machine.cpu.stopped &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_STOP_REQUESTED,
+              "a HALTCNT 0x80 byte write retires the store and the next step records stop-requested");
+    gbl_stop_capture(&record, &machine, true, "guest-stop",
+                     GBL_TIME_STATUS_OK);
+    test_case(record.present &&
+                  strcmp(record.kind, "stop-requested") == 0 &&
+                  strcmp(record.subreason, "none") == 0 &&
+                  record.cpsr_mode == UINT8_C(0x1F) &&
+                  record.pc == UINT32_C(0x08000004) &&
+                  record.opcode_valid &&
+                  record.opcode == UINT32_C(0xE1A00000) &&
+                  record.width == 4u,
+              "the shared stop record names stop-requested at the next instruction");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_haltcnt_mask_zero_control(void)
+{
+    static const uint8_t values[] = { UINT8_C(0x00), UINT8_C(0x80) };
+    size_t index;
+
+    for (index = 0u; index < sizeof(values) / sizeof(values[0]); ++index) {
+        uint8_t image[TEST_IMAGE_SIZE];
+        gbl_machine machine = { 0 };
+        gbl_run_result result = { 0 };
+        bool prepared = hle_prepare_haltcnt_store(
+            &machine, image, 0u, values[index]);
+
+        test_case(prepared &&
+                      run_units(&machine, UINT64_C(64), 2u, &result) &&
+                      machine.power_state == GBL_MACHINE_POWER_RUNNING &&
+                      !machine.cpu.stopped &&
+                      result.instructions == 2u,
+                  "a mask-0 HALTCNT write is inert and two instructions retire");
+        gbl_machine_dispose(&machine);
+    }
+}
+
 static void test_hle_intrwait_discards_and_waits(void)
 {
     uint8_t image[TEST_IMAGE_SIZE];
@@ -21609,7 +21671,9 @@ static const cpu_test_function hle_rrr_functions[] = {
     test_hle_rrr_zero_flags_only_blanks
 };
 static const cpu_test_function hle_haltcnt_functions[] = {
-    test_hle_haltcnt_halt_wakes_on_pending
+    test_hle_haltcnt_halt_wakes_on_pending,
+    test_hle_haltcnt_stop_records_named_stop,
+    test_hle_haltcnt_mask_zero_control
 };
 static const cpu_test_function hle_lz77_functions[] = {
     test_hle_lz77_literals,
@@ -21686,7 +21750,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("hle.sqrt", 4u, hle_sqrt_functions),
     CPU_TEST_GROUP("hle.lz77", 10u, hle_lz77_functions),
     CPU_TEST_GROUP("hle.rrr", 8u, hle_rrr_functions),
-    CPU_TEST_GROUP("hle.haltcnt", 3u, hle_haltcnt_functions),
+    CPU_TEST_GROUP("hle.haltcnt", 8u, hle_haltcnt_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
     CPU_TEST_GROUP("hle.determinism", 1u, hle_determinism_functions),
     CPU_TEST_GROUP("hle.determinism.mutated", 1u,
