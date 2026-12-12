@@ -381,6 +381,15 @@ if(GBL_LANE STREQUAL "ci")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase60.measure.unit PROPERTIES TIMEOUT 60)
 
+  # Phase 60 audio characterization validator: hermetic refusal controls for
+  # ceiling claims, paths, configurations, and inconsistent counters.
+  gbl_add_test(
+    NAME gates.phase60.audio.unit
+    LABELS audio gate perf unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase60_audio
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase60.audio.unit PROPERTIES TIMEOUT 60)
+
   # Phase 43 profile harness unit tests: hermetic, no private evidence, no speed check.
   gbl_add_test(
     NAME gates.phase43.profile.unit
