@@ -177,6 +177,48 @@ static void gbl_retro_message(enum retro_log_level level, const char *format,
     }
 }
 
+/* On-screen stop notice. It is a direct environment call, not routed through
+ * gbl_retro_message, so the message is attempted even when a log interface is
+ * installed: the player needs the on-screen copy in addition to the log line.
+ * The text is always a constant selected by stop class; it never carries a
+ * title, filename, path, digest, or address. */
+static void gbl_retro_notice(const char *text)
+{
+    struct retro_message notice;
+
+    if (text == NULL || gbl_retro_environment == NULL) return;
+    notice.msg = text;
+    notice.frames = 300u;
+    (void)gbl_retro_environment(RETRO_ENVIRONMENT_SET_MESSAGE, &notice);
+}
+
+/* Fixed per-class text for the on-screen stop notice. The time status is
+ * checked first so a DMA time refusal is named even when the CPU stop reason
+ * is none. Every other value gets one generic fallback. */
+static const char *gbl_retro_stop_notice(gbl_cpu_stop_reason reason,
+                                         gbl_time_status time_status)
+{
+    switch (time_status) {
+    case GBL_TIME_STATUS_DMA_UNIT_REFUSAL:
+    case GBL_TIME_STATUS_DMA_UNSUPPORTED:
+    case GBL_TIME_STATUS_DMA_EVENT_DISPATCH_LIMIT:
+    case GBL_TIME_STATUS_DMA_INVALID_ARGUMENT:
+    case GBL_TIME_STATUS_DMA_ALLOCATION:
+        return "Gamebloke stopped: time refusal (DMA)";
+    default:
+        break;
+    }
+    switch (reason) {
+    case GBL_CPU_STOP_SWI_NO_BIOS:
+    case GBL_CPU_STOP_UNSUPPORTED_HLE_SWI:
+        return "Gamebloke stopped: unsupported SWI";
+    case GBL_CPU_STOP_COPROCESSOR_NO_BIOS:
+        return "Gamebloke stopped: unsupported coprocessor";
+    default:
+        return "Gamebloke stopped: see the log";
+    }
+}
+
 static void gbl_retro_audio_clear(bool new_session)
 {
     gbl_retro_audio_queue_read = 0u;
@@ -657,6 +699,8 @@ RETRO_API void retro_run(void)
                         stop_record.opcode, stop_record.opcode_valid ? 1u : 0u,
                         stop_record.swi, stop_record.swi_valid ? 1u : 0u);
                 }
+                gbl_retro_notice(gbl_retro_stop_notice(
+                    cpu->stop_reason, result.time_refusal_status));
                 gbl_retro_terminal_reported = true;
             }
             goto deliver;
