@@ -5673,7 +5673,7 @@ static bool gbl_test_hle_mask_mapping(void)
                "hle:cpuset,cpufastset", GBL_RUNNER_HLE_PROVIDER_OK,
                GBL_HLE_SERVICE_CPUSET | GBL_HLE_SERVICE_CPUFASTSET) &&
            gbl_test_hle_provider_case(
-               "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset",
+               "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt",
                GBL_RUNNER_HLE_PROVIDER_OK, GBL_HLE_SERVICE_MASK_ALL) &&
            gbl_test_hle_provider_case("hle:cpuset,cpuset",
                                       GBL_RUNNER_HLE_PROVIDER_OK,
@@ -5787,7 +5787,7 @@ static bool gbl_test_runner_hle_cpuset(const char *fixture_directory,
            result.semantic.status == GBL_MAILBOX_PASS &&
            result.semantic.case_id == UINT32_C(4801) &&
            strcmp(result.bios_provider,
-                  "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset") == 0;
+                  "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt") == 0;
     gbl_runner_result_dispose(&result);
 
     /* Without the HLE profile the same ROM's SWI 0x0B stays the no-BIOS stop
