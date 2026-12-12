@@ -357,6 +357,21 @@ if(GBL_LANE STREQUAL "ci")
     SKIPPABLE)
   set_tests_properties(perf.phase60.baseline PROPERTIES TIMEOUT 60)
 
+  # Phase 60 audio characterization: one owned fixture and module in three
+  # configurations (normal, starved sink, slow motion). It records timing and
+  # queue counters only and writes a sanitized receipt with a pinned ceiling.
+  gbl_add_test(
+    NAME perf.phase60.audio
+    LABELS audio core integration perf
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/tests/gates/phase60_audio.py"
+      characterize
+      --module "$<TARGET_FILE:gamebloke_libretro>"
+      --harness "$<TARGET_FILE:phase60_session>"
+      --fixture "${GBL_FIXTURE_DIR}/owned-hle-input.gba"
+      --output "${CMAKE_BINARY_DIR}/phase60/audio-receipt.json"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(perf.phase60.audio PROPERTIES TIMEOUT 60)
+
   # Phase 60 baseline receipt validator: hermetic refusal controls for paths,
   # guest-work mismatch, ceiling claims, host class, and unknown fields.
   gbl_add_test(

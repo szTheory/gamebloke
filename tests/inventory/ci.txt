@@ -1138,6 +1138,7 @@ manifest.pos.public_ci_ok manifest,positive
 manifest.pos.source_kinds manifest,positive
 nc.meta.pass_requires_exit_status control,meta
 nc.meta.passing_gate_fails_wrapper control,meta
+perf.phase60.audio audio,core,integration,perf
 perf.phase60.baseline core,integration,perf skip-ok
 phase10.cli gate,integration,ppu,runner
 phase10.cli.control control,ppu,runner
