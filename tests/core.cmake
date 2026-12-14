@@ -606,6 +606,18 @@ gbl_add_test(
     -P "${CMAKE_SOURCE_DIR}/tests/gates/dma_destinations.cmake")
 set_tests_properties(dma.destinations PROPERTIES TIMEOUT 60)
 
+# DMA-03: reproduce the shared dma-unit-refusal across every owned refused
+# destination class and machine-check each one against the existing destination
+# policy. Three negative controls invert the policy classification, the cause,
+# and the allowed/refused expectation. Runs in the ci lane with a 60s timeout.
+gbl_add_test(
+  NAME dma.refusal-diagnosis
+  LABELS core dma gate integration
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+    -P "${CMAKE_SOURCE_DIR}/tests/gates/dma_refusal_diagnosis.cmake")
+set_tests_properties(dma.refusal-diagnosis PROPERTIES TIMEOUT 60)
+
 # These runner checks use only synthetic-control fixtures. Give each case its
 # own scratch path because CTest may run them concurrently.
 foreach(selector IN ITEMS observation output output-controls production

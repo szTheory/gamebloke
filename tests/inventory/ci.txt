@@ -957,6 +957,7 @@ dma.ppu.order core,dma,ppu,unit
 dma.ppu.refusal core,dma,ppu,unit
 dma.ppu.triggers core,dma,ppu,unit
 dma.refusal core,dma,unit
+dma.refusal-diagnosis core,dma,gate,integration
 dma.registers core,dma,unit
 dma.sound_arbitration core,dma,unit
 dma.sound_refill core,dma,unit
