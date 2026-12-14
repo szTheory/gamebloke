@@ -44,23 +44,44 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       # A failed listing adds a line outside .planning/, so it counts as heavy;
-      # CHANGED_FILES catches a listing cut short by pagination.
+      # CHANGED_FILES catches a listing cut short by pagination. A push to main
+      # is classified from the pushed range, so a planning-only pointer update
+      # skips the heavy lanes instead of re-running a matrix it cannot observe.
       - id: classify
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
         run: |
-          if [ "$EVENT" != "pull_request" ]; then
+          if [ "$EVENT" = "pull_request" ]; then
+            { gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
+                --jq '.[] | "F " + .filename, (if .previous_filename then "R " + .previous_filename else empty end)' || echo '(listing failed)'; } |
+              sh scripts/classify-changes.sh "$CHANGED_FILES" | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "$BEFORE" in
+            '' | 0000000000000000000000000000000000000000)
+              echo "heavy=true" | tee -a "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+          if ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
             echo "heavy=true" | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
-          { gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
-              --jq '.[] | "F " + .filename, (if .previous_filename then "R " + .previous_filename else empty end)' || echo '(listing failed)'; } |
-            sh scripts/classify-changes.sh "$CHANGED_FILES" | tee -a "$GITHUB_OUTPUT"
+          if ! LIST=$(git diff --name-only --no-renames "$BEFORE" "$AFTER"); then
+            echo "heavy=true" | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          COUNT=$(printf '%s\n' "$LIST" | sed '/^$/d' | wc -l | tr -d ' ')
+          printf '%s\n' "$LIST" | sed '/^$/d; s/^/F /' |
+            sh scripts/classify-changes.sh "$COUNT" | tee -a "$GITHUB_OUTPUT"
 
   # Always runs: every public tracked file is scanned for credential shapes,
   # personal addresses, and home paths. The private planning submodule is not
@@ -161,7 +182,7 @@ jobs:
             cc: gcc
             id: GNU
             minutes: 15
-          - runner: macos-26
+          - runner: macos-15
             host: darwin-arm64
             group: arm
             cc: cc
@@ -173,7 +194,7 @@ jobs:
             cc: gcc
             id: GNU
             minutes: 6
-          - runner: macos-26
+          - runner: macos-15
             host: darwin-arm64
             group: thumb
             cc: cc

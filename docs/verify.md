@@ -46,7 +46,9 @@ cap to about 1.5x the slowest observed passing hosted run, and keep every job bu
 above the internal lane cap so the lane writes its receipt before GitHub cancels the
 job. Do not retry failed tests to absorb slowness.
 
-Measured on hosted `macos-26` arm64, passing `diagnostics (darwin-arm64, arm)` runs
+Measured on hosted arm64 (at measurement time `macos-26`; the darwin diagnostics
+rows now run on `macos-15` to reduce the macOS runner queue), passing
+`diagnostics (darwin-arm64, arm)` runs
 took about 407-430 s: setup 11-19 s, configure 12-14 s, build 113-120 s, and CTest
 256-292 s. Failing runs exceeded the former 300 s CTest stage cap, and the former
 600 s lane cap equalled the 600 s job budget. The Phase 37 ARM lane now caps the
@@ -540,11 +542,12 @@ The CI `hygiene` job is the enforcing gate; the hook only saves a round trip.
 
 `.github/workflows/ci.yml` defines `changes`, `hygiene`, `title`, `build`
 (ubuntu-26.04 GNU and macos-26 AppleClang), `asan`, `diagnostics`
-(ARM and Thumb groups on both hosts), and `CI required`. The ruleset
-requires only `CI required`, which judges every other job. A pull request whose
-every changed path is under `.planning/` skips `build` and `asan`; a push to `main`
-always runs everything. There is no trigger-level path filter, so the required check
-is never left pending.
+(ARM and Thumb groups on both hosts; the darwin rows run on `macos-15` to keep
+the scarce `macos-26` capacity for the native build), and `CI required`. The
+ruleset requires only `CI required`, which judges every other job. A pull request
+or a push to `main` whose every changed path is under `.planning/` skips `build`,
+`asan`, and `diagnostics`; any other push to `main` runs everything. There is no
+trigger-level path filter, so the required check is never left pending.
 
 ## Original ARMv4T diagnostics
 
