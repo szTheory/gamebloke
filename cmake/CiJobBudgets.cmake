@@ -15,7 +15,7 @@ function(gbl_ci_policy source)
     message(FATAL_ERROR "ci-preflight: policy-authority-mismatch")
   endif()
   set(expected changes hygiene title asan "CI required"
-    "build (ubuntu-26.04, gcc, GNU)" "build (macos-26, cc, AppleClang)"
+    "build (ubuntu-26.04, gcc, GNU)" "build (macos-15, cc, AppleClang)"
     "diagnostics (linux-x64, arm)" "diagnostics (linux-x64, thumb)"
     "diagnostics (darwin-arm64, arm)" "diagnostics (darwin-arm64, thumb)")
   set(seen "")
@@ -26,7 +26,7 @@ function(gbl_ci_policy source)
     set(approved 180)
     if(name STREQUAL "build (ubuntu-26.04, gcc, GNU)")
       set(approved 720)
-    elseif(name STREQUAL "build (macos-26, cc, AppleClang)")
+    elseif(name STREQUAL "build (macos-15, cc, AppleClang)")
       set(approved 840)
     elseif(name STREQUAL "asan")
       set(approved 540)

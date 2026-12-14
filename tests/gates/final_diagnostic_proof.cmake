@@ -1048,7 +1048,7 @@ if(CASE STREQUAL "final-proof-controls")
   set(hosted "{\"synthetic_control\":true,\"reviewed_head\":\"${reviewed_head}\",\"run_id\":1,\"hosts\":[{\"host\":\"linux-x64\",\"group\":\"arm\",\"job_id\":8,\"proof\":${x64_arm}},{\"host\":\"linux-x64\",\"group\":\"thumb\",\"job_id\":9,\"proof\":${x64_thumb}},{\"host\":\"darwin-arm64\",\"group\":\"arm\",\"job_id\":10,\"proof\":${mac_arm}},{\"host\":\"darwin-arm64\",\"group\":\"thumb\",\"job_id\":11,\"proof\":${mac_thumb}}]}")
   set(run "{\"synthetic_control\":true,\"head_sha\":\"${reviewed_head}\",\"id\":1,\"status\":\"completed\",\"conclusion\":\"success\"}")
   set(names changes hygiene title asan "CI required"
-    "build (ubuntu-26.04, gcc, GNU)" "build (macos-26, cc, AppleClang)"
+    "build (ubuntu-26.04, gcc, GNU)" "build (macos-15, cc, AppleClang)"
     "diagnostics (linux-x64, arm)" "diagnostics (linux-x64, thumb)"
     "diagnostics (darwin-arm64, arm)" "diagnostics (darwin-arm64, thumb)")
   set(job_rows "")

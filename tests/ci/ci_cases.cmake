@@ -31,7 +31,7 @@ function(check_diagnostic_groups text)
   foreach(group IN ITEMS arm thumb)
     list(APPEND expected
       "- runner: ubuntu-26.04\n            host: linux-x64\n            group: ${group}\n            cc: gcc\n            id: GNU"
-      "- runner: macos-26\n            host: darwin-arm64\n            group: ${group}\n            cc: cc\n            id: AppleClang")
+      "- runner: macos-15\n            host: darwin-arm64\n            group: ${group}\n            cc: cc\n            id: AppleClang")
   endforeach()
   list(SORT expected)
   if(NOT rows STREQUAL expected)
@@ -94,7 +94,7 @@ function(check_diagnostics_route source_root)
   check_diagnostic_groups("${diagnostics_block}")
   foreach(expected IN ITEMS
       "runner: ubuntu-26.04" "host: linux-x64"
-      "runner: macos-26" "host: darwin-arm64"
+      "runner: macos-15" "host: darwin-arm64"
       [=[timeout-minutes: ${{ matrix.minutes }}]=] "fetch-depth: 0"
       "persist-credentials: false"
       [=[ref: ${{ github.event.pull_request.head.sha || github.sha }}]=]
