@@ -1092,6 +1092,24 @@ static bool generate_all(const char *directory, bool include_local_timer0,
     okay = write_image(directory, "owned-dma-keypad-refusal.gba", image) &&
            okay;
 
+    if (!make_dma_destination_refusal_image(image, UINT32_C(0x040000B0),
+                                            UINT32_C(0x8000))) {
+        fputs("instruction-image: could not assemble DMA control-refusal guest\n",
+              stderr);
+        return false;
+    }
+    okay = write_image(directory, "owned-dma-control-refusal.gba", image) &&
+           okay;
+
+    if (!make_dma_destination_refusal_image(image, UINT32_C(0x040000AA),
+                                            UINT32_C(0x8000))) {
+        fputs("instruction-image: could not assemble DMA sound-gap-refusal guest\n",
+              stderr);
+        return false;
+    }
+    okay = write_image(directory, "owned-dma-sound-gap-refusal.gba", image) &&
+           okay;
+
     if (!make_dma_bg_scroll_image(image)) {
         fputs("instruction-image: could not assemble DMA BG-scroll guest\n",
               stderr);
