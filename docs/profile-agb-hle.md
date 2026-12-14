@@ -15,11 +15,11 @@ Synchronized tables require both outer pipes on every row, the documented
 headers and separators, and a blank line or heading after the table (or end of
 document). Every Unmodeled ID must occur exactly once.
 
-profile_version: 6
+profile_version: 7
 contract_version: 16
 
 `profile_version` is the `agb-hle` lineage's own revision, starting at 1 and
-now at 6; `contract_version` names the shared capability-policy contract its
+now at 7; `contract_version` names the shared capability-policy contract its
 cloned v16 sections implement. Both are independent of the software package
 version.
 
@@ -121,8 +121,8 @@ change `IME` or `IE`, and does not install a default handler. The guest handler
 owns those effects, so this profile claims no Nintendo BIOS equivalence for the
 dispatcher.
 
-The runner accepts at most twelve provider tokens, so this v6 list is within
-the run-time bound. The service identity is `secondary-source-qualified` and the
+The runner accepts at most twelve provider tokens, so this list, unchanged
+in v7, is within the run-time bound. The service identity is `secondary-source-qualified` and the
 cycle policy is project-selected, not hardware timing. The exact v14.0 evidence
 ceiling — one build/host for one owner-authorized local Golden Sun replay
 advanced past SWI 0x0B, with no Nintendo BIOS equivalence, compatibility,
@@ -729,13 +729,21 @@ The register fields and source-backed hardware rules are separated from Gameblok
 | Key | Value | Classification | Evidence |
 | --- | --- | --- | --- |
 | dma_policy.registers | 0x040000B0–0x040000DF; 4 channels; stride 12 bytes; control mask 0xFFE0 | source-backed | Nintendo AGB Programming Manual v1.1 Chapter 12 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf) |
-| dma_policy.source_facts | source masks ["0x07FFFFFF","0x0FFFFFFF","0x0FFFFFFF","0x0FFFFFFF"]; destination masks ["0x07FFFFFF","0x07FFFFFF","0x07FFFFFF","0x0FFFFFFF"]; count masks ["0x3FFF","0x3FFF","0x3FFF","0xFFFF"]; zero-count expansions [16384,16384,16384,65536]; width bit 10 and widths [2,4]; source modes ["increment","decrement","fixed","unsupported"]; destination modes ["increment","decrement","fixed","increment-and-reload-channel-3-only"]; completion IF bits [8,9,10,11] | source-backed | Nintendo AGB Programming Manual v1.1 Chapter 12 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf) |
+| dma_policy.source_facts | source masks ["0x07FFFFFF","0x0FFFFFFF","0x0FFFFFFF","0x0FFFFFFF"]; destination masks ["0x07FFFFFF","0x07FFFFFF","0x07FFFFFF","0x0FFFFFFF"]; count masks ["0x3FFF","0x3FFF","0x3FFF","0xFFFF"]; zero-count expansions [16384,16384,16384,65536]; width bit 10 and widths [2,4]; source modes ["increment","decrement","fixed","unsupported"]; destination modes ["increment","decrement","fixed","increment-and-reload-channel-scope-project-selected"]; completion IF bits [8,9,10,11] | source-backed | Nintendo AGB Programming Manual v1.1 Chapter 12 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf) |
 | dma_policy.trigger_policy | enable bit 15; immediate mode 0 starts on rising enable edge and is one-shot; delayed modes [1,2,3] remain armed; Direct Sound FIFO A/B uses DMA1/DMA2 special timing; VBlank/HBlank retain their specialized PPU routes; DRQ and other trigger producers remain deferred; channel 0 mode 3 is refused | project-selected | Gamebloke DMA model in src/machine.c; Direct Sound FIFO and the existing specialized VBlank/HBlank PPU routes are implemented; DRQ and other trigger producers remain deferred. |
-| dma_policy.completion_policy | cleared on completion; remain armed and reload count; channel 3 mode 3 only; set the channel IF bit when control bit 14 is enabled | source-backed | Nintendo AGB Programming Manual v1.1 Chapter 12 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf) |
+| dma_policy.completion_policy | cleared on completion; remain armed and reload count; set the channel IF bit when control bit 14 is enabled | source-backed | Nintendo AGB Programming Manual v1.1 Chapter 12 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf) |
+| dma_policy.completion_policy.destination_reload | mode 3 on channels 0-3 | project-selected | Gamebloke owner decision of 2026-12-14; secondary source: GBATEK, GBA DMA Transfers (https://problemkaputt.de/gbatek-gba-dma-transfers.htm). |
 | dma_policy.startup_policy | 2 master cycles; conversion project-selected; hardware qualification UNKNOWN | project-selected | Gamebloke project mapping in include/gamebloke/gamebloke.h; manual activation wording does not qualify a master-cycle conversion. |
 | dma_policy.arbitration_policy | priority [0,1,2,3]; active DMA pauses CPU execution; unit is one source access plus one destination access; reconsider after each complete transfer unit; resume sequence nonsequential; event order ["timer0-3","keypad","dma-ready0-3"]; finer boundary unmodeled; hardware qualification UNKNOWN | project-selected | Gamebloke selected DMA policy in src/machine.c; project tests establish implementation behavior only. |
 | dma_policy.latch_policy | per-channel selected; latch-dependent results disputed; disp-dma-latch status open; hardware qualification UNKNOWN | disputed | registry/disputes.json entry disp-dma-latch; competing observations remain unresolved. |
 | dma_policy.hardware_qualification | UNKNOWN | unmodeled | No physical hardware evidence was produced by this plan; qualification remains UNKNOWN. |
+
+From version 7, `agb-hle` accepts destination mode 3 (increment and reload) on
+DMA channels 0, 1 and 2 as well as channel 3. The `agb` profile keeps the
+channel 3 rule. The core recognizes `agb-hle` by a non-zero HLE service mask, so
+any profile that declares hle service tokens gets the channel 0-2 relaxation.
+The source for it is secondary; the manual's per-channel statement was not
+verified, and hardware qualification stays UNKNOWN.
 
 ## CPU cycle composition
 
@@ -831,7 +839,7 @@ about the physical cartridge bus.
 
 ## Header diagnostics
 
-Profile version 6 retains the configured logo-window comparison using the
+Profile version 7 retains the configured logo-window comparison using the
 owner-authorized SHA-256 row in `tests/signatures/logo.sha256`. The loader hashes
 only the copied candidate window `[0x04, 0xA0)` and reports checked match or checked
 mismatch. A mismatch, missing-window convention, checksum finding or unusual

@@ -3089,6 +3089,7 @@ static void gbl_machine_time_load_preview(
                            sizeof(preview->ppu_affine_prepared));
     gbl_ppu_bind_prepared_registers(preview);
     preview->bus_owner = machine->bus_owner;
+    preview->dma_reload_any_channel = machine->hle_service_mask != 0u;
     preview->dma_last_channel = machine->dma_last_channel;
     preview->dma_last_width = machine->dma_last_width;
     preview->dma_last_source = machine->dma_last_source;
@@ -3161,7 +3162,11 @@ static uint16_t gbl_dma_count_mask(uint8_t channel)
     return channel == 3u ? UINT16_MAX : UINT16_C(0x3FFF);
 }
 
-static bool gbl_dma_control_valid(uint8_t channel, uint16_t control)
+/* reload_any_channel is true for a non-zero HLE service mask (the agb-hle
+ * rule): destination increment/reload is then legal on every channel. Without
+ * it the mode is limited to DMA3 and sound FIFO timing on DMA1/DMA2. */
+static bool gbl_dma_control_valid(uint8_t channel, uint16_t control,
+                                  bool reload_any_channel)
 {
     const uint8_t source_mode = (uint8_t)((control >> 7u) & 3u);
     const uint8_t destination_mode = (uint8_t)((control >> 5u) & 3u);
@@ -3169,7 +3174,7 @@ static bool gbl_dma_control_valid(uint8_t channel, uint16_t control)
     const uint8_t start_mode = (uint8_t)((control >> 12u) & 3u);
 
     return source_mode != 3u &&
-           (destination_mode != 3u || channel == 3u ||
+           (destination_mode != 3u || reload_any_channel || channel == 3u ||
             ((channel == 1u || channel == 2u) && start_mode == 3u)) &&
            (!drq || channel == 3u) && !(start_mode == 3u && channel == 0u);
 }
@@ -3255,7 +3260,8 @@ static gbl_time_status gbl_preview_dma_register_write(
             (uint16_t)((uint16_t)value << shift));
         channel->control &= UINT16_C(0xFFE0);
         if (!defer_control_validation &&
-            !gbl_dma_control_valid(channel_index, channel->control)) {
+            !gbl_dma_control_valid(channel_index, channel->control,
+                                   preview->dma_reload_any_channel)) {
             return GBL_TIME_STATUS_INVALID_ARGUMENT;
         }
         if ((channel->control & UINT16_C(0x8000)) == 0u) {
@@ -4676,7 +4682,8 @@ static gbl_dma_status gbl_dma_sound_startup(
         initial_channel->completed_units > UINT64_MAX - UINT64_C(4) ||
         !gbl_dma_control_valid(
             channel_index,
-            (uint16_t)(initial_channel->control & (uint16_t)~UINT16_C(0x0060)))) {
+            (uint16_t)(initial_channel->control & (uint16_t)~UINT16_C(0x0060)),
+            machine->hle_service_mask != 0u)) {
         return GBL_DMA_STATUS_UNSUPPORTED;
     }
     if (cycle_budget < GBL_DMA_STARTUP_CYCLES) {
@@ -5233,7 +5240,8 @@ static gbl_dma_status gbl_machine_dma_step_single(gbl_machine *machine,
     gbl_dma_project_trigger_observation(channel, &step);
     if ((channel->control & UINT16_C(0x8000)) == 0u ||
         channel->remaining == 0u ||
-        !gbl_dma_control_valid(channel_index, channel->control)) {
+        !gbl_dma_control_valid(channel_index, channel->control,
+                               machine->hle_service_mask != 0u)) {
         step.status = GBL_DMA_STATUS_UNSUPPORTED;
         *result = step;
         return step.status;
