@@ -17445,6 +17445,99 @@ static void test_cpu_refreshes_bus_quotes_from_waitcnt(void)
     gbl_machine_dispose(&machine);
 }
 
+/* One Thumb STMIA r3!, {r0,r1,r2} over the DMA0 registers. The third word is
+ * the DMA0 control value, so it decides whether the unit is accepted. */
+static bool run_dma0_control_stmia(gbl_machine *machine, gbl_machine *before,
+                                   uint32_t control, uint64_t clock,
+                                   gbl_run_result *result)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+
+    make_empty_image(image);
+    if (!machine_load(machine, image)) {
+        return false;
+    }
+    machine->cpu.execution_address = UINT32_C(0x08000000);
+    machine->cpu.cpsr = TEST_CPSR_SYSTEM | UINT32_C(0x00000020);
+    machine->cpu.pipeline[0] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x08000000), UINT32_C(0x0000C307), 2u, true
+    };
+    machine->cpu.pipeline[1] = (gbl_cpu_pipeline_entry){
+        UINT32_C(0x08000002), UINT32_C(0x000046C0), 2u, true
+    };
+    machine->cpu.next_fetch_sequential = true;
+    machine->cpu.stopped = false;
+    machine->cpu.stop_reason = GBL_CPU_STOP_NONE;
+    machine->cpu.r0_7[0] = UINT32_C(0x02000000);
+    machine->cpu.r0_7[1] = UINT32_C(0x03000100);
+    machine->cpu.r0_7[2] = control;
+    machine->cpu.r0_7[3] = UINT32_C(0x040000B0);
+    if (clock != 0u) {
+        machine_set_synthetic_cpu_clock(machine, clock);
+    }
+    *before = *machine;
+    return run_units(machine, 64u, 1u, result);
+}
+
+static void test_cpu_time_refusal_operation(void)
+{
+    {
+        gbl_machine machine = { 0 };
+        gbl_machine before = { 0 };
+        gbl_run_result result = { 0 };
+        const bool ran = run_dma0_control_stmia(
+            &machine, &before, UINT32_C(0xA7800001), 0u, &result);
+
+        test_case(ran && result.termination == GBL_RUN_STOPPED &&
+                      result.time_refusal_status ==
+                          GBL_TIME_STATUS_INVALID_ARGUMENT &&
+                      result.has_time_refusal_operation &&
+                      result.time_refusal_operation.kind ==
+                          GBL_TIME_OPERATION_BUS_WRITE &&
+                      result.time_refusal_operation.address ==
+                          UINT32_C(0x040000B8) &&
+                      result.time_refusal_operation.width == 4u &&
+                      result.time_refusal_operation.value ==
+                          UINT32_C(0xA7800001) &&
+                      machine.cpu.execution_address == UINT32_C(0x08000000) &&
+                      gbl_test_canonical_equal(&before, &machine) &&
+                      gbl_test_same_instance_identity_equal(&before, &machine),
+                  "time-operation names the refused DMA0 control write atomically");
+        gbl_machine_dispose(&machine);
+    }
+
+    {
+        gbl_machine machine = { 0 };
+        gbl_machine before = { 0 };
+        gbl_run_result result = { 0 };
+        const bool ran = run_dma0_control_stmia(
+            &machine, &before, UINT32_C(0xA6400001), 0u, &result);
+
+        test_case(ran && result.termination == GBL_RUN_PROGRESS &&
+                      result.instructions == 1u &&
+                      result.time_refusal_status == GBL_TIME_STATUS_OK &&
+                      !result.has_time_refusal_operation,
+                  "time-operation is absent from a successful unit");
+        gbl_machine_dispose(&machine);
+    }
+
+    {
+        gbl_machine machine = { 0 };
+        gbl_machine before = { 0 };
+        gbl_run_result result = { 0 };
+        const bool ran = run_dma0_control_stmia(
+            &machine, &before, UINT32_C(0xA6400001), UINT64_MAX - 2u,
+            &result);
+
+        test_case(ran && result.termination == GBL_RUN_STOPPED &&
+                      result.time_refusal_status ==
+                          GBL_TIME_STATUS_CYCLE_OVERFLOW &&
+                      !result.has_time_refusal_operation,
+                  "time-operation is absent from a non-invalid-argument refusal");
+        gbl_machine_dispose(&machine);
+    }
+}
+
 static bool arm_loaded_pc_waitcnt_target(uint32_t target,
                                          uint64_t cycle_budget,
                                          uint64_t expected_cycles,
@@ -21490,7 +21583,8 @@ static const cpu_test_function dma_refusal_functions[] = {
     test_dma_refusal_state_comparator,
     test_dma_refusal_transactions,
     test_dma_cpu_trace_refusals,
-    test_cpu_refreshes_bus_quotes_from_waitcnt
+    test_cpu_refreshes_bus_quotes_from_waitcnt,
+    test_cpu_time_refusal_operation
 };
 static const cpu_test_function waitcnt_cpu_functions[] = {
     test_cpu_waitcnt_loaded_pc_cost,
@@ -21878,7 +21972,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("tracer", 4u, tracer_functions),
     CPU_TEST_GROUP("dma.tracer", 5u, dma_tracer_functions),
     CPU_TEST_GROUP("dma.cpu", 1u, dma_cpu_functions),
-    CPU_TEST_GROUP("dma.refusal", 15u, dma_refusal_functions),
+    CPU_TEST_GROUP("dma.refusal", 18u, dma_refusal_functions),
     CPU_TEST_GROUP("waitcnt.cpu", 12u, waitcnt_cpu_functions),
     CPU_TEST_GROUP("dma.waitcnt", 1u, dma_waitcnt_functions),
     CPU_TEST_GROUP("exceptions", 17u, exception_functions),
