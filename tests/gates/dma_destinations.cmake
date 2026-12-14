@@ -121,6 +121,13 @@ function(dma_destinations_run fixture_id rom expected)
       message(FATAL_ERROR
         "dma-destinations: ${fixture_id} unexpectedly carries time_refusal")
     endif()
+    # A completed DMA unit must not carry the refusal-only observation.
+    string(JSON refusal_type ERROR_VARIABLE refusal_error TYPE
+      "${output}" phase9 refusal)
+    if("${refusal_error}" STREQUAL "NOTFOUND")
+      message(FATAL_ERROR
+        "dma-destinations: ${fixture_id} unexpectedly carries phase9.refusal")
+    endif()
   elseif("${expected}" STREQUAL "refusal")
     if(NOT "${result}" STREQUAL "1")
       message(FATAL_ERROR
@@ -130,6 +137,15 @@ function(dma_destinations_run fixture_id rom expected)
     expect_json_field("${output}" cpu-time-refused reason)
     expect_json_field("${output}" harness-failure termination)
     expect_json_field("${output}" dma-unit-refusal time_refusal)
+    expect_json_field("${output}" gamebloke-dma-refusal-1
+      phase9 refusal model)
+    expect_json_field("${output}" 0 phase9 refusal channel)
+    expect_json_field("${output}" 0x02000000 phase9 refusal source_address)
+    expect_json_field("${output}" 0x04000058 phase9 refusal destination_address)
+    expect_json_field("${output}" 2 phase9 refusal width)
+    expect_json_field("${output}" nonsequential phase9 refusal source_class)
+    expect_json_field("${output}" nonsequential phase9 refusal destination_class)
+    expect_json_field("${output}" destination-policy phase9 refusal cause)
     expect_json_field("${output}" none phase8 stop kind)
     expect_json_field("${output}" dma-unit-refusal phase8 stop subreason)
     # The stop width is the faulting instruction width (4 for this ARM guest),

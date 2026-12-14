@@ -2120,6 +2120,15 @@ static bool test_dma_refused_io_destinations(void)
                         GBL_TIME_STATUS_DMA_UNIT_REFUSAL &&
                     strcmp(gbl_stop_time_status_name(step.time_status),
                            "dma-unit-refusal") == 0 &&
+                    step.channel == 0u &&
+                    step.source_address == UINT32_C(0x02000100) &&
+                    step.destination_address ==
+                        (rows[index].destination & ~UINT32_C(1)) &&
+                    step.width == 2u &&
+                    step.source_sequence == GBL_BUS_CLASS_NONSEQUENTIAL &&
+                    step.destination_sequence == GBL_BUS_CLASS_NONSEQUENTIAL &&
+                    step.refusal_cause ==
+                        GBL_DMA_REFUSAL_CAUSE_DESTINATION_POLICY &&
                     gbl_test_canonical_equal(before, machine) &&
                     machine->ewram[0x100u] == UINT8_C(0x5A) &&
                     machine->ewram[0x101u] == UINT8_C(0xC3) &&
@@ -2169,6 +2178,9 @@ static bool dma_io_destination_refuses(uint32_t destination, uint16_t control)
     gbl_machine *machine = new_machine();
     gbl_machine *before = NULL;
     gbl_dma_step_result step = { 0 };
+    const uint8_t width = (control & UINT16_C(0x0400)) != 0u ? 4u : 2u;
+    const uint32_t aligned =
+        destination & ~(uint32_t)((uint32_t)width - 1u);
     bool valid = machine != NULL;
 
     if (valid) {
@@ -2192,6 +2204,14 @@ static bool dma_io_destination_refuses(uint32_t destination, uint16_t control)
                 step.time_status == GBL_TIME_STATUS_DMA_UNIT_REFUSAL &&
                 strcmp(gbl_stop_time_status_name(step.time_status),
                        "dma-unit-refusal") == 0 &&
+                step.channel == 0u &&
+                step.source_address == UINT32_C(0x02000100) &&
+                step.destination_address == aligned &&
+                step.width == width &&
+                step.source_sequence == GBL_BUS_CLASS_NONSEQUENTIAL &&
+                step.destination_sequence == GBL_BUS_CLASS_NONSEQUENTIAL &&
+                step.refusal_cause ==
+                    GBL_DMA_REFUSAL_CAUSE_DESTINATION_POLICY &&
                 gbl_test_canonical_equal(before, machine);
     }
     free(before);
@@ -2244,6 +2264,90 @@ static bool test_dma_destination_boundary_controls(void)
                                          UINT16_C(0x8000));
     test_case(valid,
               "PPU and sound first-refused gaps refuse while FIFO A 0x040000A0 completes");
+
+    return true;
+}
+
+/* DMA-03: the refusal diagnosis names the timer-window destination-policy
+ * cause and the inactive/not-startup state cause with the channel's current
+ * addresses, without moving the canonical machine. A source-quote refusal is
+ * not reachable from an owned guest: the quote accepts every valid region, so
+ * no source-side case is invented here. */
+static bool test_dma_refusal_cause_coverage(void)
+{
+    bool valid;
+
+    {
+        gbl_machine *machine = new_machine();
+        gbl_machine *before = NULL;
+        gbl_dma_step_result step = { 0 };
+
+        valid = machine != NULL;
+        if (valid) {
+            before = malloc(sizeof(*before));
+            valid = before != NULL;
+        }
+        if (valid) {
+            valid = configure_dma(machine, 0u, UINT32_C(0x02000100),
+                                  UINT32_C(0x04000100), 1u,
+                                  UINT16_C(0x8000)) &&
+                    gbl_machine_dma_step(machine, GBL_DMA_STARTUP_CYCLES,
+                                         &step) == GBL_DMA_STATUS_OK;
+        }
+        if (valid) {
+            *before = *machine;
+            valid = gbl_machine_dma_step(machine, UINT64_C(64), &step) ==
+                        GBL_DMA_STATUS_UNIT_REFUSAL &&
+                    step.refusal_cause ==
+                        GBL_DMA_REFUSAL_CAUSE_DESTINATION_POLICY &&
+                    step.channel == 0u &&
+                    step.source_address == UINT32_C(0x02000100) &&
+                    step.destination_address == UINT32_C(0x04000100) &&
+                    step.width == 2u &&
+                    gbl_test_canonical_equal(before, machine);
+        }
+        test_case(
+            valid,
+            "timer-window DMA destination names destination-policy refusal cause");
+        free(before);
+        free_machine(machine);
+    }
+
+    {
+        gbl_machine *machine = new_machine();
+        gbl_machine *before = NULL;
+        gbl_dma_step_result step = { 0 };
+
+        valid = machine != NULL;
+        if (valid) {
+            before = malloc(sizeof(*before));
+            valid = before != NULL;
+        }
+        if (valid) {
+            valid = configure_dma(machine, 0u, UINT32_C(0x02000100),
+                                  UINT32_C(0x03000100), 1u,
+                                  UINT16_C(0x8000)) &&
+                    gbl_machine_dma_step(machine, GBL_DMA_STARTUP_CYCLES,
+                                         &step) == GBL_DMA_STATUS_OK;
+        }
+        if (valid) {
+            machine->dma_channels[0].startup_complete = false;
+            *before = *machine;
+            valid = gbl_machine_dma_step(machine, UINT64_C(64), &step) ==
+                        GBL_DMA_STATUS_UNIT_REFUSAL &&
+                    step.refusal_cause == GBL_DMA_REFUSAL_CAUSE_STATE &&
+                    step.channel == 0u &&
+                    step.source_address == UINT32_C(0x02000100) &&
+                    step.destination_address == UINT32_C(0x03000100) &&
+                    step.width == 2u &&
+                    gbl_test_canonical_equal(before, machine);
+        }
+        test_case(
+            valid,
+            "inactive DMA channel names state refusal cause with current addresses");
+        free(before);
+        free_machine(machine);
+    }
 
     return true;
 }
@@ -4400,9 +4504,15 @@ static bool dma_ppu_overflow_refusal_is_atomic(void)
                     GBL_DMA_STATUS_TIME_OVERFLOW &&
                 refused_step.status == GBL_DMA_STATUS_TIME_OVERFLOW &&
                 !refused_step.unit_completed &&
-                refused_step.source_address == 0u &&
-                refused_step.destination_address == 0u &&
-                refused_step.value == 0u && refused_step.width == 0u &&
+                refused_step.channel == 0u &&
+                refused_step.source_address == UINT32_C(0x03000020) &&
+                refused_step.destination_address == UINT32_C(0x060001E0) &&
+                refused_step.value == 0u && refused_step.width == 2u &&
+                refused_step.source_sequence == GBL_BUS_CLASS_NONSEQUENTIAL &&
+                refused_step.destination_sequence ==
+                    GBL_BUS_CLASS_NONSEQUENTIAL &&
+                refused_step.refusal_cause ==
+                    GBL_DMA_REFUSAL_CAUSE_CYCLE_OVERFLOW &&
                 refused_step.source_cycles == 0u &&
                 refused_step.destination_cycles == 0u &&
                 gbl_test_canonical_equal(before, refused) &&
@@ -4646,8 +4756,9 @@ static bool run_io_refusals(void)
 {
     check_count = 0u;
     failure_count = 0u;
-    printf("TAP version 13\n1..10\n");
+    printf("TAP version 13\n1..12\n");
     (void)test_dma_refused_io_destinations();
+    (void)test_dma_refusal_cause_coverage();
     return failure_count == 0u ? 0 : 1;
 }
 

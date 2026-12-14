@@ -957,6 +957,7 @@ dma.ppu.order core,dma,ppu,unit
 dma.ppu.refusal core,dma,ppu,unit
 dma.ppu.triggers core,dma,ppu,unit
 dma.refusal core,dma,unit
+dma.refusal-diagnosis core,dma,gate,integration
 dma.registers core,dma,unit
 dma.sound_arbitration core,dma,unit
 dma.sound_refill core,dma,unit
@@ -1010,6 +1011,7 @@ gates.phase60.measure.unit gate,perf,unit
 gates.phase61.close-out.unit gate,records,unit
 gates.phase61.owner-session.unit gate,records,unit
 gates.phase61.title-matrix.unit gate,records,unit
+gates.phase62.diagnosis.unit gate,records,unit
 gates.python.nc.broken_arm control,gate
 gates.python.nc.broken_compare control,gate
 gates.python.nc.broken_compare_guard control,gate

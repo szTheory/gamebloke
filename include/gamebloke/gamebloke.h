@@ -292,6 +292,20 @@ typedef enum gbl_dma_status {
     GBL_DMA_STATUS_OUTPUT_REFUSAL = 9
 } gbl_dma_status;
 
+/* Additive diagnosis for a refused DMA unit. The names are project machine
+ * states, not hardware-equivalence claims. */
+typedef enum gbl_dma_refusal_cause {
+    GBL_DMA_REFUSAL_CAUSE_NONE = 0,
+    GBL_DMA_REFUSAL_CAUSE_DESTINATION_POLICY = 1,
+    GBL_DMA_REFUSAL_CAUSE_SOURCE_INVALID = 2,
+    GBL_DMA_REFUSAL_CAUSE_DESTINATION_INVALID = 3,
+    GBL_DMA_REFUSAL_CAUSE_SOURCE_QUOTE = 4,
+    GBL_DMA_REFUSAL_CAUSE_DESTINATION_QUOTE = 5,
+    GBL_DMA_REFUSAL_CAUSE_STATE = 6,
+    GBL_DMA_REFUSAL_CAUSE_TIME = 7,
+    GBL_DMA_REFUSAL_CAUSE_CYCLE_OVERFLOW = 8
+} gbl_dma_refusal_cause;
+
 typedef enum gbl_dma_value_provenance {
     GBL_DMA_VALUE_PROVENANCE_NONE = 0,
     GBL_DMA_VALUE_PROVENANCE_PROJECT_SELECTED = 1
@@ -909,6 +923,18 @@ typedef struct gbl_run_options {
     gbl_trace_buffer *trace_buffer;
 } gbl_run_options;
 
+/* The refused unit's exact channel, addresses, width, access classes, and
+ * cause. Only populated when a DMA unit refusal was observed. */
+typedef struct gbl_dma_refusal_observation {
+    uint8_t channel;
+    uint32_t source_address;
+    uint32_t destination_address;
+    uint8_t width;
+    gbl_bus_access_class source_sequence;
+    gbl_bus_access_class destination_sequence;
+    gbl_dma_refusal_cause cause;
+} gbl_dma_refusal_observation;
+
 typedef struct gbl_run_result {
     gbl_run_termination termination;
     gbl_run_reason reason;
@@ -928,6 +954,10 @@ typedef struct gbl_run_result {
     /* Detailed cause when reason is GBL_RUN_REASON_TIME_REFUSAL; OK
      * otherwise. Lets a caller name the refusing scheduler limit. */
     gbl_time_status time_refusal_status;
+    /* Additive refusal detail; set only when a DMA unit refusal stopped the
+     * run. Completed units never populate it. */
+    bool has_dma_refusal;
+    gbl_dma_refusal_observation dma_refusal;
 } gbl_run_result;
 
 typedef struct gbl_machine {
@@ -1006,6 +1036,8 @@ typedef struct gbl_dma_step_result {
     /* Underlying time or refusal cause when status is not OK; OK means the
      * refusal was not derived from a time operation. */
     gbl_time_status time_status;
+    /* Additive refusal diagnosis; NONE on an accepted unit. */
+    gbl_dma_refusal_cause refusal_cause;
 } gbl_dma_step_result;
 
 /* WAITCNT-aware quote shared by CPU and DMA. Its reset-state values are

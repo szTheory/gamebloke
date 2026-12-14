@@ -1394,8 +1394,38 @@ static bool gbl_runner_write_phase9(
 
     if (fputs("{\"model\":\"gamebloke-dma-observation-1\",\"observed\":",
               output) == EOF ||
-        fputs(obs->observed ? "true" : "false", output) == EOF ||
-        fputs(",\"waitcnt\":", output) == EOF) {
+        fputs(obs->observed ? "true" : "false", output) == EOF) {
+        return false;
+    }
+    if (obs->has_dma_refusal) {
+        const char *source_class =
+            gbl_runner_bus_class_name(obs->dma_refusal.source_sequence);
+        const char *destination_class =
+            gbl_runner_bus_class_name(obs->dma_refusal.destination_sequence);
+        const char *cause =
+            gbl_stop_dma_refusal_cause_name(obs->dma_refusal.cause);
+
+        if (source_class == NULL || destination_class == NULL ||
+            cause == NULL ||
+            fprintf(output,
+                    ",\"refusal\":{\"model\":\"gamebloke-dma-refusal-1\","
+                    "\"channel\":%u,\"source_address\":\"0x%08" PRIx32 "\","
+                    "\"destination_address\":\"0x%08" PRIx32 "\","
+                    "\"width\":%u,\"source_class\":",
+                    (unsigned int)obs->dma_refusal.channel,
+                    obs->dma_refusal.source_address,
+                    obs->dma_refusal.destination_address,
+                    (unsigned int)obs->dma_refusal.width) < 0 ||
+            !gbl_runner_json_string(output, source_class) ||
+            fputs(",\"destination_class\":", output) == EOF ||
+            !gbl_runner_json_string(output, destination_class) ||
+            fputs(",\"cause\":", output) == EOF ||
+            !gbl_runner_json_string(output, cause) ||
+            fputc('}', output) == EOF) {
+            return false;
+        }
+    }
+    if (fputs(",\"waitcnt\":", output) == EOF) {
         return false;
     }
     if (obs->observed) {

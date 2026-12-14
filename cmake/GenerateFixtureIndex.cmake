@@ -106,6 +106,27 @@ if(DEFINED GBL_CONTROL_DMA_UNMAPPED_REFUSAL_IMAGE AND
   get_filename_component(GBL_CONTROL_DMA_UNMAPPED_REFUSAL_IMAGE
     "${GBL_CONTROL_DMA_UNMAPPED_REFUSAL_IMAGE}" ABSOLUTE)
 endif()
+set(dma_keypad_refusal_control_supplied FALSE)
+if(DEFINED GBL_CONTROL_DMA_KEYPAD_REFUSAL_IMAGE AND
+    NOT "${GBL_CONTROL_DMA_KEYPAD_REFUSAL_IMAGE}" STREQUAL "")
+  set(dma_keypad_refusal_control_supplied TRUE)
+  get_filename_component(GBL_CONTROL_DMA_KEYPAD_REFUSAL_IMAGE
+    "${GBL_CONTROL_DMA_KEYPAD_REFUSAL_IMAGE}" ABSOLUTE)
+endif()
+set(dma_control_refusal_control_supplied FALSE)
+if(DEFINED GBL_CONTROL_DMA_CONTROL_REFUSAL_IMAGE AND
+    NOT "${GBL_CONTROL_DMA_CONTROL_REFUSAL_IMAGE}" STREQUAL "")
+  set(dma_control_refusal_control_supplied TRUE)
+  get_filename_component(GBL_CONTROL_DMA_CONTROL_REFUSAL_IMAGE
+    "${GBL_CONTROL_DMA_CONTROL_REFUSAL_IMAGE}" ABSOLUTE)
+endif()
+set(dma_sound_gap_refusal_control_supplied FALSE)
+if(DEFINED GBL_CONTROL_DMA_SOUND_GAP_REFUSAL_IMAGE AND
+    NOT "${GBL_CONTROL_DMA_SOUND_GAP_REFUSAL_IMAGE}" STREQUAL "")
+  set(dma_sound_gap_refusal_control_supplied TRUE)
+  get_filename_component(GBL_CONTROL_DMA_SOUND_GAP_REFUSAL_IMAGE
+    "${GBL_CONTROL_DMA_SOUND_GAP_REFUSAL_IMAGE}" ABSOLUTE)
+endif()
 if(timer0_control_pass_supplied)
   if(NOT DEFINED GBL_CONTROL_TIMER0_GENERATOR_COMPILER OR
       "${GBL_CONTROL_TIMER0_GENERATOR_COMPILER}" STREQUAL "")
@@ -266,6 +287,15 @@ if(NOT DEFINED GBL_CONTROL_MANIFEST OR "${GBL_CONTROL_MANIFEST}" STREQUAL "")
   if(dma_unmapped_refusal_control_supplied)
     list(APPEND control_ids synthetic-control-dma-unmapped-refusal)
   endif()
+  if(dma_keypad_refusal_control_supplied)
+    list(APPEND control_ids synthetic-control-dma-keypad-refusal)
+  endif()
+  if(dma_control_refusal_control_supplied)
+    list(APPEND control_ids synthetic-control-dma-control-refusal)
+  endif()
+  if(dma_sound_gap_refusal_control_supplied)
+    list(APPEND control_ids synthetic-control-dma-sound-gap-refusal)
+  endif()
   foreach(control_id IN LISTS control_ids)
     set(control_channel_member "")
     set(control_license
@@ -373,6 +403,21 @@ if(NOT DEFINED GBL_CONTROL_MANIFEST OR "${GBL_CONTROL_MANIFEST}" STREQUAL "")
       set(control_image "${GBL_CONTROL_DMA_UNMAPPED_REFUSAL_IMAGE}")
       set(control_source_path
         "generated/fixtures/owned-dma-unmapped-refusal.gba")
+      set(control_bios "none")
+    elseif(control_id STREQUAL "synthetic-control-dma-keypad-refusal")
+      set(control_image "${GBL_CONTROL_DMA_KEYPAD_REFUSAL_IMAGE}")
+      set(control_source_path
+        "generated/fixtures/owned-dma-keypad-refusal.gba")
+      set(control_bios "none")
+    elseif(control_id STREQUAL "synthetic-control-dma-control-refusal")
+      set(control_image "${GBL_CONTROL_DMA_CONTROL_REFUSAL_IMAGE}")
+      set(control_source_path
+        "generated/fixtures/owned-dma-control-refusal.gba")
+      set(control_bios "none")
+    elseif(control_id STREQUAL "synthetic-control-dma-sound-gap-refusal")
+      set(control_image "${GBL_CONTROL_DMA_SOUND_GAP_REFUSAL_IMAGE}")
+      set(control_source_path
+        "generated/fixtures/owned-dma-sound-gap-refusal.gba")
       set(control_bios "none")
     else()
       set(control_image "${GBL_CONTROL_ZERO_CASE_IMAGE}")
@@ -575,6 +620,18 @@ endif()
 if(dma_unmapped_refusal_control_supplied)
   list(APPEND control_checks
     "synthetic-control-dma-unmapped-refusal|${GBL_CONTROL_DMA_UNMAPPED_REFUSAL_IMAGE}")
+endif()
+if(dma_keypad_refusal_control_supplied)
+  list(APPEND control_checks
+    "synthetic-control-dma-keypad-refusal|${GBL_CONTROL_DMA_KEYPAD_REFUSAL_IMAGE}")
+endif()
+if(dma_control_refusal_control_supplied)
+  list(APPEND control_checks
+    "synthetic-control-dma-control-refusal|${GBL_CONTROL_DMA_CONTROL_REFUSAL_IMAGE}")
+endif()
+if(dma_sound_gap_refusal_control_supplied)
+  list(APPEND control_checks
+    "synthetic-control-dma-sound-gap-refusal|${GBL_CONTROL_DMA_SOUND_GAP_REFUSAL_IMAGE}")
 endif()
 if(DEFINED GBL_CONTROL_REGISTER_ARM_ZERO_IMAGE AND
     NOT "${GBL_CONTROL_REGISTER_ARM_ZERO_IMAGE}" STREQUAL "")

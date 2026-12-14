@@ -111,6 +111,8 @@ typedef struct gbl_runner_phase9_observation {
     gbl_dma_channel_state channels[GBL_DMA_CHANNEL_COUNT];
     bool latch_fallback_known;
     bool latch_fallback_observed;
+    bool has_dma_refusal;
+    gbl_dma_refusal_observation dma_refusal;
 } gbl_runner_phase9_observation;
 
 typedef struct gbl_runner_swi0b_context_observation {
