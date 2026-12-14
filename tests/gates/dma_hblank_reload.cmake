@@ -2,8 +2,8 @@ cmake_minimum_required(VERSION 3.25)
 
 # dma.hblank-reload: the owned HBlank window-style DMA0 guest (control
 # 0xa6600001, destination increment/reload) and its increment-mode twin.
-#   1. The reload guest is refused with the named 32-bit DMA0 control write,
-#      under mask 0 and under agb-hle.
+#   1. The reload guest is refused with the named 32-bit DMA0 control write
+#      under mask 0, and reaches mailbox PASS under agb-hle.
 #   2. The twin (control 0xa6000001) is accepted and reports mailbox FAIL, so
 #      the guest's reload check can fail.
 # All content is owned synthetic; no private ROM, save, digest, or host path is
@@ -92,12 +92,17 @@ run_guest(reload-mask-0 1 HARNESS_FAIL cpu-time-refused mask_json
   ${reload_args})
 expect_refused_write(reload-mask-0 "${mask_json}")
 
-run_guest(reload-agb-hle 1 HARNESS_FAIL cpu-time-refused hle_json
+run_guest(reload-agb-hle 0 PASS guest-mailbox-pass hle_json
   ${reload_args} --profile "${profile}")
-expect_refused_write(reload-agb-hle "${hle_json}")
+string(JSON refused_operation ERROR_VARIABLE no_operation
+  GET "${hle_json}" time_operation)
+if("${no_operation}" STREQUAL "NOTFOUND")
+  message(FATAL_ERROR
+    "${gate_name}: reload-agb-hle: expected no time_operation member: ${hle_json}")
+endif()
 
 run_guest(increment-agb-hle 1 GUEST_FAIL guest-mailbox-fail increment_json
   --rom "${increment_rom}" --fixture synthetic-control-dma-hblank-increment
   --profile "${profile}")
 
-message("${gate_name}: ok (reload refused under mask 0 and agb-hle; increment twin reports mailbox FAIL)")
+message("${gate_name}: ok (reload refused under mask 0 and passes under agb-hle; increment twin reports mailbox FAIL)")

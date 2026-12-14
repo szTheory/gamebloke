@@ -560,7 +560,7 @@ execute_process(COMMAND "${dma_test}" registers
   ERROR_VARIABLE dma_register_error)
 if(NOT "${dma_register_result}" STREQUAL "0" OR
    NOT "${GBL_PHASE9_DMA_REGISTERS_OUTPUT}" MATCHES "TAP version 13" OR
-   NOT "${GBL_PHASE9_DMA_REGISTERS_OUTPUT}" MATCHES "1\\.\\.6")
+   NOT "${GBL_PHASE9_DMA_REGISTERS_OUTPUT}" MATCHES "1\\.\\.22")
   message(FATAL_ERROR "phase9-policy: runtime-selector-registers-failed\n${GBL_PHASE9_DMA_REGISTERS_OUTPUT}${dma_register_error}")
 endif()
 execute_process(COMMAND "${dma_test}" arbitration
