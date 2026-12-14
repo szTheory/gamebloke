@@ -1071,6 +1071,28 @@ gbl_bus_result gbl_bus_write(gbl_machine *machine, uint32_t address,
     return result;
 }
 
+/* Fills the additive refusal diagnosis on a refused DMA unit and returns the
+ * status the caller should propagate. The accepted path never calls it. */
+static gbl_dma_status gbl_bus_dma_refuse_unit(
+    gbl_dma_step_result *result, gbl_dma_status status,
+    gbl_time_status time_status, uint8_t channel, uint32_t source_address,
+    uint32_t destination_address, uint8_t width,
+    gbl_bus_access_class source_sequence,
+    gbl_bus_access_class destination_sequence, gbl_dma_refusal_cause cause)
+{
+    result->status = status;
+    result->time_status = time_status;
+    result->owner = GBL_MACHINE_BUS_OWNER_DMA;
+    result->channel = channel;
+    result->source_address = source_address;
+    result->destination_address = destination_address;
+    result->width = width;
+    result->source_sequence = source_sequence;
+    result->destination_sequence = destination_sequence;
+    result->refusal_cause = cause;
+    return result->status;
+}
+
 gbl_dma_status gbl_bus_dma_transfer_unit(
     gbl_machine *machine, uint8_t channel, uint64_t cycle_budget,
     gbl_dma_step_result *result)
@@ -1120,34 +1142,72 @@ gbl_dma_status gbl_bus_dma_transfer_unit(
     }
     if (!dma->active || !dma->startup_complete ||
         machine->bus_owner != GBL_MACHINE_BUS_OWNER_DMA ||
-        dma->remaining == 0u || dma->completed_units == UINT64_MAX ||
-        gbl_bus_validate_request(machine, source_address, width,
+        dma->remaining == 0u || dma->completed_units == UINT64_MAX) {
+        return gbl_bus_dma_refuse_unit(
+            result, GBL_DMA_STATUS_UNIT_REFUSAL,
+            GBL_TIME_STATUS_DMA_UNIT_REFUSAL, channel, source_address,
+            destination_address, width, source_sequence, destination_sequence,
+            GBL_DMA_REFUSAL_CAUSE_STATE);
+    }
+    if (gbl_bus_validate_request(machine, source_address, width,
                                  GBL_BUS_CLASS_NONSEQUENTIAL) !=
-            GBL_BUS_STATUS_OK ||
-        gbl_bus_validate_request(machine, destination_address, width,
+        GBL_BUS_STATUS_OK) {
+        return gbl_bus_dma_refuse_unit(
+            result, GBL_DMA_STATUS_UNIT_REFUSAL,
+            GBL_TIME_STATUS_DMA_UNIT_REFUSAL, channel, source_address,
+            destination_address, width, source_sequence, destination_sequence,
+            GBL_DMA_REFUSAL_CAUSE_SOURCE_INVALID);
+    }
+    if (gbl_bus_validate_request(machine, destination_address, width,
                                  GBL_BUS_CLASS_NONSEQUENTIAL) !=
-            GBL_BUS_STATUS_OK ||
-        (destination_region != GBL_BUS_REGION_EWRAM &&
-         destination_region != GBL_BUS_REGION_IWRAM &&
-         destination_region != GBL_BUS_REGION_PRAM &&
-         destination_region != GBL_BUS_REGION_VRAM &&
-         destination_region != GBL_BUS_REGION_OAM &&
-         (destination_region != GBL_BUS_REGION_IO ||
-          !((destination_address >= UINT32_C(0x04000000) &&
-             destination_address <= UINT32_C(0x04000056)) ||
-            (destination_address >= UINT32_C(0x04000060) &&
-             destination_address <= UINT32_C(0x040000A8))))) ||
-        !gbl_bus_quote(machine, source_address, GBL_BUS_DIRECTION_READ,
+        GBL_BUS_STATUS_OK) {
+        return gbl_bus_dma_refuse_unit(
+            result, GBL_DMA_STATUS_UNIT_REFUSAL,
+            GBL_TIME_STATUS_DMA_UNIT_REFUSAL, channel, source_address,
+            destination_address, width, source_sequence, destination_sequence,
+            GBL_DMA_REFUSAL_CAUSE_DESTINATION_INVALID);
+    }
+    if (destination_region != GBL_BUS_REGION_EWRAM &&
+        destination_region != GBL_BUS_REGION_IWRAM &&
+        destination_region != GBL_BUS_REGION_PRAM &&
+        destination_region != GBL_BUS_REGION_VRAM &&
+        destination_region != GBL_BUS_REGION_OAM &&
+        (destination_region != GBL_BUS_REGION_IO ||
+         !((destination_address >= UINT32_C(0x04000000) &&
+            destination_address <= UINT32_C(0x04000056)) ||
+           (destination_address >= UINT32_C(0x04000060) &&
+            destination_address <= UINT32_C(0x040000A8))))) {
+        return gbl_bus_dma_refuse_unit(
+            result, GBL_DMA_STATUS_UNIT_REFUSAL,
+            GBL_TIME_STATUS_DMA_UNIT_REFUSAL, channel, source_address,
+            destination_address, width, source_sequence, destination_sequence,
+            GBL_DMA_REFUSAL_CAUSE_DESTINATION_POLICY);
+    }
+    if (!gbl_bus_quote(machine, source_address, GBL_BUS_DIRECTION_READ,
                        width, source_sequence, GBL_BUS_ROLE_DATA,
-                       &source_cost) ||
-        !gbl_bus_quote(machine, destination_address,
+                       &source_cost)) {
+        return gbl_bus_dma_refuse_unit(
+            result, GBL_DMA_STATUS_UNIT_REFUSAL,
+            GBL_TIME_STATUS_DMA_UNIT_REFUSAL, channel, source_address,
+            destination_address, width, source_sequence, destination_sequence,
+            GBL_DMA_REFUSAL_CAUSE_SOURCE_QUOTE);
+    }
+    if (!gbl_bus_quote(machine, destination_address,
                        GBL_BUS_DIRECTION_WRITE, width,
                        destination_sequence, GBL_BUS_ROLE_DATA,
-                       &destination_cost) ||
-        source_cost.cycles > UINT64_MAX - destination_cost.cycles) {
-        result->status = GBL_DMA_STATUS_UNIT_REFUSAL;
-        result->time_status = GBL_TIME_STATUS_DMA_UNIT_REFUSAL;
-        return result->status;
+                       &destination_cost)) {
+        return gbl_bus_dma_refuse_unit(
+            result, GBL_DMA_STATUS_UNIT_REFUSAL,
+            GBL_TIME_STATUS_DMA_UNIT_REFUSAL, channel, source_address,
+            destination_address, width, source_sequence, destination_sequence,
+            GBL_DMA_REFUSAL_CAUSE_DESTINATION_QUOTE);
+    }
+    if (source_cost.cycles > UINT64_MAX - destination_cost.cycles) {
+        return gbl_bus_dma_refuse_unit(
+            result, GBL_DMA_STATUS_UNIT_REFUSAL,
+            GBL_TIME_STATUS_DMA_UNIT_REFUSAL, channel, source_address,
+            destination_address, width, source_sequence, destination_sequence,
+            GBL_DMA_REFUSAL_CAUSE_CYCLE_OVERFLOW);
     }
     if (source_cost.cycles + destination_cost.cycles > cycle_budget) {
         result->status = GBL_DMA_STATUS_BUDGET_REFUSAL;
@@ -1160,14 +1220,18 @@ gbl_dma_status gbl_bus_dma_transfer_unit(
     time_status = gbl_machine_prepare_operations(
         machine, &source_operation, 1u, &source_preview);
     if (time_status != GBL_TIME_STATUS_OK) {
-        result->status = time_status == GBL_TIME_STATUS_CYCLE_OVERFLOW
-                             ? GBL_DMA_STATUS_TIME_OVERFLOW
-                             : time_status ==
-                                       GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT
-                                   ? GBL_DMA_STATUS_EVENT_DISPATCH_LIMIT
-                                   : GBL_DMA_STATUS_UNIT_REFUSAL;
-        result->time_status = time_status;
-        return result->status;
+        return gbl_bus_dma_refuse_unit(
+            result,
+            time_status == GBL_TIME_STATUS_CYCLE_OVERFLOW
+                ? GBL_DMA_STATUS_TIME_OVERFLOW
+                : time_status == GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT
+                      ? GBL_DMA_STATUS_EVENT_DISPATCH_LIMIT
+                      : GBL_DMA_STATUS_UNIT_REFUSAL,
+            time_status, channel, source_address, destination_address, width,
+            source_sequence, destination_sequence,
+            time_status == GBL_TIME_STATUS_CYCLE_OVERFLOW
+                ? GBL_DMA_REFUSAL_CAUSE_CYCLE_OVERFLOW
+                : GBL_DMA_REFUSAL_CAUSE_TIME);
     }
     for (lane = 0u; lane < width; ++lane) {
         uint8_t byte_value;
@@ -1189,14 +1253,18 @@ gbl_dma_status gbl_bus_dma_transfer_unit(
     time_status = gbl_machine_prepare_operations(machine, operations, 2u,
                                                  &unit_preview);
     if (time_status != GBL_TIME_STATUS_OK) {
-        result->status = time_status == GBL_TIME_STATUS_CYCLE_OVERFLOW
-                             ? GBL_DMA_STATUS_TIME_OVERFLOW
-                             : time_status ==
-                                       GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT
-                                   ? GBL_DMA_STATUS_EVENT_DISPATCH_LIMIT
-                                   : GBL_DMA_STATUS_UNIT_REFUSAL;
-        result->time_status = time_status;
-        return result->status;
+        return gbl_bus_dma_refuse_unit(
+            result,
+            time_status == GBL_TIME_STATUS_CYCLE_OVERFLOW
+                ? GBL_DMA_STATUS_TIME_OVERFLOW
+                : time_status == GBL_TIME_STATUS_EVENT_DISPATCH_LIMIT
+                      ? GBL_DMA_STATUS_EVENT_DISPATCH_LIMIT
+                      : GBL_DMA_STATUS_UNIT_REFUSAL,
+            time_status, channel, source_address, destination_address, width,
+            source_sequence, destination_sequence,
+            time_status == GBL_TIME_STATUS_CYCLE_OVERFLOW
+                ? GBL_DMA_REFUSAL_CAUSE_CYCLE_OVERFLOW
+                : GBL_DMA_REFUSAL_CAUSE_TIME);
     }
 
     gbl_machine_commit_time(machine, &unit_preview);

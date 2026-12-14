@@ -95,6 +95,25 @@ static inline const char *gbl_stop_time_status_name(gbl_time_status status)
     return "unknown";
 }
 
+/* Stable refusal-cause names shared by the runner result and the DMA
+ * observation. */
+static inline const char *gbl_stop_dma_refusal_cause_name(
+    gbl_dma_refusal_cause cause)
+{
+    switch (cause) {
+    case GBL_DMA_REFUSAL_CAUSE_NONE: return "none";
+    case GBL_DMA_REFUSAL_CAUSE_DESTINATION_POLICY: return "destination-policy";
+    case GBL_DMA_REFUSAL_CAUSE_SOURCE_INVALID: return "source-invalid";
+    case GBL_DMA_REFUSAL_CAUSE_DESTINATION_INVALID: return "destination-invalid";
+    case GBL_DMA_REFUSAL_CAUSE_SOURCE_QUOTE: return "source-quote";
+    case GBL_DMA_REFUSAL_CAUSE_DESTINATION_QUOTE: return "destination-quote";
+    case GBL_DMA_REFUSAL_CAUSE_STATE: return "state";
+    case GBL_DMA_REFUSAL_CAUSE_TIME: return "time";
+    case GBL_DMA_REFUSAL_CAUSE_CYCLE_OVERFLOW: return "cycle-overflow";
+    }
+    return "unknown";
+}
+
 /* JSON exception vocabulary. This is the runner's underscore spelling that
  * cmake/CheckResult.cmake pins; the Libretro log line keeps its own hyphenated
  * rendering. */

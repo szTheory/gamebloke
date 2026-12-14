@@ -4431,6 +4431,23 @@ static void gbl_dma_project_trigger_observation(
     }
 }
 
+/* Fills the additive refusal diagnosis from the channel for a refusal decided
+ * before the bus transfer. The accepted path never calls it. */
+static void gbl_dma_project_refusal_observation(
+    const gbl_dma_channel_state *channel, uint8_t channel_index,
+    gbl_bus_access_class source_sequence,
+    gbl_bus_access_class destination_sequence, gbl_dma_refusal_cause cause,
+    gbl_dma_step_result *step)
+{
+    step->channel = channel_index;
+    step->source_address = channel->current_source;
+    step->destination_address = channel->current_destination;
+    step->width = (channel->control & UINT16_C(0x0400)) != 0u ? 4u : 2u;
+    step->source_sequence = source_sequence;
+    step->destination_sequence = destination_sequence;
+    step->refusal_cause = cause;
+}
+
 static bool gbl_dma_other_channel_ready(const gbl_machine *machine,
                                        uint8_t excluded_channel)
 {
@@ -5237,6 +5254,15 @@ static gbl_dma_status gbl_machine_dma_step_single(gbl_machine *machine,
             audio_staging_capacity, staged_audio_bytes, capture_end_cycle,
             &step.time_status);
         if (step.status != GBL_DMA_STATUS_OK) {
+            if (step.time_status != GBL_TIME_STATUS_OK) {
+                gbl_dma_project_refusal_observation(
+                    channel, channel_index, GBL_BUS_CLASS_NONSEQUENTIAL,
+                    GBL_BUS_CLASS_NONSEQUENTIAL,
+                    step.time_status == GBL_TIME_STATUS_CYCLE_OVERFLOW
+                        ? GBL_DMA_REFUSAL_CAUSE_CYCLE_OVERFLOW
+                        : GBL_DMA_REFUSAL_CAUSE_TIME,
+                    &step);
+            }
             *result = step;
             return step.status;
         }
@@ -5245,6 +5271,13 @@ static gbl_dma_status gbl_machine_dma_step_single(gbl_machine *machine,
         if (time_status != GBL_TIME_STATUS_OK) {
             step.status = gbl_dma_status_from_time(time_status);
             step.time_status = time_status;
+            gbl_dma_project_refusal_observation(
+                channel, channel_index, GBL_BUS_CLASS_NONSEQUENTIAL,
+                GBL_BUS_CLASS_NONSEQUENTIAL,
+                time_status == GBL_TIME_STATUS_CYCLE_OVERFLOW
+                    ? GBL_DMA_REFUSAL_CAUSE_CYCLE_OVERFLOW
+                    : GBL_DMA_REFUSAL_CAUSE_TIME,
+                &step);
             *result = step;
             return step.status;
         }
@@ -5267,6 +5300,9 @@ static gbl_dma_status gbl_machine_dma_step_single(gbl_machine *machine,
     }
     if (!channel->active || !channel->startup_complete) {
         step.status = GBL_DMA_STATUS_UNIT_REFUSAL;
+        gbl_dma_project_refusal_observation(
+            channel, channel_index, GBL_BUS_CLASS_NONSEQUENTIAL,
+            GBL_BUS_CLASS_NONSEQUENTIAL, GBL_DMA_REFUSAL_CAUSE_STATE, &step);
         *result = step;
         return step.status;
     }
@@ -5277,6 +5313,9 @@ static gbl_dma_status gbl_machine_dma_step_single(gbl_machine *machine,
            ((channel->control >> 12u) & 3u) != 0u) &&
          channel->generation == UINT64_MAX)) {
         step.status = GBL_DMA_STATUS_UNIT_REFUSAL;
+        gbl_dma_project_refusal_observation(
+            channel, channel_index, GBL_BUS_CLASS_NONSEQUENTIAL,
+            GBL_BUS_CLASS_NONSEQUENTIAL, GBL_DMA_REFUSAL_CAUSE_STATE, &step);
         *result = step;
         return step.status;
     }
@@ -5301,14 +5340,34 @@ static gbl_dma_status gbl_machine_dma_step_single(gbl_machine *machine,
         if (!gbl_bus_quote(machine, channel->current_source,
                            GBL_BUS_DIRECTION_READ, width,
                            audio_source_sequence, GBL_BUS_ROLE_DATA,
-                           &audio_source_cost) ||
-            !gbl_bus_quote(machine, channel->current_destination,
+                           &audio_source_cost)) {
+            step.status = GBL_DMA_STATUS_UNIT_REFUSAL;
+            gbl_dma_project_refusal_observation(
+                channel, channel_index, audio_source_sequence,
+                audio_destination_sequence, GBL_DMA_REFUSAL_CAUSE_SOURCE_QUOTE,
+                &step);
+            *result = step;
+            return step.status;
+        }
+        if (!gbl_bus_quote(machine, channel->current_destination,
                            GBL_BUS_DIRECTION_WRITE, width,
                            audio_destination_sequence, GBL_BUS_ROLE_DATA,
-                           &audio_destination_cost) ||
-            audio_source_cost.cycles >
-                UINT64_MAX - audio_destination_cost.cycles) {
+                           &audio_destination_cost)) {
             step.status = GBL_DMA_STATUS_UNIT_REFUSAL;
+            gbl_dma_project_refusal_observation(
+                channel, channel_index, audio_source_sequence,
+                audio_destination_sequence,
+                GBL_DMA_REFUSAL_CAUSE_DESTINATION_QUOTE, &step);
+            *result = step;
+            return step.status;
+        }
+        if (audio_source_cost.cycles >
+            UINT64_MAX - audio_destination_cost.cycles) {
+            step.status = GBL_DMA_STATUS_UNIT_REFUSAL;
+            gbl_dma_project_refusal_observation(
+                channel, channel_index, audio_source_sequence,
+                audio_destination_sequence,
+                GBL_DMA_REFUSAL_CAUSE_CYCLE_OVERFLOW, &step);
             *result = step;
             return step.status;
         }
@@ -5324,6 +5383,15 @@ static gbl_dma_status gbl_machine_dma_step_single(gbl_machine *machine,
             audio_staging_capacity, staged_audio_bytes, capture_end_cycle,
             &step.time_status);
         if (step.status != GBL_DMA_STATUS_OK) {
+            if (step.time_status != GBL_TIME_STATUS_OK) {
+                gbl_dma_project_refusal_observation(
+                    channel, channel_index, audio_source_sequence,
+                    audio_destination_sequence,
+                    step.time_status == GBL_TIME_STATUS_CYCLE_OVERFLOW
+                        ? GBL_DMA_REFUSAL_CAUSE_CYCLE_OVERFLOW
+                        : GBL_DMA_REFUSAL_CAUSE_TIME,
+                    &step);
+            }
             *result = step;
             return step.status;
         }
@@ -5565,6 +5633,7 @@ gbl_dma_status gbl_machine_dma_step_observed_audio(
                     capture_end_cycle)) {
                 status = GBL_DMA_STATUS_UNIT_REFUSAL;
                 step.time_status = GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT;
+                step.refusal_cause = GBL_DMA_REFUSAL_CAUSE_TIME;
             }
         }
         if (status == GBL_DMA_STATUS_OK) {
@@ -5607,6 +5676,7 @@ gbl_dma_status gbl_machine_dma_step_observed_audio(
                 capture_end_cycle)) {
             status = GBL_DMA_STATUS_UNIT_REFUSAL;
             step.time_status = GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT;
+            step.refusal_cause = GBL_DMA_REFUSAL_CAUSE_TIME;
         } else {
             gbl_machine_dma_audio_publish(
                 capture, audio_staging, staged_audio_bytes,

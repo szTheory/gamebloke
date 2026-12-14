@@ -1755,6 +1755,10 @@ static void gbl_runner_phase8_observe(gbl_runner_result *result,
     observation->pending_input_events =
         machine->input_event_count - machine->input_event_cursor;
     observation->wait_cycles = result->wait_cycles;
+    result->phase9.has_dma_refusal = run_result->has_dma_refusal;
+    if (run_result->has_dma_refusal) {
+        result->phase9.dma_refusal = run_result->dma_refusal;
+    }
 }
 
 static void gbl_runner_phase9_observe(gbl_runner_result *result,

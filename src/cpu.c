@@ -6726,6 +6726,15 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                             : dma_step.time_status != GBL_TIME_STATUS_OK
                                 ? dma_step.time_status
                                 : gbl_cpu_dma_refusal_status(dma_status);
+                    run_result.has_dma_refusal = true;
+                    run_result.dma_refusal =
+                        (gbl_dma_refusal_observation){
+                            dma_step.channel, dma_step.source_address,
+                            dma_step.destination_address, dma_step.width,
+                            dma_step.source_sequence,
+                            dma_step.destination_sequence,
+                            dma_step.refusal_cause
+                        };
                     gbl_cpu_release_dma_observations(
                         machine, dma_observations, dma_observation_bytes);
                     break;
