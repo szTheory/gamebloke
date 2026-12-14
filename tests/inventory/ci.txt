@@ -944,6 +944,7 @@ diagnostics.dependency.controls control,diagnostics
 diagnostics.execute diagnostics,integration skip-ok
 diagnostics.execution_set diagnostics,gate,integration skip-ok
 dma.arbitration core,dma,unit
+dma.control-attribution core,dma,gate,integration
 dma.controls core,dma,unit
 dma.destinations core,dma,gate,integration
 dma.events core,dma,unit

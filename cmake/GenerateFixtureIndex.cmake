@@ -127,6 +127,13 @@ if(DEFINED GBL_CONTROL_DMA_SOUND_GAP_REFUSAL_IMAGE AND
   get_filename_component(GBL_CONTROL_DMA_SOUND_GAP_REFUSAL_IMAGE
     "${GBL_CONTROL_DMA_SOUND_GAP_REFUSAL_IMAGE}" ABSOLUTE)
 endif()
+set(dma_source_control_refusal_control_supplied FALSE)
+if(DEFINED GBL_CONTROL_DMA_SOURCE_CONTROL_REFUSAL_IMAGE AND
+    NOT "${GBL_CONTROL_DMA_SOURCE_CONTROL_REFUSAL_IMAGE}" STREQUAL "")
+  set(dma_source_control_refusal_control_supplied TRUE)
+  get_filename_component(GBL_CONTROL_DMA_SOURCE_CONTROL_REFUSAL_IMAGE
+    "${GBL_CONTROL_DMA_SOURCE_CONTROL_REFUSAL_IMAGE}" ABSOLUTE)
+endif()
 if(timer0_control_pass_supplied)
   if(NOT DEFINED GBL_CONTROL_TIMER0_GENERATOR_COMPILER OR
       "${GBL_CONTROL_TIMER0_GENERATOR_COMPILER}" STREQUAL "")
@@ -296,6 +303,9 @@ if(NOT DEFINED GBL_CONTROL_MANIFEST OR "${GBL_CONTROL_MANIFEST}" STREQUAL "")
   if(dma_sound_gap_refusal_control_supplied)
     list(APPEND control_ids synthetic-control-dma-sound-gap-refusal)
   endif()
+  if(dma_source_control_refusal_control_supplied)
+    list(APPEND control_ids synthetic-control-dma-source-control-refusal)
+  endif()
   foreach(control_id IN LISTS control_ids)
     set(control_channel_member "")
     set(control_license
@@ -418,6 +428,11 @@ if(NOT DEFINED GBL_CONTROL_MANIFEST OR "${GBL_CONTROL_MANIFEST}" STREQUAL "")
       set(control_image "${GBL_CONTROL_DMA_SOUND_GAP_REFUSAL_IMAGE}")
       set(control_source_path
         "generated/fixtures/owned-dma-sound-gap-refusal.gba")
+      set(control_bios "none")
+    elseif(control_id STREQUAL "synthetic-control-dma-source-control-refusal")
+      set(control_image "${GBL_CONTROL_DMA_SOURCE_CONTROL_REFUSAL_IMAGE}")
+      set(control_source_path
+        "generated/fixtures/owned-dma-source-control-refusal.gba")
       set(control_bios "none")
     else()
       set(control_image "${GBL_CONTROL_ZERO_CASE_IMAGE}")
@@ -632,6 +647,10 @@ endif()
 if(dma_sound_gap_refusal_control_supplied)
   list(APPEND control_checks
     "synthetic-control-dma-sound-gap-refusal|${GBL_CONTROL_DMA_SOUND_GAP_REFUSAL_IMAGE}")
+endif()
+if(dma_source_control_refusal_control_supplied)
+  list(APPEND control_checks
+    "synthetic-control-dma-source-control-refusal|${GBL_CONTROL_DMA_SOURCE_CONTROL_REFUSAL_IMAGE}")
 endif()
 if(DEFINED GBL_CONTROL_REGISTER_ARM_ZERO_IMAGE AND
     NOT "${GBL_CONTROL_REGISTER_ARM_ZERO_IMAGE}" STREQUAL "")

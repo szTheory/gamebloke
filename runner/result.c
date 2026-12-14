@@ -1904,6 +1904,20 @@ bool gbl_runner_write_json(FILE *output, const gbl_runner_result *result)
             return false;
         }
     }
+    if (result->has_time_refusal_operation) {
+        const gbl_time_operation *operation = &result->time_refusal_operation;
+
+        if (fprintf(output,
+                    ",\"time_operation\":{\"model\":"
+                    "\"gamebloke-time-refusal-1\",\"kind\":\"%s\","
+                    "\"address\":\"0x%08" PRIx32 "\",\"width\":%u,"
+                    "\"value\":\"0x%08" PRIx32 "\"}",
+                    gbl_stop_time_operation_kind_name(operation->kind),
+                    operation->address, (unsigned int)operation->width,
+                    operation->value) < 0) {
+            return false;
+        }
+    }
     if (fputs(",\"refusal\":", output) == EOF) return false;
     if (result->has_refusal) {
         if (fputs("{\"code\":", output) == EOF ||

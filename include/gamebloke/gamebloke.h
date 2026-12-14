@@ -958,6 +958,11 @@ typedef struct gbl_run_result {
      * run. Completed units never populate it. */
     bool has_dma_refusal;
     gbl_dma_refusal_observation dma_refusal;
+    /* Additive refusal detail; set only when advancing one time operation
+     * refused the CPU unit with an invalid-argument time status. It names the
+     * refused operation and is left clear for every other result. */
+    bool has_time_refusal_operation;
+    gbl_time_operation time_refusal_operation;
 } gbl_run_result;
 
 typedef struct gbl_machine {

@@ -95,6 +95,18 @@ static inline const char *gbl_stop_time_status_name(gbl_time_status status)
     return "unknown";
 }
 
+/* Stable time-operation kind names for a refused operation. */
+static inline const char *gbl_stop_time_operation_kind_name(
+    gbl_time_operation_kind kind)
+{
+    switch (kind) {
+    case GBL_TIME_OPERATION_INTERNAL: return "internal";
+    case GBL_TIME_OPERATION_BUS_READ: return "bus-read";
+    case GBL_TIME_OPERATION_BUS_WRITE: return "bus-write";
+    }
+    return "unknown";
+}
+
 /* Stable refusal-cause names shared by the runner result and the DMA
  * observation. */
 static inline const char *gbl_stop_dma_refusal_cause_name(
