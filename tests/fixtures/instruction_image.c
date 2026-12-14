@@ -843,6 +843,44 @@ static bool make_dma_unit_refusal_image(uint8_t image[IMAGE_SIZE])
     return arm_finish(&builder);
 }
 
+/* ARM-only owned fixtures: program DMA0 for an immediate 16-bit transfer from
+ * EWRAM to a caller-supplied destination that the destination policy refuses.
+ * The transfer guard refuses the unit and the runner stops on the named
+ * dma-unit-refusal status. No mailbox is needed: the refusal is terminal. */
+static bool make_dma_destination_refusal_image(uint8_t image[IMAGE_SIZE],
+                                               uint32_t destination_address,
+                                               uint32_t control)
+{
+    arm_image_builder builder = { 0 };
+    const uint32_t dma_base = UINT32_C(0x040000B0);
+    const uint32_t source_address = UINT32_C(0x02000000);
+    const uint32_t count = UINT32_C(1);
+
+    memset(image, 0, IMAGE_SIZE);
+    put_direct_start_branch(image);
+    /* Redirect the entry branch to the DMA program after the header. */
+    put_u32(image, ARM_ENTRY_OFFSET,
+            UINT32_C(0xEA000000) |
+                ((uint32_t)((DMA_UNIT_REFUSAL_CODE_OFFSET - 8u) / 4u)));
+
+    builder.image = image;
+    builder.cursor = DMA_UNIT_REFUSAL_CODE_OFFSET;
+    builder.capacity = IMAGE_SIZE;
+    builder.okay = true;
+
+    arm_load_literal(&builder, 0u, dma_base, ARM_CONDITION_AL);
+    arm_load_literal(&builder, 1u, source_address, ARM_CONDITION_AL);
+    arm_load_literal(&builder, 2u, destination_address, ARM_CONDITION_AL);
+    arm_load_literal(&builder, 3u, count, ARM_CONDITION_AL);
+    arm_load_literal(&builder, 4u, control, ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xE5801000)); /* STR r1, [r0] DMA0SAD */
+    arm_emit(&builder, UINT32_C(0xE5802004)); /* STR r2, [r0, #4] DMA0DAD */
+    arm_emit(&builder, UINT32_C(0xE5803008)); /* STR r3, [r0, #8] DMA0CNT_L */
+    arm_emit(&builder, UINT32_C(0xE1C040BA)); /* STRH r4, [r0, #0xA] CNT_H */
+    arm_emit(&builder, UINT32_C(0xEAFFFFFE)); /* B . (bounded after refusal) */
+    return arm_finish(&builder);
+}
+
 /* ARM-only owned fixtures: program DMA0 for one immediate transfer from EWRAM
  * to an allowed I/O destination, then branch to a five-word PASS mailbox. The
  * destination guard admits the write, the DMA unit completes, and the guest
@@ -1044,6 +1082,15 @@ static bool generate_all(const char *directory, bool include_local_timer0,
         return false;
     }
     okay = write_image(directory, "owned-dma-unit-refusal.gba", image) && okay;
+
+    if (!make_dma_destination_refusal_image(image, UINT32_C(0x04000130),
+                                            UINT32_C(0x8000))) {
+        fputs("instruction-image: could not assemble DMA keypad-refusal guest\n",
+              stderr);
+        return false;
+    }
+    okay = write_image(directory, "owned-dma-keypad-refusal.gba", image) &&
+           okay;
 
     if (!make_dma_bg_scroll_image(image)) {
         fputs("instruction-image: could not assemble DMA BG-scroll guest\n",
