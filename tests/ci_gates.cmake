@@ -154,6 +154,21 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase61.title-matrix.unit PROPERTIES TIMEOUT 60)
 
+  # The Phase 61 close-out gate reads the tracked 61-CLOSE-OUT.md, the v16.0
+  # milestone audit, MILESTONES.md, the archived layout and the pinned
+  # profiles/agb.json bytes, and needs no build tree. It requires a passed audit
+  # with 17/17 requirements and 6/6 phases, the exact evidence ceiling, the
+  # observed owner-session and matrix statuses, and a complete archive, and it
+  # rejects an overclaim, a private path, a non-profile digest, and an open
+  # owner gate, so a .planning/-only pull request still runs it; the `records`
+  # label keeps the hygiene preset selecting it.
+  gbl_add_test(
+    NAME gates.phase61.close-out.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase61_close_out
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase61.close-out.unit PROPERTIES TIMEOUT 60)
+
   # The Phase 58 local/private replay record gate reads the tracked 58-REPLAY.md
   # and needs no build tree. It shares this ci+hygiene block so a .planning/-only
   # pull request still runs it; the `records` label keeps the hygiene preset
