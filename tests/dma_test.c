@@ -4504,9 +4504,15 @@ static bool dma_ppu_overflow_refusal_is_atomic(void)
                     GBL_DMA_STATUS_TIME_OVERFLOW &&
                 refused_step.status == GBL_DMA_STATUS_TIME_OVERFLOW &&
                 !refused_step.unit_completed &&
-                refused_step.source_address == 0u &&
-                refused_step.destination_address == 0u &&
-                refused_step.value == 0u && refused_step.width == 0u &&
+                refused_step.channel == 0u &&
+                refused_step.source_address == UINT32_C(0x03000020) &&
+                refused_step.destination_address == UINT32_C(0x060001E0) &&
+                refused_step.value == 0u && refused_step.width == 2u &&
+                refused_step.source_sequence == GBL_BUS_CLASS_NONSEQUENTIAL &&
+                refused_step.destination_sequence ==
+                    GBL_BUS_CLASS_NONSEQUENTIAL &&
+                refused_step.refusal_cause ==
+                    GBL_DMA_REFUSAL_CAUSE_CYCLE_OVERFLOW &&
                 refused_step.source_cycles == 0u &&
                 refused_step.destination_cycles == 0u &&
                 gbl_test_canonical_equal(before, refused) &&
