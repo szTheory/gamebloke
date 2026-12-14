@@ -684,6 +684,20 @@ RETRO_API void retro_run(void)
                     stop_record.pc, stop_record.opcode,
                     (unsigned int)stop_record.width, result.cycles,
                     gbl_stop_time_status_name(result.time_refusal_status));
+                /* A second line: the stop line has little room left in the
+                 * message buffer. */
+                if (result.has_time_refusal_operation) {
+                    const gbl_time_operation *operation =
+                        &result.time_refusal_operation;
+
+                    gbl_retro_message(RETRO_LOG_ERROR,
+                        "Gamebloke time operation (kind=%s address=0x%08" PRIX32
+                        " width=%u value=0x%08" PRIX32 " time_refusal=%s).",
+                        gbl_stop_time_operation_kind_name(operation->kind),
+                        operation->address, (unsigned)operation->width,
+                        operation->value,
+                        gbl_stop_time_status_name(result.time_refusal_status));
+                }
                 if (stop_record.last_exception.kind != GBL_EXCEPTION_NONE) {
                     gbl_retro_message(RETRO_LOG_ERROR,
                         "Gamebloke last exception (kind=%s current=0x%08" PRIX32

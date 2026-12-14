@@ -3,6 +3,8 @@ cmake_minimum_required(VERSION 3.25)
 # stop.attribution: proves the named-stop taxonomy with owned content.
 #   1. The owned DMA-to-refused-I/O ROM stops on dma-unit-refusal end to end.
 #   2. The adapter stop line and phase8.stop agree on the owned SWI fixture.
+#      The adapter names the refused time operation on the owned source-control
+#      refusal guest and logs no such line on the SWI stop.
 #   3. Five host fixtures name the statuses a bounded guest cannot reach.
 #   4. Every one of the six sub-reasons passes CheckResult unmutated, and every
 #      collapse to cpu-time-refused is rejected with bad-phase8-stop-collapse.
@@ -23,6 +25,7 @@ set(fixtures "${BIN}/generated/fixtures")
 set(profile "${SRC}/profiles/agb-hle.json")
 set(dma_rom "${fixtures}/owned-dma-unit-refusal.gba")
 set(swi_rom "${fixtures}/owned-arm-swi.gba")
+set(control_refusal_rom "${fixtures}/owned-dma-source-control-refusal.gba")
 set(control_manifest "${BIN}/generated/control/manifest.json")
 set(gate_dir "${BIN}/stop-attribution-gate")
 
@@ -235,6 +238,36 @@ if(DEFINED CONSUMER AND NOT "${CONSUMER}" STREQUAL "" AND
       "width=${adapter_width} swi=${adapter_swi}; "
       "runner kind=${runner_kind} pc=${runner_pc} opcode=${runner_opcode} "
       "width=${runner_width} swi=${runner_swi}")
+  endif()
+
+  string(FIND "${adapter_output}${adapter_error}" "Gamebloke time operation"
+    swi_operation_offset)
+  if(NOT swi_operation_offset EQUAL -1)
+    message(FATAL_ERROR
+      "stop-attribution: adapter named a time operation on the SWI stop")
+  endif()
+
+  if(NOT EXISTS "${control_refusal_rom}" OR
+      IS_DIRECTORY "${control_refusal_rom}")
+    message(FATAL_ERROR
+      "stop-attribution: source-control refusal fixture is missing")
+  endif()
+  execute_process(
+    COMMAND "${CONSUMER}" stop-record "${MODULE}" "${control_refusal_rom}"
+    RESULT_VARIABLE refusal_result
+    OUTPUT_VARIABLE refusal_output
+    ERROR_VARIABLE refusal_error)
+  if(NOT "${refusal_result}" STREQUAL "0")
+    message(FATAL_ERROR
+      "stop-attribution: refusal stop-record exit ${refusal_result}; stderr=${refusal_error}")
+  endif()
+  set(expected_operation
+    "Gamebloke time operation (kind=bus-write address=0x040000B8 width=4 value=0xA7800001 time_refusal=invalid-argument).")
+  string(REGEX MATCH "libretro-time-operation: ([^\n]*)" operation_match
+    "${refusal_output}")
+  if(operation_match STREQUAL "" OR
+      NOT "${CMAKE_MATCH_1}" STREQUAL "${expected_operation}")
+    message(FATAL_ERROR "stop-attribution: adapter did not name the time operation")
   endif()
 endif()
 
