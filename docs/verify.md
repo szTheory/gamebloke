@@ -541,13 +541,14 @@ The CI `hygiene` job is the enforcing gate; the hook only saves a round trip.
 ## CI shape
 
 `.github/workflows/ci.yml` defines `changes`, `hygiene`, `title`, `build`
-(ubuntu-26.04 GNU and macos-26 AppleClang), `asan`, `diagnostics`
-(ARM and Thumb groups on both hosts; the darwin rows run on `macos-15` to keep
-the scarce `macos-26` capacity for the native build), and `CI required`. The
-ruleset requires only `CI required`, which judges every other job. A pull request
-or a push to `main` whose every changed path is under `.planning/` skips `build`,
-`asan`, and `diagnostics`; any other push to `main` runs everything. There is no
-trigger-level path filter, so the required check is never left pending.
+(ubuntu-26.04 GNU and macos-15 AppleClang), `asan`, `diagnostics`
+(ARM and Thumb groups on both hosts; every macOS row runs on `macos-15`, the
+available arm64 image, instead of the scarce `macos-26` pool), and `CI required`.
+The ruleset requires only `CI required`, which judges every other job. A pull
+request or a push to `main` whose every changed path is under `.planning/` skips
+`build`, `asan`, and `diagnostics`; any other push to `main` runs everything.
+There is no trigger-level path filter, so the required check is never left
+pending.
 
 ## Original ARMv4T diagnostics
 

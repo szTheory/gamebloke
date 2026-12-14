@@ -127,7 +127,7 @@ jobs:
             cc: gcc
             id: GNU
             minutes: 12
-          - runner: macos-26
+          - runner: macos-15
             cc: cc
             id: AppleClang
             minutes: 14
