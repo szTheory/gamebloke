@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -46,36 +47,57 @@ def drop_line(text: str, prefix: str) -> str:
     return "\n".join(kept)
 
 
+def set_field(text: str, key: str, value: str) -> str:
+    """Replace one flat frontmatter field's value in memory.
+
+    The owner session moved from the unfilled `blocking-human` template to an
+    observed record, so the tests must not depend on the tracked status or on a
+    placeholder being present. Every fixture below is derived from the real
+    record this way and never writes back to it.
+    """
+    pattern = re.compile(r"^" + re.escape(key) + r": .*$", re.MULTILINE)
+    out, count = pattern.subn(key + ": " + value, text, count=1)
+    assert count == 1, key
+    return out
+
+
 def observed_fixture() -> str:
     """A complete observed record built only in memory from synthetic values.
 
     Its values never enter the tracked record; they exist to prove the gate can
     accept an owner-filled shape without pinning any real observation.
     """
-    text = edit(real(), "status: blocking-human", "status: observed")
-    for old, new in (
-        ("host: <owner fills>", "host: fixture-deck"),
-        ("retroarch_version: <owner fills>", "retroarch_version: fixture-retroarch"),
-        ("core_version: <owner fills>", "core_version: fixture-core"),
-        ("frame_observation: <owner fills>", "frame_observation: not-captured"),
-        ("input_response: <owner fills>", "input_response: fixture-input-response"),
-        ("save_evidence: <owner fills>", "save_evidence: fixture-empty"),
-        ("presentation: <owner fills>", "presentation: observed-by-owner"),
+    text = set_field(real(), "status", "observed")
+    for key, value in (
+        ("host", "fixture-deck"),
+        ("retroarch_version", "fixture-retroarch"),
+        ("core_version", "fixture-core"),
+        ("frame_observation", "not-captured"),
+        ("input_response", "fixture-input-response"),
+        ("save_evidence", "fixture-empty"),
+        ("presentation", "observed-by-owner"),
     ):
-        text = edit(text, old, new)
+        text = set_field(text, key, value)
+    return text
+
+
+def observed_with_placeholders() -> str:
+    """An observed record whose owner fields all remain placeholders."""
+    text = set_field(real(), "status", "observed")
+    for key in owner.OWNER_FIELDS:
+        text = set_field(text, key, "<owner fills>")
     return text
 
 
 class OwnerRecordTests(unittest.TestCase):
-    def test_real_unfilled_template_passes(self) -> None:
+    def test_real_record_passes(self) -> None:
         self.assertEqual(owner.check_record(real()), [])
 
     def test_complete_observed_fixture_passes(self) -> None:
         self.assertEqual(owner.check_record(observed_fixture()), [])
 
     def test_observed_with_any_placeholder_is_reported(self) -> None:
-        text = edit(real(), "status: blocking-human", "status: observed")
-        findings = owner.check_record(text)
+        findings = owner.check_record(observed_with_placeholders())
         self.assertTrue(any("observed record leaves" in finding
                             for finding in findings))
         for key in owner.OWNER_FIELDS:
@@ -112,19 +134,17 @@ class OwnerRecordTests(unittest.TestCase):
         self.assertTrue(any("profile_version" in finding for finding in findings))
 
     def test_disallowed_status_is_reported(self) -> None:
-        text = edit(real(), "status: blocking-human", "status: complete")
+        text = set_field(real(), "status", "complete")
         findings = owner.check_record(text)
         self.assertTrue(any("status is" in finding for finding in findings))
 
     def test_disallowed_presentation_is_reported(self) -> None:
-        text = edit(real(), "presentation: <owner fills>",
-                    "presentation: playable")
+        text = set_field(real(), "presentation", "playable")
         findings = owner.check_record(text)
         self.assertTrue(any("presentation is" in finding for finding in findings))
 
     def test_disallowed_frame_observation_is_reported(self) -> None:
-        text = edit(real(), "frame_observation: <owner fills>",
-                    "frame_observation: captured")
+        text = set_field(real(), "frame_observation", "captured")
         findings = owner.check_record(text)
         self.assertTrue(any("frame_observation is" in finding
                             for finding in findings))
