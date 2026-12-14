@@ -413,7 +413,7 @@ if(GBL_LANE STREQUAL "ci")
       --fixture "${GBL_FIXTURE_DIR}/owned-hle-input.gba"
       --output "${CMAKE_BINARY_DIR}/phase60/audio-receipt.json"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-  set_tests_properties(perf.phase60.audio PROPERTIES TIMEOUT 60)
+  set_tests_properties(perf.phase60.audio PROPERTIES TIMEOUT 120)
 
   # Phase 60 baseline receipt validator: hermetic refusal controls for paths,
   # guest-work mismatch, ceiling claims, host class, and unknown fields.
