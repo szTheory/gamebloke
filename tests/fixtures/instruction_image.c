@@ -1242,6 +1242,24 @@ static bool generate_all(const char *directory, bool include_local_timer0,
     okay = write_image(directory, "owned-dma-source-control-refusal.gba",
                        image) && okay;
 
+    /* HBlank window style: repeat, 32-bit, destination increment/reload. */
+    if (!make_dma_stmia_image(image, UINT32_C(0xA6600001))) {
+        fputs("instruction-image: could not assemble DMA HBlank-reload guest\n",
+              stderr);
+        return false;
+    }
+    okay = write_image(directory, "owned-dma-hblank-reload.gba", image) &&
+           okay;
+
+    /* Increment-mode twin: the reload check must report a FAIL mailbox. */
+    if (!make_dma_stmia_image(image, UINT32_C(0xA6000001))) {
+        fputs("instruction-image: could not assemble DMA HBlank-increment guest\n",
+              stderr);
+        return false;
+    }
+    okay = write_image(directory, "owned-dma-hblank-increment.gba", image) &&
+           okay;
+
     /* Owned input-proof guests: the enabled image draws the sampled key state,
      * the disabled control writes the raw key but always draws neutral. Both
      * record the System-mode boot stack pointer once for the HLE proof. */

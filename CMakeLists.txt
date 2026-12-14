@@ -423,6 +423,8 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
       owned-dma-control-refusal.gba
       owned-dma-sound-gap-refusal.gba
       owned-dma-source-control-refusal.gba
+      owned-dma-hblank-reload.gba
+      owned-dma-hblank-increment.gba
       owned-hle-input.gba
       owned-hle-input-disabled.gba
       owned-hle-frame-stop.gba
@@ -625,6 +627,8 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
         "-DGBL_CONTROL_DMA_CONTROL_REFUSAL_IMAGE=${GBL_FIXTURE_DIR}/owned-dma-control-refusal.gba"
         "-DGBL_CONTROL_DMA_SOUND_GAP_REFUSAL_IMAGE=${GBL_FIXTURE_DIR}/owned-dma-sound-gap-refusal.gba"
         "-DGBL_CONTROL_DMA_SOURCE_CONTROL_REFUSAL_IMAGE=${GBL_FIXTURE_DIR}/owned-dma-source-control-refusal.gba"
+        "-DGBL_CONTROL_DMA_HBLANK_RELOAD_IMAGE=${GBL_FIXTURE_DIR}/owned-dma-hblank-reload.gba"
+        "-DGBL_CONTROL_DMA_HBLANK_INCREMENT_IMAGE=${GBL_FIXTURE_DIR}/owned-dma-hblank-increment.gba"
         "-DGBL_CONTROL_FAIL_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-fail.gba"
         "-DGBL_CONTROL_SKIP_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-pass.gba"
         "-DGBL_CONTROL_ZERO_CASE_IMAGE=${GBL_FIXTURE_DIR}/owned-arm-pass-zero-case.gba"
