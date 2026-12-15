@@ -78,6 +78,9 @@ typedef struct frontend_state {
     retro_log_printf_t log;
     bool allow_pixel_format;
     bool offer_log_interface;
+    bool progress_option;
+    unsigned progress_lines;
+    unsigned no_start_lines;
     unsigned format_negotiations;
     uint16_t buttons;
     unsigned polls;
@@ -157,6 +160,14 @@ static void test_log(enum retro_log_level level, const char *format, ...)
     va_start(arguments, format);
     (void)vsnprintf(message, sizeof(message), format, arguments);
     va_end(arguments);
+    if (strncmp(message, "Gamebloke progress:", 19) == 0) {
+        ++frontend.progress_lines;
+        if (strstr(message, "class=null reason=no-start scope=within-bound"
+                            " window_frames=0 ") != NULL &&
+            strlen(message) < 254u) {
+            ++frontend.no_start_lines;
+        }
+    }
     if (strstr(message, "Gamebloke marker video-delivery") != NULL) {
         ++frontend.delivery_markers;
         if (frontend.inside_video_callback) {
@@ -321,6 +332,11 @@ static bool test_environment(unsigned command, void *data)
         if (stop_record_no_hle && variable != NULL &&
             strcmp(variable->key, "gamebloke_hle") == 0) {
             variable->value = "none";
+            return true;
+        }
+        if (frontend.progress_option && variable != NULL &&
+            strcmp(variable->key, "gamebloke_progress") == 0) {
+            variable->value = "enabled";
             return true;
         }
         return false;
@@ -1731,6 +1747,50 @@ static bool run_stop_message(core_api *api, const char *directory)
         api->deinit();
         return false;
     }
+    /* RetroArch calls retro_set_environment again after load, and that late
+     * call refuses the log interface and format queries. The earlier handles
+     * must survive: a named stop and a progress run still reach the log. */
+    frontend.offer_log_interface = false;
+    frontend.allow_pixel_format = false;
+    frontend.progress_option = true;
+    frontend.progress_lines = 0u;
+    api->set_environment(test_environment);
+    if (!run_stop_message_case(api, directory, &cases[0])) {
+        fputs("libretro-test: late environment call lost the log handle or "
+              "pixel format\n", stderr);
+        api->deinit();
+        return false;
+    }
+    if (frontend.progress_lines == 0u) {
+        fputs("libretro-test: late environment call lost progress lines\n",
+              stderr);
+        api->deinit();
+        return false;
+    }
+    printf("PASS libretro.frontend.late-environment stop_logged=yes "
+           "progress_lines=%u\n", frontend.progress_lines);
+    /* Enabled, but no Start press and no stop: exactly one no-start line at
+     * unload. Disabled: nothing. */
+    frontend.progress_lines = 0u;
+    frontend.no_start_lines = 0u;
+    if (!run_stop_message_control(api, directory, "owned-arm-loop.gba") ||
+        frontend.progress_lines != 1u || frontend.no_start_lines != 1u) {
+        fprintf(stderr, "libretro-test: no-start report lines=%u match=%u,"
+                " expected one\n", frontend.progress_lines,
+                frontend.no_start_lines);
+        api->deinit();
+        return false;
+    }
+    frontend.progress_option = false;
+    frontend.progress_lines = 0u;
+    if (!run_stop_message_control(api, directory, "owned-arm-loop.gba") ||
+        frontend.progress_lines != 0u) {
+        fputs("libretro-test: disabled option still wrote progress lines\n",
+              stderr);
+        api->deinit();
+        return false;
+    }
+    printf("PASS libretro.frontend.no-start-report lines=1 disabled=silent\n");
     api->deinit();
     return true;
 }

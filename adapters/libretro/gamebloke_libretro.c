@@ -49,6 +49,7 @@ static bool gbl_retro_audio_capture_failure_reported;
 static bool gbl_retro_progress_enabled;
 static gbl_progress_observer gbl_retro_progress;
 static bool gbl_retro_progress_window_open;
+static bool gbl_retro_progress_window_seen;
 static bool gbl_retro_progress_start_held;
 static bool gbl_retro_progress_stopped;
 static unsigned gbl_retro_progress_reports;
@@ -266,6 +267,7 @@ static void gbl_retro_progress_clear(void)
 {
     gbl_retro_progress_restart();
     gbl_retro_progress_enabled = false;
+    gbl_retro_progress_window_seen = false;
     gbl_retro_progress_start_held = false;
     gbl_retro_progress_reports = 0u;
 }
@@ -370,6 +372,7 @@ static void gbl_retro_progress_input(uint16_t pressed, uint64_t machine_cycle)
         !gbl_retro_progress_stopped) {
         gbl_progress_set_anchor(&gbl_retro_progress, machine_cycle);
         gbl_retro_progress_window_open = true;
+        gbl_retro_progress_window_seen = true;
     }
     gbl_retro_progress_start_held = held;
 }
@@ -397,6 +400,21 @@ static void gbl_retro_progress_close(void)
         gbl_retro_progress_report();
         gbl_retro_progress_window_open = false;
     }
+}
+
+/* At unload only: the option was on but no Start press opened a window and no
+ * stop reported, so say so once rather than leave the log silent. */
+static void gbl_retro_progress_no_start(void)
+{
+    if (!gbl_retro_progress_enabled || gbl_retro_progress_window_seen ||
+        gbl_retro_progress_stopped || gbl_retro_progress_reports != 0u ||
+        gbl_retro_log == NULL) {
+        return;
+    }
+    ++gbl_retro_progress_reports;
+    gbl_retro_progress_line(
+        "Gamebloke progress: class=null reason=no-start scope=within-bound"
+        " window_frames=0 guest_frames=0 guest_cycles=0");
 }
 
 static void gbl_retro_audio_clear(bool new_session)
@@ -627,8 +645,8 @@ RETRO_API void retro_set_environment(retro_environment_t callback)
 
     gbl_retro_can_dupe = false;
     gbl_retro_environment = callback;
-    gbl_retro_log = NULL;
     if (callback == NULL) {
+        gbl_retro_log = NULL;
         gbl_retro_pixel_format_ready = false;
         return;
     }
@@ -637,8 +655,11 @@ RETRO_API void retro_set_environment(retro_environment_t callback)
     if (callback(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log_callback)) {
         gbl_retro_log = log_callback.log;
     }
-    gbl_retro_pixel_format_ready =
-        callback(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &pixel_format);
+    /* RetroArch calls this again after load and refuses both queries then.
+     * A late refusal must not erase what the early call obtained. */
+    if (callback(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &pixel_format)) {
+        gbl_retro_pixel_format_ready = true;
+    }
     if (!gbl_retro_pixel_format_ready) {
         gbl_retro_message(RETRO_LOG_ERROR,
                           "Gamebloke requires frontend XRGB8888 support.");
@@ -1108,6 +1129,7 @@ RETRO_API bool retro_load_game_special(unsigned game_type,
 RETRO_API void retro_unload_game(void)
 {
     gbl_retro_progress_close();
+    if (gbl_retro_loaded) gbl_retro_progress_no_start();
     gbl_retro_machine_destroy();
     gbl_retro_delivery_marker_reported = false;
     gbl_retro_complete_marker_reported = false;
