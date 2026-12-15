@@ -655,6 +655,42 @@ elseif(CASE STREQUAL "dma_sound_trigger")
     "dma_policy.trigger_policy: linked producer declaration or citation row is stale"
     "${p}" "${d}")
 
+  # The HLE-only destination-reload claim is bound to its document row.
+  set(reload_stale_row
+    "destination_reload: linked value, classification or citation row is stale")
+  profile_copy_hle(p drifted_dma_reload_value)
+  doc_copy_hle(d drifted_dma_reload_value)
+  gbl_json_mutate_set("${p}" [=["mode 3 on channel 3 only"]=]
+    dma_policy completion_policy destination_reload value)
+  file(READ "${d}" reload_doc_before)
+  string(REGEX REPLACE
+    "\n\\| dma_policy\\.completion_policy\\.destination_reload [^\n]*" ""
+    reload_doc_after "${reload_doc_before}")
+  if("${reload_doc_after}" STREQUAL "${reload_doc_before}")
+    message(FATAL_ERROR "mutate: no-match: DMA destination reload row")
+  endif()
+  file(WRITE "${d}" "${reload_doc_after}")
+  expect_detail(dma-policy-doc
+    "dma_policy.completion_policy.${reload_stale_row}" "${p}" "${d}")
+
+  profile_copy_hle(p stale_dma_reload_cite)
+  doc_copy_hle(d stale_dma_reload_cite)
+  gbl_json_mutate_set("${p}" [=["unreviewed source"]=]
+    dma_policy completion_policy destination_reload cite)
+  expect_detail(dma-policy-doc
+    "dma_policy.completion_policy.${reload_stale_row}" "${p}" "${d}")
+
+  profile_copy_hle(p escalated_dma_reload_class)
+  doc_copy_hle(d escalated_dma_reload_class)
+  gbl_json_mutate_set("${p}" [=["source-backed"]=]
+    dma_policy completion_policy destination_reload classification)
+  gbl_text_mutate("${d}"
+    "| mode 3 on channels 0-3 | project-selected |"
+    "| mode 3 on channels 0-3 | source-backed |")
+  expect_detail(dma-policy
+    "dma_policy.completion_policy.destination_reload: classification must be project-selected"
+    "${p}" "${d}")
+
   profile_copy(p direct_sound_qualification_escalation)
   gbl_json_mutate_set("${p}" [=["qualified"]=]
     audio_policy direct_sound_hardware_qualification)
@@ -2294,7 +2330,7 @@ elseif(CASE STREQUAL "agb_hle")
   profile_copy_hle(p agb_hle)
   doc_copy_hle(d agb_hle)
   check_command(cmd "${p}" "${d}")
-  gbl_expect_pass(COMMAND ${cmd} REGEX "profile: ok \\(agb v6,")
+  gbl_expect_pass(COMMAND ${cmd} REGEX "profile: ok \\(agb v7,")
 
   # An escaped provider spelling and a nested bios_provider are the same
   # language to the loader and the runner (WR-02). Mutate the text so the
@@ -2305,14 +2341,14 @@ elseif(CASE STREQUAL "agb_hle")
     "\"bios_provider\": \"hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt\""
     "\"bios_provider\": \"hle:\\u0063puset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt\"")
   check_command(escaped_cmd "${p}" "${d}")
-  gbl_expect_pass(COMMAND ${escaped_cmd} REGEX "profile: ok \\(agb v6,")
+  gbl_expect_pass(COMMAND ${escaped_cmd} REGEX "profile: ok \\(agb v7,")
 
   profile_copy_hle(p agb_hle_nested)
   doc_copy_hle(d agb_hle_nested)
   gbl_json_mutate_set("${p}"
     "{\"bios_provider\":\"hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt\"}" nested)
   check_command(nested_cmd "${p}" "${d}")
-  gbl_expect_pass(COMMAND ${nested_cmd} REGEX "profile: ok \\(agb v6,")
+  gbl_expect_pass(COMMAND ${nested_cmd} REGEX "profile: ok \\(agb v7,")
 
 elseif(CASE STREQUAL "bad_hle_service")
   # One mutation per boundary; the required-fields-only path runs the closure

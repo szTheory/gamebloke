@@ -146,6 +146,7 @@ static unsigned guest_stop_notices;
 static bool guest_stop_reason_observed;
 static char captured_stop_line[512];
 static bool captured_stop_line_valid;
+static char captured_time_operation_line[512];
 static unsigned audio_load_notices;
 static can_dupe_reply can_dupe_answer = CAN_DUPE_UNAVAILABLE;
 
@@ -199,6 +200,11 @@ static void test_log(enum retro_log_level level, const char *format, ...)
                 strstr(message, " instruction=0x") != NULL) {
                 guest_stop_reason_observed = true;
             }
+        }
+        if (strncmp(message, "Gamebloke time operation",
+                    strlen("Gamebloke time operation")) == 0) {
+            (void)snprintf(captured_time_operation_line,
+                           sizeof(captured_time_operation_line), "%s", message);
         }
         fprintf(stderr, "libretro-core: %s\n", message);
     }
@@ -1568,6 +1574,7 @@ static void reset_stop_message_observation(void)
     guest_stop_notices = 0u;
     guest_stop_reason_observed = false;
     captured_stop_line[0] = '\0';
+    captured_time_operation_line[0] = '\0';
     captured_stop_line_valid = false;
     frontend.message_notices = 0u;
     frontend.captured_message[0] = '\0';
@@ -1817,6 +1824,7 @@ static int run_tracer(const char *module_path, const char *content_path,
     if (strcmp(mode, "stop-record") == 0) {
         bool stop_record_ok = false;
         captured_stop_line[0] = '\0';
+        captured_time_operation_line[0] = '\0';
         captured_stop_line_valid = false;
         stop_record_no_hle = true;
         frontend.allow_pixel_format = true;
@@ -1835,6 +1843,10 @@ static int run_tracer(const char *module_path, const char *content_path,
         }
         if (captured_stop_line_valid) {
             printf("libretro-stop-record: %s\n", captured_stop_line);
+            if (captured_time_operation_line[0] != '\0') {
+                printf("libretro-time-operation: %s\n",
+                       captured_time_operation_line);
+            }
             stop_record_ok = true;
         } else {
             fputs("libretro-test: stop-record mode observed no guest stop line\n",

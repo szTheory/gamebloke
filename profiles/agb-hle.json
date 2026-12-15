@@ -1,6 +1,6 @@
 {
   "schema": "gamebloke.profile/1",
-  "profile_version": 6,
+  "profile_version": 7,
   "contract_version": 16,
   "id": "agb",
   "machine": "agb",
@@ -4679,7 +4679,7 @@
         "increment",
         "decrement",
         "fixed",
-        "increment-and-reload-channel-3-only"
+        "increment-and-reload-channel-scope-project-selected"
       ],
       "repeat_bit": 9,
       "completion_irq_bit": 14,
@@ -4710,7 +4710,11 @@
     "completion_policy": {
       "one_shot_enable": "cleared on completion",
       "delayed_repeat": "remain armed and reload count",
-      "destination_reload": "channel 3 mode 3 only",
+      "destination_reload": {
+        "value": "mode 3 on channels 0-3",
+        "classification": "project-selected",
+        "cite": "Gamebloke owner decision of 2026-12-14; secondary source: GBATEK, GBA DMA Transfers (https://problemkaputt.de/gbatek-gba-dma-transfers.htm)."
+      },
       "completion_irq": "set the channel IF bit when control bit 14 is enabled",
       "classification": "source-backed",
       "cite": "Nintendo AGB Programming Manual v1.1 Chapter 12 (https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf)"

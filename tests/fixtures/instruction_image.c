@@ -986,6 +986,107 @@ static bool make_dma_unmapped_refusal_image(uint8_t image[IMAGE_SIZE])
     return arm_finish(&builder);
 }
 
+/* ARM and Thumb owned fixtures: the guest seeds four EWRAM words, switches to
+ * Thumb, and programs DMA0 with one STMIA r3!, {r0,r1,r2} whose third word is
+ * the caller-supplied DMA0 control word. Back in ARM state it waits for the
+ * transferred value 0x33 and reports a PASS mailbox only when the destination
+ * word was reloaded (0x03000104 untouched), otherwise a FAIL mailbox. A
+ * refused control word stops the guest on the STMIA before any mailbox. */
+enum {
+    DMA_STMIA_SETUP_OFFSET = 0x80u,
+    DMA_STMIA_PASS_OFFSET = 0xC0u,
+    DMA_STMIA_FAIL_OFFSET = 0x130u,
+    DMA_STMIA_THUMB_OFFSET = 0x1A0u,
+    DMA_STMIA_POOL_OFFSET = 0x1B0u,
+    DMA_STMIA_VERIFY_OFFSET = 0x1C4u,
+    DMA_STMIA_CASE_ID = 0x6301u
+};
+
+static bool make_dma_stmia_image(uint8_t image[IMAGE_SIZE], uint32_t control)
+{
+    arm_image_builder setup = { 0 };
+    arm_image_builder verify = { 0 };
+    const uint32_t thumb_values[5] = {
+        UINT32_C(0x02000000), /* r0: DMA0SAD */
+        UINT32_C(0x03000100), /* r1: DMA0DAD */
+        control,              /* r2: DMA0CNT, count 1 */
+        UINT32_C(0x040000B0), /* r3: DMA0 register base */
+        UINT32_C(0x08000000) + DMA_STMIA_VERIFY_OFFSET /* r4: ARM return */
+    };
+    const size_t wait_label = 0u;
+    const size_t done_label = 1u;
+    const size_t fail_label = 2u;
+    uint32_t index;
+
+    memset(image, 0, IMAGE_SIZE);
+    put_direct_start_branch(image);
+    put_u32(image, ARM_ENTRY_OFFSET,
+            UINT32_C(0xEA000000) |
+                ((uint32_t)((DMA_STMIA_SETUP_OFFSET - 8u) / 4u)));
+
+    setup.image = image;
+    setup.cursor = DMA_STMIA_SETUP_OFFSET;
+    setup.capacity = DMA_STMIA_PASS_OFFSET;
+    setup.okay = true;
+    arm_load_literal(&setup, 0u, UINT32_C(0x02000000), ARM_CONDITION_AL);
+    for (index = 0u; index < 4u; ++index) {
+        arm_emit(&setup, UINT32_C(0xE3A01000) |
+                             (UINT32_C(0x11) * (index + 1u))); /* MOV r1 */
+        arm_emit(&setup, UINT32_C(0xE5801000) | (index * 4u)); /* STR r1 */
+    }
+    arm_load_literal(&setup, 4u,
+                     UINT32_C(0x08000001) + DMA_STMIA_THUMB_OFFSET,
+                     ARM_CONDITION_AL);
+    arm_emit(&setup, UINT32_C(0xE12FFF14)); /* BX r4 */
+    if (!arm_finish(&setup)) {
+        return false;
+    }
+
+    for (index = 0u; index < 5u; ++index) {
+        const uint32_t at = DMA_STMIA_THUMB_OFFSET + index * 2u;
+        const uint32_t literal = DMA_STMIA_POOL_OFFSET + index * 4u;
+        const uint32_t base = (at + 4u) & ~UINT32_C(3);
+
+        put_u16(image, at, (uint16_t)(UINT32_C(0x4800) | (index << 8u) |
+                                      ((literal - base) / 4u)));
+        put_u32(image, literal, thumb_values[index]);
+    }
+    put_u16(image, DMA_STMIA_THUMB_OFFSET + 10u,
+            UINT16_C(0xC307)); /* STMIA r3!, {r0,r1,r2} */
+    put_u16(image, DMA_STMIA_THUMB_OFFSET + 12u, UINT16_C(0x4720)); /* BX r4 */
+
+    verify.image = image;
+    verify.cursor = DMA_STMIA_VERIFY_OFFSET;
+    verify.capacity = IMAGE_SIZE;
+    verify.okay = true;
+    arm_load_literal(&verify, 5u, UINT32_C(0x03000100), ARM_CONDITION_AL);
+    arm_set_label(&verify, wait_label);
+    arm_emit(&verify, UINT32_C(0xE5956000)); /* LDR r6, [r5] */
+    arm_emit(&verify, UINT32_C(0xE3560033)); /* CMP r6, #0x33 */
+    arm_branch(&verify, ARM_CONDITION_EQ, done_label, false);
+    arm_emit(&verify, UINT32_C(0xE5956008)); /* LDR r6, [r5, #8] */
+    arm_emit(&verify, UINT32_C(0xE3560033));
+    arm_branch(&verify, ARM_CONDITION_NE, wait_label, false);
+    arm_set_label(&verify, done_label);
+    arm_emit(&verify, UINT32_C(0xE5956000));
+    arm_emit(&verify, UINT32_C(0xE3560033));
+    arm_branch(&verify, ARM_CONDITION_NE, fail_label, false);
+    arm_emit(&verify, UINT32_C(0xE5956004)); /* LDR r6, [r5, #4] */
+    arm_emit(&verify, UINT32_C(0xE3560000)); /* CMP r6, #0 */
+    arm_branch(&verify, ARM_CONDITION_NE, fail_label, false);
+    arm_emit_unconditional_branch_to(&verify, DMA_STMIA_PASS_OFFSET);
+    arm_set_label(&verify, fail_label);
+    arm_emit_unconditional_branch_to(&verify, DMA_STMIA_FAIL_OFFSET);
+    if (!arm_finish(&verify)) {
+        return false;
+    }
+    put_arm_mailbox(image, DMA_STMIA_PASS_OFFSET, UINT32_C(2),
+                    DMA_STMIA_CASE_ID, true);
+    put_arm_mailbox(image, DMA_STMIA_FAIL_OFFSET, UINT32_C(3),
+                    DMA_STMIA_CASE_ID, true);
+    return true;
+}
+
 static void make_register_arm_image(uint8_t image[IMAGE_SIZE], uint32_t value)
 {
     memset(image, 0, IMAGE_SIZE);
@@ -1130,6 +1231,33 @@ static bool generate_all(const char *directory, bool include_local_timer0,
         return false;
     }
     okay = write_image(directory, "owned-dma-unmapped-refusal.gba", image) &&
+           okay;
+
+    /* Source mode 3 (0xA7800001) stays refused on every channel and mask. */
+    if (!make_dma_stmia_image(image, UINT32_C(0xA7800001))) {
+        fputs("instruction-image: could not assemble DMA source-control-refusal guest\n",
+              stderr);
+        return false;
+    }
+    okay = write_image(directory, "owned-dma-source-control-refusal.gba",
+                       image) && okay;
+
+    /* HBlank window style: repeat, 32-bit, destination increment/reload. */
+    if (!make_dma_stmia_image(image, UINT32_C(0xA6600001))) {
+        fputs("instruction-image: could not assemble DMA HBlank-reload guest\n",
+              stderr);
+        return false;
+    }
+    okay = write_image(directory, "owned-dma-hblank-reload.gba", image) &&
+           okay;
+
+    /* Increment-mode twin: the reload check must report a FAIL mailbox. */
+    if (!make_dma_stmia_image(image, UINT32_C(0xA6000001))) {
+        fputs("instruction-image: could not assemble DMA HBlank-increment guest\n",
+              stderr);
+        return false;
+    }
+    okay = write_image(directory, "owned-dma-hblank-increment.gba", image) &&
            okay;
 
     /* Owned input-proof guests: the enabled image draws the sampled key state,

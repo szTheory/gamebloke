@@ -2785,6 +2785,26 @@ function(gbl__profile_doc_timing_sync normalized_text profile)
       "dma_policy.trigger_policy: linked producer declaration or citation row is stale")
   endif()
 
+  # Only a profile with HLE services selects DMA0-2 destination reload.
+  gbl_json_length(reload_services "${profile}" hle services)
+  if(reload_services GREATER 0)
+    foreach(field IN ITEMS value classification cite)
+      gbl_json_string(reload_${field} "${profile}"
+        dma_policy completion_policy destination_reload ${field})
+    endforeach()
+    if(NOT "${reload_classification}" STREQUAL "project-selected")
+      gbl_finding(profile dma-policy
+        "dma_policy.completion_policy.destination_reload: classification must be project-selected")
+    endif()
+    set(expected_reload_row
+      "| dma_policy.completion_policy.destination_reload | ${reload_value} | ${reload_classification} | ${reload_cite} |")
+    string(FIND "${normalized_text}" "\n${expected_reload_row}\n" reload_row_at)
+    if(reload_row_at EQUAL -1)
+      gbl_finding(profile dma-policy-doc
+        "dma_policy.completion_policy.destination_reload: linked value, classification or citation row is stale")
+    endif()
+  endif()
+
   gbl_json_length(cpu_count "${profile}" timing_model cpu_composition)
   set(cpu_rows)
   if(cpu_count GREATER 0)

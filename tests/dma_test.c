@@ -4685,12 +4685,229 @@ static bool run_ppu_order(void)
     return failure_count == 0u ? 0 : 1;
 }
 
+/* agb-hle destination reload on DMA0-2. The core recognizes that profile by a
+ * non-zero HLE service mask; mask 0 keeps the channel 3 rule. */
+static gbl_machine *new_reload_machine(uint32_t service_mask)
+{
+    gbl_machine *machine = new_machine();
+
+    if (machine != NULL &&
+        gbl_machine_set_hle_services(machine, service_mask) !=
+            GBL_TIME_STATUS_OK) {
+        free_machine(machine);
+        return NULL;
+    }
+    return machine;
+}
+
+static bool test_dma_reload_repeats(uint8_t channel, uint16_t timing)
+{
+    const uint32_t source = UINT32_C(0x02000100);
+    const uint32_t destination = UINT32_C(0x03000100);
+    const bool hblank = timing == UINT16_C(0x2000);
+    const uint64_t first =
+        hblank ? GBL_PPU_HBLANK_CYCLES
+               : (uint64_t)GBL_PPU_VISIBLE_LINES * GBL_PPU_LINE_CYCLES;
+    const uint64_t period =
+        hblank ? GBL_PPU_LINE_CYCLES : GBL_PPU_FRAME_CYCLES;
+    gbl_machine *machine = new_reload_machine(GBL_HLE_SERVICE_MASK_ALL);
+    gbl_dma_step_result step = { 0 };
+    uint32_t repeat;
+    bool valid;
+
+    if (machine == NULL) {
+        return false;
+    }
+    machine->ewram[0x100u] = UINT8_C(0x11);
+    machine->ewram[0x102u] = UINT8_C(0x22);
+    valid = configure_dma(machine, channel, source, destination, 1u,
+                          (uint16_t)(UINT16_C(0x8260) | timing));
+    for (repeat = 0u; valid && repeat < 2u; ++repeat) {
+        valid = gbl_machine_advance_to(machine, first + repeat * period) ==
+                    GBL_TIME_STATUS_OK &&
+                machine->dma_channels[channel].pending &&
+                run_dma_unit(machine, channel, &step) &&
+                machine->iwram[0x100u] == machine->ewram[0x100u + 2u * repeat] &&
+                machine->iwram[0x102u] == 0u &&
+                machine->dma_channels[channel].current_destination ==
+                    destination &&
+                machine->dma_channels[channel].current_source ==
+                    source + 2u * (repeat + 1u) &&
+                machine->dma_channels[channel].armed;
+    }
+    free_machine(machine);
+    return valid;
+}
+
+static bool test_dma_reload_immediate_one_shot(void)
+{
+    gbl_machine *machine = new_reload_machine(GBL_HLE_SERVICE_MASK_ALL);
+    gbl_dma_step_result step = { 0 };
+    bool valid;
+
+    if (machine == NULL) {
+        return false;
+    }
+    valid = configure_dma(machine, 0u, UINT32_C(0x02000100),
+                          UINT32_C(0x03000100), 1u, UINT16_C(0x8060)) &&
+            run_dma_unit(machine, 0u, &step) &&
+            !machine->dma_channels[0].active &&
+            !machine->dma_channels[0].armed &&
+            (machine->dma_channels[0].control & UINT16_C(0x8000)) == 0u;
+    free_machine(machine);
+    return valid;
+}
+
+static bool test_dma_reload_disable_write(void)
+{
+    gbl_machine *machine = new_reload_machine(GBL_HLE_SERVICE_MASK_ALL);
+    bool valid;
+
+    if (machine == NULL) {
+        return false;
+    }
+    valid = write_register(machine, 0u, 10u, 2u, UINT32_C(0x0060)) &&
+            machine->dma_channels[0].control == UINT16_C(0x0060);
+    free_machine(machine);
+    return valid;
+}
+
+/* The step validates the control word again, with the current mask. */
+static bool test_dma_reload_step_follows_mask(void)
+{
+    gbl_machine *machine = new_reload_machine(GBL_HLE_SERVICE_MASK_ALL);
+    gbl_dma_step_result step = { 0 };
+    bool valid;
+
+    if (machine == NULL) {
+        return false;
+    }
+    valid = configure_dma(machine, 0u, UINT32_C(0x02000100),
+                          UINT32_C(0x03000100), 1u, UINT16_C(0xA260)) &&
+            gbl_machine_advance_to(machine, GBL_PPU_HBLANK_CYCLES) ==
+                GBL_TIME_STATUS_OK &&
+            run_dma_unit(machine, 0u, &step) &&
+            gbl_machine_set_hle_services(machine, 0u) == GBL_TIME_STATUS_OK &&
+            gbl_machine_advance_to(
+                machine, GBL_PPU_LINE_CYCLES + GBL_PPU_HBLANK_CYCLES) ==
+                GBL_TIME_STATUS_OK &&
+            machine->dma_channels[0].pending &&
+            gbl_machine_dma_step(machine, UINT64_C(64), &step) ==
+                GBL_DMA_STATUS_UNSUPPORTED;
+    free_machine(machine);
+    return valid;
+}
+
+static bool dma_control_write_refused(uint32_t service_mask, uint8_t channel,
+                                      uint16_t control)
+{
+    gbl_machine *machine = new_reload_machine(service_mask);
+    gbl_machine *before = malloc(sizeof(*before));
+    gbl_bus_result result;
+    bool valid = false;
+
+    if (machine != NULL && before != NULL) {
+        *before = *machine;
+        result = gbl_bus_write(machine, dma_channel_base(channel) + 10u, 2u,
+                               GBL_BUS_CLASS_NONSEQUENTIAL, control);
+        valid = result.status != GBL_BUS_STATUS_OK &&
+                gbl_test_canonical_equal(before, machine) &&
+                gbl_test_same_instance_identity_equal(before, machine);
+    }
+    free(before);
+    free_machine(machine);
+    return valid;
+}
+
+static bool dma_control_refused_on(uint32_t service_mask,
+                                   uint8_t channel_count, uint16_t control)
+{
+    uint8_t channel;
+    bool valid = true;
+
+    for (channel = 0u; channel < channel_count; ++channel) {
+        valid = valid &&
+                dma_control_write_refused(service_mask, channel, control);
+    }
+    return valid;
+}
+
+static bool test_dma_reload_sound_fifo_without_hle(void)
+{
+    gbl_machine *machine = new_reload_machine(0u);
+    bool valid;
+
+    if (machine == NULL) {
+        return false;
+    }
+    valid = configure_dma(machine, 1u, UINT32_C(0x02000100),
+                          UINT32_C(0x040000A0), 4u, UINT16_C(0xB660)) &&
+            configure_dma(machine, 2u, UINT32_C(0x02000200),
+                          UINT32_C(0x040000A4), 4u, UINT16_C(0xB660));
+    free_machine(machine);
+    return valid;
+}
+
+static void run_dma_reload_cases(void)
+{
+    static const struct {
+        uint8_t channel;
+        uint16_t timing;
+        const char *name;
+    } rows[] = {
+        { 0u, UINT16_C(0x2000),
+          "dma-reload accept: DMA0 HBlank repeat reloads the destination" },
+        { 1u, UINT16_C(0x2000),
+          "dma-reload accept: DMA1 HBlank repeat reloads the destination" },
+        { 2u, UINT16_C(0x2000),
+          "dma-reload accept: DMA2 HBlank repeat reloads the destination" },
+        { 0u, UINT16_C(0x1000),
+          "dma-reload accept: DMA0 VBlank repeat reloads the destination" },
+        { 1u, UINT16_C(0x1000),
+          "dma-reload accept: DMA1 VBlank repeat reloads the destination" },
+        { 2u, UINT16_C(0x1000),
+          "dma-reload accept: DMA2 VBlank repeat reloads the destination" },
+    };
+    size_t index;
+
+    for (index = 0u; index < sizeof(rows) / sizeof(rows[0]); ++index) {
+        test_case(test_dma_reload_repeats(rows[index].channel,
+                                          rows[index].timing),
+                  rows[index].name);
+    }
+    test_case(test_dma_reload_immediate_one_shot(),
+              "dma-reload accept: DMA0 immediate destination mode 3 is one-shot");
+    test_case(test_dma_reload_disable_write(),
+              "dma-reload accept: DMA0 disable write may carry destination mode 3");
+    test_case(test_dma_reload_step_follows_mask(),
+              "dma-reload accept: armed DMA0 reload runs under HLE and the step refuses it at mask 0");
+    test_case(dma_control_refused_on(GBL_HLE_SERVICE_MASK_ALL, 4u,
+                                     UINT16_C(0x8180)),
+              "dma-reload refuse: source mode 3 on channels 0-3 under HLE");
+    test_case(dma_control_refused_on(GBL_HLE_SERVICE_MASK_ALL, 3u,
+                                     UINT16_C(0x8800)),
+              "dma-reload refuse: DRQ on channels 0-2 under HLE");
+    test_case(dma_control_write_refused(GBL_HLE_SERVICE_MASK_ALL, 0u,
+                                        UINT16_C(0xB000)),
+              "dma-reload refuse: start mode 3 on DMA0 under HLE");
+    test_case(dma_control_refused_on(0u, 3u, UINT16_C(0xA260)),
+              "dma-reload refuse: HBlank destination mode 3 on channels 0-2 at mask 0");
+    test_case(test_dma_reload_sound_fifo_without_hle(),
+              "dma-reload refuse: sound FIFO timing on DMA1 and DMA2 stays accepted at mask 0");
+    test_case(dma_control_refused_on(0u, 4u, UINT16_C(0x0180)) &&
+                  dma_control_refused_on(GBL_HLE_SERVICE_MASK_ALL, 4u,
+                                         UINT16_C(0x0180)),
+              "dma-reload refuse: source mode 3 with enable clear under both masks");
+    test_case(dma_control_write_refused(0u, 0u, UINT16_C(0x0060)),
+              "dma-reload refuse: DMA0 destination mode 3 with enable clear at mask 0");
+}
+
 static bool run_registers(void)
 {
     check_count = 0u;
     failure_count = 0u;
     printf("TAP version 13\n");
-    printf("1..6\n");
+    printf("1..22\n");
     test_case(test_channel_register_masks(),
               "four channels apply source, destination, and count masks");
     test_case(test_programming_widths_and_enable_edges(),
@@ -4703,6 +4920,7 @@ static bool run_registers(void)
               "prohibited source control refuses without machine or time mutation");
     test_case(test_channel_zero_transfer_and_irq(),
               "DMA0 performs a timed halfword unit and raises its completion IF bit");
+    run_dma_reload_cases();
     return failure_count == 0u ? 0 : 1;
 }
 

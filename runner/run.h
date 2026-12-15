@@ -249,6 +249,9 @@ typedef struct gbl_runner_result {
     /* Stable name of the detailed time refusal when reason is
      * cpu-time-refused; empty otherwise. */
     char time_refusal[48];
+    /* The refused time operation; present only when the core named one. */
+    bool has_time_refusal_operation;
+    gbl_time_operation time_refusal_operation;
 
     uint32_t trace_mask;
     size_t trace_capacity;

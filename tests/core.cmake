@@ -618,6 +618,27 @@ gbl_add_test(
     -P "${CMAKE_SOURCE_DIR}/tests/gates/dma_refusal_diagnosis.cmake")
 set_tests_properties(dma.refusal-diagnosis PROPERTIES TIMEOUT 60)
 
+# dma.control-attribution: the owned source-mode-3 STMIA guest names the
+# refused time operation under mask 0 and agb-hle, passing and unit-refusal
+# runs name none, and three mutated results are rejected.
+gbl_add_test(
+  NAME dma.control-attribution
+  LABELS core dma gate integration
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+    -P "${CMAKE_SOURCE_DIR}/tests/gates/dma_control_attribution.cmake")
+set_tests_properties(dma.control-attribution PROPERTIES TIMEOUT 60)
+
+# dma.hblank-reload: the owned HBlank-reload guest reproduces the route's
+# refusal under mask 0 and agb-hle, and its increment-mode twin reports FAIL.
+gbl_add_test(
+  NAME dma.hblank-reload
+  LABELS core dma gate integration
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+    -P "${CMAKE_SOURCE_DIR}/tests/gates/dma_hblank_reload.cmake")
+set_tests_properties(dma.hblank-reload PROPERTIES TIMEOUT 60)
+
 # These runner checks use only synthetic-control fixtures. Give each case its
 # own scratch path because CTest may run them concurrently.
 foreach(selector IN ITEMS observation output output-controls production

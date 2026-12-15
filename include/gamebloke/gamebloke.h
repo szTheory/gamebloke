@@ -409,6 +409,9 @@ typedef struct gbl_machine_time_preview {
     size_t dma_transaction_dispatched;
     bool dma_transaction_active_prepared;
     size_t dma_transaction_dispatched_prepared;
+    /* Set from a non-zero HLE service mask: DMA register writes then accept
+     * destination increment/reload on every channel. */
+    bool dma_reload_any_channel;
     gbl_dma_channel_state dma_channels[GBL_DMA_CHANNEL_COUNT];
     /* Prepared sound-channel state plus the matching readiness event, when
      * one is queued. These copies bind mutable candidate state at commit. */
@@ -958,6 +961,11 @@ typedef struct gbl_run_result {
      * run. Completed units never populate it. */
     bool has_dma_refusal;
     gbl_dma_refusal_observation dma_refusal;
+    /* Additive refusal detail; set only when advancing one time operation
+     * refused the CPU unit with an invalid-argument time status. It names the
+     * refused operation and is left clear for every other result. */
+    bool has_time_refusal_operation;
+    gbl_time_operation time_refusal_operation;
 } gbl_run_result;
 
 typedef struct gbl_machine {

@@ -2072,6 +2072,9 @@ void gbl_runner_classify_stop(gbl_runner_result *result,
         (void)snprintf(result->time_refusal, sizeof result->time_refusal, "%s",
                        gbl_stop_time_status_name(
                            run_result->time_refusal_status));
+        result->has_time_refusal_operation =
+            run_result->has_time_refusal_operation;
+        result->time_refusal_operation = run_result->time_refusal_operation;
     } else if (run_result->reason == GBL_RUN_REASON_INVALID_CPU_STATE) {
         result->status = GBL_RUNNER_HARNESS_FAIL;
         gbl_runner_set_reason(result, "cpu-state-failed");

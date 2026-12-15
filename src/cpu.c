@@ -5304,14 +5304,22 @@ static bool gbl_cpu_advance_time_operation(
     const gbl_machine *machine,
     const gbl_time_operation operations[GBL_TIME_OPERATION_MAX],
     size_t count, gbl_machine_time_preview *candidate,
-    gbl_time_status *status)
+    gbl_time_status *status, const gbl_time_operation **refused)
 {
     /* The builder appends exactly one operation, then advances the one
      * candidate it has kept since the zero-operation initialization. */
-    return count != 0u &&
-           gbl_machine_prepare_operations_from(machine, candidate,
-                                               &operations[count - 1u], 1u,
-                                               status);
+    if (count == 0u) {
+        return false;
+    }
+    if (gbl_machine_prepare_operations_from(machine, candidate,
+                                            &operations[count - 1u], 1u,
+                                            status)) {
+        return true;
+    }
+    if (*status == GBL_TIME_STATUS_INVALID_ARGUMENT) {
+        *refused = &operations[count - 1u];
+    }
+    return false;
 }
 
 static bool gbl_cpu_build_time_operations(
@@ -5319,7 +5327,8 @@ static bool gbl_cpu_build_time_operations(
     gbl_time_operation operations[GBL_TIME_OPERATION_MAX], size_t *count,
     gbl_machine_time_preview *prepared_time,
     gbl_machine_time_preview *hle_time_preview,
-    gbl_time_status *time_status)
+    gbl_time_status *time_status,
+    const gbl_time_operation **refused_operation)
 {
     gbl_machine_time_preview candidate;
     uint32_t projected_open_bus;
@@ -5356,7 +5365,8 @@ static bool gbl_cpu_build_time_operations(
         }
         internal_total = unit->internal_cycles;
         if (!gbl_cpu_advance_time_operation(machine, operations, *count,
-                                            &candidate, time_status)) {
+                                            &candidate, time_status,
+                                            refused_operation)) {
             return false;
         }
     }
@@ -5371,7 +5381,8 @@ static bool gbl_cpu_build_time_operations(
         }
         internal_total += unit->hle_internal_cycles;
         if (!gbl_cpu_advance_time_operation(machine, operations, *count,
-                                            &candidate, time_status)) {
+                                            &candidate, time_status,
+                                            refused_operation)) {
             return false;
         }
         /* HLE source reads sample here: after the fixed dispatch/transfer
@@ -5402,7 +5413,8 @@ static bool gbl_cpu_build_time_operations(
         }
         bus_total += quote.cycles;
         if (!gbl_cpu_advance_time_operation(machine, operations, *count,
-                                            &candidate, time_status)) {
+                                            &candidate, time_status,
+                                            refused_operation)) {
             return false;
         }
         if (slot->operation == GBL_CPU_DATA_READ) {
@@ -5432,7 +5444,8 @@ static bool gbl_cpu_build_time_operations(
         }
         internal_total += unit->post_data_internal_cycles;
         if (!gbl_cpu_advance_time_operation(machine, operations, *count,
-                                            &candidate, time_status)) {
+                                            &candidate, time_status,
+                                            refused_operation)) {
             return false;
         }
     }
@@ -5446,7 +5459,8 @@ static bool gbl_cpu_build_time_operations(
         ++bus_total;
         ++pipeline_total;
         if (!gbl_cpu_advance_time_operation(machine, operations, *count,
-                                            &candidate, time_status)) {
+                                            &candidate, time_status,
+                                            refused_operation)) {
             return false;
         }
     }
@@ -5472,7 +5486,8 @@ static bool gbl_cpu_build_time_operations(
         }
         bus_total += quote.cycles;
         if (!gbl_cpu_advance_time_operation(machine, operations, *count,
-                                            &candidate, time_status)) {
+                                            &candidate, time_status,
+                                            refused_operation)) {
             return false;
         }
     }
@@ -6526,6 +6541,7 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
         bool asynchronous_irq = false;
         bool effects_committed_before_fetch = false;
         gbl_time_status time_status = GBL_TIME_STATUS_INVALID_ARGUMENT;
+        const gbl_time_operation *refused_operation = NULL;
 
         if (machine->cpu.stopped) {
             run_result.termination = GBL_RUN_STOPPED;
@@ -6898,12 +6914,23 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
         gbl_machine_time_preview_reset(&hle_time_preview);
         if (!gbl_cpu_build_time_operations(
                 machine, &unit, time_operations, &time_operation_count,
-                &prepared_time, &hle_time_preview, &time_status)) {
+                &prepared_time, &hle_time_preview, &time_status,
+                &refused_operation)) {
             run_result.termination = GBL_RUN_STOPPED;
             run_result.reason = time_status == GBL_TIME_STATUS_INVALID_ARGUMENT
                                     ? GBL_RUN_REASON_INVALID_CPU_STATE
                                     : gbl_cpu_time_refusal_reason(time_status);
             run_result.time_refusal_status = time_status;
+            if (refused_operation != NULL) {
+                run_result.has_time_refusal_operation = true;
+                run_result.time_refusal_operation = *refused_operation;
+                /* ARM STR/STRB slots hold the whole source register. */
+                if (refused_operation->width == 1u ||
+                    refused_operation->width == 2u) {
+                    run_result.time_refusal_operation.value &=
+                        (UINT32_C(1) << (8u * refused_operation->width)) - 1u;
+                }
+            }
             break;
         }
         if (time_status != GBL_TIME_STATUS_OK) {

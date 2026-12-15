@@ -944,9 +944,11 @@ diagnostics.dependency.controls control,diagnostics
 diagnostics.execute diagnostics,integration skip-ok
 diagnostics.execution_set diagnostics,gate,integration skip-ok
 dma.arbitration core,dma,unit
+dma.control-attribution core,dma,gate,integration
 dma.controls core,dma,unit
 dma.destinations core,dma,gate,integration
 dma.events core,dma,unit
+dma.hblank-reload core,dma,gate,integration
 dma.io_boundaries core,dma,gate,unit
 dma.io_destinations core,dma,unit
 dma.io_refusals core,dma,unit
@@ -1012,6 +1014,7 @@ gates.phase61.close-out.unit gate,records,unit
 gates.phase61.owner-session.unit gate,records,unit
 gates.phase61.title-matrix.unit gate,records,unit
 gates.phase62.diagnosis.unit gate,records,unit
+gates.phase63.diagnosis.unit gate,records,unit
 gates.python.nc.broken_arm control,gate
 gates.python.nc.broken_compare control,gate
 gates.python.nc.broken_compare_guard control,gate
