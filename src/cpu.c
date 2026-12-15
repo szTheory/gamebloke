@@ -178,7 +178,8 @@ typedef enum gbl_hle_planner {
     GBL_HLE_PLANNER_REGISTERRAMRESET = 10,
     GBL_HLE_PLANNER_RLVRAM = 11,
     GBL_HLE_PLANNER_RLWRAM = 12,
-    GBL_HLE_PLANNER_LZ77WRAM = 13
+    GBL_HLE_PLANNER_LZ77WRAM = 13,
+    GBL_HLE_PLANNER_HUFF = 14
 } gbl_hle_planner;
 
 #define GBL_HLE_PLANNER_none GBL_HLE_PLANNER_NONE
@@ -195,6 +196,7 @@ typedef enum gbl_hle_planner {
 #define GBL_HLE_PLANNER_rlvram GBL_HLE_PLANNER_RLVRAM
 #define GBL_HLE_PLANNER_rlwram GBL_HLE_PLANNER_RLWRAM
 #define GBL_HLE_PLANNER_lz77wram GBL_HLE_PLANNER_LZ77WRAM
+#define GBL_HLE_PLANNER_huff GBL_HLE_PLANNER_HUFF
 
 /* CpuSet plan: decoded control word plus the source/destination registers.
  * Filled at decode (plan) time so the guard and cycle policy are decided
@@ -3066,6 +3068,7 @@ static bool gbl_cpu_hle_plan_lz77(gbl_machine *machine, gbl_cpu_unit *unit)
 #define GBL_HLE_DECOMP_MAX_SIZE UINT32_C(0x40000)
 #define GBL_HLE_RL_TYPE UINT32_C(3)
 #define GBL_HLE_LZ77_TYPE UINT32_C(1)
+#define GBL_HLE_HUFF_TYPE UINT32_C(2)
 
 /* Exclusive end of the unmirrored RAM span holding address, or 0. */
 static uint64_t gbl_hle_ram_span_end(uint32_t address)
@@ -3289,11 +3292,116 @@ static bool gbl_hle_decode_lz77_wram(
     return true;
 }
 
+/* One Huffman decoder for both passes, following the GBATEK tree layout: the
+ * byte after the header gives (table size / 2) - 1 and the root follows it. An
+ * internal node holds an offset in bits 0-5; bit 7 marks child 0 as data and
+ * bit 6 child 1. Children only move forward inside the table, so every walk
+ * ends. The stream is read as 32-bit words, bit 31 first.
+ *
+ * ASSUMPTIONS, stated by no cited source: the first decoded unit goes to the
+ * least significant bits of the output word, and the bitstream starts where
+ * the table size formula ends. If either is wrong the output is wrong and no
+ * stop is raised. */
+static bool gbl_hle_decode_huff(
+    gbl_machine *machine, const gbl_machine_time_preview *time_preview,
+    uint32_t source, uint32_t destination, uint32_t size, uint8_t data_bits,
+    bool write, uint32_t *open_bus)
+{
+    const uint64_t limit =
+        gbl_hle_decomp_source_limit(source, destination, size);
+    const uint64_t table = (uint64_t)source + GBL_HLE_DECOMP_HEADER_BYTES;
+    const uint64_t root = table + 1u;
+    uint64_t cursor = table;
+    uint64_t stream;
+    uint64_t node = root;
+    uint8_t tree_size = 0u;
+    uint32_t word = 0u;
+    uint32_t word_bits = 0u;
+    uint32_t output = 0u;
+    uint32_t filled = 0u;
+    uint32_t produced = 0u;
+
+    if (limit == 0u || (data_bits != 4u && data_bits != 8u) ||
+        ((destination | size) & 3u) != 0u ||
+        !gbl_hle_decomp_next(machine, time_preview, &cursor, limit, open_bus,
+                             &tree_size)) {
+        return false;
+    }
+    stream = table + ((uint64_t)tree_size + 1u) * 2u;
+    if ((stream & 3u) != 0u || stream > limit) {
+        return false;
+    }
+    cursor = stream;
+    while (produced < size) {
+        uint64_t node_cursor = node;
+        uint64_t child;
+        uint8_t entry = 0u;
+        uint8_t leaf = 0u;
+        uint32_t bit;
+        uint32_t index;
+
+        if (!gbl_hle_decomp_next(machine, time_preview, &node_cursor, stream,
+                                 open_bus, &entry)) {
+            return false;
+        }
+        if (word_bits == 0u) {
+            for (index = 0u; index < 4u; ++index) {
+                uint8_t value = 0u;
+
+                if (!gbl_hle_decomp_next(machine, time_preview, &cursor,
+                                         limit, open_bus, &value)) {
+                    return false;
+                }
+                word |= (uint32_t)value << (index * 8u);
+            }
+            word_bits = 32u;
+        }
+        bit = word >> 31;
+        word <<= 1;
+        --word_bits;
+        child = (node & ~UINT64_C(1)) + (uint64_t)(entry & 0x3Fu) * 2u + 2u;
+        if (child + 1u >= stream) {
+            return false;
+        }
+        child += bit;
+        if ((entry & (bit != 0u ? 0x40u : 0x80u)) == 0u) {
+            node = child;
+            continue;
+        }
+        if (!gbl_hle_decomp_next(machine, time_preview, &child, stream,
+                                 open_bus, &leaf) ||
+            (data_bits == 4u && (leaf & 0xF0u) != 0u)) {
+            return false;
+        }
+        node = root;
+        output |= (uint32_t)leaf << filled;
+        filled += data_bits;
+        if (filled < 32u) {
+            continue;
+        }
+        for (index = 0u; write && index < 4u; ++index) {
+            (void)gbl_bus_project_write_lane(
+                machine, destination + produced + index,
+                (uint8_t)(output >> (index * 8u)), 4u);
+        }
+        produced += 4u;
+        output = 0u;
+        filled = 0u;
+    }
+    return true;
+}
+
 /* The decoder, header type and output width behind each planner tag. */
 static bool gbl_hle_decompress(
     gbl_machine *machine, const gbl_machine_time_preview *time_preview,
     const gbl_hle_plan *plan, bool write, uint32_t *open_bus)
 {
+    if (plan->planner == GBL_HLE_PLANNER_HUFF) {
+        return gbl_hle_decode_huff(
+            machine, time_preview, plan->source_address,
+            plan->destination_address, plan->decompressed_size,
+            plan->unit_width, write, open_bus);
+    }
     if (plan->planner == GBL_HLE_PLANNER_LZ77WRAM) {
         return gbl_hle_decode_lz77_wram(
             machine, time_preview, plan->source_address,
@@ -3308,8 +3416,8 @@ static bool gbl_hle_decompress(
 
 /* Plan a decompression service. The whole stream is validated before any
  * effect; no register or flag effect is emitted. The charge is one cycle per
- * output unit (halfword for Vram, byte for Wram) plus the fixed dispatch,
- * project-selected rather than hardware timing. */
+ * output unit (halfword for Vram and Huffman, byte for Wram) plus the fixed
+ * dispatch, project-selected rather than hardware timing. */
 static bool gbl_cpu_hle_plan_decompress(gbl_machine *machine,
                                         gbl_cpu_unit *unit,
                                         gbl_hle_planner planner)
@@ -3322,7 +3430,10 @@ static bool gbl_cpu_hle_plan_decompress(gbl_machine *machine,
     const uint32_t destination = gbl_cpu_read_register(
         cpu, (uint8_t)1u, unit->instruction_address,
         GBL_CPU_PC_READ_NORMAL);
-    const bool lz77 = planner == GBL_HLE_PLANNER_LZ77WRAM;
+    const uint32_t type =
+        planner == GBL_HLE_PLANNER_LZ77WRAM ? GBL_HLE_LZ77_TYPE
+        : planner == GBL_HLE_PLANNER_HUFF   ? GBL_HLE_HUFF_TYPE
+                                            : GBL_HLE_RL_TYPE;
     gbl_machine_time_preview preview;
     gbl_bus_result header;
     uint32_t open_bus = machine->open_bus;
@@ -3346,20 +3457,26 @@ static bool gbl_cpu_hle_plan_decompress(gbl_machine *machine,
         open_bus = next_open_bus;
         size = header.value >> 8;
         plan->decompressed_size = size;
-        ok = ((header.value >> 4) & UINT32_C(0x0F)) ==
-                 (lz77 ? GBL_HLE_LZ77_TYPE : GBL_HLE_RL_TYPE) &&
+        /* Huffman only: the data size in bits. */
+        plan->unit_width = (uint8_t)(header.value & UINT32_C(0x0F));
+        ok = ((header.value >> 4) & UINT32_C(0x0F)) == type &&
              gbl_hle_decompress(machine, &preview, plan, false, &open_bus);
     }
     if (!ok) {
         unit->kind = GBL_CPU_UNIT_HLE_STOP;
-        unit->hle_stop_reason = lz77 ? GBL_CPU_STOP_HLE_LZ77_GUARD
-                                     : GBL_CPU_STOP_HLE_RL_GUARD;
+        unit->hle_stop_reason =
+            type == GBL_HLE_LZ77_TYPE   ? GBL_CPU_STOP_HLE_LZ77_GUARD
+            : type == GBL_HLE_HUFF_TYPE ? GBL_CPU_STOP_HLE_HUFF_GUARD
+                                        : GBL_CPU_STOP_HLE_RL_GUARD;
         return gbl_cpu_add_status_effect(unit, GBL_CPU_CPSR_Z,
                                          GBL_CPU_CPSR_Z);
     }
     unit->hle_internal_cycles =
         GBL_HLE_DISPATCH_CYCLES +
-        (planner == GBL_HLE_PLANNER_RLVRAM ? size / 2u : size);
+        (planner == GBL_HLE_PLANNER_RLVRAM ||
+                 planner == GBL_HLE_PLANNER_HUFF
+             ? size / 2u
+             : size);
     return true;
 }
 
@@ -3920,6 +4037,7 @@ static bool gbl_cpu_dispatch_swi(gbl_machine *machine, gbl_cpu_unit *unit,
         case GBL_HLE_PLANNER_RLVRAM:
         case GBL_HLE_PLANNER_RLWRAM:
         case GBL_HLE_PLANNER_LZ77WRAM:
+        case GBL_HLE_PLANNER_HUFF:
             unit->kind = GBL_CPU_UNIT_HLE_SWI;
             if (!gbl_cpu_hle_plan_decompress(
                     machine, unit, gbl_cpu_hle_service_planner(service))) {
@@ -5617,6 +5735,7 @@ static gbl_run_reason gbl_cpu_stop_result(gbl_cpu_stop_reason reason)
     case GBL_CPU_STOP_HLE_DIV_ZERO:
     case GBL_CPU_STOP_HLE_LZ77_GUARD:
     case GBL_CPU_STOP_HLE_RL_GUARD:
+    case GBL_CPU_STOP_HLE_HUFF_GUARD:
         return GBL_RUN_REASON_GUEST_STOP;
     case GBL_CPU_STOP_NONE:
     case GBL_CPU_STOP_BUS_ERROR:
@@ -6802,6 +6921,7 @@ static bool gbl_cpu_hle_swi_execute(
     case GBL_HLE_PLANNER_RLVRAM:
     case GBL_HLE_PLANNER_RLWRAM:
     case GBL_HLE_PLANNER_LZ77WRAM:
+    case GBL_HLE_PLANNER_HUFF:
         return gbl_cpu_hle_swi_execute_decompress(machine, unit,
                                                   time_preview);
     case GBL_HLE_PLANNER_REGISTERRAMRESET:

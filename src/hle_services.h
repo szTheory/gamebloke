@@ -16,7 +16,7 @@
  * implemented Halt SWI planner (which also marks the `haltcnt` register row),
  * `intrwait` and `vblankintrwait` for the implemented flag-word wait planners,
  * `rlvram`, `rlwram` and `lz77wram` for the RLUnCompVram, RLUnCompWram and
- * LZ77UnCompWram decompression planner,
+ * LZ77UnCompWram decompression planner, `huff` for HuffUnComp,
  * `irq` for the implemented asynchronous boundary trampoline planner, and
  * `none` for a registered-but-unimplemented service; `none` dispatches to a
  * named terminal stop, never a real planner. `irq` and `register` rows carry
@@ -35,6 +35,7 @@
     X(haltcnt, register, GBL_HLE_NO_SWI, GBL_HLE_SERVICE_HALTCNT, halt) \
     X(rluncompvram, swi, 21u, GBL_HLE_SERVICE_RLUNCOMPVRAM, rlvram) \
     X(rluncompwram, swi, 20u, GBL_HLE_SERVICE_RLUNCOMPWRAM, rlwram) \
-    X(lz77uncompwram, swi, 17u, GBL_HLE_SERVICE_LZ77UNCOMPWRAM, lz77wram)
+    X(lz77uncompwram, swi, 17u, GBL_HLE_SERVICE_LZ77UNCOMPWRAM, lz77wram) \
+    X(huffuncomp, swi, 19u, GBL_HLE_SERVICE_HUFFUNCOMP, huff)
 
 #endif

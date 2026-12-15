@@ -271,6 +271,46 @@
       "return": "the 24-bit decompressed size is header bits 8-31 and header bits 0-3 are ignored; flag bytes are read most significant bit first; 0 is one literal byte and 1 is two bytes giving a length of (first high nibble)+3 and a distance of (12 bits)+1; output is written byte by byte; no register or flag is written (project assumption where the sources document no return value)",
       "cycles": "fixed dispatch plus one per produced byte, project-selected not hardware timing",
       "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "huffuncomp",
+      "kind": "swi",
+      "swi": 19,
+      "encodings": {
+        "thumb": "DF13",
+        "arm": "EF130000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x13 HuffUnComp"
+      ],
+      "parameters": {
+        "r0": "word-aligned source pointer to the 4-byte compression header",
+        "r1": "word-aligned destination pointer in EWRAM, IWRAM, PRAM, VRAM or OAM"
+      },
+      "guard": "header bits 0-3 (data size) must be 4 or 8 and bits 4-7 must be 2; the declared size must be a multiple of 4 and at most 0x40000; the bitstream must be word-aligned; every walked node's children must lie inside the declared tree table; a 4-bit data node must have zero upper bits; the source (header, tree and stream) must stay inside cartridge ROM 0x08000000-0x0DFFFFFF or the unmirrored span of EWRAM, IWRAM, PRAM, VRAM or OAM; the destination range must be inside the unmirrored span of EWRAM, IWRAM, PRAM, VRAM or OAM; source and destination must not overlap; a refusal is the named hle-huff-guard stop and writes nothing; these refusals are project choices where the sources are silent",
+      "return": "the 24-bit decompressed size is header bits 8-31; the byte at source+4 is (tree table size / 2)-1 and the root node follows it; node bits 0-5 are the child offset, bit 7 marks child 0 as data and bit 6 child 1; the stream is read in 32-bit words, bit 31 first; output is written as 32-bit words; no register or flag is written (project assumption where the sources document no return value)",
+      "cycles": "fixed dispatch plus one per produced halfword, project-selected not hardware timing",
+      "assumptions": [
+        {
+          "id": "huff-packing-order",
+          "rule": "the first decoded unit goes to the least significant bits of the output word",
+          "source_status": "assumption: not stated by GBATEK or gbadoc",
+          "departure": "decoding under an assumption departs from the conservative-refusal default because refusing would leave the authorized service unimplemented; a wrong assumption gives wrong output, not a named stop"
+        },
+        {
+          "id": "huff-bitstream-start",
+          "rule": "the bitstream starts at source+4+(tree size byte+1)*2",
+          "source_status": "assumption: derived from the GBATEK table size formula"
+        },
+        {
+          "id": "strict-refusal-real-data",
+          "rule": "refusing an odd VRAM size, a partial Huffman word, an unaligned bitstream and output past the declared size assumes real data contains none of them (research A5, covers this batch and the LZ77 Vram bound)",
+          "source_status": "assumption: no cited source; relax only with evidence"
+        }
+      ],
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics except output packing order and bitstream start, which are unconfirmed assumptions; no Nintendo BIOS equivalence"
     }
   ]
 }

@@ -19732,6 +19732,243 @@ static void test_hle_bytewise_masked_off(void)
     }
 }
 
+/* HuffUnComp images: header, tree table and bitstream copied to source, output
+ * under an 0xA5 sentinel. The output packing order (first unit in the least
+ * significant bits) and the bitstream start are project assumptions. */
+#define HUFF_SRC UINT32_C(0x02000100)
+#define HUFF_DST UINT32_C(0x02000200)
+#define HUFF_SWI UINT32_C(0xEF130000)
+
+static const uint8_t huff_eight[12] = {
+    0x28u, 0x04u, 0u, 0u, 0x01u, 0xC0u, 0x41u, 0x42u, 0u, 0u, 0u, 0x50u
+};
+static const uint8_t huff_four[12] = {
+    0x24u, 0x04u, 0u, 0u, 0x01u, 0xC0u, 0x01u, 0x02u, 0u, 0u, 0u, 0x55u
+};
+static const uint8_t huff_two_level[16] = {
+    0x28u, 0x04u, 0u, 0u, 0x03u, 0x80u, 0x41u, 0xC0u,
+    0x42u, 0x43u, 0u, 0u, 0u, 0u, 0u, 0x58u
+};
+/* 36 units take two bitstream words. */
+static const uint8_t huff_two_words[16] = {
+    0x28u, 0x24u, 0u, 0u, 0x01u, 0xC0u, 0x41u, 0x42u,
+    0x55u, 0x55u, 0x55u, 0x55u, 0u, 0u, 0u, 0xA0u
+};
+
+static bool hle_prepare_arm_huff(gbl_machine *machine,
+                                 uint8_t image[TEST_IMAGE_SIZE],
+                                 uint32_t mask, uint32_t source,
+                                 const uint8_t *data, size_t length)
+{
+    if (!hle_prepare_arm_swi(machine, image, HUFF_SWI, mask, source, HUFF_DST,
+                             TEST_CPSR_SYSTEM)) {
+        return false;
+    }
+    memset(&machine->ewram[0x200], 0xA5, 64u);
+    memcpy(&machine->ewram[source - UINT32_C(0x02000000)], data, length);
+    return true;
+}
+
+static void test_hle_huff_vectors(void)
+{
+    static const struct {
+        const uint8_t *data;
+        size_t length;
+        uint32_t size;
+        const char *expected;
+        const char *name;
+    } cases[] = {
+        { huff_eight, sizeof(huff_eight), 4u, "ABAB", "Huffman 8-bit" },
+        { huff_four, sizeof(huff_four), 4u, "!!!!", "Huffman 4-bit" },
+        { huff_two_level, sizeof(huff_two_level), 4u, "ABCA",
+          "Huffman two-level tree" },
+        { huff_two_words, sizeof(huff_two_words), 36u,
+          "ABABABABABABABABABABABABABABABABBABA",
+          "Huffman spans two bitstream words" }
+    };
+    static const uint32_t destinations[5] = {
+        HUFF_DST, UINT32_C(0x03000000), UINT32_C(0x05000000),
+        UINT32_C(0x06000000), UINT32_C(0x07000000)
+    };
+    size_t index;
+    size_t region;
+
+    for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+        for (region = 0u; region < 5u; ++region) {
+            uint8_t image[TEST_IMAGE_SIZE];
+            gbl_machine machine = { 0 };
+            gbl_run_result result;
+            bool passed = hle_prepare_arm_huff(
+                &machine, image, GBL_HLE_SERVICE_MASK_ALL, HUFF_SRC,
+                cases[index].data, cases[index].length);
+
+            if (passed) {
+                uint8_t *const outputs[5] = {
+                    &machine.ewram[0x200], machine.iwram, machine.pram,
+                    machine.vram, machine.oam
+                };
+                uint8_t *output = outputs[region];
+
+                memset(output, 0xA5, 64u);
+                machine.cpu.r0_7[1] = destinations[region];
+                passed =
+                    run_units(&machine, UINT64_C(256), 1u, &result) &&
+                    result.termination == GBL_RUN_PROGRESS &&
+                    result.internal_cycles ==
+                        UINT64_C(4) + 2u * (cases[index].size / 4u) &&
+                    machine.cpu.r0_7[0] == HUFF_SRC &&
+                    machine.cpu.r0_7[1] == destinations[region] &&
+                    machine.cpu.r0_7[2] == UINT32_C(0x12345678) &&
+                    machine.cpu.r0_7[3] == 0u &&
+                    machine.cpu.cpsr == TEST_CPSR_SYSTEM &&
+                    gbl_test_bytes_equal(
+                        output, (const uint8_t *)cases[index].expected,
+                        cases[index].size) &&
+                    output[cases[index].size] == 0xA5u;
+            }
+            test_case(passed, cases[index].name);
+            gbl_machine_dispose(&machine);
+        }
+    }
+}
+
+/* Run one SWI and require the named Huffman stop with nothing changed. */
+static bool hle_huff_refused(gbl_machine *machine, const uint8_t *image)
+{
+    static uint8_t ewram[GBL_EWRAM_SIZE];
+    static uint8_t vram[GBL_VRAM_SIZE];
+    uint8_t iwram[64];
+    uint8_t pram[8];
+    uint8_t oam[8];
+    const uint32_t source = machine->cpu.r0_7[0];
+    const uint32_t destination = machine->cpu.r0_7[1];
+    gbl_run_result result;
+
+    memcpy(ewram, machine->ewram, sizeof(ewram));
+    memcpy(vram, machine->vram, sizeof(vram));
+    memcpy(iwram, machine->iwram, sizeof(iwram));
+    memcpy(pram, machine->pram, sizeof(pram));
+    memcpy(oam, machine->oam, sizeof(oam));
+    return run_units(machine, UINT64_C(256), 1u, &result) &&
+           result.termination == GBL_RUN_STOPPED &&
+           machine->cpu.stop_reason == GBL_CPU_STOP_HLE_HUFF_GUARD &&
+           machine->cpu.r0_7[0] == source &&
+           machine->cpu.r0_7[1] == destination &&
+           machine->cpu.r0_7[3] == 0u &&
+           memcmp(machine->ewram, ewram, sizeof(ewram)) == 0 &&
+           memcmp(machine->vram, vram, sizeof(vram)) == 0 &&
+           memcmp(machine->iwram, iwram, sizeof(iwram)) == 0 &&
+           memcmp(machine->pram, pram, sizeof(pram)) == 0 &&
+           memcmp(machine->oam, oam, sizeof(oam)) == 0 &&
+           memcmp(machine->rom, image, TEST_IMAGE_SIZE) == 0;
+}
+
+/* Each refusal is a passing vector with one byte or register changed; the
+ * vector test above is the passing control. The data size field is four bits,
+ * so 16 cannot be encoded and 0 stands beside 2. */
+static void test_hle_huff_refusals(void)
+{
+    static const struct {
+        const uint8_t *base;
+        size_t offset;
+        uint8_t value;
+        uint32_t destination;
+        const char *name;
+    } cases[] = {
+        { huff_eight, 0u, 0x22u, HUFF_DST, "data size 2" },
+        { huff_eight, 0u, 0x20u, HUFF_DST, "data size 0" },
+        { huff_eight, 0u, 0x38u, HUFF_DST, "type nibble not 2" },
+        { huff_eight, 1u, 0x06u, HUFF_DST, "size not a multiple of 4" },
+        { huff_eight, 3u, 0x05u, HUFF_DST, "size over the cap" },
+        { huff_eight, 4u, 0x02u, HUFF_DST, "unaligned bitstream" },
+        { huff_eight, 5u, 0xC1u, HUFF_DST, "child outside the table" },
+        { huff_four, 6u, 0x11u, HUFF_DST, "4-bit data with upper bits" },
+        { huff_eight, 0u, 0x28u, UINT32_C(0x02000202),
+          "unaligned destination" },
+        { huff_eight, 0u, 0x28u, UINT32_C(0x02000108), "overlap" },
+        { huff_eight, 0u, 0x28u, UINT32_C(0x04000000), "I/O destination" },
+        { huff_eight, 0u, 0x28u, UINT32_C(0x08000000), "ROM destination" },
+        { huff_eight, 0u, 0x28u, UINT32_C(0x0E000000), "save destination" },
+        { huff_eight, 1u, 0x08u, UINT32_C(0x0203FFFC),
+          "destination past the region" }
+    };
+    size_t index;
+
+    for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+        uint8_t image[TEST_IMAGE_SIZE];
+        gbl_machine machine = { 0 };
+        bool passed = hle_prepare_arm_huff(&machine, image,
+                                           GBL_HLE_SERVICE_MASK_ALL, HUFF_SRC,
+                                           cases[index].base, 12u);
+
+        if (passed) {
+            machine.ewram[0x100u + cases[index].offset] = cases[index].value;
+            machine.cpu.r0_7[1] = cases[index].destination;
+            passed = hle_huff_refused(&machine, image);
+        }
+        test_case(passed, cases[index].name);
+        gbl_machine_dispose(&machine);
+    }
+}
+
+static void test_hle_huff_source_bounds(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool passed;
+
+    passed = hle_prepare_arm_huff(&machine, image, GBL_HLE_SERVICE_MASK_ALL,
+                                  HUFF_SRC + 2u, huff_eight,
+                                  sizeof(huff_eight));
+    test_case(passed && hle_huff_refused(&machine, image), "unaligned source");
+    gbl_machine_dispose(&machine);
+
+    passed = hle_prepare_arm_huff(&machine, image, GBL_HLE_SERVICE_MASK_ALL,
+                                  UINT32_C(0x0203FFF4), huff_eight,
+                                  sizeof(huff_eight)) &&
+             run_units(&machine, UINT64_C(256), 1u, &result) &&
+             result.termination == GBL_RUN_PROGRESS &&
+             gbl_test_bytes_equal(&machine.ewram[0x200],
+                                  (const uint8_t *)"ABAB", 4u);
+    test_case(passed, "a stream ending at the region end decodes");
+    gbl_machine_dispose(&machine);
+
+    passed = hle_prepare_arm_huff(&machine, image, GBL_HLE_SERVICE_MASK_ALL,
+                                  UINT32_C(0x0203FFF8), huff_eight, 8u);
+    test_case(passed && hle_huff_refused(&machine, image),
+              "a stream past the source region is refused");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_huff_masked_off(void)
+{
+    static const struct {
+        uint32_t mask;
+        gbl_cpu_stop_reason reason;
+    } cases[] = {
+        { 0u, GBL_CPU_STOP_SWI_NO_BIOS },
+        { GBL_HLE_SERVICE_MASK_ALL & ~GBL_HLE_SERVICE_HUFFUNCOMP,
+          GBL_CPU_STOP_UNSUPPORTED_HLE_SWI }
+    };
+    size_t index;
+
+    for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+        uint8_t image[TEST_IMAGE_SIZE];
+        gbl_machine machine = { 0 };
+        gbl_run_result result;
+
+        test_case(hle_prepare_arm_huff(&machine, image, cases[index].mask,
+                                       HUFF_SRC, huff_eight,
+                                       sizeof(huff_eight)) &&
+                      run_units(&machine, UINT64_C(256), 1u, &result) &&
+                      machine.cpu.stop_reason == cases[index].reason &&
+                      machine.ewram[0x200] == 0xA5u,
+                  "a masked-off HuffUnComp keeps its named refusal");
+        gbl_machine_dispose(&machine);
+    }
+}
+
 static bool hle_prepare_arm_rrr(gbl_machine *machine,
                                 uint8_t image[TEST_IMAGE_SIZE],
                                 uint32_t flags)
@@ -22611,7 +22848,11 @@ static const cpu_test_function hle_decompress_functions[] = {
     test_hle_rlvram_cycle_budget,
     test_hle_bytewise_vectors,
     test_hle_bytewise_refusals,
-    test_hle_bytewise_masked_off
+    test_hle_bytewise_masked_off,
+    test_hle_huff_vectors,
+    test_hle_huff_refusals,
+    test_hle_huff_source_bounds,
+    test_hle_huff_masked_off
 };
 
 static const cpu_test_group cpu_test_groups[] = {
@@ -22681,7 +22922,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("hle.sqrt", 4u, hle_sqrt_functions),
     CPU_TEST_GROUP("hle.lz77", 14u, hle_lz77_functions),
     CPU_TEST_GROUP("hle.rrr", 8u, hle_rrr_functions),
-    CPU_TEST_GROUP("hle.decompress", 64u, hle_decompress_functions),
+    CPU_TEST_GROUP("hle.decompress", 103u, hle_decompress_functions),
     CPU_TEST_GROUP("hle.haltcnt", 14u, hle_haltcnt_functions),
     CPU_TEST_GROUP("hle.g4", 8u, hle_g4_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),

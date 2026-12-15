@@ -654,7 +654,8 @@ typedef enum gbl_cpu_stop_reason {
     GBL_CPU_STOP_HLE_CPUFASTSET_GUARD = 27,
     GBL_CPU_STOP_HLE_DIV_ZERO = 28,
     GBL_CPU_STOP_HLE_LZ77_GUARD = 29,
-    GBL_CPU_STOP_HLE_RL_GUARD = 30
+    GBL_CPU_STOP_HLE_RL_GUARD = 30,
+    GBL_CPU_STOP_HLE_HUFF_GUARD = 31
 } gbl_cpu_stop_reason;
 
 /* HLE activation mask. One bit per registered service, in registry order:
@@ -662,7 +663,7 @@ typedef enum gbl_cpu_stop_reason {
  * `vblankintrwait`, bit 5 `irq`, bit 6 `div`, bit 7 `sqrt`, bit 8
  * `lz77uncompvram`, bit 9 `registerramreset`, bit 10 `haltcnt` (the register
  * form of the power service), bit 11 `rluncompvram`, bit 12 `rluncompwram`,
- * bit 13 `lz77uncompwram`. The mask is host configuration, never guest state: a
+ * bit 13 `lz77uncompwram`, bit 14 `huffuncomp`. The mask is host configuration, never guest state: a
  * zero mask selects the unchanged no-BIOS exception path. Unknown bits are
  * refused by the setter. */
 #define GBL_HLE_SERVICE_CPUSET UINT32_C(1u << 0)
@@ -679,6 +680,7 @@ typedef enum gbl_cpu_stop_reason {
 #define GBL_HLE_SERVICE_RLUNCOMPVRAM UINT32_C(1u << 11)
 #define GBL_HLE_SERVICE_RLUNCOMPWRAM UINT32_C(1u << 12)
 #define GBL_HLE_SERVICE_LZ77UNCOMPWRAM UINT32_C(1u << 13)
+#define GBL_HLE_SERVICE_HUFFUNCOMP UINT32_C(1u << 14)
 #define GBL_HLE_SERVICE_MASK_ALL \
     (GBL_HLE_SERVICE_CPUSET | GBL_HLE_SERVICE_CPUFASTSET | \
      GBL_HLE_SERVICE_HALT | GBL_HLE_SERVICE_INTRWAIT | \
@@ -686,7 +688,8 @@ typedef enum gbl_cpu_stop_reason {
      GBL_HLE_SERVICE_DIV | GBL_HLE_SERVICE_SQRT | \
      GBL_HLE_SERVICE_LZ77UNCOMPVRAM | GBL_HLE_SERVICE_REGISTERRAMRESET | \
      GBL_HLE_SERVICE_HALTCNT | GBL_HLE_SERVICE_RLUNCOMPVRAM | \
-     GBL_HLE_SERVICE_RLUNCOMPWRAM | GBL_HLE_SERVICE_LZ77UNCOMPWRAM)
+     GBL_HLE_SERVICE_RLUNCOMPWRAM | GBL_HLE_SERVICE_LZ77UNCOMPWRAM | \
+     GBL_HLE_SERVICE_HUFFUNCOMP)
 
 /* HALTCNT is a guest-writable register, not an SWI. The registry models it as
  * the `register` kind so the mask bit and this address stay pinned to the

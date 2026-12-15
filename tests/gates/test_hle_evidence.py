@@ -32,7 +32,7 @@ AGB_SHA256 = ("13173b1bd1df6daae9a21d1f6eda122f3214547ccd47eb04b6afe0fd500fd12d"
 AGB_VERSION = 16
 AGB_HLE_VERSION = 8
 AGB_HLE_CONTRACT_VERSION = 16
-AGB_HLE_PROVIDER = "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,lz77uncompwram"
+AGB_HLE_PROVIDER = "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,lz77uncompwram,huffuncomp"
 EXPECTED_PROFILE = "agb-hle"
 EXPECTED_FIXTURE_GENERATOR = "tests/fixtures/instruction_image.c"
 EXPECTED_FIXTURE_ARTIFACT = "generated/fixtures/owned-hle-cpuset.gba"
@@ -326,7 +326,7 @@ class HleEvidenceTests(unittest.TestCase):
             agb_hle,
             '"bios_provider": "hle:cpuset,cpufastset,halt,intrwait,'
             'vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,'
-            'haltcnt,rluncompvram,rluncompwram,lz77uncompwram"',
+            'haltcnt,rluncompvram,rluncompwram,lz77uncompwram,huffuncomp"',
             '"bios_provider": "none"')
         findings = check_evidence(manifest, ci, agb, agb_hle)
         self.assertTrue(any("agb_hle_profile: bios_provider" in finding

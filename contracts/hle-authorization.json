@@ -74,6 +74,10 @@
     {
       "name": "lz77uncompwram",
       "authority": "g4_extension_v17"
+    },
+    {
+      "name": "huffuncomp",
+      "authority": "g4_extension_v17"
     }
   ],
   "batch": [

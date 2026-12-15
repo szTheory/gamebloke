@@ -87,6 +87,7 @@ MASK_BITS = {
     "rluncompvram": 11,
     "rluncompwram": 12,
     "lz77uncompwram": 13,
+    "huffuncomp": 14,
 }
 # Explicit planner-tag mapping: `cpuset`, `cpufastset`, `irq`, `halt`,
 # `intrwait`, and `vblankintrwait` are implemented planners; every other
@@ -108,6 +109,7 @@ PLANNERS = {
     "rluncompvram": "rlvram",
     "rluncompwram": "rlwram",
     "lz77uncompwram": "lz77wram",
+    "huffuncomp": "huff",
 }
 NONE_PLANNER = "none"
 
@@ -363,6 +365,32 @@ def check_parity(table_text: str, contract_text: str, mask_text: str,
                     "cpu: r3 effect site does not write "
                     "GBL_HLE_CPUSET_R3_RESULT")
 
+    return findings
+
+
+# HuffUnComp decodes under assumptions no cited source states. Dropping any
+# record of them, or the qualified ceiling, is a finding.
+HUFF_ASSUMPTION_IDS = (
+    "huff-packing-order", "huff-bitstream-start", "strict-refusal-real-data",
+)
+HUFF_CEILING_PHRASE = "unconfirmed assumptions"
+
+
+def check_huff_assumptions(contract_text: str) -> List[str]:
+    """Every finding for the huffuncomp assumption record."""
+    services = json.loads(contract_text)["services"]
+    entry = next((item for item in services
+                  if item.get("name") == "huffuncomp"), None)
+    if entry is None:
+        return ["huff: contract entry is missing"]
+    findings: List[str] = []
+    statuses = {item.get("id"): str(item.get("source_status", ""))
+                for item in entry.get("assumptions", [])}
+    for name in HUFF_ASSUMPTION_IDS:
+        if not statuses.get(name, "").startswith("assumption"):
+            findings.append("huff: assumption record missing: %s" % name)
+    if HUFF_CEILING_PHRASE not in str(entry.get("evidence_ceiling", "")):
+        findings.append("huff: evidence ceiling is not qualified")
     return findings
 
 
@@ -724,6 +752,30 @@ class HleParityTests(unittest.TestCase):
                                 mutated)
         self.assertTrue(any("r3 effect site" in finding
                             for finding in findings), findings)
+
+
+class HuffAssumptionTests(unittest.TestCase):
+    def test_real_record_passes(self) -> None:
+        self.assertEqual(check_huff_assumptions(real(CONTRACT)), [])
+
+    def test_each_dropped_assumption_fails(self) -> None:
+        for name in HUFF_ASSUMPTION_IDS:
+            with self.subTest(name=name):
+                data = json.loads(real(CONTRACT))
+                for entry in data["services"]:
+                    if entry["name"] == "huffuncomp":
+                        entry["assumptions"] = [
+                            item for item in entry["assumptions"]
+                            if item["id"] != name]
+                self.assertEqual(
+                    check_huff_assumptions(json.dumps(data)),
+                    ["huff: assumption record missing: %s" % name])
+
+    def test_dropped_ceiling_phrase_fails(self) -> None:
+        contract = edit(real(CONTRACT), ", which are unconfirmed assumptions",
+                        "")
+        self.assertEqual(check_huff_assumptions(contract),
+                         ["huff: evidence ceiling is not qualified"])
 
 
 if __name__ == "__main__":

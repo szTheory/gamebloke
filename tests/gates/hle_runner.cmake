@@ -78,7 +78,7 @@ run_json(hle-pass 0 PASS guest-mailbox-pass
   --cycles 1000
   --profile "${profile}")
 expect_json_field("${HLE_JSON}"
-  "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,lz77uncompwram" claim bios_provider)
+  "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,lz77uncompwram,huffuncomp" claim bios_provider)
 expect_json_field("${HLE_JSON}" "pass" semantic state)
 expect_json_field("${HLE_JSON}" "4801" semantic case_id)
 
@@ -109,7 +109,7 @@ expect_json_field("${HLE_JSON}" guest-not-executed refusal postcondition)
 # registered, so this cannot be mistaken for an unknown-name refusal.
 set(too_many_profile "${parser_dir}/too-many.json")
 file(WRITE "${too_many_profile}"
-  "{\"bios_provider\":\"hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,lz77uncompwram,div,sqrt,div\"}")
+  "{\"bios_provider\":\"hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,lz77uncompwram,huffuncomp,div,sqrt,div\"}")
 run_json(hle-too-many 1 REFUSED too-many-hle-services
   --rom "${hle_rom}"
   --fixture synthetic-control-hle-cpuset
@@ -130,4 +130,4 @@ run_json(unsupported-hle 1 GUEST_STOP unsupported-hle-swi
   --cycles 1000
   --profile "${profile}")
 
-message("hle-runner: ok (PASS hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,lz77uncompwram and multi-token; no-bios-swi; unsupported-hle-swi; unknown-hle-service and too-many-hle-services refusals)")
+message("hle-runner: ok (PASS hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,lz77uncompwram,huffuncomp and multi-token; no-bios-swi; unsupported-hle-swi; unknown-hle-service and too-many-hle-services refusals)")

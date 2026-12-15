@@ -42,13 +42,13 @@ running. No result may claim boot-ROM behavior.
 
 ## BIOS provider
 
-This profile declares `hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,lz77uncompwram`
+This profile declares `hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,lz77uncompwram,huffuncomp`
 as its BIOS provider, so the claim names the authored HLE services instead of a
 BIOS. ARM and Thumb SWI dispatch, the `hle:cpuset` copy/fill, the
 `hle:cpufastset` copy/fill, the `hle:irq` trampoline, the Halt, IntrWait,
 and VBlankIntrWait wait services, the Div and Sqrt arithmetic services, the LZ77UnCompVram
 decompression service, RegisterRamReset, the HALTCNT register service, and the
-RLUnCompVram, RLUnCompWram and LZ77UnCompWram decompression services are
+RLUnCompVram, RLUnCompWram, LZ77UnCompWram and HuffUnComp decompression services are
 implemented under the opt-in `agb-hle` profile. The core dispatches only a
 registered service that is implemented, without fetching a BIOS vector or
 entering SVC mode.
@@ -166,9 +166,25 @@ forms are:
 - `replacement:<name>` joined by an at-sign to a 40-character lowercase hex commit
 - `user-official` joined by an at-sign to a 64-character lowercase hex SHA-256
 
+HuffUnComp (SWI 0x13) reads 4-bit or 8-bit Huffman data and writes 32-bit
+words to EWRAM, IWRAM, PRAM, VRAM or OAM. It validates the walked tree and the
+whole stream before any write; a malformed tree, header or range takes the named
+`hle-huff-guard` stop. The charge is the fixed dispatch plus one cycle per
+produced halfword, project-selected. No register or flag is written. It rests on
+three unconfirmed assumptions:
+
+- `huff-packing-order` (assumption; not stated by GBATEK or gbadoc):
+  the first decoded unit goes to the least significant bits of the output word. Departure: decoding under an assumption departs from the conservative-refusal default because refusing would leave the authorized service unimplemented; a wrong assumption gives wrong output, not a named stop.
+- `huff-bitstream-start` (assumption; derived from the GBATEK table size
+  formula): the bitstream starts at source+4+(tree size byte+1)*2.
+- `strict-refusal-real-data` (assumption; no cited source; relax only with
+  evidence): refusing an odd VRAM size, a partial Huffman word, an unaligned bitstream and output past the declared size assumes real data contains none of them (research A5, covers this batch and the LZ77 Vram bound).
+
+The evidence ceiling is: secondary-source-qualified identity; specification-based semantics except output packing order and bitstream start, which are unconfirmed assumptions; no Nintendo BIOS equivalence.
+
 For profile validation, every name inside an `hle:` list is checked against the
 closed registry in `contracts/hle-services.json`; this profile's `hle.services`
-list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `div`, `sqrt`, `lz77uncompvram`, `registerramreset`, `haltcnt`, `rluncompvram`, `rluncompwram`, `lz77uncompwram`.
+list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `div`, `sqrt`, `lz77uncompvram`, `registerramreset`, `haltcnt`, `rluncompvram`, `rluncompwram`, `lz77uncompwram`, `huffuncomp`.
 Each name's SWI identity and evidence ceiling live in that registry. The grammar
 alone still accepts any `[A-Za-z0-9_]+` name. Older milestone labels for BIOS
 options are not accepted.
