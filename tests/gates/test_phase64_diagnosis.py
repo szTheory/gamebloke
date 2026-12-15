@@ -241,6 +241,22 @@ class RecordTests(Phase64RecordCase):
         self.assert_rule(run_cells(stall(), new_content_after="3"),
                          "new_content_after_blank differs from the run row")
 
+    def test_named_stop_row_under_another_class(self) -> None:
+        for text in (run_cells(stall(), **{"class": "named-stop"}),
+                     outcome("different-observation", "none", uniform="false",
+                             run_class="named-stop")):
+            self.assert_rule(text, "a named stop in the run row must be the "
+                                   "recorded class")
+
+    def test_unqualified_named_stop_stays_unclassed(self) -> None:
+        for text in (
+                outcome("different-observation", "none", sustained="false",
+                        after="none", uniform="false",
+                        run_class="named-stop"),
+                outcome("different-observation", "none", stopped="true",
+                        uniform="false", run_class="named-stop")):
+            self.assertEqual(diagnosis.check_diagnosis(text), [])
+
     def test_missing_blocking_human_row(self) -> None:
         self.assert_rule(drop_line(real(), "| Deck retest |"),
                          "missing blocking-human Deck retest row")

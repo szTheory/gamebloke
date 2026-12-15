@@ -163,6 +163,13 @@ def _check_runs(header: Dict[str, str], text: str,
         findings.append("blank_sustained differs from the run row")
     if header.get("class") == "named-stop" and row["class"] != "named-stop":
         findings.append("named-stop differs from the run row")
+    # A named stop outranks every class in a qualified run. A run without a
+    # sustained blank, or stopped before the anchor, stays unclassed.
+    qualified = (header.get("blank_sustained") == "true"
+                 and header.get("stopped_before_anchor") == "false")
+    if qualified and row["class"] == "named-stop" \
+            and header.get("class") != "named-stop":
+        findings.append("a named stop in the run row must be the recorded class")
 
 
 def _check_proof(local_run: str, text: str, findings: List[str]) -> None:
