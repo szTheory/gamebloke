@@ -1,6 +1,7 @@
 #include "gamebloke/gamebloke.h"
 #include "audio_internal.h"
 #include "libretro.h"
+#include "progress_observer.h"
 #include "stop_record.h"
 
 #include <inttypes.h>
@@ -12,6 +13,8 @@
 #define GBL_RETRO_ROM_MAX ((size_t)UINT32_C(0x02000000))
 #define GBL_RETRO_FRAME_PIXELS ((size_t)GBL_PPU_WIDTH * GBL_PPU_VISIBLE_LINES)
 #define GBL_RETRO_AUDIO_QUEUE_FRAMES 8192u
+#define GBL_RETRO_PROGRESS_REPORT_MAX 32u
+#define GBL_RETRO_PRESSED_START UINT16_C(0x0008)
 
 static retro_environment_t gbl_retro_environment;
 static retro_video_refresh_t gbl_retro_video;
@@ -42,6 +45,13 @@ static size_t gbl_retro_audio_queue_count;
 static bool gbl_retro_audio_overflow_reported;
 static bool gbl_retro_audio_invalid_batch_reported;
 static bool gbl_retro_audio_capture_failure_reported;
+/* Opt-in bounded progress report. Nothing below is read while it is off. */
+static bool gbl_retro_progress_enabled;
+static gbl_progress_observer gbl_retro_progress;
+static bool gbl_retro_progress_window_open;
+static bool gbl_retro_progress_start_held;
+static bool gbl_retro_progress_stopped;
+static unsigned gbl_retro_progress_reports;
 
 /* First-stop diagnostics: the stop-kind, mode, time-status, and SWI-decode
  * vocabulary lives in the shared stop headers so the log line and the runner
@@ -104,6 +114,20 @@ static struct retro_core_option_v2_definition gbl_retro_option_defs[] = {
         },
         "agb-hle"
     },
+    {
+        "gamebloke_progress",
+        "Progress report",
+        "Progress report",
+        "Log bounded guest progress and frame delivery for diagnosis. Restart content after changing.",
+        "Log bounded guest progress and frame delivery for diagnosis. Restart content after changing.",
+        NULL,
+        {
+            { "disabled", "Disabled" },
+            { "enabled", "Enabled" },
+            { NULL, NULL }
+        },
+        "disabled"
+    },
     { 0 }
 };
 
@@ -114,6 +138,7 @@ static struct retro_core_options_v2 gbl_retro_options = {
 
 static struct retro_variable gbl_retro_variables[] = {
     { "gamebloke_hle", "HLE services; agb-hle|none" },
+    { "gamebloke_progress", "Progress report; disabled|enabled" },
     { NULL, NULL }
 };
 
@@ -159,6 +184,16 @@ static bool gbl_retro_hle_option_mask(uint32_t *mask_out)
         return true;
     }
     return false;
+}
+
+/* Any value but "enabled" means off; the option never refuses a load. */
+static bool gbl_retro_progress_option(void)
+{
+    struct retro_variable variable = { "gamebloke_progress", NULL };
+
+    return gbl_retro_environment != NULL &&
+           gbl_retro_environment(RETRO_ENVIRONMENT_GET_VARIABLE, &variable) &&
+           variable.value != NULL && strcmp(variable.value, "enabled") == 0;
 }
 
 static void gbl_retro_message(enum retro_log_level level, const char *format,
@@ -216,6 +251,151 @@ static const char *gbl_retro_stop_notice(gbl_cpu_stop_reason reason,
         return "Gamebloke stopped: unsupported coprocessor";
     default:
         return "Gamebloke stopped: see the log";
+    }
+}
+
+/* A new guest timeline: master cycles and capture epochs restart at zero. */
+static void gbl_retro_progress_restart(void)
+{
+    gbl_progress_init(&gbl_retro_progress, 0u);
+    gbl_retro_progress_window_open = false;
+    gbl_retro_progress_stopped = false;
+}
+
+static void gbl_retro_progress_clear(void)
+{
+    gbl_retro_progress_restart();
+    gbl_retro_progress_enabled = false;
+    gbl_retro_progress_start_held = false;
+    gbl_retro_progress_reports = 0u;
+}
+
+/* A progress line goes to the log only, never to the screen. It is cut to
+ * stay under 255 characters; frame counts of up to six digits fit. */
+static void gbl_retro_progress_line(const char *format, ...)
+{
+    char line[255];
+    va_list arguments;
+
+    va_start(arguments, format);
+    (void)vsnprintf(line, sizeof(line), format, arguments);
+    va_end(arguments);
+    gbl_retro_log(RETRO_LOG_INFO, "%s\n", line);
+}
+
+static const char *gbl_retro_progress_number(char (*text)[24], bool present,
+                                             uint64_t value)
+{
+    if (!present) return "null";
+    (void)snprintf(*text, sizeof(*text), "%" PRIu64, value);
+    return *text;
+}
+
+/* Three lines of numbers and fixed words. The member meanings match the
+ * runner's progress result; frame fields are relative to the anchor frame
+ * unless named absolute. */
+static void gbl_retro_progress_report(void)
+{
+    const gbl_progress_observer *progress = &gbl_retro_progress;
+    const uint64_t anchor_frame = progress->anchor_frame_epoch;
+    const uint64_t cycles =
+        progress->last_cycle > progress->anchor_cycle
+            ? progress->last_cycle - progress->anchor_cycle
+            : UINT64_C(0);
+    const bool uniform_at_end =
+        progress->has_publication && progress->final_uniform;
+    const gbl_progress_end end =
+        gbl_retro_progress_stopped ? GBL_PROGRESS_END_NAMED_STOP
+        : gbl_retro_terminal_reported ? GBL_PROGRESS_END_OTHER
+                                      : GBL_PROGRESS_END_BOUND;
+    const char *reason = NULL;
+    const char *class_name = gbl_progress_class_name(gbl_progress_classify(
+        progress, end, progress->last_cycle, &reason));
+    char first[24];
+    char second[24];
+
+    if (gbl_retro_log == NULL ||
+        gbl_retro_progress_reports >= GBL_RETRO_PROGRESS_REPORT_MAX) {
+        return;
+    }
+    ++gbl_retro_progress_reports;
+    gbl_retro_progress_line(
+        "Gamebloke progress: class=%s%s%s scope=within-bound"
+        " window_frames=%" PRIu64 " guest_frames=%" PRIu64
+        " guest_cycles=%" PRIu64,
+        class_name != NULL ? class_name : "null",
+        reason != NULL ? " reason=" : "", reason != NULL ? reason : "",
+        cycles / GBL_PROGRESS_FRAME_CYCLES,
+        gbl_progress_frames_completed(progress), cycles);
+    gbl_retro_progress_line(
+        "Gamebloke progress: published=%" PRIu64 " unsampled=%" PRIu64
+        " new_content=%" PRIu64 " black_onset=%s final_uniform=%s"
+        " final_uniform_since=%s static_possible=%s"
+        " long_load_not_excluded=%s bad_video_mode=%s invalid_mask=%" PRIu32
+        " audio_tearing=unmeasured",
+        progress->published, progress->unsampled,
+        gbl_progress_new_content(progress),
+        gbl_retro_progress_number(&first, progress->has_onset,
+            progress->onset_frame_epoch - anchor_frame),
+        !progress->has_publication ? "null"
+            : progress->final_uniform ? "true" : "false",
+        gbl_retro_progress_number(&second, uniform_at_end,
+            progress->uniform_since_frame_epoch - anchor_frame),
+        gbl_progress_static_screen_possible(progress) ? "true" : "false",
+        gbl_progress_long_load_not_excluded(progress) ? "true" : "false",
+        progress->invalid_reason_mask != 0u ? "true" : "false",
+        progress->invalid_reason_mask);
+    gbl_retro_progress_line(
+        "Gamebloke progress: sustained_blank.min_frames=%" PRIu64
+        " sustained_blank.reached=%s sustained_blank.onset_frame=%s"
+        " sustained_blank.onset_frame_absolute=%s"
+        " sustained_blank.new_content_after=%" PRIu64,
+        progress->blank_min_frames,
+        progress->sustained_reached ? "true" : "false",
+        gbl_retro_progress_number(&first, progress->sustained_reached,
+            progress->sustained_onset_frame_epoch - anchor_frame),
+        gbl_retro_progress_number(&second, progress->sustained_reached,
+            progress->sustained_onset_frame_epoch),
+        progress->new_content_after);
+}
+
+/* A Start rising edge opens a new window at the current cycle. After a named
+ * stop the guest cannot advance, so there is nothing for a window to observe. */
+static void gbl_retro_progress_input(uint16_t pressed, uint64_t machine_cycle)
+{
+    const bool held = (pressed & GBL_RETRO_PRESSED_START) != 0u;
+
+    if (!gbl_retro_progress_enabled) return;
+    if (held && !gbl_retro_progress_start_held &&
+        !gbl_retro_progress_stopped) {
+        gbl_progress_set_anchor(&gbl_retro_progress, machine_cycle);
+        gbl_retro_progress_window_open = true;
+    }
+    gbl_retro_progress_start_held = held;
+}
+
+/* Once per retro_run. A named stop reports and closes the window; otherwise an
+ * open window reports when the schedule is due. */
+static void gbl_retro_progress_observe(bool named_stop)
+{
+    if (!gbl_retro_progress_enabled) return;
+    gbl_progress_observe(&gbl_retro_progress, gbl_retro_machine);
+    if (named_stop) {
+        gbl_retro_progress_stopped = true;
+        gbl_retro_progress_report();
+        gbl_retro_progress_window_open = false;
+    } else if (gbl_retro_progress_window_open &&
+               gbl_progress_report_due(&gbl_retro_progress)) {
+        gbl_retro_progress_report();
+    }
+}
+
+/* Unload and reset close an open window over the cycles actually observed. */
+static void gbl_retro_progress_close(void)
+{
+    if (gbl_retro_progress_window_open) {
+        gbl_retro_progress_report();
+        gbl_retro_progress_window_open = false;
     }
 }
 
@@ -365,6 +545,7 @@ static void gbl_retro_machine_destroy(void)
     gbl_retro_run_index = 0u;
     memset(gbl_retro_pixels, 0, sizeof(gbl_retro_pixels));
     gbl_retro_audio_clear(true);
+    gbl_retro_progress_clear();
 }
 
 static uint8_t gbl_retro_expand_5(uint16_t component)
@@ -550,6 +731,8 @@ RETRO_API void retro_deinit(void)
 RETRO_API void retro_reset(void)
 {
     if (gbl_retro_loaded && gbl_retro_machine != NULL) {
+        gbl_retro_progress_close();
+        gbl_retro_progress_restart();
         gbl_machine_reset(gbl_retro_machine);
         gbl_retro_audio_clear(false);
         gbl_retro_next_deadline = (uint64_t)GBL_PPU_VISIBLE_LINES *
@@ -587,6 +770,7 @@ RETRO_API void retro_run(void)
     uint64_t budget_slack = 0u;
     bool audio_capture_active = false;
     bool copied_complete_frame = false;
+    bool named_stop = false;
 
     if (gbl_retro_input_poll != NULL) gbl_retro_input_poll();
     if (!gbl_retro_loaded || gbl_retro_machine == NULL) {
@@ -606,6 +790,7 @@ RETRO_API void retro_run(void)
     machine_cycle = gbl_retro_machine->master_cycles;
     input_event.cycle = machine_cycle;
     input_event.pressed_mask = gbl_retro_sample_buttons();
+    gbl_retro_progress_input(input_event.pressed_mask, machine_cycle);
     if (gbl_machine_set_input_timeline(gbl_retro_machine, &input_event, 1u) !=
         GBL_TIME_STATUS_OK) {
         if (!gbl_retro_terminal_reported) {
@@ -684,6 +869,8 @@ RETRO_API void retro_run(void)
                     stop_record.pc, stop_record.opcode,
                     (unsigned int)stop_record.width, result.cycles,
                     gbl_stop_time_status_name(result.time_refusal_status));
+                named_stop = result.termination == GBL_RUN_STOPPED ||
+                    result.time_refusal_status != GBL_TIME_STATUS_OK;
                 /* A second line: the stop line has little room left in the
                  * message buffer. */
                 if (result.has_time_refusal_operation) {
@@ -737,6 +924,7 @@ RETRO_API void retro_run(void)
                     gbl_retro_notice(gbl_retro_stop_notice(
                         gbl_retro_machine->cpu.stop_reason,
                         GBL_TIME_STATUS_OK));
+                    named_stop = true;
                 }
                 gbl_retro_terminal_reported = true;
                 gbl_retro_message(RETRO_LOG_ERROR,
@@ -783,6 +971,7 @@ deliver:
                 (unsigned)ppu->captured_rows, fresh ? 1u : 0u);
         }
     }
+    gbl_retro_progress_observe(named_stop);
     if (gbl_retro_audio_sample == NULL && gbl_retro_audio_batch == NULL) {
         gbl_retro_audio_queue_read = 0u;
         gbl_retro_audio_queue_count = 0u;
@@ -844,6 +1033,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     gbl_retro_delivery_marker_reported = false;
     gbl_retro_complete_marker_reported = false;
     gbl_retro_audio_clear(false);
+    gbl_retro_progress_clear();
 
     if (game == NULL || game->data == NULL || game->size < 0xC0u ||
         game->size > GBL_RETRO_ROM_MAX || (game->size & 1u) != 0u ||
@@ -885,6 +1075,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
             return false;
         }
         gbl_retro_hle_mask = hle_mask;
+        gbl_retro_progress_enabled = gbl_retro_progress_option();
         gbl_retro_message(RETRO_LOG_DEBUG,
             "Gamebloke marker hle-option value=%s mask=0x%08" PRIx32
             " boot_state=%s",
@@ -916,6 +1107,7 @@ RETRO_API bool retro_load_game_special(unsigned game_type,
 
 RETRO_API void retro_unload_game(void)
 {
+    gbl_retro_progress_close();
     gbl_retro_machine_destroy();
     gbl_retro_delivery_marker_reported = false;
     gbl_retro_complete_marker_reported = false;

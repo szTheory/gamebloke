@@ -2142,6 +2142,7 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
     bool has_committed_unit = false;
     bool audio_options_valid = false;
     bool audio_capture_started = false;
+    bool guest_stopped = false;
     gbl_audio_capture audio_capture = { 0 };
     uint64_t audio_end_cycle = 0u;
 
@@ -2180,6 +2181,11 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
     result->trace_mask = options->trace_mask;
     result->trace_capacity = options->trace_capacity;
     result->phase10.video_requested = options->video_output_path != NULL;
+    result->progress_requested = options->progress_requested;
+    gbl_progress_init(&result->progress, options->progress_after_cycle);
+    if (options->progress_blank_frames != 0u) {
+        result->progress.blank_min_frames = options->progress_blank_frames;
+    }
     audio_options_valid =
         gbl_runner_audio_options_valid(options, result, &audio_end_cycle);
     has_fixture_argument = options->fixture_id != NULL;
@@ -2715,6 +2721,9 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
         result->dma_completed_units += run_result.dma_completed_units;
         result->dma_pause_cycles += run_result.dma_pause_cycles;
         gbl_runner_phase8_observe(result, machine, &run_result);
+        if (result->progress_requested) {
+            gbl_progress_observe(&result->progress, machine);
+        }
         if (run_result.cycles != 0u || run_result.instructions != 0u ||
             run_result.power_cause != GBL_CPU_POWER_CAUSE_NONE) {
             has_committed_unit = true;
@@ -2743,6 +2752,7 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
         }
         if (run_result.termination == GBL_RUN_STOPPED) {
             gbl_runner_classify_stop(result, machine, &run_result);
+            guest_stopped = true;
             break;
         }
         if (run_result.termination != GBL_RUN_PROGRESS &&
@@ -2768,6 +2778,14 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
         }
     }
 
+    /* Read the loop exit before later output failures can replace it. A named
+     * stop is a guest stop or a named time refusal. */
+    if (guest_stopped && (result->status == GBL_RUNNER_GUEST_STOP ||
+                          result->time_refusal[0] != '\0')) {
+        result->progress_end = GBL_PROGRESS_END_NAMED_STOP;
+    } else if (result->status == GBL_RUNNER_TIMEOUT) {
+        result->progress_end = GBL_PROGRESS_END_BOUND;
+    }
     if (result->trace_mask != 0u && result->trace_count > result->trace_capacity) {
         result->status = GBL_RUNNER_HARNESS_FAIL;
         result->trace_complete = false;

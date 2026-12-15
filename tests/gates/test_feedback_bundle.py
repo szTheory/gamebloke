@@ -187,6 +187,33 @@ class PositiveBundleTests(BundleCase):
         self.assertNotIn("retroarch.log", files["manifest.txt"].decode())
 
 
+class ProgressReportTests(BundleCase):
+    LINES = (
+        "[INFO] Gamebloke progress: class=guest-stall scope=within-bound "
+        "window_frames=600 guest_frames=601 guest_cycles=168818489",
+        "[INFO] Gamebloke progress: published=601 unsampled=0 new_content=0 "
+        "black_onset=4 final_uniform=true final_uniform_since=4 "
+        "static_possible=false long_load_not_excluded=true "
+        "bad_video_mode=false invalid_mask=0 audio_tearing=unmeasured",
+        "[INFO] Gamebloke progress: sustained_blank.min_frames=300 "
+        "sustained_blank.reached=true sustained_blank.onset_frame=4 "
+        "sustained_blank.onset_frame_absolute=10 "
+        "sustained_blank.new_content_after=0",
+    )
+
+    def test_progress_lines_survive_the_bundle(self) -> None:
+        self.log.write_text("".join(f"{line}\n" for line in self.LINES),
+                            encoding="utf-8")
+        result = self.run_bundle("--log", str(self.log),
+                                 "--option", "gamebloke_progress=enabled")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        files = self.bundle_files()
+        bundled = files["retroarch.log"].decode().splitlines()
+        self.assertEqual(bundled, list(self.LINES))
+        self.assertIn("gamebloke_progress=enabled",
+                      files["options.txt"].decode().splitlines())
+
+
 class RedactionControlTests(BundleCase):
     def test_scanner_finds_planted_values_in_raw_input(self) -> None:
         # Negative control: the scanner must be able to see every planted value,

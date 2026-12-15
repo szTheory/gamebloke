@@ -136,6 +136,20 @@ gbl_add_test(
   COMMAND "${CMAKE_COMMAND}"
     "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
     -P "${CMAKE_SOURCE_DIR}/tests/gates/hle_runner_cpufastset.cmake")
+# The asan lane runs a few-frame subset: the full set needs about seven CPU
+# minutes there.
+set(progress_runner_sanitize OFF)
+if(GBL_LANE STREQUAL "asan")
+  set(progress_runner_sanitize ON)
+endif()
+gbl_add_test(
+  NAME progress.runner
+  LABELS core gate integration
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+    "-DSANITIZE=${progress_runner_sanitize}"
+    -P "${CMAKE_SOURCE_DIR}/tests/gates/progress_runner.cmake")
+set_tests_properties(progress.runner PROPERTIES TIMEOUT 60)
 
 set(stop_attribution_args
   "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}")
@@ -194,6 +208,16 @@ if(GBL_LANE STREQUAL "ci")
     COMMAND "${CMAKE_COMMAND}" "-DSRC=${CMAKE_SOURCE_DIR}"
       -P "${CMAKE_SOURCE_DIR}/tests/gates/libretro_hle_session_controls.cmake")
   set_tests_properties(hle.libretro-session-controls PROPERTIES TIMEOUT 60)
+
+  gbl_add_test(
+    NAME progress.libretro-session
+    LABELS gate integration libretro
+    COMMAND "${CMAKE_COMMAND}"
+      "-DMODULE=$<TARGET_FILE:gamebloke_libretro>"
+      "-DCONSUMER=$<TARGET_FILE:libretro_hle_session>"
+      "-DFIXTURES=${GBL_FIXTURE_DIR}"
+      -P "${CMAKE_SOURCE_DIR}/tests/gates/progress_libretro.cmake")
+  set_tests_properties(progress.libretro-session PROPERTIES TIMEOUT 30)
 endif()
 
 add_executable(version_test tests/version_test.c)
@@ -202,6 +226,15 @@ gbl_add_test(
   NAME core.version
   LABELS core unit
   COMMAND $<TARGET_FILE:version_test>)
+
+add_executable(progress_observer_test tests/progress_observer_test.c)
+target_include_directories(progress_observer_test PRIVATE src)
+target_link_libraries(progress_observer_test PRIVATE
+  gamebloke_core gbl_warnings)
+gbl_add_test(
+  NAME progress.observer
+  LABELS core unit
+  COMMAND $<TARGET_FILE:progress_observer_test>)
 
 foreach(selector IN ITEMS smoke lifecycle media refusal)
   if(selector STREQUAL "refusal")

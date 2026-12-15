@@ -428,6 +428,9 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
       owned-hle-input.gba
       owned-hle-input-disabled.gba
       owned-hle-frame-stop.gba
+      owned-progress-slow.gba
+      owned-progress-stall.gba
+      owned-progress-unpublished.gba
       owned-arm-undefined.gba
       owned-arm-coprocessor.gba
       owned-register-arm-zero.gba

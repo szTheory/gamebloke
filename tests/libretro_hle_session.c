@@ -45,6 +45,9 @@
 #define HLE_SESSION_KEYINPUT_OFFSET 0x18u
 #define HLE_SESSION_BOOT_SP_OFFSET 0x24u
 #define HLE_SESSION_OPTION_KEY "gamebloke_hle"
+#define HLE_SESSION_PROGRESS_KEY "gamebloke_progress"
+#define HLE_SESSION_PROGRESS_PREFIX "Gamebloke progress"
+#define HLE_SESSION_PROGRESS_LINES_MAX 16u
 #define HLE_SESSION_OPTION_VALUES_MAX 8u
 
 typedef void (*retro_set_environment_fn)(retro_environment_t);
@@ -95,6 +98,8 @@ typedef struct hle_args {
     unsigned runs;
     unsigned reset_after;
     bool hold_a;
+    bool progress;
+    unsigned start_at;
 } hle_args;
 
 typedef struct hle_run_marker {
@@ -158,6 +163,12 @@ typedef struct hle_state {
     char run_frame_sha256[GBL_SHA256_HEX_CAPACITY];
     char last_error[256];
     bool hold_a;
+    bool progress;
+    unsigned start_at;
+    unsigned current_run;
+    /* Lines beyond the stored ones are still counted. */
+    unsigned progress_line_count;
+    char progress_lines[HLE_SESSION_PROGRESS_LINES_MAX][256];
     uint64_t frames_delivered;
 } hle_state;
 
@@ -221,11 +232,12 @@ static bool hle_label_valid(const char *text)
 /* Returns NULL when valid, otherwise the offending argument name. */
 static const char *hle_parse(int argc, char **argv, hle_args *args)
 {
-    static const char *const names[9] = {
+    static const char *const names[11] = {
         "--module", "--rom", "--expect-sha", "--option", "--option-version",
-        "--runs", "--reset-after", "--label", "--hold-a"
+        "--runs", "--reset-after", "--label", "--hold-a", "--progress",
+        "--start-at"
     };
-    bool seen[9] = { false };
+    bool seen[11] = { false };
     int index = 1;
     unsigned n;
     uint64_t number = 0u;
@@ -236,16 +248,17 @@ static const char *hle_parse(int argc, char **argv, hle_args *args)
     args->option_version = 2u;
     args->runs = 4u;
     while (index < argc) {
-        unsigned which = 9u;
+        unsigned which = 11u;
         const char *value;
-        for (n = 0u; n < 9u; ++n) {
+        for (n = 0u; n < 11u; ++n) {
             if (strcmp(argv[index], names[n]) == 0) which = n;
         }
-        if (which == 9u) return "unknown";
+        if (which == 11u) return "unknown";
         if (seen[which]) return names[which];
         seen[which] = true;
-        if (which == 8u) {
-            args->hold_a = true;
+        if (which == 8u || which == 9u) {
+            if (which == 8u) args->hold_a = true;
+            if (which == 9u) args->progress = true;
             ++index;
             continue;
         }
@@ -285,6 +298,13 @@ static const char *hle_parse(int argc, char **argv, hle_args *args)
                 return names[which];
             }
             args->reset_after = (unsigned)number;
+            break;
+        case 10:
+            if (!hle_decimal(value, HLE_SESSION_RUNS_MAX, &number) ||
+                number < 1u) {
+                return names[which];
+            }
+            args->start_at = (unsigned)number;
             break;
         default:
             if (!hle_label_valid(value)) return names[which];
@@ -420,6 +440,15 @@ static void RETRO_CALLCONV hle_log(enum retro_log_level level,
         snprintf(g_state.last_error, sizeof(g_state.last_error), "%.*s",
                  (int)(sizeof(g_state.last_error) - 1u), message);
     }
+    if (strncmp(message, HLE_SESSION_PROGRESS_PREFIX,
+                sizeof(HLE_SESSION_PROGRESS_PREFIX) - 1u) == 0) {
+        if (g_state.progress_line_count < HLE_SESSION_PROGRESS_LINES_MAX) {
+            snprintf(g_state.progress_lines[g_state.progress_line_count],
+                     sizeof(g_state.progress_lines[0]), "%.*s",
+                     (int)strcspn(message, "\n"), message);
+        }
+        ++g_state.progress_line_count;
+    }
     hle_parse_marker(message);
 }
 
@@ -459,6 +488,13 @@ static int16_t RETRO_CALLCONV hle_input_state(unsigned port, unsigned device,
 {
     if (g_state.hold_a && port == 0u && device == RETRO_DEVICE_JOYPAD &&
         index == 0u && id == RETRO_DEVICE_ID_JOYPAD_A) {
+        return 1;
+    }
+    /* Start is held for runs N and N+1. */
+    if (g_state.start_at != 0u && port == 0u && device == RETRO_DEVICE_JOYPAD &&
+        index == 0u && id == RETRO_DEVICE_ID_JOYPAD_START &&
+        (g_state.current_run == g_state.start_at ||
+         g_state.current_run == g_state.start_at + 1u)) {
         return 1;
     }
     return 0;
@@ -561,6 +597,11 @@ static bool RETRO_CALLCONV hle_environment(unsigned command, void *data)
     case RETRO_ENVIRONMENT_GET_VARIABLE: {
         struct retro_variable *variable = (struct retro_variable *)data;
         if (variable == NULL || variable->key == NULL) return false;
+        if (g_state.progress &&
+            strcmp(variable->key, HLE_SESSION_PROGRESS_KEY) == 0) {
+            variable->value = "enabled";
+            return true;
+        }
         if (strcmp(variable->key, HLE_SESSION_OPTION_KEY) != 0) return false;
         variable->value = g_state.option_value;
         return true;
@@ -650,6 +691,7 @@ static void hle_run_schedule(const core_api *api, const hle_args *args,
     report->runs_count = args->runs;
     for (run = 1u; run <= args->runs; ++run) {
         hle_run_result *result = &report->runs[run - 1u];
+        g_state.current_run = run;
         g_state.run_frame_seen = false;
         memset(g_state.run_frame_sha256, 0, sizeof(g_state.run_frame_sha256));
         api->run();
@@ -763,8 +805,16 @@ static void hle_print_report(const hle_args *args, const hle_report *report,
            report->mailbox_present ? "true" : "false", report->mailbox_magic,
            report->mailbox_version, report->mailbox_state, report->mailbox_case,
            (unsigned)report->mailbox_keyinput, report->mailbox_boot_sp);
-    printf(",\"memory\":{\"system_ram_size\":%zu,\"save_ram_size\":%zu}}\n",
+    printf(",\"memory\":{\"system_ram_size\":%zu,\"save_ram_size\":%zu}",
            report->system_ram_size, report->save_ram_size);
+    printf(",\"progress\":{\"line_count\":%u,\"lines\":[",
+           g_state.progress_line_count);
+    for (index = 0u; index < g_state.progress_line_count &&
+                     index < HLE_SESSION_PROGRESS_LINES_MAX; ++index) {
+        if (index != 0u) putchar(',');
+        hle_json_string(g_state.progress_lines[index]);
+    }
+    printf("]}}\n");
 }
 
 /* ------------------------------------------------------------------- main */
@@ -794,6 +844,8 @@ int main(int argc, char **argv)
     g_state.option_version = args.option_version;
     g_state.option_value = args.option;
     g_state.hold_a = args.hold_a;
+    g_state.progress = args.progress;
+    g_state.start_at = args.start_at;
     snprintf(report.hle_boot_state, sizeof(report.hle_boot_state),
              "not-applied");
 

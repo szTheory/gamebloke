@@ -213,6 +213,17 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
     COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase63_diagnosis
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase63.diagnosis.unit PROPERTIES TIMEOUT 60)
+
+  # The Phase 64 post-Start diagnosis gate reads the tracked 64-DIAGNOSIS.md
+  # record and needs no build tree. It shares this ci+hygiene block; without the
+  # private planning submodule it prints SKIPPED and reports a skip.
+  gbl_add_test(
+    NAME gates.phase64.diagnosis.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase64_diagnosis
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates"
+    SKIPPABLE)
+  set_tests_properties(gates.phase64.diagnosis.unit PROPERTIES TIMEOUT 60)
 endif()
 
 # hygiene-safe: the Phase 46 HLE registry parity gate compares the hand-maintained

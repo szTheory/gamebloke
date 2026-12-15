@@ -1015,6 +1015,7 @@ gates.phase61.owner-session.unit gate,records,unit
 gates.phase61.title-matrix.unit gate,records,unit
 gates.phase62.diagnosis.unit gate,records,unit
 gates.phase63.diagnosis.unit gate,records,unit
+gates.phase64.diagnosis.unit gate,records,unit skip-ok
 gates.python.nc.broken_arm control,gate
 gates.python.nc.broken_compare control,gate
 gates.python.nc.broken_compare_guard control,gate
@@ -1258,6 +1259,9 @@ profile.pos.agb_hle positive,profile
 profile.pos.bus_policy_copy positive,profile
 profile.pos.coordinated_change positive,profile
 profile.pos.copy positive,profile
+progress.libretro-session gate,integration,libretro
+progress.observer core,unit
+progress.runner core,gate,integration
 registry.lint gate,registry
 registry.nc.bad_id control,registry
 registry.nc.bad_schema control,registry
