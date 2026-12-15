@@ -665,22 +665,23 @@ typedef enum gbl_cpu_stop_reason {
  * form of the power service), bit 11 `rluncompvram`, bit 12 `rluncompwram`,
  * bit 13 `lz77uncompwram`, bit 14 `huffuncomp`. The mask is host configuration, never guest state: a
  * zero mask selects the unchanged no-BIOS exception path. Unknown bits are
- * refused by the setter. */
-#define GBL_HLE_SERVICE_CPUSET UINT32_C(1u << 0)
-#define GBL_HLE_SERVICE_CPUFASTSET UINT32_C(1u << 1)
-#define GBL_HLE_SERVICE_HALT UINT32_C(1u << 2)
-#define GBL_HLE_SERVICE_INTRWAIT UINT32_C(1u << 3)
-#define GBL_HLE_SERVICE_VBLANKINTRWAIT UINT32_C(1u << 4)
-#define GBL_HLE_SERVICE_IRQ UINT32_C(1u << 5)
-#define GBL_HLE_SERVICE_DIV UINT32_C(1u << 6)
-#define GBL_HLE_SERVICE_SQRT UINT32_C(1u << 7)
-#define GBL_HLE_SERVICE_LZ77UNCOMPVRAM UINT32_C(1u << 8)
-#define GBL_HLE_SERVICE_REGISTERRAMRESET UINT32_C(1u << 9)
-#define GBL_HLE_SERVICE_HALTCNT UINT32_C(1u << 10)
-#define GBL_HLE_SERVICE_RLUNCOMPVRAM UINT32_C(1u << 11)
-#define GBL_HLE_SERVICE_RLUNCOMPWRAM UINT32_C(1u << 12)
-#define GBL_HLE_SERVICE_LZ77UNCOMPWRAM UINT32_C(1u << 13)
-#define GBL_HLE_SERVICE_HUFFUNCOMP UINT32_C(1u << 14)
+ * refused by the setter. Each bit is (UINT32_C(1) << n): UINT32_C takes only a
+ * literal, and glibc does not parenthesize an expression passed to it. */
+#define GBL_HLE_SERVICE_CPUSET (UINT32_C(1) << 0)
+#define GBL_HLE_SERVICE_CPUFASTSET (UINT32_C(1) << 1)
+#define GBL_HLE_SERVICE_HALT (UINT32_C(1) << 2)
+#define GBL_HLE_SERVICE_INTRWAIT (UINT32_C(1) << 3)
+#define GBL_HLE_SERVICE_VBLANKINTRWAIT (UINT32_C(1) << 4)
+#define GBL_HLE_SERVICE_IRQ (UINT32_C(1) << 5)
+#define GBL_HLE_SERVICE_DIV (UINT32_C(1) << 6)
+#define GBL_HLE_SERVICE_SQRT (UINT32_C(1) << 7)
+#define GBL_HLE_SERVICE_LZ77UNCOMPVRAM (UINT32_C(1) << 8)
+#define GBL_HLE_SERVICE_REGISTERRAMRESET (UINT32_C(1) << 9)
+#define GBL_HLE_SERVICE_HALTCNT (UINT32_C(1) << 10)
+#define GBL_HLE_SERVICE_RLUNCOMPVRAM (UINT32_C(1) << 11)
+#define GBL_HLE_SERVICE_RLUNCOMPWRAM (UINT32_C(1) << 12)
+#define GBL_HLE_SERVICE_LZ77UNCOMPWRAM (UINT32_C(1) << 13)
+#define GBL_HLE_SERVICE_HUFFUNCOMP (UINT32_C(1) << 14)
 #define GBL_HLE_SERVICE_MASK_ALL \
     (GBL_HLE_SERVICE_CPUSET | GBL_HLE_SERVICE_CPUFASTSET | \
      GBL_HLE_SERVICE_HALT | GBL_HLE_SERVICE_INTRWAIT | \

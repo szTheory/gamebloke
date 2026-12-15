@@ -70,7 +70,7 @@ ROW_RE = re.compile(
     r"\s*([^,()]+?)\s*,\s*([A-Za-z0-9_]+)\s*\)")
 MASK_RE = re.compile(
     r"#define\s+GBL_HLE_SERVICE_([A-Z0-9_]+)\s+"
-    r"UINT32_C\(\s*1[uU]?\s*<<\s*(\d+)[uU]?\s*\)")
+    r"\(\s*UINT32_C\(\s*1\s*\)\s*<<\s*(\d+)\s*\)")
 
 
 def _no_duplicate_pairs(pairs):

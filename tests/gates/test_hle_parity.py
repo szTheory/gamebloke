@@ -142,7 +142,7 @@ def parse_swi(text: str) -> Optional[int]:
 def mask_shift(text: str, name: str) -> Optional[int]:
     pattern = re.compile(
         r"#define\s+GBL_HLE_SERVICE_%s\s+"
-        r"UINT32_C\(\s*1[uU]?\s*<<\s*(\d+)[uU]?\s*\)"
+        r"\(\s*UINT32_C\(\s*1\s*\)\s*<<\s*(\d+)\s*\)"
         % re.escape(name.upper()))
     found = pattern.search(text)
     if found is None:
@@ -584,25 +584,25 @@ class HleParityTests(unittest.TestCase):
                             for finding in findings), findings)
 
     def test_wrong_mask_bit_fails(self) -> None:
-        mask = edit(real(MASK_HEADER), "UINT32_C(1u << 0)", "UINT32_C(1u << 1)")
+        mask = edit(real(MASK_HEADER), "UINT32_C(1) << 0)", "UINT32_C(1) << 1)")
         findings = check_parity(real(HEADER), real(CONTRACT), mask)
         self.assertTrue(any("expected bit 0" in finding
                             for finding in findings), findings)
 
     def test_cpufastset_mask_bit_fails(self) -> None:
-        mask = edit(real(MASK_HEADER), "UINT32_C(1u << 1)", "UINT32_C(1u << 2)")
+        mask = edit(real(MASK_HEADER), "UINT32_C(1) << 1)", "UINT32_C(1) << 2)")
         findings = check_parity(real(HEADER), real(CONTRACT), mask)
         self.assertTrue(any("expected bit 1" in finding
                             for finding in findings), findings)
 
     def test_halt_mask_bit_fails(self) -> None:
-        mask = edit(real(MASK_HEADER), "UINT32_C(1u << 2)", "UINT32_C(1u << 3)")
+        mask = edit(real(MASK_HEADER), "UINT32_C(1) << 2)", "UINT32_C(1) << 3)")
         findings = check_parity(real(HEADER), real(CONTRACT), mask)
         self.assertTrue(any("expected bit 2" in finding
                             for finding in findings), findings)
 
     def test_irq_mask_bit_fails(self) -> None:
-        mask = edit(real(MASK_HEADER), "UINT32_C(1u << 5)", "UINT32_C(1u << 4)")
+        mask = edit(real(MASK_HEADER), "UINT32_C(1) << 5)", "UINT32_C(1) << 4)")
         findings = check_parity(real(HEADER), real(CONTRACT), mask)
         self.assertTrue(any("expected bit 5" in finding
                             for finding in findings), findings)
@@ -635,8 +635,8 @@ class HleParityTests(unittest.TestCase):
                             for finding in findings), findings)
 
     def test_haltcnt_mask_bit_fails(self) -> None:
-        mask = edit(real(MASK_HEADER), "UINT32_C(1u << 10)",
-                    "UINT32_C(1u << 9)")
+        mask = edit(real(MASK_HEADER), "UINT32_C(1) << 10)",
+                    "UINT32_C(1) << 9)")
         findings = check_parity(real(HEADER), real(CONTRACT), mask)
         self.assertTrue(any("GBL_HLE_SERVICE_HALTCNT is bit 9, expected bit 10"
                             in finding for finding in findings), findings)

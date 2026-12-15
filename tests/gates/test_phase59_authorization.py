@@ -132,7 +132,7 @@ class AuthorizationGateTests(unittest.TestCase):
                             for finding in findings), findings)
 
     def test_duplicate_mask_bit_fails(self) -> None:
-        mask = edit(real(MASK), "UINT32_C(1u << 10)", "UINT32_C(1u << 9)")
+        mask = edit(real(MASK), "UINT32_C(1) << 10)", "UINT32_C(1) << 9)")
         findings = self.findings(mask=mask)
         self.assertTrue(any("mask: duplicate bit 9" in finding
                             for finding in findings), findings)
