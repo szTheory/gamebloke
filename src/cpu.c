@@ -6924,6 +6924,12 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             if (refused_operation != NULL) {
                 run_result.has_time_refusal_operation = true;
                 run_result.time_refusal_operation = *refused_operation;
+                /* ARM STR/STRB slots hold the whole source register. */
+                if (refused_operation->width == 1u ||
+                    refused_operation->width == 2u) {
+                    run_result.time_refusal_operation.value &=
+                        (UINT32_C(1) << (8u * refused_operation->width)) - 1u;
+                }
             }
             break;
         }

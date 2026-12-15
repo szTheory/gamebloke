@@ -17536,6 +17536,38 @@ static void test_cpu_time_refusal_operation(void)
                   "time-operation is absent from a non-invalid-argument refusal");
         gbl_machine_dispose(&machine);
     }
+
+    {
+        gbl_machine machine = { 0 };
+        gbl_machine before = { 0 };
+        gbl_run_result result = { 0 };
+        uint8_t image[TEST_IMAGE_SIZE];
+        bool ran = false;
+
+        make_empty_image(image);
+        if (machine_load(&machine, image)) {
+            /* STRB r2,[r3,#0xB]: DMA0 start mode 3 is always refused. */
+            prepare_arm_instruction(&machine, UINT32_C(0xE5C3200B),
+                                    TEST_CPSR_SYSTEM);
+            machine.cpu.r0_7[2] = UINT32_C(0xDEADBE30);
+            machine.cpu.r0_7[3] = UINT32_C(0x040000B0);
+            before = machine;
+            ran = run_units(&machine, 64u, 1u, &result);
+        }
+
+        test_case(ran && result.termination == GBL_RUN_STOPPED &&
+                      result.has_time_refusal_operation &&
+                      result.time_refusal_operation.kind ==
+                          GBL_TIME_OPERATION_BUS_WRITE &&
+                      result.time_refusal_operation.address ==
+                          UINT32_C(0x040000BB) &&
+                      result.time_refusal_operation.width == 1u &&
+                      result.time_refusal_operation.value ==
+                          UINT32_C(0x30) &&
+                      gbl_test_canonical_equal(&before, &machine),
+                  "time-operation value holds only the bytes of a byte write");
+        gbl_machine_dispose(&machine);
+    }
 }
 
 static bool arm_loaded_pc_waitcnt_target(uint32_t target,
@@ -21972,7 +22004,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("tracer", 4u, tracer_functions),
     CPU_TEST_GROUP("dma.tracer", 5u, dma_tracer_functions),
     CPU_TEST_GROUP("dma.cpu", 1u, dma_cpu_functions),
-    CPU_TEST_GROUP("dma.refusal", 18u, dma_refusal_functions),
+    CPU_TEST_GROUP("dma.refusal", 19u, dma_refusal_functions),
     CPU_TEST_GROUP("waitcnt.cpu", 12u, waitcnt_cpu_functions),
     CPU_TEST_GROUP("dma.waitcnt", 1u, dma_waitcnt_functions),
     CPU_TEST_GROUP("exceptions", 17u, exception_functions),
