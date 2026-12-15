@@ -205,6 +205,28 @@
       },
       "return": "a guest write with bit 7 clear enters the existing HALTED power state until (IE AND IF) is nonzero, independent of IME and CPSR.I; a write with bit 7 set enters the existing STOPPED power state, which the next CPU step records as the named stop-requested terminal guest stop with power cause STOP_REQUESTED; other bits are ignored; the register is honored only when the haltcnt mask bit is enabled; this is a register path, not an SWI service",
       "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "rluncompvram",
+      "kind": "swi",
+      "swi": 21,
+      "encodings": {
+        "thumb": "DF15",
+        "arm": "EF150000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x15 RLUnCompVram"
+      ],
+      "parameters": {
+        "r0": "word-aligned source pointer to the 4-byte compression header",
+        "r1": "halfword-aligned destination pointer"
+      },
+      "guard": "header bits 4-7 must be 3; the source (header and stream) must stay inside cartridge ROM 0x08000000-0x0DFFFFFF or the unmirrored span of EWRAM, IWRAM, PRAM, VRAM or OAM; the destination range must be halfword-aligned and inside the unmirrored span of one of EWRAM, IWRAM, PRAM, VRAM or OAM; the declared size must be even and at most 0x40000; no run or literal group may pass the declared size; source and destination must not overlap; mirrors, I/O, save memory and BIOS are refused; a refusal is the named hle-rl-guard stop and writes nothing; these refusals are project choices where the sources are silent",
+      "return": "the 24-bit decompressed size is header bits 8-31 and header bits 0-3 are ignored; a flag byte with bit 7 set is a run of (low 7 bits)+3 copies of the next byte, otherwise (low 7 bits)+1 literal bytes follow; output is written as halfwords; no register or flag is written (project assumption where the sources document no return value)",
+      "cycles": "fixed dispatch plus one per produced halfword, project-selected not hardware timing",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
     }
   ]
 }

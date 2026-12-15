@@ -12,6 +12,10 @@
     "g4_extension": {
       "date": "2026-12-10",
       "record": "workstreams/bios-less-service-path/milestones/v16.0-G4-EXTENSION.md"
+    },
+    "g4_extension_v17": {
+      "date": "2026-12-14",
+      "record": "workstreams/bios-less-service-path/milestones/v17.0-G4-EXTENSION.md"
     }
   },
   "authorized": [
@@ -58,6 +62,10 @@
     {
       "name": "haltcnt",
       "authority": "g4_extension"
+    },
+    {
+      "name": "rluncompvram",
+      "authority": "g4_extension_v17"
     }
   ],
   "batch": [
@@ -80,6 +88,28 @@
     {
       "name": "sqrt",
       "record_name": "Sqrt"
+    }
+  ],
+  "batch_v17": [
+    {
+      "name": "rluncompvram",
+      "record_name": "RLUnCompVram",
+      "swi": 21
+    },
+    {
+      "name": "rluncompwram",
+      "record_name": "RLUnCompWram",
+      "swi": 20
+    },
+    {
+      "name": "lz77uncompwram",
+      "record_name": "LZ77UnCompWram",
+      "swi": 17
+    },
+    {
+      "name": "huffuncomp",
+      "record_name": "HuffUnComp",
+      "swi": 19
     }
   ],
   "terms": [

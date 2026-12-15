@@ -15,6 +15,7 @@
  * `cpufastset` for the implemented CpuFastSet SWI planner, `halt` for the
  * implemented Halt SWI planner (which also marks the `haltcnt` register row),
  * `intrwait` and `vblankintrwait` for the implemented flag-word wait planners,
+ * `rlvram` for the RLUnCompVram decompression planner,
  * `irq` for the implemented asynchronous boundary trampoline planner, and
  * `none` for a registered-but-unimplemented service; `none` dispatches to a
  * named terminal stop, never a real planner. `irq` and `register` rows carry
@@ -30,6 +31,7 @@
     X(sqrt, swi, 8u, GBL_HLE_SERVICE_SQRT, sqrt) \
     X(lz77uncompvram, swi, 18u, GBL_HLE_SERVICE_LZ77UNCOMPVRAM, lz77) \
     X(registerramreset, swi, 1u, GBL_HLE_SERVICE_REGISTERRAMRESET, registerramreset) \
-    X(haltcnt, register, GBL_HLE_NO_SWI, GBL_HLE_SERVICE_HALTCNT, halt)
+    X(haltcnt, register, GBL_HLE_NO_SWI, GBL_HLE_SERVICE_HALTCNT, halt) \
+    X(rluncompvram, swi, 21u, GBL_HLE_SERVICE_RLUNCOMPVRAM, rlvram)
 
 #endif

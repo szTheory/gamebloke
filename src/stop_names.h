@@ -51,6 +51,7 @@ static inline const char *gbl_stop_name(gbl_cpu_stop_reason reason)
     case GBL_CPU_STOP_HLE_CPUFASTSET_GUARD: return "hle-cpufastset-guard";
     case GBL_CPU_STOP_HLE_DIV_ZERO: return "hle-div-zero";
     case GBL_CPU_STOP_HLE_LZ77_GUARD: return "hle-lz77-guard";
+    case GBL_CPU_STOP_HLE_RL_GUARD: return "hle-rl-guard";
     }
     return "unknown";
 }

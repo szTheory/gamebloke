@@ -19107,6 +19107,98 @@ static void test_hle_lz77_pending_halfword_is_stale(void)
     gbl_machine_dispose(&machine);
 }
 
+static bool hle_prepare_arm_rlvram(gbl_machine *machine,
+                                   uint8_t image[TEST_IMAGE_SIZE],
+                                   uint32_t service_mask, uint32_t size)
+{
+    /* One run of five 'A', then three literals. */
+    static const uint8_t stream[6] = {
+        0x82u, 'A', 0x02u, 'B', 'C', 'D'
+    };
+    size_t index;
+
+    if (!hle_prepare_arm_swi(machine, image, UINT32_C(0xEF150000),
+                             service_mask, UINT32_C(0x02000100),
+                             UINT32_C(0x06000000), TEST_CPSR_SYSTEM)) {
+        return false;
+    }
+    write_word(machine->ewram, 0x100u, UINT32_C(0x30) | (size << 8));
+    for (index = 0u; index < sizeof(stream); ++index) {
+        machine->ewram[0x104u + index] = stream[index];
+    }
+    for (index = 0u; index < 8u; ++index) {
+        machine->vram[index] = 0xA5u;
+    }
+    return true;
+}
+
+static void test_hle_rlvram_vector(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+
+    test_case(hle_prepare_arm_rlvram(&machine, image,
+                                     GBL_HLE_SERVICE_MASK_ALL, 8u) &&
+                  run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  result.internal_cycles == UINT64_C(8) &&
+                  gbl_test_bytes_equal(machine.vram,
+                                       (const uint8_t *)"AAAAABCD", 8u) &&
+                  machine.cpu.r0_7[0] == UINT32_C(0x02000100) &&
+                  machine.cpu.r0_7[1] == UINT32_C(0x06000000) &&
+                  machine.cpu.r0_7[2] == UINT32_C(0x12345678) &&
+                  machine.cpu.r0_7[3] == 0u &&
+                  machine.cpu.cpsr == TEST_CPSR_SYSTEM,
+              "RLUnCompVram writes runs and literals and keeps r0-r3 and flags");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_rlvram_odd_size_stops(void)
+{
+    static const uint8_t sentinel[8] = {
+        0xA5u, 0xA5u, 0xA5u, 0xA5u, 0xA5u, 0xA5u, 0xA5u, 0xA5u
+    };
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+
+    test_case(hle_prepare_arm_rlvram(&machine, image,
+                                     GBL_HLE_SERVICE_MASK_ALL, 7u) &&
+                  run_units(&machine, UINT64_C(256), 1u, &result) &&
+                  result.termination == GBL_RUN_STOPPED &&
+                  machine.cpu.stop_reason == GBL_CPU_STOP_HLE_RL_GUARD &&
+                  gbl_test_bytes_equal(machine.vram, sentinel, 8u),
+              "an odd size takes hle-rl-guard and writes nothing");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_rlvram_masked_off(void)
+{
+    static const struct {
+        uint32_t mask;
+        gbl_cpu_stop_reason reason;
+    } cases[] = {
+        { 0u, GBL_CPU_STOP_SWI_NO_BIOS },
+        { GBL_HLE_SERVICE_MASK_ALL & ~GBL_HLE_SERVICE_RLUNCOMPVRAM,
+          GBL_CPU_STOP_UNSUPPORTED_HLE_SWI }
+    };
+    size_t index;
+
+    for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+        uint8_t image[TEST_IMAGE_SIZE];
+        gbl_machine machine = { 0 };
+        gbl_run_result result;
+
+        test_case(hle_prepare_arm_rlvram(&machine, image, cases[index].mask,
+                                         8u) &&
+                      run_units(&machine, UINT64_C(256), 1u, &result) &&
+                      machine.cpu.stop_reason == cases[index].reason &&
+                      machine.vram[0] == 0xA5u,
+                  "a masked-off RLUnCompVram keeps its named refusal");
+        gbl_machine_dispose(&machine);
+    }
+}
+
 static bool hle_prepare_arm_rrr(gbl_machine *machine,
                                 uint8_t image[TEST_IMAGE_SIZE],
                                 uint32_t flags)
@@ -21973,6 +22065,11 @@ static const cpu_test_function hle_lz77_functions[] = {
     test_hle_lz77_guard_stops,
     test_hle_lz77_pending_halfword_is_stale
 };
+static const cpu_test_function hle_decompress_functions[] = {
+    test_hle_rlvram_vector,
+    test_hle_rlvram_odd_size_stops,
+    test_hle_rlvram_masked_off
+};
 
 static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("unit_boundaries", 66u, unit_boundaries_functions),
@@ -22041,6 +22138,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("hle.sqrt", 4u, hle_sqrt_functions),
     CPU_TEST_GROUP("hle.lz77", 10u, hle_lz77_functions),
     CPU_TEST_GROUP("hle.rrr", 8u, hle_rrr_functions),
+    CPU_TEST_GROUP("hle.decompress", 4u, hle_decompress_functions),
     CPU_TEST_GROUP("hle.haltcnt", 14u, hle_haltcnt_functions),
     CPU_TEST_GROUP("hle.g4", 8u, hle_g4_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),

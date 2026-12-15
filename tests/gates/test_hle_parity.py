@@ -84,6 +84,7 @@ MASK_BITS = {
     "lz77uncompvram": 8,
     "registerramreset": 9,
     "haltcnt": 10,
+    "rluncompvram": 11,
 }
 # Explicit planner-tag mapping: `cpuset`, `cpufastset`, `irq`, `halt`,
 # `intrwait`, and `vblankintrwait` are implemented planners; every other
@@ -102,6 +103,7 @@ PLANNERS = {
     "lz77uncompvram": "lz77",
     "registerramreset": "registerramreset",
     "haltcnt": "halt",
+    "rluncompvram": "rlvram",
 }
 NONE_PLANNER = "none"
 

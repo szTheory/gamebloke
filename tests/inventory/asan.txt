@@ -72,6 +72,7 @@ cpu.dma.waitcnt core,cpu,unit
 cpu.exceptions core,cpu,unit
 cpu.hle core,cpu,unit
 cpu.hle.cpufastset core,cpu,unit
+cpu.hle.decompress core,cpu,unit
 cpu.hle.determinism core,cpu,unit
 cpu.hle.div core,cpu,unit
 cpu.hle.g4 core,cpu,unit
