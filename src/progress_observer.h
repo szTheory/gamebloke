@@ -9,7 +9,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <string.h>
 
 #include "gamebloke/gamebloke.h"
 
@@ -72,7 +71,7 @@ static inline void gbl_progress_set_anchor(gbl_progress_observer *observer,
 {
     const gbl_progress_observer previous = *observer;
 
-    memset(observer, 0, sizeof *observer);
+    *observer = (gbl_progress_observer){ 0 };
     observer->anchor_cycle = anchor_cycle;
     observer->blank_min_frames = previous.blank_min_frames;
     observer->seen_capture_epoch = previous.seen_capture_epoch;
@@ -87,7 +86,7 @@ static inline void gbl_progress_set_anchor(gbl_progress_observer *observer,
 static inline void gbl_progress_init(gbl_progress_observer *observer,
                                      uint64_t anchor_cycle)
 {
-    memset(observer, 0, sizeof *observer);
+    *observer = (gbl_progress_observer){ 0 };
     observer->anchor_cycle = anchor_cycle;
     observer->blank_min_frames = GBL_PROGRESS_BLANK_FRAMES_DEFAULT;
 }
