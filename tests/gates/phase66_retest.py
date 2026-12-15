@@ -56,11 +56,12 @@ REQUIRED_KEYS = (
     "frame01_unsampled", "presentation_claim", "playability", "real_time",
     "close_04", "claims",
 )
+RETEST_BUILD_TAG = "v0.3.0-alpha.3"
 REQUIRED_VALUES = (
     ("schema", "gamebloke.phase66-retest/1"),
     ("phase", "66"),
     ("host_policy", "permitted-owner-deck"),
-    ("build_tag", "v0.3.0-alpha.2"),
+    ("build_tag", RETEST_BUILD_TAG),
     ("core_option", "gamebloke_hle=agb-hle"),
     ("progress_option", "gamebloke_progress=enabled"),
     ("profile", "agb-hle"),
@@ -256,6 +257,7 @@ def _check_rows(header: Dict[str, str], rows: List[List[str]],
 CORE_CLASSES = ("null", "guest-stall", "slow-progress", "named-stop")
 CLASSES = ("guest-stall", "slow-progress", "named-stop")
 MIN_WINDOW_FRAMES = 600
+STALL_SNAPSHOT_REPORT = "snapshot-600"
 
 
 def _int_field(header: Dict[str, str], key: str,
@@ -289,9 +291,9 @@ def _check_frame01(header: Dict[str, str],
     if core not in CORE_CLASSES:
         findings.append("frame01_core_class is %s, expected one of %s"
                         % (describe(core), ", ".join(CORE_CLASSES)))
-    if report not in ("stop", "close"):
-        findings.append("frame01_report is %s, expected stop or close"
-                        % describe(report))
+    if report not in ("stop", "close", STALL_SNAPSHOT_REPORT):
+        findings.append("frame01_report is %s, expected stop, close, or %s"
+                        % (describe(report), STALL_SNAPSHOT_REPORT))
     a_row = seen.get("owner-title-a")
     a_stop = a_row is not None and a_row[0] == "named-stop"
 
@@ -331,9 +333,13 @@ def _check_frame01(header: Dict[str, str],
                 findings.append("a named-stop class needs a named-stop "
                                 "owner-title-a row")
             return
-        if report != "close":
+        window = _int_field(header, "frame01_window_frames", findings)
+        if report == STALL_SNAPSHOT_REPORT and cls == "guest-stall":
+            if window is not None and window != MIN_WINDOW_FRAMES:
+                findings.append("a stall snapshot must cover exactly %d guest frames"
+                                % MIN_WINDOW_FRAMES)
+        elif report != "close":
             findings.append("a %s class needs report close" % cls)
-        _int_field(header, "frame01_window_frames", findings)
         blank = _bool_field(header, "frame01_sustained_blank", findings)
         new = _int_field(header, "frame01_new_content_after_blank", findings)
         if blank is False:
@@ -460,7 +466,7 @@ def check_record(text: str) -> List[str]:
 
 
 RUNBOOK_TOKENS = (
-    "v0.3.0-alpha.2", "gamebloke_progress", "Close Content", "disabled",
+    RETEST_BUILD_TAG, "gamebloke_progress", "Close Content", "disabled",
     "Show Hidden Files", "Core Information", "grep -H Gamebloke",
     "gamebloke-lines.txt", "golden-sun-usa-europe", "owner-title-a",
     "owner-title-b", "blocking-human", "CLOSE-04", "milestone lifecycle",
