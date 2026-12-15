@@ -627,8 +627,8 @@ RETRO_API void retro_set_environment(retro_environment_t callback)
 
     gbl_retro_can_dupe = false;
     gbl_retro_environment = callback;
-    gbl_retro_log = NULL;
     if (callback == NULL) {
+        gbl_retro_log = NULL;
         gbl_retro_pixel_format_ready = false;
         return;
     }
@@ -637,8 +637,11 @@ RETRO_API void retro_set_environment(retro_environment_t callback)
     if (callback(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log_callback)) {
         gbl_retro_log = log_callback.log;
     }
-    gbl_retro_pixel_format_ready =
-        callback(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &pixel_format);
+    /* RetroArch calls this again after load and refuses both queries then.
+     * A late refusal must not erase what the early call obtained. */
+    if (callback(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &pixel_format)) {
+        gbl_retro_pixel_format_ready = true;
+    }
     if (!gbl_retro_pixel_format_ready) {
         gbl_retro_message(RETRO_LOG_ERROR,
                           "Gamebloke requires frontend XRGB8888 support.");
