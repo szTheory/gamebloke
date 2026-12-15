@@ -136,11 +136,18 @@ gbl_add_test(
   COMMAND "${CMAKE_COMMAND}"
     "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
     -P "${CMAKE_SOURCE_DIR}/tests/gates/hle_runner_cpufastset.cmake")
+# The asan lane runs a few-frame subset: the full set needs about seven CPU
+# minutes there.
+set(progress_runner_sanitize OFF)
+if(GBL_LANE STREQUAL "asan")
+  set(progress_runner_sanitize ON)
+endif()
 gbl_add_test(
   NAME progress.runner
   LABELS core gate integration
   COMMAND "${CMAKE_COMMAND}"
     "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+    "-DSANITIZE=${progress_runner_sanitize}"
     -P "${CMAKE_SOURCE_DIR}/tests/gates/progress_runner.cmake")
 set_tests_properties(progress.runner PROPERTIES TIMEOUT 60)
 

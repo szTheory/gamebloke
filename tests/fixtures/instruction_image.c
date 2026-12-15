@@ -452,7 +452,7 @@ static bool make_playable0_image(uint8_t image[PLAYABLE0_IMAGE_SIZE],
 }
 
 typedef enum progress_variant {
-    PROGRESS_SLOW = 0, /* new content after a 30-frame blank */
+    PROGRESS_SLOW = 0, /* new content after a 12-frame blank */
     PROGRESS_STALL,    /* stays blank while waiting on VBlank */
     PROGRESS_UNPUBLISHED /* selects mode 6, which publishes nothing */
 } progress_variant;
@@ -528,7 +528,7 @@ static bool make_progress_image(uint8_t image[PLAYABLE0_IMAGE_SIZE],
     progress_emit_dispcnt(&builder, UINT32_C(0x0483));
 
     if (variant == PROGRESS_SLOW) {
-        arm_emit(&builder, UINT32_C(0xE3A0701E)); /* MOV r7, #30 */
+        arm_emit(&builder, UINT32_C(0xE3A0700C)); /* MOV r7, #12 */
         arm_set_label(&builder, PROGRESS_LABEL_BLANK_WAIT);
         progress_emit_vblank(&builder);
         arm_emit(&builder, UINT32_C(0xE2577001)); /* SUBS r7, r7, #1 */
