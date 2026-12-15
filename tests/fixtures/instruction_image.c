@@ -452,7 +452,9 @@ static bool make_playable0_image(uint8_t image[PLAYABLE0_IMAGE_SIZE],
 }
 
 typedef enum progress_variant {
-    PROGRESS_SLOW = 0
+    PROGRESS_SLOW = 0, /* new content after a 30-frame blank */
+    PROGRESS_STALL,    /* stays blank while waiting on VBlank */
+    PROGRESS_UNPUBLISHED /* selects mode 6, which publishes nothing */
 } progress_variant;
 
 enum {
@@ -486,9 +488,9 @@ static void progress_emit_dispcnt(arm_image_builder *builder, uint32_t value)
     arm_emit(builder, UINT32_C(0xE1C410B0)); /* STRH r1, [r4] */
 }
 
-/* Bounded progress guests. Each draws one mode-3 pattern, waits for Start and
- * then fades through two dimmer patterns into forced blank. No mailbox: a run
- * ends on its cycle budget. */
+/* Bounded progress guests. Each draws one mode-3 pattern and waits for Start.
+ * The slow and stall guests then fade through two dimmer patterns into forced
+ * blank. No mailbox: a run ends on its cycle budget. */
 static bool make_progress_image(uint8_t image[PLAYABLE0_IMAGE_SIZE],
                                 progress_variant variant)
 {
@@ -511,6 +513,11 @@ static bool make_progress_image(uint8_t image[PLAYABLE0_IMAGE_SIZE],
     arm_emit(&builder, UINT32_C(0xE1D600B0)); /* LDRH r0, [r6] (KEYINPUT) */
     arm_emit(&builder, UINT32_C(0xE3100008)); /* TST r0, #Start */
     arm_branch(&builder, ARM_CONDITION_NE, PROGRESS_LABEL_WAIT_START, false);
+
+    if (variant == PROGRESS_UNPUBLISHED) {
+        progress_emit_dispcnt(&builder, UINT32_C(0x0406)); /* mode 6 */
+        arm_branch(&builder, ARM_CONDITION_AL, PROGRESS_LABEL_DONE, false);
+    }
 
     /* Two fade frames one VBlank apart, then forced blank. */
     progress_emit_vblank(&builder);
@@ -1404,14 +1411,31 @@ static bool generate_all(const char *directory, bool include_local_timer0,
     okay = write_image_sized(directory, "owned-hle-frame-stop.gba",
                              playable0_image, PLAYABLE0_IMAGE_SIZE) &&
            okay;
-    if (!make_progress_image(playable0_image, PROGRESS_SLOW)) {
-        fputs("instruction-image: could not assemble progress slow guest\n",
-              stderr);
-        return false;
+    {
+        static const struct {
+            const char *name;
+            progress_variant variant;
+        } progress_guests[] = {
+            { "owned-progress-slow.gba", PROGRESS_SLOW },
+            { "owned-progress-stall.gba", PROGRESS_STALL },
+            { "owned-progress-unpublished.gba", PROGRESS_UNPUBLISHED },
+        };
+        size_t guest;
+
+        for (guest = 0u;
+             guest < sizeof progress_guests / sizeof progress_guests[0];
+             ++guest) {
+            if (!make_progress_image(playable0_image,
+                                     progress_guests[guest].variant)) {
+                fputs("instruction-image: could not assemble progress guest\n",
+                      stderr);
+                return false;
+            }
+            okay = write_image_sized(directory, progress_guests[guest].name,
+                                     playable0_image, PLAYABLE0_IMAGE_SIZE) &&
+                   okay;
+        }
     }
-    okay = write_image_sized(directory, "owned-progress-slow.gba",
-                             playable0_image, PLAYABLE0_IMAGE_SIZE) &&
-           okay;
 
     make_exception_image(image, UINT32_C(0xE7F000F0));
     /* ARM ARM DDI0100I A3.16.5: architecturally undefined encoding. */

@@ -1933,27 +1933,36 @@ static bool gbl_runner_write_progress(FILE *output,
             progress->uniform_since_frame_epoch - anchor_frame) ||
         !gbl_runner_write_optional_u64(
             output, "final_uniform_since_frame_absolute", uniform_at_end,
-            progress->uniform_since_frame_epoch)) {
+            progress->uniform_since_frame_epoch) ||
+        fprintf(output,
+                ",\"invalid_reason_mask\":\"%" PRIu32
+                "\"},\"sustained_blank\":{\"min_frames\":\"%" PRIu64
+                "\",\"reached\":%s",
+                progress->invalid_reason_mask, progress->blank_min_frames,
+                gbl_runner_json_boolean(progress->sustained_reached)) < 0 ||
+        !gbl_runner_write_optional_u64(
+            output, "onset_frame", progress->sustained_reached,
+            progress->sustained_onset_frame_epoch - anchor_frame) ||
+        !gbl_runner_write_optional_u64(
+            output, "onset_frame_absolute", progress->sustained_reached,
+            progress->sustained_onset_frame_epoch)) {
         return false;
     }
     return fprintf(
                output,
-               ",\"invalid_reason_mask\":\"%" PRIu32
+               ",\"new_content_after\":\"%" PRIu64
                "\"},\"stopped_before_anchor\":%s,\"stall_facts\":{"
                "\"static_screen_awaiting_input_possible\":%s,"
                "\"long_load_not_excluded\":%s,"
                "\"unpublishable_video_mode\":%s},"
                "\"audio_tearing\":\"unmeasured\"}",
-               progress->invalid_reason_mask,
+               progress->new_content_after,
+               gbl_runner_json_boolean(gbl_progress_stopped_before_anchor(
+                   progress, result->progress_end)),
                gbl_runner_json_boolean(
-                   progress_class == GBL_PROGRESS_NAMED_STOP &&
-                   progress->last_cycle < progress->anchor_cycle),
-               gbl_runner_json_boolean(progress->has_publication &&
-                                       !progress->final_uniform &&
-                                       new_content == 0u),
+                   gbl_progress_static_screen_possible(progress)),
                gbl_runner_json_boolean(
-                   uniform_at_end &&
-                   gbl_progress_frames_completed(progress) != 0u),
+                   gbl_progress_long_load_not_excluded(progress)),
                gbl_runner_json_boolean(progress->invalid_reason_mask !=
                                        0u)) >= 0;
 }

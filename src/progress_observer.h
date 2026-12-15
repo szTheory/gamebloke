@@ -62,6 +62,7 @@ typedef struct gbl_progress_observer {
     bool sustained_reached;
     uint64_t sustained_onset_frame_epoch;
     uint64_t new_content_after;
+    unsigned reports_due; /* schedule entries already reported */
 } gbl_progress_observer;
 
 /* Reset every after-anchor counter and keep the remembered digests. The anchor
@@ -110,6 +111,19 @@ static inline uint64_t gbl_progress_digest(const uint8_t *frame,
     return digest;
 }
 
+/* A blank run is the uniform run still on screen; it lasts until a
+ * non-uniform publication. Only the first run of the minimum span is kept. */
+static inline void gbl_progress_check_blank(gbl_progress_observer *observer,
+                                            uint64_t span_frames)
+{
+    if (!observer->sustained_reached &&
+        span_frames >= observer->blank_min_frames) {
+        observer->sustained_reached = true;
+        observer->sustained_onset_frame_epoch =
+            observer->uniform_since_frame_epoch;
+    }
+}
+
 static inline void gbl_progress_publication(gbl_progress_observer *observer,
                                             const uint8_t *frame,
                                             uint64_t frame_epoch,
@@ -141,8 +155,14 @@ static inline void gbl_progress_publication(gbl_progress_observer *observer,
         if (!observer->has_publication || !observer->final_uniform) {
             observer->uniform_since_frame_epoch = frame_epoch;
         }
+        /* This frame has been delivered blank, so it is part of the span. */
+        gbl_progress_check_blank(
+            observer, frame_epoch - observer->uniform_since_frame_epoch + 1u);
     } else if (changed) {
         ++observer->content_changes;
+        if (observer->sustained_reached) {
+            ++observer->new_content_after;
+        }
         if (observer->has_onset) {
             ++observer->changes_after_onset;
         }
@@ -171,6 +191,12 @@ static inline void gbl_progress_observe(gbl_progress_observer *observer,
                    GBL_VIDEO_INVALID_REASON_INCOMPLETE) {
         observer->invalid_reason_mask |=
             UINT32_C(1) << (unsigned)machine->ppu.capture_reason;
+    }
+    /* The span grows with guest frames even when nothing more publishes, and
+     * is read before a later publication can end the run. */
+    if (after_anchor && observer->has_publication && observer->final_uniform) {
+        gbl_progress_check_blank(
+            observer, frame_epoch - observer->uniform_since_frame_epoch);
     }
     if (machine->ppu.capture_epoch > observer->seen_capture_epoch) {
         uint64_t missed =
@@ -239,8 +265,20 @@ static inline bool gbl_progress_stopped_before_anchor(
  * at 3600 frames. set_anchor rearms it. */
 static inline bool gbl_progress_report_due(gbl_progress_observer *observer)
 {
-    (void)observer;
-    return false;
+    static const uint64_t frames[] = { 600u, 3600u };
+    const uint64_t elapsed =
+        observer->last_cycle > observer->anchor_cycle
+            ? observer->last_cycle - observer->anchor_cycle
+            : 0u;
+    bool due = false;
+
+    while (observer->reports_due < sizeof frames / sizeof frames[0] &&
+           elapsed >=
+               frames[observer->reports_due] * GBL_PROGRESS_FRAME_CYCLES) {
+        ++observer->reports_due;
+        due = true;
+    }
+    return due;
 }
 
 static inline gbl_progress_class gbl_progress_classify(

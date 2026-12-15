@@ -64,6 +64,9 @@ static void gbl_runner_set_pre_run_progress_metadata(
 {
     result->progress_requested = options->progress_requested;
     gbl_progress_init(&result->progress, options->progress_after_cycle);
+    if (options->progress_blank_frames != 0u) {
+        result->progress.blank_min_frames = options->progress_blank_frames;
+    }
 }
 
 static void gbl_runner_set_pre_run_audio_metadata(
@@ -138,7 +141,7 @@ static void print_usage(FILE *out)
           "[--trace-capacity INTEGER] [--trace-output PATH] "
           "[--capture-swi-context] [--video-output PATH] "
           "[--audio-output PATH [--audio-cycles N]] "
-          "[--progress-after-cycle N]\n",
+          "[--progress-after-cycle N [--progress-blank-frames N]]\n",
           out);
 }
 
@@ -774,6 +777,13 @@ static bool parse_options(int argc, char **argv, gbl_runner_options *options,
                 return false;
             }
             options->progress_requested = true;
+        } else if (strcmp(flag, "--progress-blank-frames") == 0) {
+            if (options->progress_blank_frames != 0u || index + 1 >= argc ||
+                !parse_decimal_u64(argv[++index],
+                                   &options->progress_blank_frames) ||
+                options->progress_blank_frames == 0u) {
+                return false;
+            }
         } else if (strcmp(flag, "--input-script") == 0) {
             if (seen_input_script || index + 1 >= argc) return false;
             value = argv[++index];
@@ -786,7 +796,9 @@ static bool parse_options(int argc, char **argv, gbl_runner_options *options,
         index++;
     }
     if (!seen_rom || (!seen_cycles && !seen_frames) ||
-        (seen_audio_cycles && !seen_audio_output)) {
+        (seen_audio_cycles && !seen_audio_output) ||
+        (options->progress_blank_frames != 0u &&
+         !options->progress_requested)) {
         return false;
     }
     if (seen_audio_cycles && options->audio_end_cycles == 0u) {
@@ -848,6 +860,8 @@ int main(int argc, char **argv)
               "  --audio-cycles N       capture through cycle N (requires audio output)\n"
               "  --progress-after-cycle N\n"
               "                         report bounded guest and frame progress after cycle N\n"
+              "  --progress-blank-frames N\n"
+              "                         sustained-blank span in guest frames (default 300)\n"
               "  --version              print the gamebloke-run version\n"
               "  --help                 print this help\n"
               "\n"

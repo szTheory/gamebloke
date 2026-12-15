@@ -2183,6 +2183,9 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
     result->phase10.video_requested = options->video_output_path != NULL;
     result->progress_requested = options->progress_requested;
     gbl_progress_init(&result->progress, options->progress_after_cycle);
+    if (options->progress_blank_frames != 0u) {
+        result->progress.blank_min_frames = options->progress_blank_frames;
+    }
     audio_options_valid =
         gbl_runner_audio_options_valid(options, result, &audio_end_cycle);
     has_fixture_argument = options->fixture_id != NULL;

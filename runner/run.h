@@ -69,6 +69,8 @@ typedef struct gbl_runner_options {
     /* Opt-in bounded progress observation anchored at progress_after_cycle. */
     bool progress_requested;
     uint64_t progress_after_cycle;
+    /* Sustained-blank span in guest frames; zero selects the default. */
+    uint64_t progress_blank_frames;
     /* Both callbacks must be supplied together. Both NULL selects malloc/free. */
     gbl_runner_allocator allocator;
 } gbl_runner_options;
