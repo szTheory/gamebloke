@@ -8,6 +8,7 @@
 
 #include "fixture_index.h"
 #include "gamebloke/gamebloke.h"
+#include "progress_observer.h"
 #include "sha256.h"
 #include "stop_record.h"
 
@@ -65,6 +66,9 @@ typedef struct gbl_runner_options {
     const char *audio_output_path;
     /* Zero selects the validated cycle budget when audio output is requested. */
     uint64_t audio_end_cycles;
+    /* Opt-in bounded progress observation anchored at progress_after_cycle. */
+    bool progress_requested;
+    uint64_t progress_after_cycle;
     /* Both callbacks must be supplied together. Both NULL selects malloc/free. */
     gbl_runner_allocator allocator;
 } gbl_runner_options;
@@ -243,6 +247,10 @@ typedef struct gbl_runner_result {
     gbl_runner_swi0b_context_observation swi0b_context;
     gbl_runner_phase10_observation phase10;
     gbl_runner_audio_observation audio;
+    /* Rendered as the progress member only when requested. */
+    bool progress_requested;
+    gbl_progress_end progress_end;
+    gbl_progress_observer progress;
     bool has_timer0_if_request;
     bool timer0_if_request;
     char termination[64];

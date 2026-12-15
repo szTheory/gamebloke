@@ -136,6 +136,13 @@ gbl_add_test(
   COMMAND "${CMAKE_COMMAND}"
     "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
     -P "${CMAKE_SOURCE_DIR}/tests/gates/hle_runner_cpufastset.cmake")
+gbl_add_test(
+  NAME progress.runner
+  LABELS core gate integration
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}"
+    -P "${CMAKE_SOURCE_DIR}/tests/gates/progress_runner.cmake")
+set_tests_properties(progress.runner PROPERTIES TIMEOUT 60)
 
 set(stop_attribution_args
   "-DSRC=${CMAKE_SOURCE_DIR}" "-DBIN=${CMAKE_BINARY_DIR}")

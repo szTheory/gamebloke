@@ -1847,6 +1847,117 @@ static bool gbl_runner_write_audio_observation(
     return fputs("}}", output) != EOF;
 }
 
+static bool gbl_runner_write_optional_u64(FILE *output, const char *name,
+                                          bool present, uint64_t value)
+{
+    if (!present) {
+        return fprintf(output, ",\"%s\":null", name) >= 0;
+    }
+    return fprintf(output, ",\"%s\":\"%" PRIu64 "\"", name, value) >= 0;
+}
+
+static const char *gbl_runner_json_boolean(bool value)
+{
+    return value ? "true" : "false";
+}
+
+/* The opt-in bounded progress observation. Frame fields are relative to the
+ * anchor frame unless named absolute (the guest frame index). */
+static bool gbl_runner_write_progress(FILE *output,
+                                      const gbl_runner_result *result)
+{
+    const gbl_progress_observer *progress = &result->progress;
+    const uint64_t anchor_frame = progress->anchor_frame_epoch;
+    const uint64_t new_content = gbl_progress_new_content(progress);
+    const bool uniform_at_end =
+        progress->has_publication && progress->final_uniform;
+    const char *unclassified = NULL;
+    const gbl_progress_class progress_class = gbl_progress_classify(
+        progress, result->progress_end, result->budget_cycles, &unclassified);
+    const char *class_name = gbl_progress_class_name(progress_class);
+
+    if (fputs(",\"progress\":{\"model\":\"" GBL_PROGRESS_MODEL
+              "\",\"class\":",
+              output) == EOF) {
+        return false;
+    }
+    if (class_name != NULL) {
+        if (!gbl_runner_json_string(output, class_name)) return false;
+    } else if (fputs("null", output) == EOF) {
+        return false;
+    }
+    if (fputs(",\"unclassified_reason\":", output) == EOF) return false;
+    if (unclassified != NULL) {
+        if (!gbl_runner_json_string(output, unclassified)) return false;
+    } else if (fputs("null", output) == EOF) {
+        return false;
+    }
+    if (fprintf(output,
+                ",\"scope\":\"within-bound\",\"anchor_cycle\":\"%" PRIu64
+                "\",\"bound_cycles\":\"%" PRIu64
+                "\",\"guest\":{\"cycles_after_anchor\":\"%" PRIu64
+                "\",\"frames_completed\":\"%" PRIu64
+                "\"},\"delivery\":{\"published\":\"%" PRIu64
+                "\",\"unpublished\":\"%" PRIu64
+                "\",\"unsampled\":\"%" PRIu64
+                "\",\"content_changes\":\"%" PRIu64
+                "\",\"new_content\":\"%" PRIu64
+                "\",\"blank\":\"%" PRIu64
+                "\",\"baseline_present\":%s",
+                progress->anchor_cycle,
+                result->budget_cycles > progress->anchor_cycle
+                    ? result->budget_cycles - progress->anchor_cycle
+                    : UINT64_C(0),
+                progress->last_cycle > progress->anchor_cycle
+                    ? progress->last_cycle - progress->anchor_cycle
+                    : UINT64_C(0),
+                gbl_progress_frames_completed(progress), progress->published,
+                gbl_progress_unpublished(progress), progress->unsampled,
+                progress->content_changes, new_content, progress->blank,
+                gbl_runner_json_boolean(progress->baseline_present)) < 0 ||
+        !gbl_runner_write_optional_u64(
+            output, "black_onset_frame", progress->has_onset,
+            progress->onset_frame_epoch - anchor_frame) ||
+        !gbl_runner_write_optional_u64(output, "black_onset_frame_absolute",
+                                       progress->has_onset,
+                                       progress->onset_frame_epoch) ||
+        !gbl_runner_write_optional_u64(
+            output, "last_change_frame", progress->has_change,
+            progress->last_change_frame_epoch - anchor_frame) ||
+        fprintf(output, ",\"final_uniform\":%s",
+                !progress->has_publication
+                    ? "null"
+                    : gbl_runner_json_boolean(progress->final_uniform)) < 0 ||
+        !gbl_runner_write_optional_u64(
+            output, "final_uniform_since_frame", uniform_at_end,
+            progress->uniform_since_frame_epoch - anchor_frame) ||
+        !gbl_runner_write_optional_u64(
+            output, "final_uniform_since_frame_absolute", uniform_at_end,
+            progress->uniform_since_frame_epoch)) {
+        return false;
+    }
+    return fprintf(
+               output,
+               ",\"invalid_reason_mask\":\"%" PRIu32
+               "\"},\"stopped_before_anchor\":%s,\"stall_facts\":{"
+               "\"static_screen_awaiting_input_possible\":%s,"
+               "\"long_load_not_excluded\":%s,"
+               "\"unpublishable_video_mode\":%s},"
+               "\"audio_tearing\":\"unmeasured\"}",
+               progress->invalid_reason_mask,
+               gbl_runner_json_boolean(
+                   progress_class == GBL_PROGRESS_NAMED_STOP &&
+                   progress->last_cycle < progress->anchor_cycle),
+               gbl_runner_json_boolean(progress->has_publication &&
+                                       !progress->final_uniform &&
+                                       new_content == 0u),
+               gbl_runner_json_boolean(
+                   uniform_at_end &&
+                   gbl_progress_frames_completed(progress) != 0u),
+               gbl_runner_json_boolean(progress->invalid_reason_mask !=
+                                       0u)) >= 0;
+}
+
 bool gbl_runner_write_json(FILE *output, const gbl_runner_result *result)
 {
     const char *reason;
@@ -2089,6 +2200,10 @@ bool gbl_runner_write_json(FILE *output, const gbl_runner_result *result)
             return false;
         }
     } else if (fputs(",\"trace\":null", output) == EOF) {
+        return false;
+    }
+    if (result->progress_requested &&
+        !gbl_runner_write_progress(output, result)) {
         return false;
     }
     return fputs("}\n", output) != EOF && fflush(output) == 0 &&

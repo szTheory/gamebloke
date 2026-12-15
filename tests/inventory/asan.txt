@@ -995,6 +995,7 @@ ppu.registers bus,core,ppu,unit
 ppu.tracer bus,core,integration,ppu
 ppu.window.obj bus,core,integration,ppu
 ppu.window.rect bus,core,integration,ppu
+progress.runner core,gate,integration
 runner.audio.cli gate,integration,runner
 runner.audio.controls integration,runner
 runner.audio.output integration,runner
