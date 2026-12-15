@@ -2925,7 +2925,8 @@ static void gbl_hle_lz77_emit(gbl_machine *machine, uint32_t destination,
 
 /* Walk the compressed stream without writing output, to learn how many source
  * bytes the routine consumes. Back-references consume two bytes and produce
- * (length) bytes; only the source side matters here. */
+ * (length) bytes; one that reaches before the start of output or passes the
+ * declared size is refused here, before any write. */
 static bool gbl_hle_lz77_scan(
     const gbl_machine *machine,
     const gbl_machine_time_preview *time_preview, uint32_t source,
@@ -2956,9 +2957,17 @@ static bool gbl_hle_lz77_scan(
                                        &second)) {
                     return false;
                 }
-                (void)second;
+                const uint32_t length = (uint32_t)(first >> 4) + 3u;
+                const uint32_t distance =
+                    ((((uint32_t)first & UINT32_C(0x0F)) << 8) |
+                     (uint32_t)second) +
+                    1u;
+
+                if (distance > produced || length > size - produced) {
+                    return false;
+                }
                 consumed += 2u;
-                produced += (uint32_t)(first >> 4) + 3u;
+                produced += length;
             } else {
                 uint8_t literal = 0u;
 
@@ -6564,7 +6573,7 @@ static bool gbl_cpu_hle_swi_execute_lz77(
                 length = (uint32_t)(first >> 4) + 3u;
                 distance = ((((uint32_t)first & UINT32_C(0x0F)) << 8) |
                             (uint32_t)second) + 1u;
-                if (distance > produced) {
+                if (distance > produced || length > size - produced) {
                     return false;
                 }
                 for (index = 0u; index < length; ++index) {

@@ -101,8 +101,11 @@ type nibble and is not examined. Flags are read MSB-first; literals copy one
 byte and back-references copy 3-18 bytes at distance 1-4096. Output is written
 as halfwords, so a trailing odd byte is never written and a back-reference into
 the pending halfword reads stale destination memory. The source must stay
-outside the BIOS/unused region and the destination must be halfword-aligned;
+outside the BIOS/unused region, the destination must be halfword-aligned, and no
+back-reference may reach before the start of output or pass the declared size;
 otherwise the service takes the named `hle-lz77-guard` stop and writes nothing.
+Refusing a stream that overshoots is a project choice, to relax only with
+evidence.
 `r0` advances past the compressed stream, `r1 = destination + size + 4`,
 `r3 = 0`, and `r2` and caller flags are preserved.
 

@@ -19107,6 +19107,80 @@ static void test_hle_lz77_pending_halfword_is_stale(void)
     gbl_machine_dispose(&machine);
 }
 
+/* Run one LZ77 stream and check either the named refusal with the destination
+ * sentinel untouched, or the expected output. */
+static bool hle_lz77_case(uint32_t size, const uint8_t *stream, size_t length,
+                          const char *expected)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool passed = hle_prepare_arm_lz77(&machine, image, UINT32_C(0x02000100),
+                                       UINT32_C(0x02000200));
+    size_t index;
+
+    if (passed) {
+        write_word(machine.ewram, 0x100u, UINT32_C(0x10) | (size << 8));
+        memcpy(&machine.ewram[0x104], stream, length);
+        memset(&machine.ewram[0x200], 0xA5, 16u);
+        passed = run_units(&machine, UINT64_C(256), 1u, &result);
+    }
+    if (passed && expected == NULL) {
+        passed = result.termination == GBL_RUN_STOPPED &&
+                 machine.cpu.stop_reason == GBL_CPU_STOP_HLE_LZ77_GUARD;
+        for (index = 0u; passed && index < 16u; ++index) {
+            passed = machine.ewram[0x200u + index] == 0xA5u;
+        }
+    } else if (passed) {
+        const size_t written = strlen(expected);
+
+        passed = result.termination == GBL_RUN_PROGRESS &&
+                 gbl_test_bytes_equal(&machine.ewram[0x200],
+                                      (const uint8_t *)expected, written) &&
+                 machine.ewram[0x200u + written] == 0xA5u;
+    }
+    gbl_machine_dispose(&machine);
+    return passed;
+}
+
+static void test_hle_lz77_overshoot_stops(void)
+{
+    /* Two literals, then length 3 at distance 2. */
+    static const uint8_t stream[5] = { 0x20u, 'A', 'B', 0x00u, 0x01u };
+
+    test_case(hle_lz77_case(4u, stream, sizeof(stream), NULL),
+              "a back-reference past the declared size writes nothing");
+    test_case(hle_lz77_case(5u, stream, sizeof(stream), "ABAB"),
+              "the same stream fits a size of five");
+}
+
+static void test_hle_lz77_early_back_reference_stops(void)
+{
+    /* One literal, a back-reference of length 6, one literal. */
+    static const uint8_t early[5] = { 0x40u, 'A', 0x30u, 0x01u, 'B' };
+    static const uint8_t valid[5] = { 0x40u, 'A', 0x30u, 0x00u, 'B' };
+    /* The control's distance-1 copy reads the pending halfword, so only its
+     * first byte is asserted. */
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool passed;
+
+    test_case(hle_lz77_case(8u, early, sizeof(early), NULL),
+              "a back-reference before the output start writes nothing");
+    passed = hle_prepare_arm_lz77(&machine, image, UINT32_C(0x02000100),
+                                  UINT32_C(0x02000200));
+    if (passed) {
+        write_word(machine.ewram, 0x100u, UINT32_C(0x00000810));
+        memcpy(&machine.ewram[0x104], valid, sizeof(valid));
+        passed = run_units(&machine, UINT64_C(256), 1u, &result) &&
+                 result.termination == GBL_RUN_PROGRESS &&
+                 machine.ewram[0x200u] == 'A';
+    }
+    test_case(passed, "distance 1 after one literal succeeds");
+    gbl_machine_dispose(&machine);
+}
+
 static bool hle_prepare_arm_rlvram(gbl_machine *machine,
                                    uint8_t image[TEST_IMAGE_SIZE],
                                    uint32_t service_mask, uint32_t size)
@@ -22293,7 +22367,9 @@ static const cpu_test_function hle_lz77_functions[] = {
     test_hle_lz77_back_reference,
     test_hle_lz77_odd_size_drops_last_byte,
     test_hle_lz77_guard_stops,
-    test_hle_lz77_pending_halfword_is_stale
+    test_hle_lz77_pending_halfword_is_stale,
+    test_hle_lz77_overshoot_stops,
+    test_hle_lz77_early_back_reference_stops
 };
 static const cpu_test_function hle_decompress_functions[] = {
     test_hle_rlvram_vector,
@@ -22371,7 +22447,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("hle.wait", 30u, hle_wait_functions),
     CPU_TEST_GROUP("hle.div", 8u, hle_div_functions),
     CPU_TEST_GROUP("hle.sqrt", 4u, hle_sqrt_functions),
-    CPU_TEST_GROUP("hle.lz77", 10u, hle_lz77_functions),
+    CPU_TEST_GROUP("hle.lz77", 14u, hle_lz77_functions),
     CPU_TEST_GROUP("hle.rrr", 8u, hle_rrr_functions),
     CPU_TEST_GROUP("hle.decompress", 29u, hle_decompress_functions),
     CPU_TEST_GROUP("hle.haltcnt", 14u, hle_haltcnt_functions),
