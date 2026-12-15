@@ -200,6 +200,123 @@ class RowTests(RetestCase):
         self.assert_rule(observed(ROWS[:2] + (reached,)), "derived value is yes")
 
 
+STOP_A = ("| owner-title-a | named-stop | dma-unit-refusal | 0x08001000"
+          " | not-applicable |")
+
+
+def frame(**values: str) -> dict:
+    return {**OWNER_FRAME, **values}
+
+
+def stall(**values: str) -> dict:
+    return frame(**{**dict(
+        frame01="classified", frame01_class="guest-stall",
+        frame01_core_class="guest-stall", frame01_sustained_blank="true",
+        frame01_final_uniform="true"), **values})
+
+
+def slow(**values: str) -> dict:
+    return frame(**{**dict(
+        frame01="classified", frame01_class="slow-progress",
+        frame01_core_class="slow-progress", frame01_sustained_blank="true",
+        frame01_new_content_after_blank="3"), **values})
+
+
+def stopped(**values: str) -> dict:
+    return frame(**{**dict(
+        frame01="classified", frame01_class="named-stop",
+        frame01_core_class="named-stop", frame01_report="stop"), **values})
+
+
+STOP_ROWS = (ROWS[0], STOP_A, ROWS[2])
+
+
+class Frame01Tests(RetestCase):
+    def test_passing_outcomes(self) -> None:
+        self.assert_clean(observed(**stall()))
+        self.assert_clean(observed(**slow()))
+        self.assert_clean(observed(STOP_ROWS, **stopped()))
+
+    def test_not_observed_neighbours(self) -> None:
+        cases = (
+            (dict(frame01_sustained_blank="true"), ROWS, "sustained blank"),
+            (dict(frame01_window_frames="599"), ROWS, "below 600"),
+            (dict(frame01_report="stop"), ROWS, "needs report close"),
+            (dict(), STOP_ROWS, "needs an owner-title-a reached-frame"),
+            (dict(), ROWS[:1] + ROWS[2:], "required row for owner-title-a"),
+            (dict(frame01_class="slow-progress"), ROWS, "must have class none"),
+            (dict(frame01_core_class="named-stop"), ROWS, "named-stop core"),
+        )
+        for values, rows, rule in cases:
+            with self.subTest(rule=rule, values=values):
+                self.assert_rule(observed(rows, **values), rule)
+
+    def test_classified_neighbours(self) -> None:
+        cases = (
+            (stall(frame01_class="none"), "needs a class of"),
+            (stall(frame01_core_class="slow-progress"), "differs from the class"),
+            (stall(frame01_new_content_after_blank="2"), "zero new content"),
+            (stall(frame01_unsampled="1"), "zero unsampled"),
+            (stall(frame01_final_uniform="false"), "uniform final"),
+            (stall(frame01_sustained_blank="false"), "needs a sustained blank"),
+            (stall(frame01_report="stop"), "needs report close"),
+            (stall(frame01_sustained_blank="n/a"), "expected true or false"),
+            (stall(frame01_unsampled="many"), "non-negative integer"),
+            (slow(frame01_new_content_after_blank="0"), "needs new content"),
+            (slow(frame01_sustained_blank="false"), "needs a sustained blank"),
+        )
+        for values, rule in cases:
+            with self.subTest(rule=rule):
+                self.assert_rule(observed(**values), rule)
+
+    def test_named_stop_neighbours(self) -> None:
+        self.assert_rule(observed(STOP_ROWS, **stopped(frame01_report="close")),
+                         "needs report stop")
+        self.assert_rule(observed(**stopped()), "needs a named-stop owner-title-a")
+        self.assert_rule(observed(STOP_ROWS, **slow()), "requires the named-stop")
+
+    def test_blocked_report_rejected(self) -> None:
+        self.assert_rule(observed(**frame(frame01_report="blocked")),
+                         "frame01_report is")
+
+
+class NotesTests(RetestCase):
+    def notes(self, *lines: str) -> str:
+        return edit(real(), "## Notes\n", "## Notes\n\n" + "\n".join(lines) + "\n")
+
+    def test_valid_notes(self) -> None:
+        self.assert_clean(self.notes(
+            "- owner-title-a: stopped at the same place",
+            "- golden-sun-usa-europe: got past it, stop invalid-argument at 0x0808F520",
+            "- owner-title-b: the screen was black in 2 seconds"))
+        self.assert_clean(real())
+
+    def test_invalid_notes(self) -> None:
+        cases = {
+            "title name": "- owner-title-a: Pokemon was black",
+            "lowercase title": "- owner-title-a: pokemon stopped",
+            "unknown word": "- owner-title-a: crashed",
+            "file name": "- owner-title-a: title.file stopped",
+            "path": "- owner-title-a: stopped at foo/bar",
+            "quoted": "- owner-title-a: stopped \"hard\"",
+            "long": "- owner-title-a: " + "the " * 41,
+            "no alias": "stopped at the same place",
+            "bad alias": "- some-game: stopped",
+        }
+        for label, line in cases.items():
+            with self.subTest(label=label):
+                self.assertNotEqual(retest.check_record(self.notes(line)), [])
+
+    def test_rejected_word_not_echoed(self) -> None:
+        findings = retest.check_record(self.notes("- owner-title-a: Zelda"))
+        self.assertTrue(any("outside the pinned vocabulary" in f for f in findings))
+        self.assertFalse(any("elda" in f for f in findings))
+
+    def test_note_outside_notes(self) -> None:
+        text = edit(real(), "## Handoff\n", "## Handoff\n\n- owner-title-a: stopped\n")
+        self.assert_rule(text, "outside the Notes section")
+
+
 class ContentTests(RetestCase):
     def mutated(self, extra: str) -> str:
         return edit(real(), "## Notes\n", "## Notes\n\n" + extra + "\n")
@@ -246,6 +363,49 @@ class ContentTests(RetestCase):
         findings = retest.check_record(header(real(), "build_tag", DIGEST))
         self.assertTrue(findings)
         self.assertFalse(any(DIGEST in finding for finding in findings))
+
+
+def runbook() -> str:
+    return retest.DEFAULT_RUNBOOK_PATH.read_text(encoding="utf-8")
+
+
+class RunbookTests(unittest.TestCase):
+    def test_real_runbook_passes(self) -> None:
+        self.assertEqual(retest.check_runbook(runbook()), [])
+
+    def test_each_token_is_pinned(self) -> None:
+        for token in retest.RUNBOOK_TOKENS:
+            text = " ".join(runbook().split()).replace(token, "")
+            with self.subTest(token=token):
+                self.assertNotEqual(retest.check_runbook(text), [])
+
+    def test_command_is_pinned(self) -> None:
+        self.assertNotEqual(retest.check_runbook(
+            runbook().replace("logs/*", "logs/x")), [])
+
+    def test_forbidden_additions(self) -> None:
+        extras = ("$" + "HOME/x", "~" + "/x", "/private/x", "a file.gba",
+                  "the owner claims full compatibility")
+        for extra in extras:
+            with self.subTest(extra=extra):
+                self.assertNotEqual(
+                    retest.check_runbook(runbook() + "\n" + extra + "\n"), [])
+
+    def test_alias_removed(self) -> None:
+        self.assertNotEqual(retest.check_runbook(
+            runbook().replace("owner-title-b", "owner")), [])
+
+    def test_cli_runbook(self) -> None:
+        out, err = io.StringIO(), io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "r.md"
+            path.write_text(runbook() + "\n$" + "HOME\n", encoding="utf-8")
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = retest.main(["--runbook", str(path)])
+            self.assertEqual(code, 2)
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = retest.main(["--runbook", str(Path(tmp) / "none.md")])
+            self.assertEqual(code, 2)
 
 
 class CliTests(RetestCase):
