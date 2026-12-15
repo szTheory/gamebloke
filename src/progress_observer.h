@@ -179,7 +179,18 @@ static inline void gbl_progress_observe(gbl_progress_observer *observer,
 {
     const bool after_anchor = machine->master_cycles > observer->anchor_cycle;
     const uint64_t frame_epoch = machine->ppu.frame_epoch;
+    uint64_t missed = 0u;
+    bool readable = false;
 
+    if (machine->ppu.capture_epoch > observer->seen_capture_epoch) {
+        missed = machine->ppu.capture_epoch - observer->seen_capture_epoch;
+        observer->seen_capture_epoch = machine->ppu.capture_epoch;
+        readable = machine->ppu.capture_state == GBL_VIDEO_CAPTURE_VALID &&
+                   machine->ppu.captured_rows == GBL_PPU_VISIBLE_LINES;
+        if (readable) {
+            --missed;
+        }
+    }
     observer->last_cycle = machine->master_cycles;
     observer->last_frame_epoch = frame_epoch;
     if (!after_anchor) {
@@ -191,26 +202,20 @@ static inline void gbl_progress_observe(gbl_progress_observer *observer,
         observer->invalid_reason_mask |=
             UINT32_C(1) << (unsigned)machine->ppu.capture_reason;
     }
+    /* A lost frame may have held a picture, so the blank run starts over. */
+    if (after_anchor && missed != 0u) {
+        observer->unsampled += missed;
+        observer->uniform_since_frame_epoch = frame_epoch;
+    }
     /* The span grows with guest frames even when nothing more publishes, and
      * is read before a later publication can end the run. */
     if (after_anchor && observer->has_publication && observer->final_uniform) {
         gbl_progress_check_blank(
             observer, frame_epoch - observer->uniform_since_frame_epoch);
     }
-    if (machine->ppu.capture_epoch > observer->seen_capture_epoch) {
-        uint64_t missed =
-            machine->ppu.capture_epoch - observer->seen_capture_epoch;
-
-        observer->seen_capture_epoch = machine->ppu.capture_epoch;
-        if (machine->ppu.capture_state == GBL_VIDEO_CAPTURE_VALID &&
-            machine->ppu.captured_rows == GBL_PPU_VISIBLE_LINES) {
-            --missed;
-            gbl_progress_publication(observer, machine->video_frame,
-                                     frame_epoch, after_anchor);
-        }
-        if (after_anchor) {
-            observer->unsampled += missed;
-        }
+    if (readable) {
+        gbl_progress_publication(observer, machine->video_frame, frame_epoch,
+                                 after_anchor);
     }
 }
 
@@ -298,6 +303,10 @@ static inline gbl_progress_class gbl_progress_classify(
     }
     if (gbl_progress_new_content(observer) != 0u) {
         return GBL_PROGRESS_SLOW_PROGRESS;
+    }
+    if (observer->unsampled != 0u) {
+        *unclassified_reason_out = "unsampled-publications";
+        return GBL_PROGRESS_UNCLASSIFIED;
     }
     /* A stall is an absence, so it needs the blank span to be seen over.
      * Divide rather than multiply: the span is caller-chosen. */

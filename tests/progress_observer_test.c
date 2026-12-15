@@ -275,6 +275,39 @@ static void short_window_is_not_a_stall(void)
                                 &reason) == GBL_PROGRESS_SLOW_PROGRESS);
 }
 
+/* A lost frame may have held a picture, so it ends the blank run. */
+static void lost_publication_restarts_the_blank(void)
+{
+    baseline();
+    publish_run(5u, 6u, BLANK);
+    publish_as(12u, BLANK, 2u, GBL_VIDEO_CAPTURE_VALID);
+    publish_run(13u, 4u, BLANK);
+    CHECK(!observer.sustained_reached);
+    CHECK(observer.uniform_since_frame_epoch == 12u);
+
+    baseline();
+    publish_run(5u, 6u, BLANK);
+    publish_as(12u, BLANK, 1u, GBL_VIDEO_CAPTURE_INCOMPLETE);
+    advance(21u);
+    CHECK(!observer.sustained_reached);
+    advance(22u);
+    CHECK(observer.sustained_reached);
+    CHECK(observer.sustained_onset_frame_epoch == 12u);
+}
+
+static void unsampled_window_is_not_a_stall(void)
+{
+    const char *reason = NULL;
+
+    baseline();
+    publish_as(5u, BLANK, 2u, GBL_VIDEO_CAPTURE_VALID);
+    CHECK(gbl_progress_classify(&observer, GBL_PROGRESS_END_BOUND, BOUND,
+                                &reason) == GBL_PROGRESS_UNCLASSIFIED);
+    CHECK(reason != NULL && strcmp(reason, "unsampled-publications") == 0);
+    publish(6u, 2);
+    CHECK(at_bound() == GBL_PROGRESS_SLOW_PROGRESS);
+}
+
 static bool due_at(uint64_t cycle)
 {
     machine->master_cycles = cycle;
@@ -328,6 +361,8 @@ int main(void)
         CASE(named_stop_is_named_even_before_anchor),
         CASE(report_is_due_twice_per_anchor),
         CASE(short_window_is_not_a_stall),
+        CASE(lost_publication_restarts_the_blank),
+        CASE(unsampled_window_is_not_a_stall),
     };
     const size_t count = sizeof cases / sizeof cases[0];
     size_t index;

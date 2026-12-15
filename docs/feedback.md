@@ -123,7 +123,7 @@ Restart or a new load.
 
 | field | meaning |
 |-------|---------|
-| `class` | `slow-progress` (new visible content in the window; after a blank, only content drawn after it counts), `guest-stall` (none, over a window of at least `sustained_blank.min_frames`; a shorter window reads `null` with `window-too-short`), `named-stop` (the core reported a stop), or `null` with a `reason` |
+| `class` | `slow-progress` (new visible content in the window; after a blank, only content drawn after it counts), `guest-stall` (none, over a window of at least `sustained_blank.min_frames`; a shorter window reads `null` with `window-too-short`, and one with unreadable frames `null` with `unsampled-publications`), `named-stop` (the core reported a stop), or `null` with a `reason` |
 | `window_frames`, `guest_frames`, `guest_cycles` | how much guest time the report covers |
 | `published`, `unsampled`, `new_content` | frames the core produced, frames it could not read, and new pictures among them |
 | `black_onset`, `final_uniform`, `final_uniform_since` | the first one-colour frame, whether the last frame was one colour, and since when; frames are counted from the Start press |
