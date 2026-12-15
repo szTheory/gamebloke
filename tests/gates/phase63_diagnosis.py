@@ -192,10 +192,14 @@ def _check_attribution(replay: str, text: str, findings: List[str]) -> None:
         if fixture not in OWNED_ROWS and fixture != ALIAS:
             findings.append("attribution row has an unknown fixture")
     route = seen.get(ALIAS)
-    if route is not None and (route[:4] != ROUTE_OPERATION
-                              or not is_former_stop(route[4])):
-        findings.append("attribution row %s differs from the former stop"
-                        % ALIAS)
+    if route is not None and len(route) != len(ATTRIBUTION_HEADER) - 1:
+        findings.append("attribution row %s is incomplete" % ALIAS)
+    elif route is not None:
+        if route[:4] != ROUTE_OPERATION or not is_former_stop(route[4]):
+            findings.append("attribution row %s differs from the former stop"
+                            % ALIAS)
+        if replay == "advanced" and not route[5].startswith("no stop"):
+            findings.append("route post_fix contradicts advanced")
     if replay == "advanced" and route is None:
         findings.append("advanced needs the route attribution row")
 
@@ -239,6 +243,17 @@ def _check_replay(replay: str, text: str, findings: List[str]) -> None:
     after = by_build["post-fix"]
     if before["script"] != after["script"]:
         findings.append("pre-fix and post-fix used different scripts")
+    # Commit ids may be abbreviated to different lengths.
+    if before["commit"].startswith(after["commit"]) or \
+            after["commit"].startswith(before["commit"]):
+        findings.append("pre-fix and post-fix name the same commit")
+    if any(row["loader_admission"] != "admitted" for row in (before, after)):
+        findings.append("a replay row was not admitted")
+    if replay == "advanced" and not (
+            before["frames_run"].isdecimal()
+            and after["frames_run"].isdecimal()
+            and int(after["frames_run"]) > int(before["frames_run"])):
+        findings.append("post-fix did not run past the pre-fix run")
     if not is_former_stop(before["guest_stop_reason"]):
         findings.append("pre-fix row did not reproduce the former stop")
     stop = after["guest_stop_reason"]

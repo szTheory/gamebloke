@@ -171,6 +171,44 @@ class RecordTests(Phase63RecordCase):
                         FORMER),
             "post-fix stop contradicts advanced")
 
+    def test_advanced_without_running_past_pre_fix(self) -> None:
+        for frames in ("0", "660", "unknown"):
+            self.assert_rule(
+                replay_cell(advanced_variant(), "post-fix", "frames_run",
+                            frames),
+                "post-fix did not run past the pre-fix run")
+
+    def test_replay_row_not_admitted(self) -> None:
+        for build in ("pre-fix", "post-fix"):
+            self.assert_rule(
+                replay_cell(advanced_variant(), build, "loader_admission",
+                            "refused"),
+                "a replay row was not admitted")
+
+    def test_replay_rows_naming_one_commit(self) -> None:
+        for commit in ("1234567", "1234567890ab"):
+            text = replay_cell(advanced_variant(), "pre-fix", "commit",
+                               "1234567")
+            self.assert_rule(
+                replay_cell(text, "post-fix", "commit", commit),
+                "pre-fix and post-fix name the same commit")
+
+    def test_advanced_with_unadvanced_route_row(self) -> None:
+        for cell in ("refused", "unknown", ""):
+            self.assert_rule(
+                edit(advanced_variant(), "| no stop in 6000 frames |",
+                     "| %s |" % cell),
+                "route post_fix contradicts advanced")
+
+    def test_incomplete_route_row(self) -> None:
+        prefix = ("| %s | bus-write | 0x040000B8 | 4 | 0xA6600001 |"
+                  % diagnosis.ALIAS)
+        text, count = re.subn(r"(?m)^%s.*$" % re.escape(prefix), prefix,
+                              advanced_variant())
+        self.assertEqual(count, 1)
+        self.assert_rule(
+            text, "attribution row %s is incomplete" % diagnosis.ALIAS)
+
     def test_advanced_without_proven_save_access(self) -> None:
         self.assert_rule(
             edit(advanced_variant(), "outcome: proven", "outcome: blocked"),
