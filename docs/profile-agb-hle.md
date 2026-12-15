@@ -103,9 +103,12 @@ byte and back-references copy 3-18 bytes at distance 1-4096. Output is written
 as halfwords, so a trailing odd byte is never written and a back-reference into
 the pending halfword reads stale destination memory. The source header and
 stream must stay inside the loaded ROM image or unmirrored EWRAM, IWRAM,
-palette, VRAM or OAM, the destination must be halfword-aligned, and no
-back-reference may reach before the start of output or pass the declared size;
-otherwise the service takes the named `hle-lz77-guard` stop and writes nothing.
+palette, VRAM or OAM; the destination must be halfword-aligned and inside one
+unmirrored region of that RAM set; source and destination must not overlap; and
+no back-reference may reach before the start of output or pass the declared
+size. Otherwise the service takes the named `hle-lz77-guard` stop and writes
+nothing. Unlike the other decompression services, any source alignment is
+accepted.
 Refusing a stream that overshoots is a project choice, to relax only with
 evidence.
 `r0` advances past the compressed stream, `r1 = destination + size + 4`,

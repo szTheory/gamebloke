@@ -20067,6 +20067,56 @@ static void test_hle_lz77_source_bounds(void)
     }
 }
 
+/* LZ77 Vram output must lie in one unmirrored RAM span and clear of its own
+ * header and stream, which the execute pass rereads. */
+static void test_hle_lz77_destination_bounds(void)
+{
+    static const struct {
+        uint32_t destination;
+        gbl_cpu_stop_reason reason;
+        const char *name;
+    } cases[] = {
+#define LZ_STOP(dst, name) \
+    { UINT32_C(dst), GBL_CPU_STOP_HLE_LZ77_GUARD, name }
+#define LZ_PASS(dst, name) { UINT32_C(dst), GBL_CPU_STOP_NONE, name }
+        LZ_STOP(0x02000100, "LZ77 Vram destination at the source"),
+        LZ_STOP(0x0200010C, "LZ77 Vram destination over the stream"),
+        LZ_STOP(0x020000F2, "LZ77 Vram output running into the source"),
+        LZ_STOP(0x02040200, "LZ77 Vram mirrored destination"),
+        LZ_STOP(0x06018000, "LZ77 Vram mirrored VRAM destination"),
+        LZ_STOP(0x06017FF2, "LZ77 Vram output past the region"),
+        LZ_STOP(0x04000000, "LZ77 Vram I/O destination"),
+        LZ_STOP(0x08000000, "LZ77 Vram ROM destination"),
+        LZ_STOP(0x0E000000, "LZ77 Vram save destination"),
+        LZ_PASS(0x02000116, "LZ77 Vram output starting at the stream end"),
+        LZ_PASS(0x020000F0, "LZ77 Vram output ending at the source"),
+        LZ_PASS(0x06017FF0, "LZ77 Vram output ending at the region end")
+#undef LZ_STOP
+#undef LZ_PASS
+    };
+    size_t index;
+
+    for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+        uint8_t image[TEST_IMAGE_SIZE];
+        gbl_machine machine = { 0 };
+        bool passed = hle_prepare_arm_lz77(&machine, image,
+                                           UINT32_C(0x02000100),
+                                           cases[index].destination);
+
+        if (passed) {
+            /* Size 16: two groups of eight 0xFF literals, so a clobbered
+             * flag byte reads as back-references. */
+            write_word(machine.ewram, 0x100u, UINT32_C(0x00001010));
+            memset(&machine.ewram[0x104], 0xFF, 18u);
+            machine.ewram[0x104] = 0x00u;
+            machine.ewram[0x10D] = 0x00u;
+            passed = hle_decomp_outcome(&machine, cases[index].reason);
+        }
+        test_case(passed, cases[index].name);
+        gbl_machine_dispose(&machine);
+    }
+}
+
 static void test_hle_huff_masked_off(void)
 {
     static const struct {
@@ -23050,7 +23100,8 @@ static const cpu_test_function hle_decompress_functions[] = {
     test_hle_unrecorded_swi_refused,
     test_hle_huff_repeats,
     test_hle_rom_image_bounds,
-    test_hle_lz77_source_bounds
+    test_hle_lz77_source_bounds,
+    test_hle_lz77_destination_bounds
 };
 
 static const cpu_test_group cpu_test_groups[] = {
@@ -23120,7 +23171,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("hle.sqrt", 4u, hle_sqrt_functions),
     CPU_TEST_GROUP("hle.lz77", 14u, hle_lz77_functions),
     CPU_TEST_GROUP("hle.rrr", 8u, hle_rrr_functions),
-    CPU_TEST_GROUP("hle.decompress", 153u, hle_decompress_functions),
+    CPU_TEST_GROUP("hle.decompress", 165u, hle_decompress_functions),
     CPU_TEST_GROUP("hle.haltcnt", 14u, hle_haltcnt_functions),
     CPU_TEST_GROUP("hle.g4", 8u, hle_g4_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),

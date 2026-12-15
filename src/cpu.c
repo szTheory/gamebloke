@@ -2981,17 +2981,16 @@ static uint64_t gbl_hle_source_span_end(const gbl_machine *machine,
 /* Exclusive end that source reads must stay below, or 0 when the source or
  * destination range is refused. A source that starts before the destination
  * ends at the destination, so no read can overlap the output. */
-static uint64_t gbl_hle_decomp_source_limit(const gbl_machine *machine,
-                                            uint32_t source,
-                                            uint32_t destination,
-                                            uint32_t size)
+static uint64_t gbl_hle_transfer_source_limit(const gbl_machine *machine,
+                                              uint32_t source,
+                                              uint32_t destination,
+                                              uint32_t size)
 {
     const uint64_t destination_end = (uint64_t)destination + size;
     const uint64_t span_end = gbl_hle_ram_span_end(destination);
     uint64_t limit;
 
-    if ((source & 3u) != 0u || size > GBL_HLE_DECOMP_MAX_SIZE ||
-        span_end == 0u || destination_end > span_end) {
+    if (span_end == 0u || destination_end > span_end) {
         return 0u;
     }
     limit = gbl_hle_source_span_end(machine, source);
@@ -3003,6 +3002,19 @@ static uint64_t gbl_hle_decomp_source_limit(const gbl_machine *machine,
     }
     return (uint64_t)source + GBL_HLE_DECOMP_HEADER_BYTES <= limit ? limit
                                                                    : 0u;
+}
+
+/* The same limit for the services that also require a word-aligned source and
+ * cap the declared size. */
+static uint64_t gbl_hle_decomp_source_limit(const gbl_machine *machine,
+                                            uint32_t source,
+                                            uint32_t destination,
+                                            uint32_t size)
+{
+    if ((source & 3u) != 0u || size > GBL_HLE_DECOMP_MAX_SIZE) {
+        return 0u;
+    }
+    return gbl_hle_transfer_source_limit(machine, source, destination, size);
 }
 
 /* Read the next compressed byte if it is still inside the source limit. */
@@ -3079,9 +3091,10 @@ static bool gbl_hle_lz77_scan(
 }
 
 /* Plan LZ77UnCompVram (SWI 0x12). The 24-bit header size bounds the decode;
- * the destination must be halfword-aligned, and the header and stream must
- * stay inside the loaded ROM image or an unmirrored RAM span. The charge is
- * one cycle per produced halfword plus the fixed dispatch, project-selected rather than hardware timing. */
+ * the destination must be halfword-aligned and pass the shared range guard
+ * (any source alignment), so the stream the execute pass rereads is never
+ * overwritten by its own output. The charge is one cycle per produced halfword
+ * plus the fixed dispatch, project-selected rather than hardware timing. */
 static bool gbl_cpu_hle_plan_lz77(gbl_machine *machine, gbl_cpu_unit *unit)
 {
     const gbl_cpu_state *cpu = &machine->cpu;
@@ -3097,13 +3110,15 @@ static bool gbl_cpu_hle_plan_lz77(gbl_machine *machine, gbl_cpu_unit *unit)
     uint32_t open_bus = machine->open_bus;
     uint32_t size = 0u;
     uint32_t consumed = 0u;
-    const uint64_t limit = gbl_hle_source_span_end(machine, source);
+    uint64_t limit;
     bool ok;
 
     plan->planner = GBL_HLE_PLANNER_LZ77;
     plan->source_address = source;
     plan->destination_address = destination;
-    ok = (uint64_t)source + GBL_HLE_LZ77_HEADER_BYTES <= limit &&
+    /* A zero-size probe checks the source start before the header is read. */
+    ok = gbl_hle_transfer_source_limit(machine, source, destination, 0u) !=
+             0u &&
          gbl_machine_prepare_operations(machine, NULL, 0u, &preview) ==
          GBL_TIME_STATUS_OK;
     if (ok) {
@@ -3118,7 +3133,9 @@ static bool gbl_cpu_hle_plan_lz77(gbl_machine *machine, gbl_cpu_unit *unit)
     if (ok) {
         size = header.value >> 8;
         plan->decompressed_size = size;
-        if ((destination & 1u) != 0u) {
+        limit = gbl_hle_transfer_source_limit(machine, source, destination,
+                                              size);
+        if ((destination & 1u) != 0u || limit == 0u) {
             ok = false;
         } else if (size != 0u) {
             ok = gbl_hle_lz77_scan(
