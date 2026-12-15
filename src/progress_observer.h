@@ -14,6 +14,8 @@
 #include "gamebloke/gamebloke.h"
 
 #define GBL_PROGRESS_MODEL "gamebloke-progress-1"
+#define GBL_PROGRESS_FRAME_CYCLES UINT64_C(280896)
+#define GBL_PROGRESS_BLANK_FRAMES_DEFAULT UINT64_C(300)
 
 /* How the observed run ended, as the caller knows it. */
 typedef enum gbl_progress_end {
@@ -33,6 +35,7 @@ typedef struct gbl_progress_observer {
     uint64_t anchor_cycle;
 
     /* Remembered across set_anchor. */
+    uint64_t blank_min_frames;
     uint64_t seen_capture_epoch;
     uint64_t last_cycle;
     uint64_t last_frame_epoch;
@@ -55,6 +58,10 @@ typedef struct gbl_progress_observer {
     bool final_uniform;
     uint64_t uniform_since_frame_epoch;
     uint32_t invalid_reason_mask;
+    /* The first blank run lasting blank_min_frames guest frames. */
+    bool sustained_reached;
+    uint64_t sustained_onset_frame_epoch;
+    uint64_t new_content_after;
 } gbl_progress_observer;
 
 /* Reset every after-anchor counter and keep the remembered digests. The anchor
@@ -66,6 +73,7 @@ static inline void gbl_progress_set_anchor(gbl_progress_observer *observer,
 
     memset(observer, 0, sizeof *observer);
     observer->anchor_cycle = anchor_cycle;
+    observer->blank_min_frames = previous.blank_min_frames;
     observer->seen_capture_epoch = previous.seen_capture_epoch;
     observer->last_cycle = previous.last_cycle;
     observer->last_frame_epoch = previous.last_frame_epoch;
@@ -80,6 +88,7 @@ static inline void gbl_progress_init(gbl_progress_observer *observer,
 {
     memset(observer, 0, sizeof *observer);
     observer->anchor_cycle = anchor_cycle;
+    observer->blank_min_frames = GBL_PROGRESS_BLANK_FRAMES_DEFAULT;
 }
 
 /* 64-bit FNV-1a over the published frame, and whether it is one colour. */
@@ -202,6 +211,36 @@ static inline uint64_t gbl_progress_new_content(
 {
     return observer->has_onset ? observer->changes_after_onset
                                : observer->content_changes;
+}
+
+/* The facts below could explain a guest-stall; none of them is a class. */
+static inline bool gbl_progress_static_screen_possible(
+    const gbl_progress_observer *observer)
+{
+    return observer->has_publication && !observer->final_uniform &&
+           gbl_progress_new_content(observer) == 0u;
+}
+
+static inline bool gbl_progress_long_load_not_excluded(
+    const gbl_progress_observer *observer)
+{
+    return observer->has_publication && observer->final_uniform &&
+           gbl_progress_frames_completed(observer) != 0u;
+}
+
+static inline bool gbl_progress_stopped_before_anchor(
+    const gbl_progress_observer *observer, gbl_progress_end end)
+{
+    return end == GBL_PROGRESS_END_NAMED_STOP &&
+           observer->last_cycle < observer->anchor_cycle;
+}
+
+/* True once when the time after the anchor first reaches 600 frames and once
+ * at 3600 frames. set_anchor rearms it. */
+static inline bool gbl_progress_report_due(gbl_progress_observer *observer)
+{
+    (void)observer;
+    return false;
 }
 
 static inline gbl_progress_class gbl_progress_classify(

@@ -210,6 +210,15 @@ gbl_add_test(
   LABELS core unit
   COMMAND $<TARGET_FILE:version_test>)
 
+add_executable(progress_observer_test tests/progress_observer_test.c)
+target_include_directories(progress_observer_test PRIVATE src)
+target_link_libraries(progress_observer_test PRIVATE
+  gamebloke_core gbl_warnings)
+gbl_add_test(
+  NAME progress.observer
+  LABELS core unit
+  COMMAND $<TARGET_FILE:progress_observer_test>)
+
 foreach(selector IN ITEMS smoke lifecycle media refusal)
   if(selector STREQUAL "refusal")
     set(api_v1_labels api control core)
