@@ -197,6 +197,14 @@ def _check_v17(auth: dict, contract_text: Optional[str]) -> List[str]:
                         % (name, service.get("swi"), swi))
 
     authorized = auth.get("authorized")
+    authorized_names = [
+        entry.get("name")
+        for entry in (authorized if isinstance(authorized, list) else [])
+        if isinstance(entry, dict)
+    ]
+    for name in expected_names:
+        if name not in authorized_names:
+            findings.append("batch_v17: %s is not authorized" % name)
     for entry in (authorized if isinstance(authorized, list) else []):
         if not isinstance(entry, dict):
             continue

@@ -1277,6 +1277,10 @@ static bool generate_all(const char *directory, bool include_local_timer0,
     make_exception_image(image, UINT32_C(0xEF000042)); /* SWI #0x42 */
     okay = write_image(directory, "owned-arm-swi.gba", image) && okay;
 
+    make_exception_image(image, UINT32_C(0xEF160000)); /* SWI #0x16 */
+    okay = write_image(directory, "owned-hle-unrecorded-swi.gba", image) &&
+           okay;
+
     if (!make_hle_cpuset_image(image)) {
         fputs("instruction-image: could not assemble HLE CpuSet guest\n",
               stderr);

@@ -16,9 +16,11 @@ set(control "${BIN}/gamebloke-run-control")
 set(fixtures "${BIN}/generated/fixtures")
 set(hle_rom "${fixtures}/owned-hle-cpuset.gba")
 set(swi_rom "${fixtures}/owned-arm-swi.gba")
+set(unrecorded_rom "${fixtures}/owned-hle-unrecorded-swi.gba")
 set(profile "${SRC}/profiles/agb-hle.json")
 
-foreach(path IN ITEMS "${control}" "${hle_rom}" "${swi_rom}" "${profile}")
+foreach(path IN ITEMS "${control}" "${hle_rom}" "${swi_rom}"
+    "${unrecorded_rom}" "${profile}")
   if(NOT EXISTS "${path}" OR IS_DIRECTORY "${path}")
     message(FATAL_ERROR "hle-runner: required generated input is missing: ${path}")
   endif()
@@ -129,5 +131,16 @@ run_json(unsupported-hle 1 GUEST_STOP unsupported-hle-swi
   --rom "${swi_rom}"
   --cycles 1000
   --profile "${profile}")
+
+# Control 3: an SWI with a documented identity but no recorded authorization
+# (0x16) stays refused under agb-hle. Without a profile it takes the no-BIOS
+# path.
+run_json(unrecorded-hle 1 GUEST_STOP unsupported-hle-swi
+  --rom "${unrecorded_rom}"
+  --cycles 1000
+  --profile "${profile}")
+run_json(unrecorded-no-hle 1 GUEST_STOP no-bios-swi
+  --rom "${unrecorded_rom}"
+  --cycles 1000)
 
 message("hle-runner: ok (PASS hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,lz77uncompwram,huffuncomp and multi-token; no-bios-swi; unsupported-hle-swi; unknown-hle-service and too-many-hle-services refusals)")

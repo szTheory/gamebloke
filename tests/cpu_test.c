@@ -19969,6 +19969,74 @@ static void test_hle_huff_masked_off(void)
     }
 }
 
+/* SWI 0x10 and 0x16-0x18 have no recorded authorization. The passing 0x15
+ * vector in this group is the control. */
+static void test_hle_unrecorded_swi_refused(void)
+{
+    static const uint32_t opcodes[4] = {
+        UINT32_C(0xEF100000), UINT32_C(0xEF160000),
+        UINT32_C(0xEF170000), UINT32_C(0xEF180000)
+    };
+    static uint8_t ewram[GBL_EWRAM_SIZE];
+    size_t index;
+
+    for (index = 0u; index < sizeof(opcodes) / sizeof(opcodes[0]); ++index) {
+        uint8_t image[TEST_IMAGE_SIZE];
+        gbl_machine machine = { 0 };
+        gbl_run_result result;
+        bool passed = hle_prepare_arm_swi(
+            &machine, image, opcodes[index], GBL_HLE_SERVICE_MASK_ALL,
+            HUFF_SRC, HUFF_DST, TEST_CPSR_SYSTEM);
+
+        if (passed) {
+            memcpy(&machine.ewram[0x100], huff_eight, sizeof(huff_eight));
+            memcpy(ewram, machine.ewram, sizeof(ewram));
+            passed =
+                run_units(&machine, UINT64_C(256), 1u, &result) &&
+                result.termination == GBL_RUN_STOPPED &&
+                machine.cpu.stop_reason ==
+                    GBL_CPU_STOP_UNSUPPORTED_HLE_SWI &&
+                machine.cpu.r0_7[0] == HUFF_SRC &&
+                machine.cpu.r0_7[1] == HUFF_DST &&
+                machine.cpu.r0_7[2] == UINT32_C(0x12345678) &&
+                machine.cpu.r0_7[3] == 0u &&
+                memcmp(machine.ewram, ewram, sizeof(ewram)) == 0;
+        }
+        test_case(passed, "an unrecorded decompression SWI stays refused");
+        gbl_machine_dispose(&machine);
+    }
+}
+
+static void test_hle_huff_repeats(void)
+{
+    uint8_t images[2][TEST_IMAGE_SIZE];
+    gbl_machine machines[2] = { { 0 }, { 0 } };
+    gbl_run_result results[2];
+    bool passed = true;
+    size_t index;
+
+    for (index = 0u; index < 2u; ++index) {
+        passed = passed &&
+                 hle_prepare_arm_huff(&machines[index], images[index],
+                                      GBL_HLE_SERVICE_MASK_ALL, HUFF_SRC,
+                                      huff_two_words,
+                                      sizeof(huff_two_words)) &&
+                 run_units(&machines[index], UINT64_C(256), 1u,
+                           &results[index]) &&
+                 results[index].termination == GBL_RUN_PROGRESS;
+    }
+    passed =
+        passed &&
+        results[0].internal_cycles == results[1].internal_cycles &&
+        machines[0].cpu.cpsr == machines[1].cpu.cpsr &&
+        memcmp(machines[0].cpu.r0_7, machines[1].cpu.r0_7,
+               sizeof(machines[0].cpu.r0_7)) == 0 &&
+        memcmp(&machines[0].ewram[0x200], &machines[1].ewram[0x200], 64u) == 0;
+    test_case(passed, "a Huffman decode repeats on two fresh machines");
+    gbl_machine_dispose(&machines[0]);
+    gbl_machine_dispose(&machines[1]);
+}
+
 static bool hle_prepare_arm_rrr(gbl_machine *machine,
                                 uint8_t image[TEST_IMAGE_SIZE],
                                 uint32_t flags)
@@ -22852,7 +22920,9 @@ static const cpu_test_function hle_decompress_functions[] = {
     test_hle_huff_vectors,
     test_hle_huff_refusals,
     test_hle_huff_source_bounds,
-    test_hle_huff_masked_off
+    test_hle_huff_masked_off,
+    test_hle_unrecorded_swi_refused,
+    test_hle_huff_repeats
 };
 
 static const cpu_test_group cpu_test_groups[] = {
@@ -22922,7 +22992,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("hle.sqrt", 4u, hle_sqrt_functions),
     CPU_TEST_GROUP("hle.lz77", 14u, hle_lz77_functions),
     CPU_TEST_GROUP("hle.rrr", 8u, hle_rrr_functions),
-    CPU_TEST_GROUP("hle.decompress", 103u, hle_decompress_functions),
+    CPU_TEST_GROUP("hle.decompress", 108u, hle_decompress_functions),
     CPU_TEST_GROUP("hle.haltcnt", 14u, hle_haltcnt_functions),
     CPU_TEST_GROUP("hle.g4", 8u, hle_g4_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),

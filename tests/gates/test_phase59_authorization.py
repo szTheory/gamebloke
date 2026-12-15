@@ -191,6 +191,21 @@ class AuthorizationGateTests(unittest.TestCase):
         self.assert_auth_finding(
             move, "batch_v17: rluncompvram authorized under v15_scope")
 
+    def test_v17_service_dropped_everywhere_fails(self) -> None:
+        def drop(data):
+            data["authorized"] = [
+                entry for entry in data["authorized"]
+                if entry["name"] != "huffuncomp"
+            ]
+
+        registry = edit(
+            real(REGISTRY),
+            " \\\n    X(huffuncomp, swi, 19u, GBL_HLE_SERVICE_HUFFUNCOMP, huff)",
+            "")
+        findings = self.findings(auth=mutate_authorization(drop),
+                                 registry=registry)
+        self.assertIn("batch_v17: huffuncomp is not authorized", findings)
+
     def test_missing_term_fails(self) -> None:
         def remove_term(data):
             data["terms"] = [
