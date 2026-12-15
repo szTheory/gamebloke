@@ -44,7 +44,7 @@ OWNER_FRAME = {
 }
 
 
-def real() -> str:
+def live_record() -> str:
     return retest.DEFAULT_RECORD_PATH.read_text(encoding="utf-8")
 
 
@@ -62,13 +62,25 @@ def header(text: str, key: str, value: str) -> str:
     return out
 
 
+def template() -> str:
+    """Reuse the tracked layout without carrying the owner's rows into tests."""
+    text = live_record()
+    values = dict.fromkeys(retest.OWNER_FIELDS, "<owner fills>")
+    values.update(dict.fromkeys(retest.FRAME01_FIELDS, "n/a"))
+    values.update(status="blocking-human", frame01="pending", frame01_class="none")
+    for key, value in values.items():
+        text = header(text, key, value)
+    text = re.sub(r"(?m)^\| (?:golden-sun-usa-europe|owner-title-[a-e]) \|.*\n", "", text)
+    return re.sub(r"(?m)^- (?:golden-sun-usa-europe|owner-title-[a-e]):.*\n", "", text)
+
+
 def observed(rows=ROWS, **overrides: str) -> str:
     """The real template as an observed record, in memory only."""
-    text = real()
+    text = template()
     values = {
         "status": "observed", "host": "test deck",
         "retroarch_version": "test frontend",
-        "core_version": "v0.3.0-alpha.2",
+        "core_version": "v0.3.0-alpha.3",
         "save_evidence": "test directories empty",
     }
     values.update(OWNER_FRAME)
@@ -90,8 +102,11 @@ class RetestCase(unittest.TestCase):
 
 
 class PassingTests(RetestCase):
+    def test_live_record_passes(self) -> None:
+        self.assert_clean(live_record())
+
     def test_template_passes(self) -> None:
-        self.assert_clean(real())
+        self.assert_clean(template())
 
     def test_observed_fixture_passes(self) -> None:
         self.assert_clean(observed())
@@ -103,31 +118,32 @@ class PassingTests(RetestCase):
 
 class HeaderTests(RetestCase):
     def test_missing_key(self) -> None:
-        self.assert_rule(edit(real(), "claims: none\n", ""), "missing required key")
+        self.assert_rule(edit(template(), "claims: none\n", ""), "missing required key")
 
     def test_wrong_fixed_values(self) -> None:
         for key, value in (("build_tag", "v0.3.0-alpha.1"),
+                           ("build_tag", "v0.3.0-alpha.2"),
                            ("profile_version", "7"), ("close_04", "done"),
                            ("claims", "compat"),
                            ("presentation_claim", "observed")):
             with self.subTest(key=key):
-                self.assert_rule(header(real(), key, value), key + " is")
+                self.assert_rule(header(template(), key, value), key + " is")
 
     def test_status_vocabulary(self) -> None:
-        self.assert_rule(header(real(), "status", "done"), "status is")
+        self.assert_rule(header(template(), "status", "done"), "status is")
 
     def test_blocking_human_rules(self) -> None:
         row = "| owner-title-a | reached-frame | owner-observed-fresh-frame | none | not-applicable |"
-        self.assert_rule(edit(real(), "| --- | --- | --- | --- | --- |\n",
+        self.assert_rule(edit(template(), "| --- | --- | --- | --- | --- |\n",
                               "| --- | --- | --- | --- | --- |\n" + row + "\n"),
                          "has rows")
-        self.assert_rule(header(real(), "frame01", "classified"),
+        self.assert_rule(header(template(), "frame01", "classified"),
                          "keep frame01 pending")
-        self.assert_rule(header(real(), "frame01_report", "close"),
+        self.assert_rule(header(template(), "frame01_report", "close"),
                          "keep frame01_report n/a")
 
     def test_frame01_blocked_rejected(self) -> None:
-        self.assert_rule(header(real(), "frame01", "blocked"), "frame01 is")
+        self.assert_rule(header(template(), "frame01", "blocked"), "frame01 is")
         self.assert_rule(observed(frame01="blocked"), "frame01 is")
 
     def test_observed_pending(self) -> None:
@@ -237,6 +253,17 @@ class Frame01Tests(RetestCase):
         self.assert_clean(observed(**slow()))
         self.assert_clean(observed(STOP_ROWS, **stopped()))
 
+    def test_stall_snapshot(self) -> None:
+        snapshot = retest.STALL_SNAPSHOT_REPORT
+        self.assert_clean(observed(**stall(frame01_report=snapshot,
+                                          frame01_window_frames="600")))
+        self.assert_rule(observed(**stall(frame01_report=snapshot,
+                                         frame01_window_frames="1")),
+                         "must cover exactly 600 guest frames")
+        self.assert_rule(observed(**slow(frame01_report=snapshot,
+                                        frame01_window_frames="600")),
+                         "needs report close")
+
     def test_not_observed_neighbours(self) -> None:
         cases = (
             (dict(frame01_sustained_blank="true"), ROWS, "sustained blank"),
@@ -282,14 +309,14 @@ class Frame01Tests(RetestCase):
 
 class NotesTests(RetestCase):
     def notes(self, *lines: str) -> str:
-        return edit(real(), "## Notes\n", "## Notes\n\n" + "\n".join(lines) + "\n")
+        return edit(template(), "## Notes\n", "## Notes\n\n" + "\n".join(lines) + "\n")
 
     def test_valid_notes(self) -> None:
         self.assert_clean(self.notes(
             "- owner-title-a: stopped at the same place",
             "- golden-sun-usa-europe: got past it, stop invalid-argument at 0x0808F520",
             "- owner-title-b: the screen was black in 2 seconds"))
-        self.assert_clean(real())
+        self.assert_clean(template())
 
     def test_invalid_notes(self) -> None:
         cases = {
@@ -313,13 +340,13 @@ class NotesTests(RetestCase):
         self.assertFalse(any("elda" in f for f in findings))
 
     def test_note_outside_notes(self) -> None:
-        text = edit(real(), "## Handoff\n", "## Handoff\n\n- owner-title-a: stopped\n")
+        text = edit(template(), "## Handoff\n", "## Handoff\n\n- owner-title-a: stopped\n")
         self.assert_rule(text, "outside the Notes section")
 
 
 class ContentTests(RetestCase):
     def mutated(self, extra: str) -> str:
-        return edit(real(), "## Notes\n", "## Notes\n\n" + extra + "\n")
+        return edit(template(), "## Notes\n", "## Notes\n\n" + extra + "\n")
 
     def test_private_content(self) -> None:
         wrong = {
@@ -345,8 +372,8 @@ class ContentTests(RetestCase):
         for phrase in ("No compatibility, accuracy, playability, real-time, or "
                        "presentation claim.", "CLOSE-04", "milestone\nlifecycle",
                        "Phase 66 verification", "No Nintendo BIOS equivalence claim."):
-            text = real().replace(phrase, "")
-            if text == real():
+            text = template().replace(phrase, "")
+            if text == template():
                 continue
             with self.subTest(phrase=phrase):
                 self.assertNotEqual(retest.check_record(text), [])
@@ -356,11 +383,11 @@ class ContentTests(RetestCase):
                          "audit or archive")
 
     def test_removed_section(self) -> None:
-        self.assert_rule(edit(real(), "## Handoff\n", "## Other\n"),
+        self.assert_rule(edit(template(), "## Handoff\n", "## Other\n"),
                          "missing the 'Handoff'")
 
     def test_finding_redacts_quoted_value(self) -> None:
-        findings = retest.check_record(header(real(), "build_tag", DIGEST))
+        findings = retest.check_record(header(template(), "build_tag", DIGEST))
         self.assertTrue(findings)
         self.assertFalse(any(DIGEST in finding for finding in findings))
 
@@ -432,7 +459,7 @@ class CliTests(RetestCase):
     def test_bad_record_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "r.md"
-            path.write_text(header(real(), "claims", "x"), encoding="utf-8")
+            path.write_text(header(template(), "claims", "x"), encoding="utf-8")
             code, out, err = self.run_main(["--record", str(path)])
         self.assertEqual(code, 2)
         self.assertNotIn("ok", out)
