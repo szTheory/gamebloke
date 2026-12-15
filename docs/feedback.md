@@ -106,7 +106,8 @@ default.
    "Progress report" (`gamebloke_progress`) to `enabled`.
 2. Close the content and load it again. The option is read only at load.
 3. Make sure RetroArch is logging to a file at Info level (Settings, then
-   Logging: verbosity on, core log level Info or lower, log to file on).
+   Logging: verbosity on, core log level Info or lower, log to file on). The
+   core logs these lines at Info, so a level above Info hides them.
 4. Reproduce the problem and press Start at the screen in question. Wait about
    ten seconds, or a minute for the longer report. Longer is needed if the
    content is running slowly, because the schedule counts guest frames.
@@ -117,8 +118,10 @@ default.
 Each report is three log lines that start with `Gamebloke progress`. Reports are
 written 600 and 3600 guest frames after a Start press, when the core reports a
 stop, and at Close Content or Restart. A session writes at most 32 reports.
-Without a Start press or a stop there is no report. Each new Start press begins
-a new window, except after a reported stop: that report is the last until
+If the option was enabled at load but there was no Start press and no stop,
+Close Content writes one line, `Gamebloke progress: class=null reason=no-start`
+with zero frames, so a silent log means the option was off or the level hid
+it. Each new Start press begins a new window, except after a reported stop: that report is the last until
 Restart or a new load.
 
 | field | meaning |
