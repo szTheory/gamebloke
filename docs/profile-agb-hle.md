@@ -42,13 +42,14 @@ running. No result may claim boot-ROM behavior.
 
 ## BIOS provider
 
-This profile declares `hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram`
+This profile declares `hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,lz77uncompwram`
 as its BIOS provider, so the claim names the authored HLE services instead of a
 BIOS. ARM and Thumb SWI dispatch, the `hle:cpuset` copy/fill, the
 `hle:cpufastset` copy/fill, the `hle:irq` trampoline, the Halt, IntrWait,
 and VBlankIntrWait wait services, the Div and Sqrt arithmetic services, the LZ77UnCompVram
 decompression service, RegisterRamReset, the HALTCNT register service, and the
-RLUnCompVram decompression service are implemented under the opt-in `agb-hle` profile. The core dispatches only a
+RLUnCompVram, RLUnCompWram and LZ77UnCompWram decompression services are
+implemented under the opt-in `agb-hle` profile. The core dispatches only a
 registered service that is implemented, without fetching a BIOS vector or
 entering SVC mode.
 
@@ -122,6 +123,17 @@ named `hle-rl-guard` stop and writes nothing. These refusals are project choices
 where the sources are silent. No register or flag is written, and the charge is
 project-selected, not hardware timing.
 
+RLUnCompWram (SWI 0x14) and LZ77UnCompWram (SWI 0x11) are the byte-writing
+forms. Header bits 4-7 must be 3 and 1 respectively and bits 8-31 give the
+output size, which may be odd. LZ77 reads flag bits most significant first; a
+set bit is a two-byte back-reference of length 3 to 18 and distance 1 to 4096,
+read from the output already written, so distance 1 repeats the last byte. The
+source rules match RLUnCompVram. The destination must be inside unmirrored
+EWRAM or IWRAM. The whole stream is validated before any write; a refusal is
+the named `hle-rl-guard` or `hle-lz77-guard` stop and writes nothing. No
+register or flag is written, and the charge is one cycle per output byte plus
+dispatch, project-selected rather than hardware timing.
+
 RegisterRamReset is a project-selected, specification-based reset service. The
 `r0` flag mask selects EWRAM, IWRAM (preserving the top 0x200), palette, VRAM,
 OAM, sound, and other I/O; DISPCNT is forced to 0x0080 unconditionally; bit 7
@@ -137,8 +149,8 @@ change `IME` or `IE`, and does not install a default handler. The guest handler
 owns those effects, so this profile claims no Nintendo BIOS equivalence for the
 dispatcher.
 
-The runner accepts at most twelve provider tokens, and this list is exactly
-twelve as of v8, at the run-time bound. The service identity is `secondary-source-qualified` and the
+The runner accepts at most sixteen provider tokens, and this list has fourteen
+as of v8, within the run-time bound. The service identity is `secondary-source-qualified` and the
 cycle policy is project-selected, not hardware timing. The exact v14.0 evidence
 ceiling — one build/host for one owner-authorized local Golden Sun replay
 advanced past SWI 0x0B, with no Nintendo BIOS equivalence, compatibility,
@@ -156,7 +168,7 @@ forms are:
 
 For profile validation, every name inside an `hle:` list is checked against the
 closed registry in `contracts/hle-services.json`; this profile's `hle.services`
-list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `div`, `sqrt`, `lz77uncompvram`, `registerramreset`, `haltcnt`, `rluncompvram`.
+list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `div`, `sqrt`, `lz77uncompvram`, `registerramreset`, `haltcnt`, `rluncompvram`, `rluncompwram`, `lz77uncompwram`.
 Each name's SWI identity and evidence ceiling live in that registry. The grammar
 alone still accepts any `[A-Za-z0-9_]+` name. Older milestone labels for BIOS
 options are not accepted.

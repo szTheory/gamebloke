@@ -2338,15 +2338,15 @@ elseif(CASE STREQUAL "agb_hle")
   profile_copy_hle(p agb_hle_escaped)
   doc_copy_hle(d agb_hle_escaped)
   gbl_text_mutate("${p}"
-    "\"bios_provider\": \"hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram\""
-    "\"bios_provider\": \"hle:\\u0063puset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram\"")
+    "\"bios_provider\": \"hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,lz77uncompwram\""
+    "\"bios_provider\": \"hle:\\u0063puset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,lz77uncompwram\"")
   check_command(escaped_cmd "${p}" "${d}")
   gbl_expect_pass(COMMAND ${escaped_cmd} REGEX "profile: ok \\(agb v8,")
 
   profile_copy_hle(p agb_hle_nested)
   doc_copy_hle(d agb_hle_nested)
   gbl_json_mutate_set("${p}"
-    "{\"bios_provider\":\"hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram\"}" nested)
+    "{\"bios_provider\":\"hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,lz77uncompwram\"}" nested)
   check_command(nested_cmd "${p}" "${d}")
   gbl_expect_pass(COMMAND ${nested_cmd} REGEX "profile: ok \\(agb v8,")
 
@@ -2412,8 +2412,8 @@ elseif(CASE STREQUAL "bad_hle_service")
   profile_copy_hle(p hle_extra_name)
   doc_copy_hle(d hle_extra_name)
   gbl_text_mutate("${d}"
-    "list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `div`, `sqrt`, `lz77uncompvram`, `registerramreset`, `haltcnt`, `rluncompvram`."
-    "list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `div`, `sqrt`, `lz77uncompvram`, `registerramreset`, `haltcnt`, `rluncompvram`, `other`.")
+    "list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `div`, `sqrt`, `lz77uncompvram`, `registerramreset`, `haltcnt`, `rluncompvram`, `rluncompwram`, `lz77uncompwram`."
+    "list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `div`, `sqrt`, `lz77uncompvram`, `registerramreset`, `haltcnt`, `rluncompvram`, `rluncompwram`, `lz77uncompwram`, `other`.")
   check_command(hle_extra_name_cmd "${p}" "${d}")
   gbl_expect_fail(COMMAND ${hle_extra_name_cmd}
     REGEX "profile: doc-hle-mismatch")

@@ -19503,6 +19503,235 @@ static void test_hle_rlvram_cycle_budget(void)
     gbl_machine_dispose(&machine);
 }
 
+/* The byte-writing services share one image shape: header and stream at
+ * EWRAM 0x100, output at EWRAM 0x200 under an 0xA5 sentinel. */
+#define BYTE_SRC UINT32_C(0x02000100)
+#define BYTE_DST UINT32_C(0x02000200)
+#define BYTE_RL_SWI UINT32_C(0xEF140000)
+#define BYTE_LZ77_SWI UINT32_C(0xEF110000)
+
+static const uint8_t byte_rl_stream[7] = {
+    0x82u, 0x41u, 0x02u, 0x42u, 0x43u, 0x44u, 0u
+};
+static const uint8_t byte_lz77_stream[7] = {
+    0x20u, 0x41u, 0x42u, 0x30u, 0x01u, 0u, 0u
+};
+
+static bool hle_prepare_arm_byte(gbl_machine *machine,
+                                 uint8_t image[TEST_IMAGE_SIZE],
+                                 uint32_t opcode, uint32_t mask,
+                                 uint32_t header, const uint8_t stream[7])
+{
+    if (!hle_prepare_arm_swi(machine, image, opcode, mask, BYTE_SRC,
+                             BYTE_DST, TEST_CPSR_SYSTEM)) {
+        return false;
+    }
+    write_word(machine->ewram, 0x100u, header);
+    memcpy(&machine->ewram[0x104], stream, 7u);
+    memset(&machine->ewram[0x200], 0xA5, 16u);
+    return true;
+}
+
+static void test_hle_bytewise_vectors(void)
+{
+    static const uint8_t distance_one[7] = {
+        0x40u, 0x41u, 0x40u, 0x00u, 0u, 0u, 0u
+    };
+    static const struct {
+        uint32_t opcode;
+        uint32_t type;
+        uint32_t size;
+        const uint8_t *stream;
+        const char *expected;
+        const char *name;
+    } cases[] = {
+        { BYTE_RL_SWI, 0x30u, 8u, byte_rl_stream, "AAAAABCD",
+          "RLUnCompWram writes runs and literals" },
+        { BYTE_RL_SWI, 0x30u, 5u, byte_rl_stream, "AAAAA",
+          "RLUnCompWram writes exactly an odd size" },
+        { BYTE_LZ77_SWI, 0x10u, 8u, byte_lz77_stream, "ABABABAB",
+          "LZ77UnCompWram expands a back-reference" },
+        { BYTE_LZ77_SWI, 0x10u, 8u, distance_one, "AAAAAAAA",
+          "LZ77UnCompWram reads the just-written byte at distance 1" },
+        { BYTE_LZ77_SWI, 0x10u, 1u, byte_lz77_stream, "A",
+          "LZ77UnCompWram writes exactly an odd size" }
+    };
+    static const uint32_t destinations[2] = {
+        BYTE_DST, UINT32_C(0x03000000)
+    };
+    size_t index;
+    size_t region;
+
+    for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+        for (region = 0u; region < 2u; ++region) {
+            uint8_t image[TEST_IMAGE_SIZE];
+            gbl_machine machine = { 0 };
+            gbl_run_result result;
+            bool passed = hle_prepare_arm_byte(
+                &machine, image, cases[index].opcode,
+                GBL_HLE_SERVICE_MASK_ALL,
+                cases[index].type | (cases[index].size << 8),
+                cases[index].stream);
+
+            if (passed) {
+                uint8_t *output = region == 0u ? &machine.ewram[0x200]
+                                               : machine.iwram;
+
+                memset(output, 0xA5, 16u);
+                machine.cpu.r0_7[1] = destinations[region];
+                passed = run_units(&machine, UINT64_C(256), 1u, &result) &&
+                         machine.cpu.r0_7[0] == BYTE_SRC &&
+                         machine.cpu.r0_7[1] == destinations[region] &&
+                         machine.cpu.r0_7[2] == UINT32_C(0x12345678) &&
+                         machine.cpu.r0_7[3] == 0u;
+                passed =
+                    passed && result.termination == GBL_RUN_PROGRESS &&
+                    result.internal_cycles ==
+                        UINT64_C(4) + cases[index].size &&
+                    machine.cpu.cpsr == TEST_CPSR_SYSTEM &&
+                    gbl_test_bytes_equal(
+                        output, (const uint8_t *)cases[index].expected,
+                        cases[index].size) &&
+                    output[cases[index].size] == 0xA5u;
+            }
+            test_case(passed, cases[index].name);
+            gbl_machine_dispose(&machine);
+        }
+    }
+}
+
+/* Every refusal is a passing base vector with one thing changed; the vector
+ * test above is the passing control. */
+static void test_hle_bytewise_refusals(void)
+{
+    static const uint8_t before_start[7] = {
+        0x20u, 0x41u, 0x42u, 0x30u, 0x02u, 0u, 0u
+    };
+    static const struct {
+        uint32_t opcode;
+        uint32_t destination;
+        uint32_t type;
+        uint32_t size;
+        const uint8_t *stream;
+        const char *name;
+    } cases[] = {
+#define RL_CASE(dst, type, size, name) \
+    { BYTE_RL_SWI, UINT32_C(dst), type, UINT32_C(size), byte_rl_stream, name }
+#define LZ_CASE(dst, type, size, stream, name) \
+    { BYTE_LZ77_SWI, UINT32_C(dst), type, UINT32_C(size), stream, name }
+        RL_CASE(0x05000000, 0x30u, 8, "RL Wram PRAM destination"),
+        RL_CASE(0x06000000, 0x30u, 8, "RL Wram VRAM destination"),
+        RL_CASE(0x07000000, 0x30u, 8, "RL Wram OAM destination"),
+        RL_CASE(0x08000000, 0x30u, 8, "RL Wram ROM destination"),
+        RL_CASE(0x04000000, 0x30u, 8, "RL Wram I/O destination"),
+        RL_CASE(0x0E000000, 0x30u, 8, "RL Wram save destination"),
+        RL_CASE(0x02000200, 0x30u, 4, "RL Wram run past the size"),
+        RL_CASE(0x02000200, 0x10u, 8, "RL Wram wrong type nibble"),
+        RL_CASE(0x02000104, 0x30u, 8, "RL Wram overlap"),
+        RL_CASE(0x02000200, 0x30u, 0x40001, "RL Wram size above the cap"),
+        LZ_CASE(0x05000000, 0x10u, 8, byte_lz77_stream,
+                "LZ77 Wram PRAM destination"),
+        LZ_CASE(0x06000000, 0x10u, 8, byte_lz77_stream,
+                "LZ77 Wram VRAM destination"),
+        LZ_CASE(0x07000000, 0x10u, 8, byte_lz77_stream,
+                "LZ77 Wram OAM destination"),
+        LZ_CASE(0x08000000, 0x10u, 8, byte_lz77_stream,
+                "LZ77 Wram ROM destination"),
+        LZ_CASE(0x04000000, 0x10u, 8, byte_lz77_stream,
+                "LZ77 Wram I/O destination"),
+        LZ_CASE(0x0E000000, 0x10u, 8, byte_lz77_stream,
+                "LZ77 Wram save destination"),
+        LZ_CASE(0x02000200, 0x30u, 8, byte_lz77_stream,
+                "LZ77 Wram wrong type nibble"),
+        LZ_CASE(0x02000104, 0x10u, 8, byte_lz77_stream,
+                "LZ77 Wram overlap"),
+        LZ_CASE(0x02000200, 0x10u, 7, byte_lz77_stream,
+                "LZ77 Wram back-reference past the size"),
+        LZ_CASE(0x02000200, 0x10u, 8, before_start,
+                "LZ77 Wram back-reference before the output"),
+        LZ_CASE(0x02000200, 0x10u, 0x40001, byte_lz77_stream,
+                "LZ77 Wram size above the cap")
+#undef RL_CASE
+#undef LZ_CASE
+    };
+    static uint8_t ewram[GBL_EWRAM_SIZE];
+    static uint8_t vram[GBL_VRAM_SIZE];
+    size_t index;
+
+    for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+        uint8_t image[TEST_IMAGE_SIZE];
+        uint8_t pram[8];
+        uint8_t oam[8];
+        gbl_machine machine = { 0 };
+        gbl_run_result result;
+        bool passed = hle_prepare_arm_byte(
+            &machine, image, cases[index].opcode, GBL_HLE_SERVICE_MASK_ALL,
+            cases[index].type | (cases[index].size << 8),
+            cases[index].stream);
+
+        if (passed) {
+            const gbl_cpu_stop_reason reason =
+                cases[index].opcode == BYTE_RL_SWI
+                    ? GBL_CPU_STOP_HLE_RL_GUARD
+                    : GBL_CPU_STOP_HLE_LZ77_GUARD;
+
+            machine.cpu.r0_7[1] = cases[index].destination;
+            memcpy(ewram, machine.ewram, sizeof(ewram));
+            memcpy(vram, machine.vram, sizeof(vram));
+            memcpy(pram, machine.pram, sizeof(pram));
+            memcpy(oam, machine.oam, sizeof(oam));
+            passed =
+                run_units(&machine, UINT64_C(256), 1u, &result) &&
+                result.termination == GBL_RUN_STOPPED &&
+                machine.cpu.stop_reason == reason &&
+                machine.cpu.r0_7[0] == BYTE_SRC &&
+                machine.cpu.r0_7[1] == cases[index].destination &&
+                memcmp(machine.ewram, ewram, sizeof(ewram)) == 0 &&
+                memcmp(machine.vram, vram, sizeof(vram)) == 0 &&
+                memcmp(machine.pram, pram, sizeof(pram)) == 0 &&
+                memcmp(machine.oam, oam, sizeof(oam)) == 0 &&
+                memcmp(machine.rom, image, TEST_IMAGE_SIZE) == 0;
+        }
+        test_case(passed, cases[index].name);
+        gbl_machine_dispose(&machine);
+    }
+}
+
+static void test_hle_bytewise_masked_off(void)
+{
+    static const struct {
+        uint32_t opcode;
+        uint32_t mask;
+        gbl_cpu_stop_reason reason;
+    } cases[] = {
+        { BYTE_RL_SWI, 0u, GBL_CPU_STOP_SWI_NO_BIOS },
+        { BYTE_RL_SWI,
+          GBL_HLE_SERVICE_MASK_ALL & ~GBL_HLE_SERVICE_RLUNCOMPWRAM,
+          GBL_CPU_STOP_UNSUPPORTED_HLE_SWI },
+        { BYTE_LZ77_SWI, 0u, GBL_CPU_STOP_SWI_NO_BIOS },
+        { BYTE_LZ77_SWI,
+          GBL_HLE_SERVICE_MASK_ALL & ~GBL_HLE_SERVICE_LZ77UNCOMPWRAM,
+          GBL_CPU_STOP_UNSUPPORTED_HLE_SWI }
+    };
+    size_t index;
+
+    for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+        uint8_t image[TEST_IMAGE_SIZE];
+        gbl_machine machine = { 0 };
+        gbl_run_result result;
+
+        test_case(hle_prepare_arm_byte(&machine, image, cases[index].opcode,
+                                       cases[index].mask,
+                                       UINT32_C(0x30) | (UINT32_C(8) << 8),
+                                       byte_rl_stream) &&
+                      run_units(&machine, UINT64_C(256), 1u, &result) &&
+                      machine.cpu.stop_reason == cases[index].reason &&
+                      machine.ewram[0x200] == 0xA5u,
+                  "a masked-off byte service keeps its named refusal");
+        gbl_machine_dispose(&machine);
+    }
+}
+
 static bool hle_prepare_arm_rrr(gbl_machine *machine,
                                 uint8_t image[TEST_IMAGE_SIZE],
                                 uint32_t flags)
@@ -22379,7 +22608,10 @@ static const cpu_test_function hle_decompress_functions[] = {
     test_hle_rlvram_group_bounds,
     test_hle_rlvram_destinations,
     test_hle_rlvram_size_bounds,
-    test_hle_rlvram_cycle_budget
+    test_hle_rlvram_cycle_budget,
+    test_hle_bytewise_vectors,
+    test_hle_bytewise_refusals,
+    test_hle_bytewise_masked_off
 };
 
 static const cpu_test_group cpu_test_groups[] = {
@@ -22449,7 +22681,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("hle.sqrt", 4u, hle_sqrt_functions),
     CPU_TEST_GROUP("hle.lz77", 14u, hle_lz77_functions),
     CPU_TEST_GROUP("hle.rrr", 8u, hle_rrr_functions),
-    CPU_TEST_GROUP("hle.decompress", 29u, hle_decompress_functions),
+    CPU_TEST_GROUP("hle.decompress", 64u, hle_decompress_functions),
     CPU_TEST_GROUP("hle.haltcnt", 14u, hle_haltcnt_functions),
     CPU_TEST_GROUP("hle.g4", 8u, hle_g4_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),

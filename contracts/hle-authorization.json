@@ -66,6 +66,14 @@
     {
       "name": "rluncompvram",
       "authority": "g4_extension_v17"
+    },
+    {
+      "name": "rluncompwram",
+      "authority": "g4_extension_v17"
+    },
+    {
+      "name": "lz77uncompwram",
+      "authority": "g4_extension_v17"
     }
   ],
   "batch": [

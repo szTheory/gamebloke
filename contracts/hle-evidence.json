@@ -14,7 +14,7 @@
     "path": "profiles/agb-hle.json",
     "profile_version": 8,
     "contract_version": 16,
-    "bios_provider": "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram"
+    "bios_provider": "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,lz77uncompwram"
   },
   "checks": [
     "cpu.hle",

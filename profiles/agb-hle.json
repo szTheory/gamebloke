@@ -5,7 +5,7 @@
   "id": "agb",
   "machine": "agb",
   "boot": "direct-start",
-  "bios_provider": "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram",
+  "bios_provider": "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,lz77uncompwram",
   "hle": {
     "services": [
       "cpuset",
@@ -19,7 +19,9 @@
       "lz77uncompvram",
       "registerramreset",
       "haltcnt",
-      "rluncompvram"
+      "rluncompvram",
+      "rluncompwram",
+      "lz77uncompwram"
     ]
   },
   "bios_boot_state": {

@@ -176,7 +176,9 @@ typedef enum gbl_hle_planner {
     GBL_HLE_PLANNER_SQRT = 8,
     GBL_HLE_PLANNER_LZ77 = 9,
     GBL_HLE_PLANNER_REGISTERRAMRESET = 10,
-    GBL_HLE_PLANNER_RLVRAM = 11
+    GBL_HLE_PLANNER_RLVRAM = 11,
+    GBL_HLE_PLANNER_RLWRAM = 12,
+    GBL_HLE_PLANNER_LZ77WRAM = 13
 } gbl_hle_planner;
 
 #define GBL_HLE_PLANNER_none GBL_HLE_PLANNER_NONE
@@ -191,6 +193,8 @@ typedef enum gbl_hle_planner {
 #define GBL_HLE_PLANNER_lz77 GBL_HLE_PLANNER_LZ77
 #define GBL_HLE_PLANNER_registerramreset GBL_HLE_PLANNER_REGISTERRAMRESET
 #define GBL_HLE_PLANNER_rlvram GBL_HLE_PLANNER_RLVRAM
+#define GBL_HLE_PLANNER_rlwram GBL_HLE_PLANNER_RLWRAM
+#define GBL_HLE_PLANNER_lz77wram GBL_HLE_PLANNER_LZ77WRAM
 
 /* CpuSet plan: decoded control word plus the source/destination registers.
  * Filled at decode (plan) time so the guard and cycle policy are decided
@@ -3061,6 +3065,7 @@ static bool gbl_cpu_hle_plan_lz77(gbl_machine *machine, gbl_cpu_unit *unit)
 #define GBL_HLE_DECOMP_HEADER_BYTES 4u
 #define GBL_HLE_DECOMP_MAX_SIZE UINT32_C(0x40000)
 #define GBL_HLE_RL_TYPE UINT32_C(3)
+#define GBL_HLE_LZ77_TYPE UINT32_C(1)
 
 /* Exclusive end of the unmirrored RAM span holding address, or 0. */
 static uint64_t gbl_hle_ram_span_end(uint32_t address)
@@ -3129,24 +3134,56 @@ static bool gbl_hle_decomp_next(
     return true;
 }
 
-/* One RL decoder for both passes: the plan pass validates with write false,
- * the execute pass emits with write true. Flag bit 7 set is a run of
- * (low 7 bits) + 3 copies of one byte; clear is (low 7 bits) + 1 literals.
- * Output is halfwords, so size must be even (checked by the caller). */
-static bool gbl_hle_decode_rl_vram(
+/* Byte writers are allowed EWRAM and IWRAM only: palette, VRAM and OAM do not
+ * take single-byte writes as written. */
+static bool gbl_hle_decomp_byte_destination(uint32_t destination)
+{
+    const uint32_t region = destination >> 24;
+
+    return region == 0x02u || region == 0x03u;
+}
+
+/* Output side of a decompression. Lane width 2 collects halfwords; lane width 1
+ * writes each byte as it is produced. */
+typedef struct gbl_hle_decomp_output {
+    uint32_t destination;
+    uint8_t lane;
+    uint32_t written;
+    uint16_t pending;
+    bool have_low;
+} gbl_hle_decomp_output;
+
+static void gbl_hle_decomp_emit(gbl_machine *machine,
+                                gbl_hle_decomp_output *output, uint8_t value)
+{
+    if (output->lane == 1u) {
+        (void)gbl_bus_project_write_lane(
+            machine, output->destination + output->written, value, 1u);
+        ++output->written;
+        return;
+    }
+    gbl_hle_lz77_emit(machine, output->destination, &output->written,
+                      &output->pending, &output->have_low, value);
+}
+
+/* One RL decoder for both passes and both widths: the plan pass validates with
+ * write false, the execute pass emits with write true. Flag bit 7 set is a run
+ * of (low 7 bits) + 3 copies of one byte; clear is (low 7 bits) + 1 literals.
+ * Halfword output needs an even destination and size. */
+static bool gbl_hle_decode_rl(
     gbl_machine *machine, const gbl_machine_time_preview *time_preview,
-    uint32_t source, uint32_t destination, uint32_t size, bool write,
-    uint32_t *open_bus)
+    uint32_t source, uint32_t destination, uint32_t size, uint8_t lane,
+    bool write, uint32_t *open_bus)
 {
     const uint64_t limit =
         gbl_hle_decomp_source_limit(source, destination, size);
     uint64_t cursor = (uint64_t)source + GBL_HLE_DECOMP_HEADER_BYTES;
+    gbl_hle_decomp_output output = { destination, lane, 0u, 0u, false };
     uint32_t produced = 0u;
-    uint32_t written = 0u;
-    uint16_t pending = 0u;
-    bool have_low = false;
 
-    if (limit == 0u || (destination & 1u) != 0u || (size & 1u) != 0u) {
+    if (limit == 0u ||
+        (lane == 2u ? ((destination | size) & 1u) != 0u
+                    : !gbl_hle_decomp_byte_destination(destination))) {
         return false;
     }
     while (produced < size) {
@@ -3173,8 +3210,7 @@ static bool gbl_hle_decode_rl_vram(
                 return false;
             }
             if (write) {
-                gbl_hle_lz77_emit(machine, destination, &written, &pending,
-                                  &have_low, value);
+                gbl_hle_decomp_emit(machine, &output, value);
             }
         }
         produced += length;
@@ -3182,10 +3218,98 @@ static bool gbl_hle_decode_rl_vram(
     return true;
 }
 
+/* One LZ77 byte-output decoder for both passes. Flags are read MSB first: 0 is
+ * one literal, 1 is two bytes giving (high nibble + 3) length and (12 bits + 1)
+ * distance. The write pass reads back-references from the destination, so a
+ * distance of 1 repeats the byte just written. */
+static bool gbl_hle_decode_lz77_wram(
+    gbl_machine *machine, const gbl_machine_time_preview *time_preview,
+    uint32_t source, uint32_t destination, uint32_t size, bool write,
+    uint32_t *open_bus)
+{
+    const uint64_t limit =
+        gbl_hle_decomp_source_limit(source, destination, size);
+    uint64_t cursor = (uint64_t)source + GBL_HLE_DECOMP_HEADER_BYTES;
+    gbl_hle_decomp_output output = { destination, 1u, 0u, 0u, false };
+    uint32_t produced = 0u;
+
+    if (limit == 0u || !gbl_hle_decomp_byte_destination(destination)) {
+        return false;
+    }
+    while (produced < size) {
+        uint8_t flags = 0u;
+        int bit;
+
+        if (!gbl_hle_decomp_next(machine, time_preview, &cursor, limit,
+                                 open_bus, &flags)) {
+            return false;
+        }
+        for (bit = 7; bit >= 0 && produced < size; --bit) {
+            uint8_t first = 0u;
+            uint8_t second = 0u;
+            uint32_t length;
+            uint32_t distance;
+            uint32_t index;
+
+            if (!gbl_hle_decomp_next(machine, time_preview, &cursor, limit,
+                                     open_bus, &first)) {
+                return false;
+            }
+            if ((flags & (uint8_t)(1u << (unsigned)bit)) == 0u) {
+                if (write) {
+                    gbl_hle_decomp_emit(machine, &output, first);
+                }
+                ++produced;
+                continue;
+            }
+            if (!gbl_hle_decomp_next(machine, time_preview, &cursor, limit,
+                                     open_bus, &second)) {
+                return false;
+            }
+            length = (uint32_t)(first >> 4) + 3u;
+            distance = ((((uint32_t)first & UINT32_C(0x0F)) << 8) |
+                        (uint32_t)second) + 1u;
+            if (distance > produced || length > size - produced) {
+                return false;
+            }
+            for (index = 0u; write && index < length; ++index) {
+                uint8_t value = 0u;
+
+                if (!gbl_hle_lz77_peek(
+                        machine, time_preview,
+                        destination + produced + index - distance, open_bus,
+                        &value)) {
+                    return false;
+                }
+                gbl_hle_decomp_emit(machine, &output, value);
+            }
+            produced += length;
+        }
+    }
+    return true;
+}
+
+/* The decoder, header type and output width behind each planner tag. */
+static bool gbl_hle_decompress(
+    gbl_machine *machine, const gbl_machine_time_preview *time_preview,
+    const gbl_hle_plan *plan, bool write, uint32_t *open_bus)
+{
+    if (plan->planner == GBL_HLE_PLANNER_LZ77WRAM) {
+        return gbl_hle_decode_lz77_wram(
+            machine, time_preview, plan->source_address,
+            plan->destination_address, plan->decompressed_size, write,
+            open_bus);
+    }
+    return gbl_hle_decode_rl(
+        machine, time_preview, plan->source_address,
+        plan->destination_address, plan->decompressed_size,
+        plan->planner == GBL_HLE_PLANNER_RLVRAM ? 2u : 1u, write, open_bus);
+}
+
 /* Plan a decompression service. The whole stream is validated before any
  * effect; no register or flag effect is emitted. The charge is one cycle per
- * output halfword plus the fixed dispatch, project-selected rather than
- * hardware timing. */
+ * output unit (halfword for Vram, byte for Wram) plus the fixed dispatch,
+ * project-selected rather than hardware timing. */
 static bool gbl_cpu_hle_plan_decompress(gbl_machine *machine,
                                         gbl_cpu_unit *unit,
                                         gbl_hle_planner planner)
@@ -3198,6 +3322,7 @@ static bool gbl_cpu_hle_plan_decompress(gbl_machine *machine,
     const uint32_t destination = gbl_cpu_read_register(
         cpu, (uint8_t)1u, unit->instruction_address,
         GBL_CPU_PC_READ_NORMAL);
+    const bool lz77 = planner == GBL_HLE_PLANNER_LZ77WRAM;
     gbl_machine_time_preview preview;
     gbl_bus_result header;
     uint32_t open_bus = machine->open_bus;
@@ -3221,17 +3346,20 @@ static bool gbl_cpu_hle_plan_decompress(gbl_machine *machine,
         open_bus = next_open_bus;
         size = header.value >> 8;
         plan->decompressed_size = size;
-        ok = ((header.value >> 4) & UINT32_C(0x0F)) == GBL_HLE_RL_TYPE &&
-             gbl_hle_decode_rl_vram(machine, &preview, source, destination,
-                                    size, false, &open_bus);
+        ok = ((header.value >> 4) & UINT32_C(0x0F)) ==
+                 (lz77 ? GBL_HLE_LZ77_TYPE : GBL_HLE_RL_TYPE) &&
+             gbl_hle_decompress(machine, &preview, plan, false, &open_bus);
     }
     if (!ok) {
         unit->kind = GBL_CPU_UNIT_HLE_STOP;
-        unit->hle_stop_reason = GBL_CPU_STOP_HLE_RL_GUARD;
+        unit->hle_stop_reason = lz77 ? GBL_CPU_STOP_HLE_LZ77_GUARD
+                                     : GBL_CPU_STOP_HLE_RL_GUARD;
         return gbl_cpu_add_status_effect(unit, GBL_CPU_CPSR_Z,
                                          GBL_CPU_CPSR_Z);
     }
-    unit->hle_internal_cycles = GBL_HLE_DISPATCH_CYCLES + size / 2u;
+    unit->hle_internal_cycles =
+        GBL_HLE_DISPATCH_CYCLES +
+        (planner == GBL_HLE_PLANNER_RLVRAM ? size / 2u : size);
     return true;
 }
 
@@ -3241,12 +3369,10 @@ static bool gbl_cpu_hle_swi_execute_decompress(
     gbl_machine *machine, const gbl_cpu_unit *unit,
     const gbl_machine_time_preview *time_preview)
 {
-    const gbl_hle_plan *plan = &unit->hle_plan;
     uint32_t open_bus = machine->open_bus;
 
-    if (!gbl_hle_decode_rl_vram(machine, time_preview, plan->source_address,
-                                plan->destination_address,
-                                plan->decompressed_size, true, &open_bus)) {
+    if (!gbl_hle_decompress(machine, time_preview, &unit->hle_plan, true,
+                            &open_bus)) {
         return false;
     }
     machine->open_bus = open_bus;
@@ -3792,9 +3918,11 @@ static bool gbl_cpu_dispatch_swi(gbl_machine *machine, gbl_cpu_unit *unit,
             }
             return true;
         case GBL_HLE_PLANNER_RLVRAM:
+        case GBL_HLE_PLANNER_RLWRAM:
+        case GBL_HLE_PLANNER_LZ77WRAM:
             unit->kind = GBL_CPU_UNIT_HLE_SWI;
-            if (!gbl_cpu_hle_plan_decompress(machine, unit,
-                                             GBL_HLE_PLANNER_RLVRAM)) {
+            if (!gbl_cpu_hle_plan_decompress(
+                    machine, unit, gbl_cpu_hle_service_planner(service))) {
                 unit->kind = GBL_CPU_UNIT_UNSUPPORTED;
                 return true;
             }
@@ -6672,6 +6800,8 @@ static bool gbl_cpu_hle_swi_execute(
     case GBL_HLE_PLANNER_LZ77:
         return gbl_cpu_hle_swi_execute_lz77(machine, unit, time_preview);
     case GBL_HLE_PLANNER_RLVRAM:
+    case GBL_HLE_PLANNER_RLWRAM:
+    case GBL_HLE_PLANNER_LZ77WRAM:
         return gbl_cpu_hle_swi_execute_decompress(machine, unit,
                                                   time_preview);
     case GBL_HLE_PLANNER_REGISTERRAMRESET:

@@ -227,6 +227,50 @@
       "return": "the 24-bit decompressed size is header bits 8-31 and header bits 0-3 are ignored; a flag byte with bit 7 set is a run of (low 7 bits)+3 copies of the next byte, otherwise (low 7 bits)+1 literal bytes follow; output is written as halfwords; no register or flag is written (project assumption where the sources document no return value)",
       "cycles": "fixed dispatch plus one per produced halfword, project-selected not hardware timing",
       "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "rluncompwram",
+      "kind": "swi",
+      "swi": 20,
+      "encodings": {
+        "thumb": "DF14",
+        "arm": "EF140000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x14 RLUnCompWram"
+      ],
+      "parameters": {
+        "r0": "word-aligned source pointer to the 4-byte compression header",
+        "r1": "destination pointer in EWRAM or IWRAM, no alignment requirement"
+      },
+      "guard": "header bits 4-7 must be 3; the source (header and stream) must stay inside cartridge ROM 0x08000000-0x0DFFFFFF or the unmirrored span of EWRAM, IWRAM, PRAM, VRAM or OAM; the destination range must be inside the unmirrored span of EWRAM or IWRAM; the declared size may be odd and is at most 0x40000; no run or literal group may pass the declared size; source and destination must not overlap; palette, VRAM, OAM, ROM, mirrors, I/O, save memory and BIOS destinations are refused; a refusal is the named hle-rl-guard stop and writes nothing; these refusals are project choices where the sources are silent",
+      "return": "the 24-bit decompressed size is header bits 8-31 and header bits 0-3 are ignored; a flag byte with bit 7 set is a run of (low 7 bits)+3 copies of the next byte, otherwise (low 7 bits)+1 literal bytes follow; output is written byte by byte; no register or flag is written (project assumption where the sources document no return value)",
+      "cycles": "fixed dispatch plus one per produced byte, project-selected not hardware timing",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "lz77uncompwram",
+      "kind": "swi",
+      "swi": 17,
+      "encodings": {
+        "thumb": "DF11",
+        "arm": "EF110000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x11 LZ77UnCompWram"
+      ],
+      "parameters": {
+        "r0": "word-aligned source pointer to the 4-byte compression header",
+        "r1": "destination pointer in EWRAM or IWRAM, no alignment requirement"
+      },
+      "guard": "header bits 4-7 must be 1; the source (header and stream) must stay inside cartridge ROM 0x08000000-0x0DFFFFFF or the unmirrored span of EWRAM, IWRAM, PRAM, VRAM or OAM; the destination range must be inside the unmirrored span of EWRAM or IWRAM; the declared size may be odd and is at most 0x40000; a back-reference may not start before the output or pass the declared size; source and destination must not overlap; palette, VRAM, OAM, ROM, mirrors, I/O, save memory and BIOS destinations are refused; a refusal is the named hle-lz77-guard stop and writes nothing; these refusals are project choices where the sources are silent",
+      "return": "the 24-bit decompressed size is header bits 8-31 and header bits 0-3 are ignored; flag bytes are read most significant bit first; 0 is one literal byte and 1 is two bytes giving a length of (first high nibble)+3 and a distance of (12 bits)+1; output is written byte by byte; no register or flag is written (project assumption where the sources document no return value)",
+      "cycles": "fixed dispatch plus one per produced byte, project-selected not hardware timing",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
     }
   ]
 }

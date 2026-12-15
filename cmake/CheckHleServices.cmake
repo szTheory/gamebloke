@@ -53,7 +53,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/GblJson.cmake")
 # gate instead of passing as a smaller registry.
 set(GBL_PIN_HLE_SERVICES
   cpuset cpufastset halt intrwait vblankintrwait irq div sqrt lz77uncompvram registerramreset
-  haltcnt rluncompvram)
+  haltcnt rluncompvram rluncompwram lz77uncompwram)
 
 # Pinned rows, keyed by service name: name|kind|swi|thumb|arm|identity sources.
 # The identity-source field uses `^` between labels so the row stays one CMake
@@ -71,7 +71,9 @@ set(GBL_PIN_HLE_ROWS
   "lz77uncompvram|swi|18|DF12|EF120000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x12 LZ77UnCompVram"
   "registerramreset|swi|1|DF01|EF010000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x01 RegisterRamReset"
   "haltcnt|register|-|-|-|GBATEK I/O Maps^GBATEK HALTCNT - Halt/Stop Control"
-  "rluncompvram|swi|21|DF15|EF150000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x15 RLUnCompVram")
+  "rluncompvram|swi|21|DF15|EF150000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x15 RLUnCompVram"
+  "rluncompwram|swi|20|DF14|EF140000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x14 RLUnCompWram"
+  "lz77uncompwram|swi|17|DF11|EF110000|GBATEK BIOS Functions^GBA BIOS Reference, SWI 0x11 LZ77UnCompWram")
 
 # gbl__hle_pin_row(<name> <found-out> <kind-out> <swi-out> <thumb-out>
 #                  <arm-out> <sources-out>): the pinned row for one service.
