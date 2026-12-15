@@ -34,9 +34,12 @@ from phase61_title_matrix import (  # noqa: E402
     shared_stop_names)
 
 RECORD_NAME = "66-RETEST.md"
+RUNBOOK_NAME = "66-RUNBOOK.md"
+HANDOFF_SENTENCE = "fulfilled by the milestone lifecycle after Phase 66 verification"
 GATE_NAME = "phase66-retest"
 PHASE_DIR = "66-deck-retest-and-close-out"
 DEFAULT_RECORD_PATH = phase63._resolve_phase_dir(PHASE_DIR) / RECORD_NAME
+DEFAULT_RUNBOOK_PATH = phase63._resolve_phase_dir(PHASE_DIR) / RUNBOOK_NAME
 
 SKIP_LINE = (
     "SKIPPED: phase66-retest checked nothing: the private planning submodule "
@@ -109,6 +112,7 @@ REQUIRED_PHRASES = (
     "CLOSE-04",
     "milestone lifecycle",
     "Phase 66 verification",
+    HANDOFF_SENTENCE,
 )
 AUDIT_CLAIM_RE = re.compile(
     r"audit\s+(?:passed|completed)|milestone\s+(?:was|is|has\s+been)\s+"
@@ -249,9 +253,163 @@ def _check_rows(header: Dict[str, str], rows: List[List[str]],
     return seen
 
 
+CORE_CLASSES = ("null", "guest-stall", "slow-progress", "named-stop")
+CLASSES = ("guest-stall", "slow-progress", "named-stop")
+MIN_WINDOW_FRAMES = 600
+
+
+def _int_field(header: Dict[str, str], key: str,
+               findings: List[str]) -> Optional[int]:
+    value = header.get(key, "")
+    if re.fullmatch(r"[0-9]+", value):
+        return int(value)
+    findings.append("%s is %s, expected a non-negative integer"
+                    % (key, "n/a" if value == "n/a" else describe(value)))
+    return None
+
+
+def _bool_field(header: Dict[str, str], key: str,
+                findings: List[str]) -> Optional[bool]:
+    value = header.get(key, "")
+    if value in ("true", "false"):
+        return value == "true"
+    findings.append("%s is %s, expected true or false"
+                    % (key, "n/a" if value == "n/a" else describe(value)))
+    return None
+
+
+def _check_frame01(header: Dict[str, str],
+                   seen: Dict[str, Tuple[str, str, str]],
+                   findings: List[str]) -> None:
+    """The FRAME-01 outcome must be forced by the counters and the report."""
+    frame01 = header.get("frame01", "")
+    cls = header.get("frame01_class", "")
+    core = header.get("frame01_core_class", "")
+    report = header.get("frame01_report", "")
+    if core not in CORE_CLASSES:
+        findings.append("frame01_core_class is %s, expected one of %s"
+                        % (describe(core), ", ".join(CORE_CLASSES)))
+    if report not in ("stop", "close"):
+        findings.append("frame01_report is %s, expected stop or close"
+                        % describe(report))
+    a_row = seen.get("owner-title-a")
+    a_stop = a_row is not None and a_row[0] == "named-stop"
+
+    if a_stop and cls != "named-stop":
+        findings.append("a named stop in the owner-title-a row requires "
+                        "the named-stop class")
+
+    if frame01 == "not-observed":
+        if cls != "none":
+            findings.append("a not-observed record must have class none")
+        if core == "named-stop":
+            findings.append("a not-observed record cannot carry a named-stop "
+                            "core class")
+        if report != "close":
+            findings.append("a not-observed record needs report close")
+        window = _int_field(header, "frame01_window_frames", findings)
+        if window is not None and window < MIN_WINDOW_FRAMES:
+            findings.append("a not-observed window is below %d guest frames"
+                            % MIN_WINDOW_FRAMES)
+        if _bool_field(header, "frame01_sustained_blank", findings) is True:
+            findings.append("a sustained blank cannot be not-observed")
+        if a_row is None or a_row[0] != "reached-frame":
+            findings.append("a not-observed record needs an owner-title-a "
+                            "reached-frame row")
+    elif frame01 == "classified":
+        if cls not in CLASSES:
+            findings.append("a classified record needs a class of %s"
+                            % ", ".join(CLASSES))
+            return
+        if cls != core:
+            findings.append("frame01_class differs from the class the core "
+                            "printed")
+        if cls == "named-stop":
+            if report != "stop":
+                findings.append("a named-stop class needs report stop")
+            if not a_stop:
+                findings.append("a named-stop class needs a named-stop "
+                                "owner-title-a row")
+            return
+        if report != "close":
+            findings.append("a %s class needs report close" % cls)
+        _int_field(header, "frame01_window_frames", findings)
+        blank = _bool_field(header, "frame01_sustained_blank", findings)
+        new = _int_field(header, "frame01_new_content_after_blank", findings)
+        if blank is False:
+            findings.append("a %s class needs a sustained blank" % cls)
+        if cls == "guest-stall":
+            uniform = _bool_field(header, "frame01_final_uniform", findings)
+            unsampled = _int_field(header, "frame01_unsampled", findings)
+            if uniform is False:
+                findings.append("a guest-stall class needs a uniform final "
+                                "frame")
+            if new:
+                findings.append("a guest-stall class needs zero new content "
+                                "after the blank")
+            if unsampled:
+                findings.append("a guest-stall class needs zero unsampled "
+                                "frames")
+        elif new == 0:
+            findings.append("a slow-progress class needs new content after "
+                            "the blank")
+
+
+NOTE_WORDS = frozenset((
+    "a about after and at audio black but did first frame frames from got had "
+    "hit in intro is it late later menu more new no not of on one past "
+    "picture place press reached same screen second seconds slow slowly sound "
+    "start stop stopped tearing tore the then to was white with").split())
+NOTE_LIMIT = 160
+NOTES_RULE_SENTENCE = (
+    "Notes use only a closed list of plain words, not a name filter, so a "
+    "note says what happened and never names a game.")
+NOTE_LINE_RE = re.compile(r"^- ([a-z0-9-]+): (.+)$")
+HEX_ADDRESS_RE = re.compile(r"\b0x[0-9A-Fa-f]+\b")
+
+
+def _note_ok(text: str) -> bool:
+    """True when every word is pinned, a stop name, an alias, a number or hex."""
+    lowered = text.lower()
+    for name in sorted(set(ALLOWED_ALIASES) | set(shared_stop_names()),
+                       key=len, reverse=True):
+        lowered = re.sub(r"(?<![a-z0-9-])%s(?![a-z0-9-])" % re.escape(name),
+                         " ", lowered)
+    lowered = HEX_ADDRESS_RE.sub(" ", lowered)
+    for word in re.findall(r"[a-z0-9]+", lowered):
+        if word not in NOTE_WORDS and not word.isdigit():
+            return False
+    return True
+
+
+def _check_notes(body: str, parts: Dict[str, str],
+                 findings: List[str]) -> None:
+    for line in parts.get("Notes", "").split("\n"):
+        line = line.strip()
+        if not line or line == NOTES_RULE_SENTENCE:
+            continue
+        found = NOTE_LINE_RE.match(line)
+        if found is None:
+            findings.append("a Notes line is not '- <alias>: <text>'")
+            continue
+        alias, text = found.groups()
+        if alias not in ALLOWED_ALIASES:
+            findings.append("a note names an alias outside the allowlist")
+        if len(text) > NOTE_LIMIT:
+            findings.append("a note is over %d characters" % NOTE_LIMIT)
+        if not _note_ok(text):
+            findings.append("a note word is outside the pinned vocabulary")
+    # A note-shaped line anywhere else would bypass the vocabulary rule.
+    alias_pattern = "|".join(re.escape(a) for a in ALLOWED_ALIASES)
+    outside = re.sub(r"(?ms)^## Notes\n.*?(?=^## |\Z)", "", body)
+    if re.search(r"(?m)^- (?:%s):" % alias_pattern, outside):
+        findings.append("a note is outside the Notes section")
+
+
 def check_extra(header: Dict[str, str], seen: Dict[str, Tuple[str, str, str]],
                 parts: Dict[str, str], findings: List[str]) -> None:
-    """Hook for rules added by later plans."""
+    """Rules that need the parsed rows of an observed record."""
+    _check_frame01(header, seen, findings)
 
 
 def check_record(text: str) -> List[str]:
@@ -282,6 +440,8 @@ def check_record(text: str) -> List[str]:
         seen = _check_rows(header, rows, findings)
         check_extra(header, seen, parts, findings)
 
+    _check_notes(body, parts, findings)
+
     flat = " ".join(text.split())
     for phrase in REQUIRED_PHRASES:
         if phrase not in flat:
@@ -297,6 +457,58 @@ def check_record(text: str) -> List[str]:
         findings.append("private content: a 64-hex digest")
     findings.extend(overclaim.check_docs(body))
     return ["%s: %s" % (RECORD_NAME, finding) for finding in findings]
+
+
+RUNBOOK_TOKENS = (
+    "v0.3.0-alpha.2", "gamebloke_progress", "Close Content", "disabled",
+    "Show Hidden Files", "Core Information", "grep -H Gamebloke",
+    "gamebloke-lines.txt", "golden-sun-usa-europe", "owner-title-a",
+    "owner-title-b", "blocking-human", "CLOSE-04", "milestone lifecycle",
+    "Phase 66 verification", HANDOFF_SENTENCE, "last report",
+)
+RUNBOOK_COMMAND = (
+    "grep -H Gamebloke .var/app/org.libretro.RetroArch/config/retroarch/logs/*"
+    " > gamebloke-lines.txt")
+
+
+def check_runbook(text: str) -> List[str]:
+    """Every finding for the runbook text; an empty list means it passes."""
+    findings: List[str] = []
+    if CONTROL_RE.search(text):
+        findings.append("contains NUL or a disallowed control character")
+    header, order, body = phase63.split_record(text)
+    if header.get("schema") != "gamebloke.phase66-runbook/1":
+        findings.append("schema is not gamebloke.phase66-runbook/1")
+    if header.get("phase") != "66":
+        findings.append("phase is not 66")
+    flat = " ".join(text.split())
+    for token in RUNBOOK_TOKENS:
+        if token not in flat:
+            findings.append("missing runbook text %r" % token)
+    if RUNBOOK_COMMAND not in flat:
+        findings.append("missing the exact log extraction command")
+    if re.search(r"\$HOME|\$\{HOME\}", text):
+        findings.append("shell variable syntax ($HOME) in the runbook")
+    if "~" in text:
+        findings.append("tilde path syntax in the runbook")
+    for pattern, label in phase63.PRIVATE_PATTERNS:
+        if re.search(pattern, text, re.IGNORECASE):
+            findings.append("private content: " + label)
+    if (not DIGEST_RE.search(text)
+            and DIGEST_RE.search(re.sub(r"\s+", "", text))):
+        findings.append("private content: a 64-hex digest")
+    findings.extend(overclaim.check_docs(body))
+    return ["%s: %s" % (RUNBOOK_NAME, finding) for finding in findings]
+
+
+def validate_runbook(path: Path) -> List[str]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return ["%s: not valid UTF-8 text" % RUNBOOK_NAME]
+    except OSError as exc:
+        return ["%s: unreadable: %s" % (RUNBOOK_NAME, exc.strerror)]
+    return check_runbook(text)
 
 
 def validate(path: Path) -> List[str]:
@@ -319,10 +531,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--record", help="path to 66-RETEST.md")
+    parser.add_argument("--runbook", help="path to 66-RUNBOOK.md")
     args = parser.parse_args(argv)
 
     findings = validate(Path(args.record) if args.record
                         else DEFAULT_RECORD_PATH)
+    findings += validate_runbook(Path(args.runbook) if args.runbook
+                                 else DEFAULT_RUNBOOK_PATH)
     if findings:
         for finding in findings:
             print(GATE_NAME + ": " + finding, file=sys.stderr)
