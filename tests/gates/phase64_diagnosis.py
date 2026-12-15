@@ -114,10 +114,12 @@ def _check_class(header: Dict[str, str], findings: List[str]) -> None:
     after = _count(header.get("new_content_after_blank", ""))
     minimum = _count(header.get("min_blank_frames", "")) or 0
 
+    if minimum < MIN_BLANK_FRAMES:
+        findings.append("a run needs min_blank_frames of at least %d"
+                        % MIN_BLANK_FRAMES)
     if local_run == "different-observation":
         # Only an unqualified run or a returned pre-blank screen is unclassed.
-        if sustained and not stopped and minimum >= MIN_BLANK_FRAMES \
-                and not (after == 0 and not uniform):
+        if sustained and not stopped and not (after == 0 and not uniform):
             findings.append("a qualified run must be classified")
         return
     if local_run != "classified":
@@ -126,9 +128,6 @@ def _check_class(header: Dict[str, str], findings: List[str]) -> None:
         findings.append("a class needs a bound")
     if not sustained:
         findings.append("classified needs a sustained blank")
-    if minimum < MIN_BLANK_FRAMES:
-        findings.append("classified needs min_blank_frames of at least %d"
-                        % MIN_BLANK_FRAMES)
     if stopped:
         findings.append("classified cannot stop before the anchor")
     if cls == "guest-stall":
@@ -170,6 +169,13 @@ def _check_runs(header: Dict[str, str], text: str,
     if qualified and row["class"] == "named-stop" \
             and header.get("class") != "named-stop":
         findings.append("a named stop in the run row must be the recorded class")
+    if header.get("class") == "guest-stall":
+        if row["unsampled"] != "0":
+            findings.append("guest-stall needs no unsampled frames")
+        completed = _count(row["frames_completed"])
+        bound = _count(row["bound_frames"])
+        if completed is None or bound is None or completed < bound:
+            findings.append("guest-stall needs frames_completed at the bound")
 
 
 def _check_proof(local_run: str, text: str, findings: List[str]) -> None:

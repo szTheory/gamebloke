@@ -201,7 +201,22 @@ class RecordTests(Phase64RecordCase):
 
     def test_classified_with_short_blank_minimum(self) -> None:
         self.assert_rule(header(stall(), "min_blank_frames", "299"),
-                         "classified needs min_blank_frames of at least 300")
+                         "needs min_blank_frames of at least 300")
+
+    def test_unclassified_with_short_blank_minimum(self) -> None:
+        text = outcome("different-observation", "none", sustained="false",
+                       after="none", uniform="false")
+        self.assert_rule(header(text, "min_blank_frames", "1"),
+                         "needs min_blank_frames of at least 300")
+
+    def test_guest_stall_with_unsampled_frames(self) -> None:
+        self.assert_rule(run_cells(stall(), unsampled="500"),
+                         "guest-stall needs no unsampled frames")
+
+    def test_guest_stall_short_of_its_bound(self) -> None:
+        for completed in ("3", "3599", "none"):
+            self.assert_rule(run_cells(stall(), frames_completed=completed),
+                             "guest-stall needs frames_completed at the bound")
 
     def test_guest_stall_without_final_uniform(self) -> None:
         self.assert_rule(header(stall(), "final_uniform", "false"),
