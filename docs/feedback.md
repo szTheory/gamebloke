@@ -118,7 +118,8 @@ Each report is three log lines that start with `Gamebloke progress`. Reports are
 written 600 and 3600 guest frames after a Start press, when the core reports a
 stop, and at Close Content or Restart. A session writes at most 32 reports.
 Without a Start press or a stop there is no report. Each new Start press begins
-a new window.
+a new window, except after a reported stop: that report is the last until
+Restart or a new load.
 
 | field | meaning |
 |-------|---------|

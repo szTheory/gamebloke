@@ -359,13 +359,15 @@ static void gbl_retro_progress_report(void)
         progress->new_content_after);
 }
 
-/* A Start rising edge opens a new window at the current cycle. */
+/* A Start rising edge opens a new window at the current cycle. After a named
+ * stop the guest cannot advance, so there is nothing for a window to observe. */
 static void gbl_retro_progress_input(uint16_t pressed, uint64_t machine_cycle)
 {
     const bool held = (pressed & GBL_RETRO_PRESSED_START) != 0u;
 
     if (!gbl_retro_progress_enabled) return;
-    if (held && !gbl_retro_progress_start_held) {
+    if (held && !gbl_retro_progress_start_held &&
+        !gbl_retro_progress_stopped) {
         gbl_progress_set_anchor(&gbl_retro_progress, machine_cycle);
         gbl_retro_progress_window_open = true;
     }

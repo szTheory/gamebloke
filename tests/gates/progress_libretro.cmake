@@ -19,13 +19,15 @@ foreach(required IN ITEMS MODULE CONSUMER FIXTURES)
   endif()
 endforeach()
 
-# session(<label> <rom> <out variable> <args>...)
+# session(<label> <rom> <out variable> <args>...); Start is held from run
+# ${start_at}.
+set(start_at 8)
 function(session label rom out)
   file(SHA256 "${FIXTURES}/${rom}" rom_sha)
   execute_process(
     COMMAND "${CONSUMER}" --module "${MODULE}" --rom "${FIXTURES}/${rom}"
       --expect-sha "${rom_sha}" --runs "${runs}" --label "${label}"
-      --option none --start-at 8 ${ARGN}
+      --option none --start-at "${start_at}" ${ARGN}
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error
     TIMEOUT 20)
   if(NOT "${result}" STREQUAL "0")
@@ -103,6 +105,16 @@ session(stall owned-progress-stall.gba stall --progress)
 require_class(stall "${stall}" "null reason=window-too-short")
 session(named-stop owned-hle-frame-stop.gba stopped --progress)
 require_class(named-stop "${stopped}" named-stop)
+
+# Start after the stop opens no window: the stop report stays the only one.
+set(start_at 25)
+session(late-start owned-hle-frame-stop.gba late --progress)
+set(start_at 8)
+require_class(late-start "${late}" named-stop)
+string(JSON count GET "${late}" progress line_count)
+if(NOT count EQUAL 3)
+  message(FATAL_ERROR "${gate_name}: late-start: ${count} lines, not 3")
+endif()
 
 # Reset before Start: the only report comes from a window in the new timeline.
 session(after-reset owned-progress-slow.gba reset --progress --reset-after 4)
