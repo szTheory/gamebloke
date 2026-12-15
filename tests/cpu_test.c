@@ -19199,6 +19199,236 @@ static void test_hle_rlvram_masked_off(void)
     }
 }
 
+/* Every refusal is the passing RL base vector with one thing changed; the
+ * vector test above is the passing control. */
+static void test_hle_rlvram_refusals(void)
+{
+    static const struct {
+        uint32_t source;
+        uint32_t destination;
+        uint32_t type;
+        uint32_t size;
+        const char *name;
+    } cases[] = {
+#define RL_SRC UINT32_C(0x02000100)
+#define RL_DST UINT32_C(0x06000000)
+        { UINT32_C(0x01000000), RL_DST, 0x30u, 8u, "BIOS-region source" },
+        { UINT32_C(0x02000102), RL_DST, 0x30u, 8u, "unaligned source" },
+        { UINT32_C(0x0203FFFC), RL_DST, 0x30u, 8u, "stream past its region" },
+        { RL_SRC, RL_DST, 0x20u, 8u, "wrong type nibble" },
+        { RL_SRC, RL_DST, 0x30u, UINT32_C(0x40002), "size above the cap" },
+        { RL_SRC, UINT32_C(0x06000001), 0x30u, 8u, "odd destination" },
+        { RL_SRC, UINT32_C(0x08000000), 0x30u, 8u, "ROM destination" },
+        { RL_SRC, UINT32_C(0x04000000), 0x30u, 8u, "I/O destination" },
+        { RL_SRC, UINT32_C(0x0E000000), 0x30u, 8u, "save destination" },
+        { RL_SRC, UINT32_C(0x06017FFC), 0x30u, 8u, "past the end of VRAM" },
+        { RL_SRC, UINT32_C(0x06018000), 0x30u, 8u, "VRAM mirror" },
+        { RL_SRC, RL_SRC, 0x30u, 8u, "destination at the source" },
+        { RL_SRC, UINT32_C(0x02000104), 0x30u, 8u,
+          "destination over the stream" },
+        { RL_SRC, RL_DST, 0x30u, 4u, "run past the size" },
+        { RL_SRC, RL_DST, 0x30u, 6u, "literals past the size" }
+#undef RL_SRC
+#undef RL_DST
+    };
+    static uint8_t ewram[GBL_EWRAM_SIZE];
+    static uint8_t vram[GBL_VRAM_SIZE];
+    size_t index;
+
+    for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+        uint8_t image[TEST_IMAGE_SIZE];
+        gbl_machine machine = { 0 };
+        gbl_run_result result;
+        uint16_t dispcnt;
+        bool passed = hle_prepare_arm_rlvram(&machine, image,
+                                             GBL_HLE_SERVICE_MASK_ALL, 8u);
+
+        if (passed) {
+            const uint32_t offset = cases[index].source - UINT32_C(0x02000000);
+
+            /* Move the base header and stream with the source, as far as
+             * EWRAM reaches. */
+            if (offset < GBL_EWRAM_SIZE) {
+                uint8_t base[10];
+                size_t byte;
+
+                memcpy(base, &machine.ewram[0x100], sizeof(base));
+                write_word(base, 0u,
+                           cases[index].type | (cases[index].size << 8));
+                for (byte = 0u; byte < sizeof(base) &&
+                                offset + byte < GBL_EWRAM_SIZE;
+                     ++byte) {
+                    machine.ewram[offset + byte] = base[byte];
+                }
+            }
+            machine.cpu.r0_7[0] = cases[index].source;
+            machine.cpu.r0_7[1] = cases[index].destination;
+            memcpy(ewram, machine.ewram, sizeof(ewram));
+            memcpy(vram, machine.vram, sizeof(vram));
+            dispcnt = machine.dispcnt;
+            passed =
+                run_units(&machine, UINT64_C(256), 1u, &result) &&
+                result.termination == GBL_RUN_STOPPED &&
+                machine.cpu.stop_reason == GBL_CPU_STOP_HLE_RL_GUARD &&
+                machine.cpu.r0_7[0] == cases[index].source &&
+                machine.cpu.r0_7[1] == cases[index].destination &&
+                machine.cpu.r0_7[2] == UINT32_C(0x12345678) &&
+                machine.dispcnt == dispcnt &&
+                memcmp(machine.ewram, ewram, sizeof(ewram)) == 0 &&
+                memcmp(machine.vram, vram, sizeof(vram)) == 0 &&
+                memcmp(machine.rom, image, TEST_IMAGE_SIZE) == 0;
+        }
+        test_case(passed, cases[index].name);
+        gbl_machine_dispose(&machine);
+    }
+}
+
+static void test_hle_rlvram_group_bounds(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool passed;
+    size_t index;
+
+    passed = hle_prepare_arm_rlvram(&machine, image, GBL_HLE_SERVICE_MASK_ALL,
+                                    4u);
+    if (passed) {
+        /* Run of 3, then one literal. */
+        write_word(machine.ewram, 0x104u, UINT32_C(0x42004180));
+        passed = run_units(&machine, UINT64_C(256), 1u, &result) &&
+                 gbl_test_bytes_equal(machine.vram, (const uint8_t *)"AAAB",
+                                      4u) &&
+                 machine.vram[4] == 0xA5u;
+    }
+    test_case(passed, "the minimum run and literal group decode");
+    gbl_machine_dispose(&machine);
+
+    passed = hle_prepare_arm_rlvram(&machine, image, GBL_HLE_SERVICE_MASK_ALL,
+                                    258u);
+    if (passed) {
+        /* Run of 130, then 128 literals. */
+        machine.ewram[0x104u] = 0xFFu;
+        machine.ewram[0x105u] = 'Z';
+        machine.ewram[0x106u] = 0x7Fu;
+        for (index = 0u; index < 128u; ++index) {
+            machine.ewram[0x107u + index] = (uint8_t)index;
+        }
+        passed = run_units(&machine, UINT64_C(1024), 1u, &result) &&
+                 machine.vram[0] == 'Z' && machine.vram[129] == 'Z' &&
+                 memcmp(&machine.vram[130], &machine.ewram[0x107], 128u) ==
+                     0 &&
+                 machine.vram[258] == 0u;
+    }
+    test_case(passed, "the maximum run and literal group decode");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_rlvram_destinations(void)
+{
+    static const uint32_t destinations[4] = {
+        UINT32_C(0x02000200), UINT32_C(0x03000000), UINT32_C(0x05000000),
+        UINT32_C(0x07000000)
+    };
+    size_t index;
+
+    for (index = 0u; index < 4u; ++index) {
+        uint8_t image[TEST_IMAGE_SIZE];
+        gbl_machine machine = { 0 };
+        gbl_run_result result;
+        bool passed = hle_prepare_arm_rlvram(&machine, image,
+                                             GBL_HLE_SERVICE_MASK_ALL, 8u);
+
+        if (passed) {
+            const uint8_t *regions[4];
+
+            regions[0] = &machine.ewram[0x200];
+            regions[1] = machine.iwram;
+            regions[2] = machine.pram;
+            regions[3] = machine.oam;
+            machine.cpu.r0_7[1] = destinations[index];
+            passed = run_units(&machine, UINT64_C(256), 1u, &result) &&
+                     gbl_test_bytes_equal(regions[index],
+                                          (const uint8_t *)"AAAAABCD", 8u);
+        }
+        test_case(passed, "a RAM destination accepts the base vector");
+        gbl_machine_dispose(&machine);
+    }
+}
+
+static void test_hle_rlvram_size_bounds(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    bool passed;
+
+    passed = hle_prepare_arm_rlvram(&machine, image, GBL_HLE_SERVICE_MASK_ALL,
+                                    0u) &&
+             run_units(&machine, UINT64_C(256), 1u, &result) &&
+             result.termination == GBL_RUN_PROGRESS &&
+             result.internal_cycles == UINT64_C(4) && machine.vram[0] == 0xA5u;
+    test_case(passed, "size 0 succeeds and writes nothing");
+    gbl_machine_dispose(&machine);
+
+    passed = hle_prepare_arm_rlvram(&machine, image, GBL_HLE_SERVICE_MASK_ALL,
+                                    8u);
+    if (passed) {
+        size_t cursor = 4u;
+        size_t index;
+
+        /* The cap: 2016 runs of 130 and one run of 64 from IWRAM. */
+        write_word(machine.iwram, 0u, UINT32_C(0x30) | (UINT32_C(0x40000) << 8));
+        for (index = 0u; index < 2016u; ++index) {
+            machine.iwram[cursor++] = 0xFFu;
+            machine.iwram[cursor++] = 0x5Au;
+        }
+        machine.iwram[cursor++] = 0xBDu;
+        machine.iwram[cursor] = 0xC3u;
+        machine.cpu.r0_7[0] = UINT32_C(0x03000000);
+        machine.cpu.r0_7[1] = UINT32_C(0x02000000);
+        passed = run_units(&machine, UINT64_C(1) << 20, 1u, &result) &&
+                 result.termination == GBL_RUN_PROGRESS &&
+                 result.internal_cycles == UINT64_C(131076);
+        for (index = 0u; passed && index < GBL_EWRAM_SIZE; ++index) {
+            passed = machine.ewram[index] ==
+                     (index < 2016u * 130u ? 0x5Au : 0xC3u);
+        }
+    }
+    test_case(passed, "a unit at the size cap completes");
+    gbl_machine_dispose(&machine);
+}
+
+static void test_hle_rlvram_cycle_budget(void)
+{
+    uint8_t image[TEST_IMAGE_SIZE];
+    gbl_machine machine = { 0 };
+    gbl_run_result result;
+    uint64_t cycles = 0u;
+
+    if (hle_prepare_arm_rlvram(&machine, image, GBL_HLE_SERVICE_MASK_ALL,
+                               8u) &&
+        run_units(&machine, UINT64_C(256), 1u, &result)) {
+        cycles = result.cycles;
+    }
+    gbl_machine_dispose(&machine);
+
+    test_case(cycles != 0u &&
+                  hle_prepare_arm_rlvram(&machine, image,
+                                         GBL_HLE_SERVICE_MASK_ALL, 8u) &&
+                  run_units(&machine, cycles - 1u, 1u, &result) &&
+                  result.termination == GBL_RUN_TIMEOUT &&
+                  result.reason == GBL_RUN_REASON_CYCLE_BUDGET &&
+                  result.cycles == 0u && machine.vram[0] == 0xA5u,
+              "a budget one cycle short writes nothing");
+    test_case(cycles != 0u &&
+                  run_units(&machine, cycles, 1u, &result) &&
+                  gbl_test_bytes_equal(machine.vram,
+                                       (const uint8_t *)"AAAAABCD", 8u),
+              "the exact budget completes with the same bytes");
+    gbl_machine_dispose(&machine);
+}
+
 static bool hle_prepare_arm_rrr(gbl_machine *machine,
                                 uint8_t image[TEST_IMAGE_SIZE],
                                 uint32_t flags)
@@ -22068,7 +22298,12 @@ static const cpu_test_function hle_lz77_functions[] = {
 static const cpu_test_function hle_decompress_functions[] = {
     test_hle_rlvram_vector,
     test_hle_rlvram_odd_size_stops,
-    test_hle_rlvram_masked_off
+    test_hle_rlvram_masked_off,
+    test_hle_rlvram_refusals,
+    test_hle_rlvram_group_bounds,
+    test_hle_rlvram_destinations,
+    test_hle_rlvram_size_bounds,
+    test_hle_rlvram_cycle_budget
 };
 
 static const cpu_test_group cpu_test_groups[] = {
@@ -22138,7 +22373,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("hle.sqrt", 4u, hle_sqrt_functions),
     CPU_TEST_GROUP("hle.lz77", 10u, hle_lz77_functions),
     CPU_TEST_GROUP("hle.rrr", 8u, hle_rrr_functions),
-    CPU_TEST_GROUP("hle.decompress", 4u, hle_decompress_functions),
+    CPU_TEST_GROUP("hle.decompress", 29u, hle_decompress_functions),
     CPU_TEST_GROUP("hle.haltcnt", 14u, hle_haltcnt_functions),
     CPU_TEST_GROUP("hle.g4", 8u, hle_g4_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
