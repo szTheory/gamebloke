@@ -224,6 +224,17 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates"
     SKIPPABLE)
   set_tests_properties(gates.phase64.diagnosis.unit PROPERTIES TIMEOUT 60)
+
+  # The Phase 66 Deck retest record gate reads the tracked 66-RETEST.md record
+  # and needs no build tree. It shares this ci+hygiene block; without the
+  # private planning submodule it prints SKIPPED and reports a skip.
+  gbl_add_test(
+    NAME gates.phase66.retest.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase66_retest
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates"
+    SKIPPABLE)
+  set_tests_properties(gates.phase66.retest.unit PROPERTIES TIMEOUT 60)
 endif()
 
 # hygiene-safe: the Phase 46 HLE registry parity gate compares the hand-maintained

@@ -61,6 +61,7 @@ gates.phase61.title-matrix.unit gate,records,unit
 gates.phase62.diagnosis.unit gate,records,unit
 gates.phase63.diagnosis.unit gate,records,unit
 gates.phase64.diagnosis.unit gate,records,unit skip-ok
+gates.phase66.retest.unit gate,records,unit skip-ok
 hle.lint gate,hle
 hle.nc.bad_encoding control,hle
 hle.nc.bad_evidence_ceiling control,hle
