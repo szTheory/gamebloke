@@ -256,6 +256,25 @@ static void named_stop_is_named_even_before_anchor(void)
     CHECK(classify(GBL_PROGRESS_END_OTHER) == GBL_PROGRESS_UNCLASSIFIED);
 }
 
+/* A window shorter than the blank span shows nothing about a stall. */
+static void short_window_is_not_a_stall(void)
+{
+    const char *reason = NULL;
+
+    baseline();
+    CHECK(gbl_progress_classify(&observer, GBL_PROGRESS_END_BOUND,
+                                ANCHOR + UINT64_C(10) * FRAME - 1u,
+                                &reason) == GBL_PROGRESS_UNCLASSIFIED);
+    CHECK(reason != NULL && strcmp(reason, "window-too-short") == 0);
+    CHECK(gbl_progress_classify(&observer, GBL_PROGRESS_END_BOUND,
+                                ANCHOR + UINT64_C(10) * FRAME,
+                                &reason) == GBL_PROGRESS_GUEST_STALL);
+    publish(5u, 2);
+    CHECK(gbl_progress_classify(&observer, GBL_PROGRESS_END_BOUND,
+                                ANCHOR + 1u,
+                                &reason) == GBL_PROGRESS_SLOW_PROGRESS);
+}
+
 static bool due_at(uint64_t cycle)
 {
     machine->master_cycles = cycle;
@@ -308,6 +327,7 @@ int main(void)
         CASE(new_content_after_sustained_blank_is_counted),
         CASE(named_stop_is_named_even_before_anchor),
         CASE(report_is_due_twice_per_anchor),
+        CASE(short_window_is_not_a_stall),
     };
     const size_t count = sizeof cases / sizeof cases[0];
     size_t index;

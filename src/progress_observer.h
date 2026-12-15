@@ -296,9 +296,17 @@ static inline gbl_progress_class gbl_progress_classify(
         *unclassified_reason_out = "bound-not-beyond-anchor";
         return GBL_PROGRESS_UNCLASSIFIED;
     }
-    return gbl_progress_new_content(observer) != 0u
-               ? GBL_PROGRESS_SLOW_PROGRESS
-               : GBL_PROGRESS_GUEST_STALL;
+    if (gbl_progress_new_content(observer) != 0u) {
+        return GBL_PROGRESS_SLOW_PROGRESS;
+    }
+    /* A stall is an absence, so it needs the blank span to be seen over.
+     * Divide rather than multiply: the span is caller-chosen. */
+    if ((bound_cycle - observer->anchor_cycle) / GBL_PROGRESS_FRAME_CYCLES <
+        observer->blank_min_frames) {
+        *unclassified_reason_out = "window-too-short";
+        return GBL_PROGRESS_UNCLASSIFIED;
+    }
+    return GBL_PROGRESS_GUEST_STALL;
 }
 
 static inline const char *gbl_progress_class_name(gbl_progress_class value)

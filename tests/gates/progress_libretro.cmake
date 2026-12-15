@@ -5,7 +5,8 @@ cmake_minimum_required(VERSION 3.25)
 # Start held at runs 8 and 9 (the slow guest draws again about 15 runs later;
 # the runs are kept few because emulation is the cost), far short of the
 # 600-frame scheduled report (the schedule itself is covered by progress.observer). Checked: the
-# three classes, the sustained-blank members, a bounded report count, a fresh
+# slow-progress and named-stop classes, no class (window-too-short) for a short
+# window without new content, the sustained-blank members, a bounded report count, a fresh
 # window after retro_reset, silence and identical frames with the option off,
 # and one negative control. ci lane only; all content is owned synthetic.
 
@@ -99,7 +100,7 @@ endfunction()
 session(slow owned-progress-slow.gba slow --progress)
 require_class(slow "${slow}" slow-progress)
 session(stall owned-progress-stall.gba stall --progress)
-require_class(stall "${stall}" guest-stall)
+require_class(stall "${stall}" "null reason=window-too-short")
 session(named-stop owned-hle-frame-stop.gba stopped --progress)
 require_class(named-stop "${stopped}" named-stop)
 
@@ -127,7 +128,8 @@ foreach(index RANGE 0 ${last})
   endif()
 endforeach()
 
-# Negative control: the judge must refuse the stall report as slow progress.
+# Negative control: the judge must refuse the short stall report as slow
+# progress.
 judge(verdict "${stall}" slow-progress)
 if(NOT verdict MATCHES "^FAIL class-not-slow-progress")
   message(FATAL_ERROR
@@ -135,4 +137,4 @@ if(NOT verdict MATCHES "^FAIL class-not-slow-progress")
 endif()
 message(STATUS
   "${gate_name}: negative_control=control-stall-as-slow failed-as-expected")
-message(STATUS "${gate_name}: ok (three classes, reset, option-off identity)")
+message(STATUS "${gate_name}: ok (two classes, short window, reset, option-off identity)")

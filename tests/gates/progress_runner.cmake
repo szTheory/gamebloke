@@ -3,7 +3,8 @@ cmake_minimum_required(VERSION 3.25)
 # progress.runner: proves the opt-in bounded progress member of gamebloke-run
 # on owned guests.
 #   slow-progress: the slow guest fades, blanks for 12 frames after Start and
-#     draws a new pattern; a shorter bound reads guest-stall.
+#     draws a new pattern; a shorter bound reads guest-stall. A window shorter
+#     than the blank span has no class unless it shows new content.
 #   guest-stall: the stall guest is the fade-to-black control; with no Start it
 #     is a static screen; the unpublished guest selects mode 6.
 #   named-stop: a guest stop and a named time refusal.
@@ -165,7 +166,8 @@ endfunction()
 
 if(SANITIZE)
   # Four frames reach the first blank publication after the two fade frames.
-  run_bound(sanitize-slow "${slow_rom}" 4 sanitize_json)
+  run_bound(sanitize-slow "${slow_rom}" 4 sanitize_json
+    --progress-blank-frames 4)
   judge_class(sanitize-slow "${sanitize_json}" guest-stall)
   expect_positive(sanitize-slow "${sanitize_json}" progress delivery published)
   expect_positive(sanitize-slow "${sanitize_json}"
@@ -195,7 +197,8 @@ expect_field(slow-long "${slow_long}" unmeasured progress audio_tearing)
 
 # Negative control for the bound: the same guest and script, stopped while the
 # screen is still blank.
-run_bound(slow-short "${slow_rom}" ${short} slow_short)
+run_bound(slow-short "${slow_rom}" ${short} slow_short
+  --progress-blank-frames ${short})
 expect_field(slow-short "${slow_short}" guest-stall progress class)
 expect_positive(slow-short "${slow_short}" progress delivery content_changes)
 expect_field(slow-short "${slow_short}" 0 progress delivery new_content)
@@ -216,7 +219,6 @@ expect_field(slow-span-60 "${slow_span_60}" OFF
   progress sustained_blank reached)
 expect_type(slow-span-60 "${slow_span_60}" NULL
   progress sustained_blank onset_frame)
-expect_field(slow-short "${slow_short}" 300 progress sustained_blank min_frames)
 
 # Fade to black with nothing after it: changes before the blank stay reported
 # and are not progress.
@@ -237,7 +239,7 @@ expect_field(stall "${stall_json}" OFF
 # No Start: the first pattern stays on screen.
 math(EXPR budget "${anchor} + ${long} * ${frame_cycles}")
 run_runner(static 1 static_json --rom "${stall_rom}" --cycles "${budget}"
-  --progress-after-cycle "${anchor}")
+  --progress-after-cycle "${anchor}" --progress-blank-frames ${short})
 judge_class(static "${static_json}" guest-stall)
 expect_field(static "${static_json}" ON
   progress stall_facts static_screen_awaiting_input_possible)
@@ -245,7 +247,8 @@ expect_field(static "${static_json}" OFF
   progress stall_facts long_load_not_excluded)
 
 # Mode 6: guest time advances while delivery is flat.
-run_bound(unpublished "${unpublished_rom}" ${long} unpublished_json)
+run_bound(unpublished "${unpublished_rom}" ${long} unpublished_json
+  --progress-blank-frames ${short})
 judge_class(unpublished "${unpublished_json}" guest-stall)
 expect_field(unpublished "${unpublished_json}" ON
   progress stall_facts unpublishable_video_mode)
@@ -278,9 +281,14 @@ expect_field(time-refusal "${refusal_json}" HARNESS_FAIL status)
 expect_field(time-refusal "${refusal_json}" cpu-time-refused reason)
 
 # Control: the same stop guest, bounded before it stops, is not named-stop.
+# Its window is far shorter than the default span, so it is no stall either.
 run_runner(before-stop 1 before_json --rom "${stop_rom}" --cycles 1000
   --progress-after-cycle 0)
-judge_class(before-stop "${before_json}" guest-stall)
+expect_type(before-stop "${before_json}" NULL progress class)
+expect_field(before-stop "${before_json}" window-too-short
+  progress unclassified_reason)
+expect_field(before-stop "${before_json}" 300
+  progress sustained_blank min_frames)
 
 # A bound that does not exceed the anchor is not classified.
 run_runner(short-bound 1 unbounded_json --rom "${slow_rom}" --cycles 1000
