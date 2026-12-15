@@ -413,6 +413,7 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
       owned-arm-partial.gba
       owned-arm-loop.gba
       owned-arm-swi.gba
+      owned-hle-unrecorded-swi.gba
       owned-hle-cpuset.gba
       owned-hle-cpufastset.gba
       owned-dma-unit-refusal.gba

@@ -27,6 +27,7 @@ PLANNING_RECORD = (
     REPO_ROOT / ".planning" / "workstreams" / "bios-less-service-path"
     / "milestones" / "v16.0-G4-EXTENSION.md"
 )
+PLANNING_RECORD_V17 = PLANNING_RECORD.with_name("v17.0-G4-EXTENSION.md")
 
 
 def real(path: Path) -> str:
@@ -131,16 +132,79 @@ class AuthorizationGateTests(unittest.TestCase):
                             for finding in findings), findings)
 
     def test_duplicate_mask_bit_fails(self) -> None:
-        mask = edit(real(MASK), "UINT32_C(1u << 10)", "UINT32_C(1u << 9)")
+        mask = edit(real(MASK), "UINT32_C(1) << 10)", "UINT32_C(1) << 9)")
         findings = self.findings(mask=mask)
         self.assertTrue(any("mask: duplicate bit 9" in finding
                             for finding in findings), findings)
 
     def test_profile_provider_missing_haltcnt_fails(self) -> None:
-        profile = edit(real(PROFILE), ",haltcnt\"", "\"")
+        profile = edit(real(PROFILE), ",haltcnt", "")
         findings = self.findings(profile=profile)
         self.assertTrue(any("profile: provider names do not match registry"
                             in finding for finding in findings), findings)
+
+    def assert_auth_finding(self, mutator, expected: str) -> None:
+        findings = self.findings(auth=mutate_authorization(mutator))
+        self.assertIn(expected, findings)
+
+    def test_v17_fifth_entry_fails(self) -> None:
+        self.assert_auth_finding(
+            lambda data: data["batch_v17"].append(
+                {"name": "bogus", "record_name": "Bogus", "swi": 22}),
+            "batch_v17: unexpected bogus")
+
+    def test_v17_removed_entry_fails(self) -> None:
+        self.assert_auth_finding(
+            lambda data: data["batch_v17"].pop(),
+            "batch_v17: missing huffuncomp")
+
+    def test_v17_wrong_batch_swi_fails(self) -> None:
+        self.assert_auth_finding(
+            lambda data: data["batch_v17"][1].update(swi=21),
+            "batch_v17: swi of rluncompwram is 21, expected 20")
+
+    def test_v17_contract_swi_change_fails(self) -> None:
+        contract = edit(real(CONTRACT), '"swi": 21,', '"swi": 22,')
+        self.assertIn("batch_v17: contract swi of rluncompvram is 22, "
+                      "expected 21", self.findings(contract=contract))
+
+    def test_v17_date_change_fails(self) -> None:
+        self.assert_auth_finding(
+            lambda data: data["authority"]["g4_extension_v17"].update(
+                date="2026-12-15"),
+            "extension v17: date is 2026-12-15, expected 2026-12-14")
+
+    def test_v17_record_change_fails(self) -> None:
+        self.assert_auth_finding(
+            lambda data: data["authority"]["g4_extension_v17"].update(
+                record="other.md"),
+            "extension v17: record is other.md, expected "
+            "workstreams/bios-less-service-path/milestones/"
+            "v17.0-G4-EXTENSION.md")
+
+    def test_v17_service_under_other_authority_fails(self) -> None:
+        def move(data):
+            for entry in data["authorized"]:
+                if entry["name"] == "rluncompvram":
+                    entry["authority"] = "v15_scope"
+
+        self.assert_auth_finding(
+            move, "batch_v17: rluncompvram authorized under v15_scope")
+
+    def test_v17_service_dropped_everywhere_fails(self) -> None:
+        def drop(data):
+            data["authorized"] = [
+                entry for entry in data["authorized"]
+                if entry["name"] != "huffuncomp"
+            ]
+
+        registry = edit(
+            real(REGISTRY),
+            " \\\n    X(huffuncomp, swi, 19u, GBL_HLE_SERVICE_HUFFUNCOMP, huff)",
+            "")
+        findings = self.findings(auth=mutate_authorization(drop),
+                                 registry=registry)
+        self.assertIn("batch_v17: huffuncomp is not authorized", findings)
 
     def test_missing_term_fails(self) -> None:
         def remove_term(data):
@@ -175,14 +239,34 @@ class AuthorizationGateTests(unittest.TestCase):
     planning_guard.planning_available(),
     "private planning submodule is not checked out; run scripts/setup-planning.sh")
 class PlanningRecordTests(unittest.TestCase):
-    def findings(self, planning_text):
+    def findings(self, planning_text, planning_v17_text=None):
         return authorization.check_authorization(
             real(CONTRACT), real(AUTHORIZATION), real(REGISTRY), real(MASK),
             real(PROFILE), real(STOP_NAMES), real(CPU),
-            planning_text=planning_text, planning_path=str(PLANNING_RECORD))
+            planning_text=planning_text, planning_path=str(PLANNING_RECORD),
+            planning_v17_text=planning_v17_text)
 
     def test_real_record_passes(self) -> None:
         self.assertEqual(self.findings(real(PLANNING_RECORD)), [])
+
+    def v17_findings(self, text):
+        return self.findings(real(PLANNING_RECORD), text)
+
+    def test_real_v17_record_passes(self) -> None:
+        self.assertEqual(self.v17_findings(real(PLANNING_RECORD_V17)), [])
+
+    def test_v17_record_without_huffuncomp_fails(self) -> None:
+        text = edit(real(PLANNING_RECORD_V17), "HuffUnComp", "removed")
+        self.assertIn("planning v17: batch pair missing: "
+                      "`HuffUnComp` (SWI 0x13)", self.v17_findings(text))
+
+    def test_v17_record_with_swapped_swi_fails(self) -> None:
+        text = real(PLANNING_RECORD_V17)
+        text = edit(text, "SWI 0x15", "SWI 0x??")
+        text = edit(text, "SWI 0x14", "SWI 0x15")
+        text = edit(text, "SWI 0x??", "SWI 0x14")
+        self.assertIn("planning v17: batch pair missing: "
+                      "`RLUnCompVram` (SWI 0x15)", self.v17_findings(text))
 
     def test_dropped_haltcnt_is_reported(self) -> None:
         text = real(PLANNING_RECORD).replace("HALTCNT", "HALT")

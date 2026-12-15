@@ -164,7 +164,7 @@
         "r0": "source pointer to the 4-byte compression header",
         "r1": "halfword-aligned destination pointer"
       },
-      "guard": "the source pointer after the header and the computed end must not lie in 0x00000000-0x01FFFFFF; the destination must be halfword-aligned; a refusal is the named hle-lz77-guard stop and writes nothing",
+      "guard": "the source (header and stream) must stay inside the loaded ROM image (in any of the three wait-state mirrors) or the unmirrored span of EWRAM, IWRAM, PRAM, VRAM or OAM; the destination must be halfword-aligned and its range inside the unmirrored span of one of EWRAM, IWRAM, PRAM, VRAM or OAM; source and destination must not overlap; no back-reference may reach before the start of output or pass the declared size (a project refusal, to relax only with evidence); a refusal is the named hle-lz77-guard stop and writes nothing",
       "return": "the 24-bit decompressed size is header bits 8-31 (byte 0 is the type nibble and is not examined); flags are read MSB-first; literals copy one byte, back-references copy 3-18 bytes at distance 1-4096; output is written as halfwords, so a trailing odd byte is never written and a back-reference into the pending halfword reads stale destination memory; r0 advances past the compressed stream, r1 = destination + size + 4, r3 = 0, r2 and caller flags are preserved",
       "cycles": "fixed dispatch plus one per produced halfword, project-selected not hardware timing",
       "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
@@ -205,6 +205,112 @@
       },
       "return": "a guest write with bit 7 clear enters the existing HALTED power state until (IE AND IF) is nonzero, independent of IME and CPSR.I; a write with bit 7 set enters the existing STOPPED power state, which the next CPU step records as the named stop-requested terminal guest stop with power cause STOP_REQUESTED; other bits are ignored; the register is honored only when the haltcnt mask bit is enabled; this is a register path, not an SWI service",
       "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "rluncompvram",
+      "kind": "swi",
+      "swi": 21,
+      "encodings": {
+        "thumb": "DF15",
+        "arm": "EF150000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x15 RLUnCompVram"
+      ],
+      "parameters": {
+        "r0": "word-aligned source pointer to the 4-byte compression header",
+        "r1": "halfword-aligned destination pointer"
+      },
+      "guard": "header bits 4-7 must be 3; the source (header and stream) must stay inside the loaded ROM image (in any of the three wait-state mirrors) or the unmirrored span of EWRAM, IWRAM, PRAM, VRAM or OAM; the destination range must be halfword-aligned and inside the unmirrored span of one of EWRAM, IWRAM, PRAM, VRAM or OAM; the declared size must be even and at most 0x40000; no run or literal group may pass the declared size; source and destination must not overlap; mirrors, I/O, save memory and BIOS are refused; a refusal is the named hle-rl-guard stop and writes nothing; these refusals are project choices where the sources are silent",
+      "return": "the 24-bit decompressed size is header bits 8-31 and header bits 0-3 are ignored; a flag byte with bit 7 set is a run of (low 7 bits)+3 copies of the next byte, otherwise (low 7 bits)+1 literal bytes follow; output is written as halfwords; no register or flag is written (project assumption where the sources document no return value)",
+      "cycles": "fixed dispatch plus one per produced halfword, project-selected not hardware timing",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "rluncompwram",
+      "kind": "swi",
+      "swi": 20,
+      "encodings": {
+        "thumb": "DF14",
+        "arm": "EF140000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x14 RLUnCompWram"
+      ],
+      "parameters": {
+        "r0": "word-aligned source pointer to the 4-byte compression header",
+        "r1": "destination pointer in EWRAM or IWRAM, no alignment requirement"
+      },
+      "guard": "header bits 4-7 must be 3; the source (header and stream) must stay inside the loaded ROM image (in any of the three wait-state mirrors) or the unmirrored span of EWRAM, IWRAM, PRAM, VRAM or OAM; the destination range must be inside the unmirrored span of EWRAM or IWRAM; the declared size may be odd and is at most 0x40000; no run or literal group may pass the declared size; source and destination must not overlap; palette, VRAM, OAM, ROM, mirrors, I/O, save memory and BIOS destinations are refused; a refusal is the named hle-rl-guard stop and writes nothing; these refusals are project choices where the sources are silent",
+      "return": "the 24-bit decompressed size is header bits 8-31 and header bits 0-3 are ignored; a flag byte with bit 7 set is a run of (low 7 bits)+3 copies of the next byte, otherwise (low 7 bits)+1 literal bytes follow; output is written byte by byte; no register or flag is written (project assumption where the sources document no return value)",
+      "cycles": "fixed dispatch plus one per produced byte, project-selected not hardware timing",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "lz77uncompwram",
+      "kind": "swi",
+      "swi": 17,
+      "encodings": {
+        "thumb": "DF11",
+        "arm": "EF110000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x11 LZ77UnCompWram"
+      ],
+      "parameters": {
+        "r0": "word-aligned source pointer to the 4-byte compression header",
+        "r1": "destination pointer in EWRAM or IWRAM, no alignment requirement"
+      },
+      "guard": "header bits 4-7 must be 1; the source (header and stream) must stay inside the loaded ROM image (in any of the three wait-state mirrors) or the unmirrored span of EWRAM, IWRAM, PRAM, VRAM or OAM; the destination range must be inside the unmirrored span of EWRAM or IWRAM; the declared size may be odd and is at most 0x40000; a back-reference may not start before the output or pass the declared size; source and destination must not overlap; palette, VRAM, OAM, ROM, mirrors, I/O, save memory and BIOS destinations are refused; a refusal is the named hle-lz77-guard stop and writes nothing; these refusals are project choices where the sources are silent",
+      "return": "the 24-bit decompressed size is header bits 8-31 and header bits 0-3 are ignored; flag bytes are read most significant bit first; 0 is one literal byte and 1 is two bytes giving a length of (first high nibble)+3 and a distance of (12 bits)+1; output is written byte by byte; no register or flag is written (project assumption where the sources document no return value)",
+      "cycles": "fixed dispatch plus one per produced byte, project-selected not hardware timing",
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics; no Nintendo BIOS equivalence"
+    },
+    {
+      "name": "huffuncomp",
+      "kind": "swi",
+      "swi": 19,
+      "encodings": {
+        "thumb": "DF13",
+        "arm": "EF130000"
+      },
+      "identity_basis": "secondary-source-qualified",
+      "identity_sources": [
+        "GBATEK BIOS Functions",
+        "GBA BIOS Reference, SWI 0x13 HuffUnComp"
+      ],
+      "parameters": {
+        "r0": "word-aligned source pointer to the 4-byte compression header",
+        "r1": "word-aligned destination pointer in EWRAM, IWRAM, PRAM, VRAM or OAM"
+      },
+      "guard": "header bits 0-3 (data size) must be 4 or 8 and bits 4-7 must be 2; the declared size must be a multiple of 4 and at most 0x40000; the bitstream must be word-aligned; every walked node's children must lie inside the declared tree table; a 4-bit data node must have zero upper bits; the source (header, tree and stream) must stay inside the loaded ROM image (in any of the three wait-state mirrors) or the unmirrored span of EWRAM, IWRAM, PRAM, VRAM or OAM; the destination range must be inside the unmirrored span of EWRAM, IWRAM, PRAM, VRAM or OAM; source and destination must not overlap; a refusal is the named hle-huff-guard stop and writes nothing; these refusals are project choices where the sources are silent",
+      "return": "the 24-bit decompressed size is header bits 8-31; the byte at source+4 is (tree table size / 2)-1 and the root node follows it; node bits 0-5 are the child offset, bit 7 marks child 0 as data and bit 6 child 1; the stream is read in 32-bit words, bit 31 first; output is written as 32-bit words; no register or flag is written (project assumption where the sources document no return value)",
+      "cycles": "fixed dispatch plus one per produced halfword, project-selected not hardware timing",
+      "assumptions": [
+        {
+          "id": "huff-packing-order",
+          "rule": "the first decoded unit goes to the least significant bits of the output word",
+          "source_status": "assumption: not stated by GBATEK or gbadoc",
+          "departure": "decoding under an assumption departs from the conservative-refusal default because refusing would leave the authorized service unimplemented; a wrong assumption gives wrong output, not a named stop"
+        },
+        {
+          "id": "huff-bitstream-start",
+          "rule": "the bitstream starts at source+4+(tree size byte+1)*2",
+          "source_status": "assumption: derived from the GBATEK table size formula"
+        },
+        {
+          "id": "strict-refusal-real-data",
+          "rule": "refusing an odd VRAM size, a partial Huffman word, an unaligned bitstream and output past the declared size assumes real data contains none of them (research A5, covers this batch and the LZ77 Vram bound)",
+          "source_status": "assumption: no cited source; relax only with evidence"
+        }
+      ],
+      "evidence_ceiling": "secondary-source-qualified identity; specification-based semantics except output packing order and bitstream start, which are unconfirmed assumptions; no Nintendo BIOS equivalence"
     }
   ]
 }

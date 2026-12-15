@@ -15,11 +15,11 @@ Synchronized tables require both outer pipes on every row, the documented
 headers and separators, and a blank line or heading after the table (or end of
 document). Every Unmodeled ID must occur exactly once.
 
-profile_version: 7
+profile_version: 8
 contract_version: 16
 
 `profile_version` is the `agb-hle` lineage's own revision, starting at 1 and
-now at 7; `contract_version` names the shared capability-policy contract its
+now at 8; `contract_version` names the shared capability-policy contract its
 cloned v16 sections implement. Both are independent of the software package
 version.
 
@@ -42,12 +42,13 @@ running. No result may claim boot-ROM behavior.
 
 ## BIOS provider
 
-This profile declares `hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt`
+This profile declares `hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,lz77uncompwram,huffuncomp`
 as its BIOS provider, so the claim names the authored HLE services instead of a
 BIOS. ARM and Thumb SWI dispatch, the `hle:cpuset` copy/fill, the
 `hle:cpufastset` copy/fill, the `hle:irq` trampoline, the Halt, IntrWait,
 and VBlankIntrWait wait services, the Div and Sqrt arithmetic services, the LZ77UnCompVram
-decompression service, RegisterRamReset, and the HALTCNT register service are
+decompression service, RegisterRamReset, the HALTCNT register service, and the
+RLUnCompVram, RLUnCompWram, LZ77UnCompWram and HuffUnComp decompression services are
 implemented under the opt-in `agb-hle` profile. The core dispatches only a
 registered service that is implemented, without fetching a BIOS vector or
 entering SVC mode.
@@ -100,11 +101,43 @@ service. The 24-bit size in header bits 8-31 bounds the decode; byte 0 is the
 type nibble and is not examined. Flags are read MSB-first; literals copy one
 byte and back-references copy 3-18 bytes at distance 1-4096. Output is written
 as halfwords, so a trailing odd byte is never written and a back-reference into
-the pending halfword reads stale destination memory. The source must stay
-outside the BIOS/unused region and the destination must be halfword-aligned;
-otherwise the service takes the named `hle-lz77-guard` stop and writes nothing.
+the pending halfword reads stale destination memory. The source header and
+stream must stay inside the loaded ROM image or unmirrored EWRAM, IWRAM,
+palette, VRAM or OAM; the destination must be halfword-aligned and inside one
+unmirrored region of that RAM set; source and destination must not overlap; and
+no back-reference may reach before the start of output or pass the declared
+size. Otherwise the service takes the named `hle-lz77-guard` stop and writes
+nothing. Unlike the other decompression services, any source alignment is
+accepted.
+Refusing a stream that overshoots is a project choice, to relax only with
+evidence.
 `r0` advances past the compressed stream, `r1 = destination + size + 4`,
 `r3 = 0`, and `r2` and caller flags are preserved.
+
+RLUnCompVram is a project-selected, specification-based run-length
+decompression service. Header bits 4-7 must be 3 and bits 8-31 give the output
+size. A flag byte with bit 7 set repeats the next byte (low 7 bits)+3 times;
+otherwise (low 7 bits)+1 literal bytes follow. Output is written as halfwords.
+The whole stream is validated before any write: the source must be word-aligned
+and inside the loaded ROM image or unmirrored EWRAM, IWRAM, palette, VRAM or
+OAM; the
+destination must be halfword-aligned and inside one unmirrored region of that
+RAM set; the size must be even and at most 0x40000; no group may pass the size;
+and source and destination must not overlap. Otherwise the service takes the
+named `hle-rl-guard` stop and writes nothing. These refusals are project choices
+where the sources are silent. No register or flag is written, and the charge is
+project-selected, not hardware timing.
+
+RLUnCompWram (SWI 0x14) and LZ77UnCompWram (SWI 0x11) are the byte-writing
+forms. Header bits 4-7 must be 3 and 1 respectively and bits 8-31 give the
+output size, which may be odd. LZ77 reads flag bits most significant first; a
+set bit is a two-byte back-reference of length 3 to 18 and distance 1 to 4096,
+read from the output already written, so distance 1 repeats the last byte. The
+source rules match RLUnCompVram. The destination must be inside unmirrored
+EWRAM or IWRAM. The whole stream is validated before any write; a refusal is
+the named `hle-rl-guard` or `hle-lz77-guard` stop and writes nothing. No
+register or flag is written, and the charge is one cycle per output byte plus
+dispatch, project-selected rather than hardware timing.
 
 RegisterRamReset is a project-selected, specification-based reset service. The
 `r0` flag mask selects EWRAM, IWRAM (preserving the top 0x200), palette, VRAM,
@@ -121,8 +154,8 @@ change `IME` or `IE`, and does not install a default handler. The guest handler
 owns those effects, so this profile claims no Nintendo BIOS equivalence for the
 dispatcher.
 
-The runner accepts at most twelve provider tokens, so this list, unchanged
-in v7, is within the run-time bound. The service identity is `secondary-source-qualified` and the
+The runner accepts at most sixteen provider tokens, and this list has fourteen
+as of v8, within the run-time bound. The service identity is `secondary-source-qualified` and the
 cycle policy is project-selected, not hardware timing. The exact v14.0 evidence
 ceiling — one build/host for one owner-authorized local Golden Sun replay
 advanced past SWI 0x0B, with no Nintendo BIOS equivalence, compatibility,
@@ -138,9 +171,25 @@ forms are:
 - `replacement:<name>` joined by an at-sign to a 40-character lowercase hex commit
 - `user-official` joined by an at-sign to a 64-character lowercase hex SHA-256
 
+HuffUnComp (SWI 0x13) reads 4-bit or 8-bit Huffman data and writes 32-bit
+words to EWRAM, IWRAM, PRAM, VRAM or OAM. It validates the walked tree and the
+whole stream before any write; a malformed tree, header or range takes the named
+`hle-huff-guard` stop. The charge is the fixed dispatch plus one cycle per
+produced halfword, project-selected. No register or flag is written. It rests on
+three unconfirmed assumptions:
+
+- `huff-packing-order` (assumption; not stated by GBATEK or gbadoc):
+  the first decoded unit goes to the least significant bits of the output word. Departure: decoding under an assumption departs from the conservative-refusal default because refusing would leave the authorized service unimplemented; a wrong assumption gives wrong output, not a named stop.
+- `huff-bitstream-start` (assumption; derived from the GBATEK table size
+  formula): the bitstream starts at source+4+(tree size byte+1)*2.
+- `strict-refusal-real-data` (assumption; no cited source; relax only with
+  evidence): refusing an odd VRAM size, a partial Huffman word, an unaligned bitstream and output past the declared size assumes real data contains none of them (research A5, covers this batch and the LZ77 Vram bound).
+
+The evidence ceiling is: secondary-source-qualified identity; specification-based semantics except output packing order and bitstream start, which are unconfirmed assumptions; no Nintendo BIOS equivalence.
+
 For profile validation, every name inside an `hle:` list is checked against the
 closed registry in `contracts/hle-services.json`; this profile's `hle.services`
-list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `div`, `sqrt`, `lz77uncompvram`, `registerramreset`, `haltcnt`.
+list names `cpuset`, `cpufastset`, `halt`, `intrwait`, `vblankintrwait`, `irq`, `div`, `sqrt`, `lz77uncompvram`, `registerramreset`, `haltcnt`, `rluncompvram`, `rluncompwram`, `lz77uncompwram`, `huffuncomp`.
 Each name's SWI identity and evidence ceiling live in that registry. The grammar
 alone still accepts any `[A-Za-z0-9_]+` name. Older milestone labels for BIOS
 options are not accepted.
@@ -839,7 +888,7 @@ about the physical cartridge bus.
 
 ## Header diagnostics
 
-Profile version 7 retains the configured logo-window comparison using the
+Profile version 8 retains the configured logo-window comparison using the
 owner-authorized SHA-256 row in `tests/signatures/logo.sha256`. The loader hashes
 only the copied candidate window `[0x04, 0xA0)` and reports checked match or checked
 mismatch. A mismatch, missing-window convention, checksum finding or unusual

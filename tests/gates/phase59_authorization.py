@@ -24,7 +24,18 @@ AUTH_SCHEMA = "gamebloke.hle-authorization/1"
 EXTENSION_DATE = "2026-12-10"
 EXTENSION_RECORD = (
     "workstreams/bios-less-service-path/milestones/v16.0-G4-EXTENSION.md")
-AUTHORITY_KEYS = ("v14_scope", "v15_scope", "g4_extension")
+V17_AUTHORITY = "g4_extension_v17"
+V17_DATE = "2026-12-14"
+V17_RECORD = (
+    "workstreams/bios-less-service-path/milestones/v17.0-G4-EXTENSION.md")
+# (name, record spelling, SWI number), in record order.
+BATCH_V17 = (
+    ("rluncompvram", "RLUnCompVram", 21),
+    ("rluncompwram", "RLUnCompWram", 20),
+    ("lz77uncompwram", "LZ77UnCompWram", 17),
+    ("huffuncomp", "HuffUnComp", 19),
+)
+AUTHORITY_KEYS = ("v14_scope", "v15_scope", "g4_extension", V17_AUTHORITY)
 BATCH_NAMES = ["lz77uncompvram", "div", "registerramreset", "haltcnt", "sqrt"]
 RECORD_NAMES = {
     "lz77uncompvram": "LZ77UnCompVram",
@@ -59,7 +70,7 @@ ROW_RE = re.compile(
     r"\s*([^,()]+?)\s*,\s*([A-Za-z0-9_]+)\s*\)")
 MASK_RE = re.compile(
     r"#define\s+GBL_HLE_SERVICE_([A-Z0-9_]+)\s+"
-    r"UINT32_C\(\s*1[uU]?\s*<<\s*(\d+)[uU]?\s*\)")
+    r"\(\s*UINT32_C\(\s*1\s*\)\s*<<\s*(\d+)\s*\)")
 
 
 def _no_duplicate_pairs(pairs):
@@ -134,15 +145,108 @@ def _check_authorization(auth_text: str):
     return findings, auth
 
 
+def _check_v17(auth: dict, contract_text: Optional[str]) -> List[str]:
+    """Findings for the v17 G4 extension: exactly four name and SWI pairs."""
+    findings: List[str] = []
+
+    record = auth.get("authority")
+    record = record.get(V17_AUTHORITY) if isinstance(record, dict) else None
+    if not isinstance(record, dict):
+        record = {}
+    for key, expected in (("date", V17_DATE), ("record", V17_RECORD)):
+        if record.get(key) != expected:
+            findings.append("extension v17: %s is %s, expected %s"
+                            % (key, record.get(key), expected))
+
+    batch = auth.get("batch_v17")
+    entries = [
+        entry for entry in (batch if isinstance(batch, list) else [])
+        if isinstance(entry, dict)
+    ]
+    expected_names = [row[0] for row in BATCH_V17]
+    names = [entry.get("name") for entry in entries]
+    for name in expected_names:
+        if name not in names:
+            findings.append("batch_v17: missing %s" % name)
+    for name in names:
+        if name not in expected_names:
+            findings.append("batch_v17: unexpected %s" % name)
+    if batch != [
+            {"name": name, "record_name": record_name, "swi": swi}
+            for name, record_name, swi in BATCH_V17]:
+        findings.append("batch_v17: list does not equal the record")
+    for name, record_name, swi in BATCH_V17:
+        for entry in entries:
+            if entry.get("name") != name:
+                continue
+            if entry.get("record_name") != record_name:
+                findings.append(
+                    "batch_v17: record spelling mismatch: %s" % name)
+            if entry.get("swi") != swi:
+                findings.append("batch_v17: swi of %s is %s, expected %s"
+                                % (name, entry.get("swi"), swi))
+
+    if contract_text is not None:
+        services = loads_strict(contract_text)["services"]
+        for name, _, swi in BATCH_V17:
+            for service in services:
+                if (isinstance(service, dict) and service.get("name") == name
+                        and service.get("swi") != swi):
+                    findings.append(
+                        "batch_v17: contract swi of %s is %s, expected %s"
+                        % (name, service.get("swi"), swi))
+
+    authorized = auth.get("authorized")
+    authorized_names = [
+        entry.get("name")
+        for entry in (authorized if isinstance(authorized, list) else [])
+        if isinstance(entry, dict)
+    ]
+    for name in expected_names:
+        if name not in authorized_names:
+            findings.append("batch_v17: %s is not authorized" % name)
+    for entry in (authorized if isinstance(authorized, list) else []):
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name")
+        authority = entry.get("authority")
+        if authority == V17_AUTHORITY and name not in expected_names:
+            findings.append("batch_v17: unlisted authorization: %s" % name)
+        if name in expected_names and authority != V17_AUTHORITY:
+            findings.append("batch_v17: %s authorized under %s"
+                            % (name, authority))
+    return findings
+
+
+def _check_v17_record(text: str) -> List[str]:
+    """Cross-check the private v17 record; its lines wrap, so collapse space."""
+    flat = " ".join(text.split())
+    if not flat:
+        return ["planning v17: record cannot be read"]
+    findings: List[str] = []
+    if V17_DATE not in flat:
+        findings.append("planning v17: date missing")
+    for _, record_name, swi in BATCH_V17:
+        pair = "`%s` (SWI 0x%02X)" % (record_name, swi)
+        if pair not in flat:
+            findings.append("planning v17: batch pair missing: %s" % pair)
+    for phrase in PLANNING_PHRASES:
+        if phrase not in flat:
+            findings.append("planning v17: phrase missing: %s" % phrase)
+    return findings
+
+
 def check_authorization(contract_text: str, auth_text: str,
                         registry_text: str, mask_text: str,
                         profile_text: str, stop_names_text: str,
                         cpu_text: str, planning_text: Optional[str] = None,
-                        planning_path: Optional[str] = None) -> List[str]:
+                        planning_path: Optional[str] = None,
+                        planning_v17_text: Optional[str] = None) -> List[str]:
     """Every finding for the authorization set; empty means the gate passes.
 
-    ``planning_text`` is the private G4 extension record. When it is ``None``
-    the planning checks are skipped, so CI never reads private content.
+    ``planning_text`` and ``planning_v17_text`` are the private G4 extension
+    records. When ``None`` their checks are skipped, so CI never reads private
+    content.
     ``planning_path`` is accepted for diagnostics and never required.
     """
     findings: List[str] = []
@@ -263,6 +367,10 @@ def check_authorization(contract_text: str, auth_text: str,
             if term not in TERMS:
                 findings.append("terms: unexpected %s" % term)
 
+    if auth is not None:
+        findings.extend(
+            _check_v17(auth, contract_text if contract_ok else None))
+
     # Mask bits: every registry service has a unique bit in 0-31.
     if registry_ok:
         mask_bits = parse_mask_bits(mask_text)
@@ -325,5 +433,8 @@ def check_authorization(contract_text: str, auth_text: str,
             for phrase in PLANNING_PHRASES:
                 if phrase not in planning_text:
                     findings.append("planning: phrase missing: %s" % phrase)
+
+    if planning_v17_text is not None:
+        findings.extend(_check_v17_record(planning_v17_text))
 
     return findings
