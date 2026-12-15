@@ -2929,138 +2929,6 @@ static void gbl_hle_lz77_emit(gbl_machine *machine, uint32_t destination,
     }
 }
 
-/* Walk the compressed stream without writing output, to learn how many source
- * bytes the routine consumes. Back-references consume two bytes and produce
- * (length) bytes; one that reaches before the start of output or passes the
- * declared size is refused here, before any write. */
-static bool gbl_hle_lz77_scan(
-    const gbl_machine *machine,
-    const gbl_machine_time_preview *time_preview, uint32_t source,
-    uint32_t size, uint32_t *open_bus, uint32_t *consumed_out)
-{
-    uint32_t produced = 0u;
-    uint32_t consumed = 0u;
-
-    while (produced < size) {
-        uint8_t flags = 0u;
-        int bit;
-
-        if (!gbl_hle_lz77_peek(machine, time_preview, source + consumed,
-                               open_bus, &flags)) {
-            return false;
-        }
-        ++consumed;
-        for (bit = 7; bit >= 0 && produced < size; --bit) {
-            if ((flags & (uint8_t)(1u << (unsigned)bit)) != 0u) {
-                uint8_t first = 0u;
-                uint8_t second = 0u;
-
-                if (!gbl_hle_lz77_peek(machine, time_preview,
-                                       source + consumed, open_bus,
-                                       &first) ||
-                    !gbl_hle_lz77_peek(machine, time_preview,
-                                       source + consumed + 1u, open_bus,
-                                       &second)) {
-                    return false;
-                }
-                const uint32_t length = (uint32_t)(first >> 4) + 3u;
-                const uint32_t distance =
-                    ((((uint32_t)first & UINT32_C(0x0F)) << 8) |
-                     (uint32_t)second) +
-                    1u;
-
-                if (distance > produced || length > size - produced) {
-                    return false;
-                }
-                consumed += 2u;
-                produced += length;
-            } else {
-                uint8_t literal = 0u;
-
-                if (!gbl_hle_lz77_peek(machine, time_preview,
-                                       source + consumed, open_bus,
-                                       &literal)) {
-                    return false;
-                }
-                (void)literal;
-                ++consumed;
-                ++produced;
-            }
-        }
-    }
-    *consumed_out = consumed;
-    return true;
-}
-
-/* Plan LZ77UnCompVram (SWI 0x12). The 24-bit header size bounds the decode;
- * the destination must be halfword-aligned, and the source must stay outside
- * the BIOS/unused region. The charge is one cycle per produced halfword plus
- * the fixed dispatch, project-selected rather than hardware timing. */
-static bool gbl_cpu_hle_plan_lz77(gbl_machine *machine, gbl_cpu_unit *unit)
-{
-    const gbl_cpu_state *cpu = &machine->cpu;
-    gbl_hle_plan *plan = &unit->hle_plan;
-    const uint32_t source = gbl_cpu_read_register(
-        cpu, (uint8_t)0u, unit->instruction_address,
-        GBL_CPU_PC_READ_NORMAL);
-    const uint32_t destination = gbl_cpu_read_register(
-        cpu, (uint8_t)1u, unit->instruction_address,
-        GBL_CPU_PC_READ_NORMAL);
-    gbl_machine_time_preview preview;
-    gbl_bus_result header;
-    uint32_t open_bus = machine->open_bus;
-    uint32_t size = 0u;
-    uint32_t consumed = 0u;
-    bool ok;
-
-    plan->planner = GBL_HLE_PLANNER_LZ77;
-    plan->source_address = source;
-    plan->destination_address = destination;
-    ok = gbl_machine_prepare_operations(machine, NULL, 0u, &preview) ==
-         GBL_TIME_STATUS_OK;
-    if (ok) {
-        uint32_t next_open_bus = open_bus;
-        ok = gbl_bus_project_read(
-                 machine, &preview, source, GBL_HLE_LZ77_HEADER_BYTES,
-                 GBL_BUS_CLASS_NONSEQUENTIAL, GBL_BUS_ROLE_DATA, open_bus,
-                 &header, &next_open_bus) &&
-             header.status == GBL_BUS_STATUS_OK;
-        open_bus = next_open_bus;
-    }
-    if (ok) {
-        size = header.value >> 8;
-        plan->decompressed_size = size;
-        if ((destination & 1u) != 0u ||
-            source < GBL_HLE_CPUSET_GUARD_BASE ||
-            source + GBL_HLE_LZ77_HEADER_BYTES <
-                GBL_HLE_CPUSET_GUARD_BASE) {
-            ok = false;
-        } else if (size != 0u) {
-            ok = gbl_hle_lz77_scan(machine, &preview, source + 4u, size,
-                                   &open_bus, &consumed);
-        }
-    }
-    if (!ok) {
-        unit->kind = GBL_CPU_UNIT_HLE_STOP;
-        unit->hle_stop_reason = GBL_CPU_STOP_HLE_LZ77_GUARD;
-        return gbl_cpu_add_status_effect(unit, GBL_CPU_CPSR_Z,
-                                         GBL_CPU_CPSR_Z);
-    }
-    plan->compressed_bytes = consumed;
-    unit->hle_internal_cycles =
-        GBL_HLE_DISPATCH_CYCLES + ((uint64_t)size + 1u) / 2u;
-    if (size == 0u) {
-        return true;
-    }
-    return gbl_cpu_add_literal_register_effect(
-               unit, (uint8_t)0u, cpu->cpsr,
-               source + GBL_HLE_LZ77_HEADER_BYTES + consumed) &&
-           gbl_cpu_add_literal_register_effect(unit, (uint8_t)1u, cpu->cpsr,
-                                               destination + size + 4u) &&
-           gbl_cpu_add_literal_register_effect(unit, (uint8_t)3u, cpu->cpsr,
-                                               0u);
-}
-
 /* Shared decompression guards and decoders. Every range is checked in 64 bits
  * against unmirrored region spans, so mirrors, I/O, save memory and BIOS are
  * refused. These refusals are project choices where the sources are silent. */
@@ -3094,10 +2962,27 @@ static uint64_t gbl_hle_ram_span_end(uint32_t address)
     return 0u;
 }
 
+/* Exclusive end of the readable memory holding address, or 0: the loaded ROM
+ * image in the addressed wait-state mirror, or an unmirrored RAM span. Reads
+ * past the image would come from the open-bus latch, which differs between the
+ * plan and execute passes. */
+static uint64_t gbl_hle_source_span_end(const gbl_machine *machine,
+                                        uint32_t address)
+{
+    if (address >= UINT32_C(0x08000000) && address < UINT32_C(0x0E000000)) {
+        const uint64_t end = (uint64_t)(address & ~UINT32_C(0x01FFFFFF)) +
+                             (uint64_t)machine->rom_length;
+
+        return (uint64_t)address < end ? end : 0u;
+    }
+    return gbl_hle_ram_span_end(address);
+}
+
 /* Exclusive end that source reads must stay below, or 0 when the source or
  * destination range is refused. A source that starts before the destination
  * ends at the destination, so no read can overlap the output. */
-static uint64_t gbl_hle_decomp_source_limit(uint32_t source,
+static uint64_t gbl_hle_decomp_source_limit(const gbl_machine *machine,
+                                            uint32_t source,
                                             uint32_t destination,
                                             uint32_t size)
 {
@@ -3109,9 +2994,7 @@ static uint64_t gbl_hle_decomp_source_limit(uint32_t source,
         span_end == 0u || destination_end > span_end) {
         return 0u;
     }
-    limit = source >= UINT32_C(0x08000000) && source < UINT32_C(0x0E000000)
-                ? UINT64_C(0x0E000000)
-                : gbl_hle_ram_span_end(source);
+    limit = gbl_hle_source_span_end(machine, source);
     if (size != 0u && source < destination && destination < limit) {
         limit = destination;
     } else if (size != 0u && source >= destination &&
@@ -3135,6 +3018,134 @@ static bool gbl_hle_decomp_next(
     }
     ++*cursor;
     return true;
+}
+
+/* Walk the compressed stream without writing output, to learn how many source
+ * bytes the routine consumes. Back-references consume two bytes and produce
+ * (length) bytes; one that reaches before the start of output or passes the
+ * declared size is refused here, before any write. */
+static bool gbl_hle_lz77_scan(
+    const gbl_machine *machine,
+    const gbl_machine_time_preview *time_preview, uint64_t source,
+    uint64_t limit, uint32_t size, uint32_t *open_bus,
+    uint32_t *consumed_out)
+{
+    uint64_t cursor = source;
+    uint32_t produced = 0u;
+
+    while (produced < size) {
+        uint8_t flags = 0u;
+        int bit;
+
+        if (!gbl_hle_decomp_next(machine, time_preview, &cursor, limit,
+                                 open_bus, &flags)) {
+            return false;
+        }
+        for (bit = 7; bit >= 0 && produced < size; --bit) {
+            if ((flags & (uint8_t)(1u << (unsigned)bit)) != 0u) {
+                uint8_t first = 0u;
+                uint8_t second = 0u;
+
+                if (!gbl_hle_decomp_next(machine, time_preview, &cursor, limit,
+                                         open_bus, &first) ||
+                    !gbl_hle_decomp_next(machine, time_preview, &cursor, limit,
+                                         open_bus, &second)) {
+                    return false;
+                }
+                const uint32_t length = (uint32_t)(first >> 4) + 3u;
+                const uint32_t distance =
+                    ((((uint32_t)first & UINT32_C(0x0F)) << 8) |
+                     (uint32_t)second) +
+                    1u;
+
+                if (distance > produced || length > size - produced) {
+                    return false;
+                }
+                produced += length;
+            } else {
+                uint8_t literal = 0u;
+
+                if (!gbl_hle_decomp_next(machine, time_preview, &cursor, limit,
+                                         open_bus, &literal)) {
+                    return false;
+                }
+                (void)literal;
+                ++produced;
+            }
+        }
+    }
+    *consumed_out = (uint32_t)(cursor - source);
+    return true;
+}
+
+/* Plan LZ77UnCompVram (SWI 0x12). The 24-bit header size bounds the decode;
+ * the destination must be halfword-aligned, and the header and stream must
+ * stay inside the loaded ROM image or an unmirrored RAM span. The charge is
+ * one cycle per produced halfword plus the fixed dispatch, project-selected rather than hardware timing. */
+static bool gbl_cpu_hle_plan_lz77(gbl_machine *machine, gbl_cpu_unit *unit)
+{
+    const gbl_cpu_state *cpu = &machine->cpu;
+    gbl_hle_plan *plan = &unit->hle_plan;
+    const uint32_t source = gbl_cpu_read_register(
+        cpu, (uint8_t)0u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    const uint32_t destination = gbl_cpu_read_register(
+        cpu, (uint8_t)1u, unit->instruction_address,
+        GBL_CPU_PC_READ_NORMAL);
+    gbl_machine_time_preview preview;
+    gbl_bus_result header;
+    uint32_t open_bus = machine->open_bus;
+    uint32_t size = 0u;
+    uint32_t consumed = 0u;
+    const uint64_t limit = gbl_hle_source_span_end(machine, source);
+    bool ok;
+
+    plan->planner = GBL_HLE_PLANNER_LZ77;
+    plan->source_address = source;
+    plan->destination_address = destination;
+    ok = (uint64_t)source + GBL_HLE_LZ77_HEADER_BYTES <= limit &&
+         gbl_machine_prepare_operations(machine, NULL, 0u, &preview) ==
+         GBL_TIME_STATUS_OK;
+    if (ok) {
+        uint32_t next_open_bus = open_bus;
+        ok = gbl_bus_project_read(
+                 machine, &preview, source, GBL_HLE_LZ77_HEADER_BYTES,
+                 GBL_BUS_CLASS_NONSEQUENTIAL, GBL_BUS_ROLE_DATA, open_bus,
+                 &header, &next_open_bus) &&
+             header.status == GBL_BUS_STATUS_OK;
+        open_bus = next_open_bus;
+    }
+    if (ok) {
+        size = header.value >> 8;
+        plan->decompressed_size = size;
+        if ((destination & 1u) != 0u) {
+            ok = false;
+        } else if (size != 0u) {
+            ok = gbl_hle_lz77_scan(
+                machine, &preview,
+                (uint64_t)source + GBL_HLE_LZ77_HEADER_BYTES, limit, size,
+                &open_bus, &consumed);
+        }
+    }
+    if (!ok) {
+        unit->kind = GBL_CPU_UNIT_HLE_STOP;
+        unit->hle_stop_reason = GBL_CPU_STOP_HLE_LZ77_GUARD;
+        return gbl_cpu_add_status_effect(unit, GBL_CPU_CPSR_Z,
+                                         GBL_CPU_CPSR_Z);
+    }
+    plan->compressed_bytes = consumed;
+    unit->hle_internal_cycles =
+        GBL_HLE_DISPATCH_CYCLES + ((uint64_t)size + 1u) / 2u;
+    if (size == 0u) {
+        return true;
+    }
+    return gbl_cpu_add_literal_register_effect(
+               unit, (uint8_t)0u, cpu->cpsr,
+               source + GBL_HLE_LZ77_HEADER_BYTES + consumed) &&
+           gbl_cpu_add_literal_register_effect(unit, (uint8_t)1u, cpu->cpsr,
+                                               destination + size + 4u) &&
+           gbl_cpu_add_literal_register_effect(unit, (uint8_t)3u, cpu->cpsr,
+                                               0u);
 }
 
 /* Byte writers are allowed EWRAM and IWRAM only: palette, VRAM and OAM do not
@@ -3179,7 +3190,7 @@ static bool gbl_hle_decode_rl(
     bool write, uint32_t *open_bus)
 {
     const uint64_t limit =
-        gbl_hle_decomp_source_limit(source, destination, size);
+        gbl_hle_decomp_source_limit(machine, source, destination, size);
     uint64_t cursor = (uint64_t)source + GBL_HLE_DECOMP_HEADER_BYTES;
     gbl_hle_decomp_output output = { destination, lane, 0u, 0u, false };
     uint32_t produced = 0u;
@@ -3231,7 +3242,7 @@ static bool gbl_hle_decode_lz77_wram(
     uint32_t *open_bus)
 {
     const uint64_t limit =
-        gbl_hle_decomp_source_limit(source, destination, size);
+        gbl_hle_decomp_source_limit(machine, source, destination, size);
     uint64_t cursor = (uint64_t)source + GBL_HLE_DECOMP_HEADER_BYTES;
     gbl_hle_decomp_output output = { destination, 1u, 0u, 0u, false };
     uint32_t produced = 0u;
@@ -3308,7 +3319,7 @@ static bool gbl_hle_decode_huff(
     bool write, uint32_t *open_bus)
 {
     const uint64_t limit =
-        gbl_hle_decomp_source_limit(source, destination, size);
+        gbl_hle_decomp_source_limit(machine, source, destination, size);
     const uint64_t table = (uint64_t)source + GBL_HLE_DECOMP_HEADER_BYTES;
     const uint64_t root = table + 1u;
     uint64_t cursor = table;
@@ -3445,7 +3456,8 @@ static bool gbl_cpu_hle_plan_decompress(gbl_machine *machine,
     plan->source_address = source;
     plan->destination_address = destination;
     /* A zero-size probe checks the source start before the header is read. */
-    ok = gbl_hle_decomp_source_limit(source, destination, 0u) != 0u &&
+    ok = gbl_hle_decomp_source_limit(machine, source, destination, 0u) !=
+             0u &&
          gbl_machine_prepare_operations(machine, NULL, 0u, &preview) ==
              GBL_TIME_STATUS_OK &&
          gbl_bus_project_read(

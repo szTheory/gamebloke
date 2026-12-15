@@ -101,8 +101,9 @@ service. The 24-bit size in header bits 8-31 bounds the decode; byte 0 is the
 type nibble and is not examined. Flags are read MSB-first; literals copy one
 byte and back-references copy 3-18 bytes at distance 1-4096. Output is written
 as halfwords, so a trailing odd byte is never written and a back-reference into
-the pending halfword reads stale destination memory. The source must stay
-outside the BIOS/unused region, the destination must be halfword-aligned, and no
+the pending halfword reads stale destination memory. The source header and
+stream must stay inside the loaded ROM image or unmirrored EWRAM, IWRAM,
+palette, VRAM or OAM, the destination must be halfword-aligned, and no
 back-reference may reach before the start of output or pass the declared size;
 otherwise the service takes the named `hle-lz77-guard` stop and writes nothing.
 Refusing a stream that overshoots is a project choice, to relax only with
@@ -115,7 +116,8 @@ decompression service. Header bits 4-7 must be 3 and bits 8-31 give the output
 size. A flag byte with bit 7 set repeats the next byte (low 7 bits)+3 times;
 otherwise (low 7 bits)+1 literal bytes follow. Output is written as halfwords.
 The whole stream is validated before any write: the source must be word-aligned
-and inside cartridge ROM or unmirrored EWRAM, IWRAM, palette, VRAM or OAM; the
+and inside the loaded ROM image or unmirrored EWRAM, IWRAM, palette, VRAM or
+OAM; the
 destination must be halfword-aligned and inside one unmirrored region of that
 RAM set; the size must be even and at most 0x40000; no group may pass the size;
 and source and destination must not overlap. Otherwise the service takes the

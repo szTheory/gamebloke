@@ -19941,6 +19941,132 @@ static void test_hle_huff_source_bounds(void)
     gbl_machine_dispose(&machine);
 }
 
+/* One decompression SWI: the named stop with EWRAM and VRAM unchanged when
+ * reason is a guard, or progress when it is NONE. */
+static bool hle_decomp_outcome(gbl_machine *machine,
+                               gbl_cpu_stop_reason reason)
+{
+    static uint8_t ewram[GBL_EWRAM_SIZE];
+    static uint8_t vram[GBL_VRAM_SIZE];
+    gbl_run_result result;
+
+    memcpy(ewram, machine->ewram, sizeof(ewram));
+    memcpy(vram, machine->vram, sizeof(vram));
+    if (!run_units(machine, UINT64_C(256), 1u, &result)) {
+        return false;
+    }
+    if (reason == GBL_CPU_STOP_NONE) {
+        return result.termination == GBL_RUN_PROGRESS;
+    }
+    return result.termination == GBL_RUN_STOPPED &&
+           machine->cpu.stop_reason == reason &&
+           memcmp(machine->ewram, ewram, sizeof(ewram)) == 0 &&
+           memcmp(machine->vram, vram, sizeof(vram)) == 0;
+}
+
+/* The loaded image is the end of ROM in every wait-state mirror: a source must
+ * never be completed from the open-bus latch past it. */
+static void test_hle_rom_image_bounds(void)
+{
+    static const uint8_t literals[5] = { 0x03u, 'A', 'B', 'C', 'D' };
+    static const uint8_t lz_literals[5] = { 0x00u, 'A', 'B', 'C', 'D' };
+    static const struct {
+        uint32_t opcode;
+        uint32_t destination;
+        uint32_t header;
+        const uint8_t *stream;
+        gbl_cpu_stop_reason reason;
+        const char *name;
+    } services[] = {
+        { UINT32_C(0xEF150000), UINT32_C(0x06000000), 0x430u, literals,
+          GBL_CPU_STOP_HLE_RL_GUARD, "RL Vram at the ROM image end" },
+        { UINT32_C(0xEF140000), UINT32_C(0x02000200), 0x430u, literals,
+          GBL_CPU_STOP_HLE_RL_GUARD, "RL Wram at the ROM image end" },
+        { UINT32_C(0xEF110000), UINT32_C(0x02000200), 0x410u, lz_literals,
+          GBL_CPU_STOP_HLE_LZ77_GUARD, "LZ77 Wram at the ROM image end" },
+        { UINT32_C(0xEF130000), UINT32_C(0x02000200), 0x428u, &huff_eight[4],
+          GBL_CPU_STOP_HLE_HUFF_GUARD, "Huffman at the ROM image end" },
+        { UINT32_C(0xEF120000), UINT32_C(0x06000000), 0x410u, lz_literals,
+          GBL_CPU_STOP_HLE_LZ77_GUARD, "LZ77 Vram at the ROM image end" }
+    };
+    /* Bytes of image left at the source: the whole vector, a cut stream, a
+     * header alone, and nothing. */
+    static const uint32_t remaining[4] = { 12u, 8u, 4u, 0u };
+    static const uint32_t mirrors[2] = { UINT32_C(0x08000000),
+                                         UINT32_C(0x0A000000) };
+    size_t service;
+    size_t index;
+
+    for (service = 0u; service < sizeof(services) / sizeof(services[0]);
+         ++service) {
+        for (index = 0u; index < 8u; ++index) {
+            const uint32_t left = remaining[index % 4u];
+            const uint32_t offset = TEST_IMAGE_SIZE - left;
+            uint8_t image[TEST_IMAGE_SIZE];
+            gbl_machine machine = { 0 };
+            bool passed = hle_prepare_arm_swi(
+                &machine, image, services[service].opcode,
+                GBL_HLE_SERVICE_MASK_ALL, mirrors[index / 4u] + offset,
+                services[service].destination, TEST_CPSR_SYSTEM);
+
+            if (passed) {
+                uint8_t vector[12] = { 0 };
+
+                write_word(vector, 0u, services[service].header);
+                /* The Huffman tail is eight bytes, the others five. */
+                memcpy(&vector[4], services[service].stream,
+                       services[service].stream == &huff_eight[4] ? 8u : 5u);
+                if (left != 0u) {
+                    memcpy(&machine.rom[offset], vector, left);
+                }
+                /* A valid header, should the latch ever be consulted. */
+                machine.open_bus = services[service].header;
+                passed = hle_decomp_outcome(
+                    &machine, left == 12u ? GBL_CPU_STOP_NONE
+                                          : services[service].reason);
+            }
+            test_case(passed, services[service].name);
+            gbl_machine_dispose(&machine);
+        }
+    }
+}
+
+/* LZ77 Vram sources outside the image and the unmirrored RAM spans. */
+static void test_hle_lz77_source_bounds(void)
+{
+    static const struct {
+        uint32_t source;
+        const char *name;
+    } cases[] = {
+        { UINT32_C(0x02040100), "LZ77 Vram mirrored source" },
+        { UINT32_C(0x0203FFF8), "LZ77 Vram stream past its region" },
+        { UINT32_C(0x04000000), "LZ77 Vram I/O source" },
+        { UINT32_C(0x0E000000), "LZ77 Vram save source" },
+        { UINT32_C(0xFFFFFFFC), "LZ77 Vram wrapping source" }
+    };
+    size_t index;
+
+    for (index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+        uint8_t image[TEST_IMAGE_SIZE];
+        gbl_machine machine = { 0 };
+        bool passed = hle_prepare_arm_lz77(&machine, image,
+                                           cases[index].source,
+                                           UINT32_C(0x06000000));
+
+        if (passed) {
+            /* Eight literal bytes; the region-end case keeps only the header
+             * and four stream bytes inside EWRAM. */
+            write_word(machine.ewram, 0x100u, UINT32_C(0x00000810));
+            write_word(machine.ewram, GBL_EWRAM_SIZE - 8u,
+                       UINT32_C(0x00000810));
+            machine.open_bus = UINT32_C(0x00000010);
+            passed = hle_decomp_outcome(&machine, GBL_CPU_STOP_HLE_LZ77_GUARD);
+        }
+        test_case(passed, cases[index].name);
+        gbl_machine_dispose(&machine);
+    }
+}
+
 static void test_hle_huff_masked_off(void)
 {
     static const struct {
@@ -22922,7 +23048,9 @@ static const cpu_test_function hle_decompress_functions[] = {
     test_hle_huff_source_bounds,
     test_hle_huff_masked_off,
     test_hle_unrecorded_swi_refused,
-    test_hle_huff_repeats
+    test_hle_huff_repeats,
+    test_hle_rom_image_bounds,
+    test_hle_lz77_source_bounds
 };
 
 static const cpu_test_group cpu_test_groups[] = {
@@ -22992,7 +23120,7 @@ static const cpu_test_group cpu_test_groups[] = {
     CPU_TEST_GROUP("hle.sqrt", 4u, hle_sqrt_functions),
     CPU_TEST_GROUP("hle.lz77", 14u, hle_lz77_functions),
     CPU_TEST_GROUP("hle.rrr", 8u, hle_rrr_functions),
-    CPU_TEST_GROUP("hle.decompress", 108u, hle_decompress_functions),
+    CPU_TEST_GROUP("hle.decompress", 153u, hle_decompress_functions),
     CPU_TEST_GROUP("hle.haltcnt", 14u, hle_haltcnt_functions),
     CPU_TEST_GROUP("hle.g4", 8u, hle_g4_functions),
     CPU_TEST_GROUP("boot_state", 17u, hle_boot_state_functions),
