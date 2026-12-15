@@ -19344,6 +19344,7 @@ static void test_hle_rlvram_refusals(void)
                 run_units(&machine, UINT64_C(256), 1u, &result) &&
                 result.termination == GBL_RUN_STOPPED &&
                 machine.cpu.stop_reason == GBL_CPU_STOP_HLE_RL_GUARD &&
+                machine.cpu.cpsr == TEST_CPSR_SYSTEM &&
                 machine.cpu.r0_7[0] == cases[index].source &&
                 machine.cpu.r0_7[1] == cases[index].destination &&
                 machine.cpu.r0_7[2] == UINT32_C(0x12345678) &&
@@ -19684,6 +19685,7 @@ static void test_hle_bytewise_refusals(void)
                 run_units(&machine, UINT64_C(256), 1u, &result) &&
                 result.termination == GBL_RUN_STOPPED &&
                 machine.cpu.stop_reason == reason &&
+                machine.cpu.cpsr == TEST_CPSR_SYSTEM &&
                 machine.cpu.r0_7[0] == BYTE_SRC &&
                 machine.cpu.r0_7[1] == cases[index].destination &&
                 memcmp(machine.ewram, ewram, sizeof(ewram)) == 0 &&
@@ -19852,6 +19854,7 @@ static bool hle_huff_refused(gbl_machine *machine, const uint8_t *image)
     return run_units(machine, UINT64_C(256), 1u, &result) &&
            result.termination == GBL_RUN_STOPPED &&
            machine->cpu.stop_reason == GBL_CPU_STOP_HLE_HUFF_GUARD &&
+           machine->cpu.cpsr == TEST_CPSR_SYSTEM &&
            machine->cpu.r0_7[0] == source &&
            machine->cpu.r0_7[1] == destination &&
            machine->cpu.r0_7[3] == 0u &&
@@ -19960,6 +19963,7 @@ static bool hle_decomp_outcome(gbl_machine *machine,
     }
     return result.termination == GBL_RUN_STOPPED &&
            machine->cpu.stop_reason == reason &&
+           machine->cpu.cpsr == TEST_CPSR_SYSTEM &&
            memcmp(machine->ewram, ewram, sizeof(ewram)) == 0 &&
            memcmp(machine->vram, vram, sizeof(vram)) == 0;
 }

@@ -3147,8 +3147,7 @@ static bool gbl_cpu_hle_plan_lz77(gbl_machine *machine, gbl_cpu_unit *unit)
     if (!ok) {
         unit->kind = GBL_CPU_UNIT_HLE_STOP;
         unit->hle_stop_reason = GBL_CPU_STOP_HLE_LZ77_GUARD;
-        return gbl_cpu_add_status_effect(unit, GBL_CPU_CPSR_Z,
-                                         GBL_CPU_CPSR_Z);
+        return true;
     }
     plan->compressed_bytes = consumed;
     unit->hle_internal_cycles =
@@ -3497,8 +3496,7 @@ static bool gbl_cpu_hle_plan_decompress(gbl_machine *machine,
             type == GBL_HLE_LZ77_TYPE   ? GBL_CPU_STOP_HLE_LZ77_GUARD
             : type == GBL_HLE_HUFF_TYPE ? GBL_CPU_STOP_HLE_HUFF_GUARD
                                         : GBL_CPU_STOP_HLE_RL_GUARD;
-        return gbl_cpu_add_status_effect(unit, GBL_CPU_CPSR_Z,
-                                         GBL_CPU_CPSR_Z);
+        return true;
     }
     unit->hle_internal_cycles =
         GBL_HLE_DISPATCH_CYCLES +
