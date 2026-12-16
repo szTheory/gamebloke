@@ -1515,6 +1515,13 @@ static bool gbl_retro_checkpoint_adapter_valid(
          progress->sustained_onset_frame_epoch > machine->ppu.capture_epoch)) {
         return false;
     }
+    for (index = 0u; index < GBL_RETRO_FRAME_PIXELS; ++index) {
+        const uint32_t pixel = state->pixels[index];
+        if ((pixel & UINT32_C(0xFF000000)) != 0u ||
+            (!state->have_frame && pixel != 0u)) {
+            return false;
+        }
+    }
     for (index = (size_t)state->audio_count * 2u;
          index < GBL_RETRO_AUDIO_QUEUE_FRAMES * 2u; ++index) {
         if (state->audio[index] != 0) return false;

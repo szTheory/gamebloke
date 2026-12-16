@@ -4,7 +4,6 @@
 
 #include <limits.h>
 #include <stdint.h>
-#include <string.h>
 
 typedef enum gbl_checkpoint_wire_mode {
     GBL_CHECKPOINT_MEASURE = 0,
@@ -21,6 +20,10 @@ typedef struct gbl_checkpoint_wire {
     bool valid;
 } gbl_checkpoint_wire;
 
+/* Measurement does not write this object. The decoder uses it to reset a
+ * staging machine, including fields that have no wire representation. */
+static gbl_machine checkpoint_zero_machine;
+
 static void wire_bytes(gbl_checkpoint_wire *wire, uint8_t *bytes,
                        size_t count)
 {
@@ -35,9 +38,13 @@ static void wire_bytes(gbl_checkpoint_wire *wire, uint8_t *bytes,
         return;
     }
     if (wire->mode == GBL_CHECKPOINT_ENCODE) {
-        memcpy(wire->output + wire->offset, bytes, count);
+        for (size_t index = 0u; index < count; ++index) {
+            wire->output[wire->offset + index] = bytes[index];
+        }
     } else if (wire->mode == GBL_CHECKPOINT_DECODE) {
-        memcpy(bytes, wire->input + wire->offset, count);
+        for (size_t index = 0u; index < count; ++index) {
+            bytes[index] = wire->input[wire->offset + index];
+        }
     }
     wire->offset += count;
 }
@@ -786,14 +793,11 @@ static bool machine_values_valid(const gbl_machine *machine,
 
 static size_t checkpoint_wire_size(void)
 {
-    /* Measurement never writes state. Keep a large scratch machine off the
-     * frontend thread's stack, including when called from the encoder. */
-    static gbl_machine zero_state;
     gbl_checkpoint_wire wire = {
         NULL, NULL, SIZE_MAX, 0u, GBL_CHECKPOINT_MEASURE, true
     };
 
-    walk_machine(&wire, &zero_state);
+    walk_machine(&wire, &checkpoint_zero_machine);
     return wire.valid ? wire.offset : 0u;
 }
 
@@ -860,7 +864,7 @@ bool gbl_machine_checkpoint_decode(const uint8_t *payload, size_t length,
         spans_overlap(payload, length, staging, sizeof(*staging))) {
         return false;
     }
-    memset(staging, 0, sizeof(*staging));
+    *staging = checkpoint_zero_machine;
     wire.output = NULL;
     wire.input = payload;
     wire.capacity = length;

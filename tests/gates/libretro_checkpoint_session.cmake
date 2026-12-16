@@ -6,12 +6,26 @@ foreach(required IN ITEMS BIN MODULE CONSUMER FIXTURES)
   endif()
 endforeach()
 
-string(RANDOM LENGTH 20 ALPHABET 0123456789abcdef scratch_id)
-set(scratch "${BIN}/gamebloke-checkpoint-replay-${scratch_id}")
-file(MAKE_DIRECTORY "${scratch}")
+if(NOT DEFINED CHECKPOINT_REPLAY_SCRATCH)
+  # Keep cleanup in the outer process even if a malformed child report
+  # triggers a fatal CMake error while the inner process is parsing it.
+  string(RANDOM LENGTH 20 ALPHABET 0123456789abcdef scratch_id)
+  set(scratch "${BIN}/gamebloke-checkpoint-replay-${scratch_id}")
+  file(MAKE_DIRECTORY "${scratch}")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" "-DBIN=${BIN}" "-DMODULE=${MODULE}"
+      "-DCONSUMER=${CONSUMER}" "-DFIXTURES=${FIXTURES}"
+      "-DCHECKPOINT_REPLAY_SCRATCH=${scratch}" -P "${CMAKE_SCRIPT_MODE_FILE}"
+    RESULT_VARIABLE result TIMEOUT 75)
+  file(REMOVE_RECURSE "${scratch}")
+  if(NOT result STREQUAL "0")
+    message(FATAL_ERROR "libretro-checkpoint: replay gate failed with ${result}")
+  endif()
+  return()
+endif()
+set(scratch "${CHECKPOINT_REPLAY_SCRATCH}")
 
 function(checkpoint_fail reason)
-  file(REMOVE_RECURSE "${scratch}")
   message(FATAL_ERROR "libretro-checkpoint: ${reason}")
 endfunction()
 
@@ -215,5 +229,4 @@ foreach(index RANGE 1 ${last_suffix})
   endif()
 endforeach()
 
-file(REMOVE_RECURSE "${scratch}")
 message(STATUS "libretro-checkpoint: cold replay, queued audio and terminal video verified")

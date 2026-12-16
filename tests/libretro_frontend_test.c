@@ -1821,7 +1821,8 @@ static bool checkpoint_mutations(const core_api *api, const uint8_t *baseline,
     const size_t callback_count = frontend.frames;
     const size_t audio_callback_count = audio_output.batch_calls;
 
-    if (size <= header_size + footer_size + 25u) return false;
+    const size_t first_pixel_high = 40u + 151u + 3u;
+    if (size <= header_size + footer_size + first_pixel_high) return false;
     memcpy(mutation, baseline, size);
     mutation[size] = 0u;
     if (api->unserialize(NULL, size) ||
@@ -1832,17 +1833,28 @@ static bool checkpoint_mutations(const core_api *api, const uint8_t *baseline,
     const size_t machine_size = (size_t)baseline[168u] |
         ((size_t)baseline[169u] << 8u) | ((size_t)baseline[170u] << 16u) |
         ((size_t)baseline[171u] << 24u);
-    if (machine_size > size - header_size - footer_size - 25u) return false;
+    if (machine_size >= size - header_size - footer_size - first_pixel_high) {
+        return false;
+    }
     const size_t adapter_offset = header_size + machine_size;
     /* Keep independently targeted version, build, ROM, profile, reserved
      * bytes, and digest controls. Recompute the digest for semantic mutations
      * of the machine power enum and the adapter's have-frame flag. */
-    const size_t offsets[] = { 0u, 8u, 16u, 24u, 88u, 152u, 176u, size - 1u,
-                               header_size + 16u, adapter_offset + 24u };
-    for (size_t index = 0; index < sizeof offsets / sizeof offsets[0]; ++index) {
-        const size_t offset = offsets[index];
+    const struct {
+        size_t offset;
+        uint8_t mask;
+    } mutations[] = {
+        { 0u, 0x80u }, { 8u, 0x80u }, { 16u, 0x80u }, { 24u, 0x80u },
+        { 88u, 0x80u }, { 152u, 0x80u }, { 176u, 0x80u }, { size - 1u, 0x80u },
+        { header_size + 16u, 0x80u }, { adapter_offset + 24u, 0x80u },
+        { adapter_offset + first_pixel_high, 0x80u },
+        { adapter_offset + 24u, 1u }
+    };
+    if (baseline[adapter_offset + 24u] != 1u) return false;
+    for (size_t index = 0; index < sizeof mutations / sizeof mutations[0]; ++index) {
+        const size_t offset = mutations[index].offset;
         memcpy(mutation, baseline, size);
-        mutation[offset] ^= UINT8_C(0x80);
+        mutation[offset] ^= mutations[index].mask;
         if (offset < size - footer_size) {
             if (!gbl_sha256_span(mutation, size - footer_size, digest)) {
                 return false;
