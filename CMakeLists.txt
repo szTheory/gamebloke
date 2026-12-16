@@ -275,6 +275,7 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateCheckpointIdentity.cmake")
   set(gbl_checkpoint_build_context
     "source=${GBL_LIBRETRO_SOURCE_FINGERPRINT}
+revision=${GBL_LIBRETRO_SOURCE_REVISION}
 config=$<CONFIG>
 platform=${CMAKE_SYSTEM_NAME}|${CMAKE_SYSTEM_VERSION}|${CMAKE_SYSTEM_PROCESSOR}|${CMAKE_OSX_ARCHITECTURES}|${CMAKE_OSX_DEPLOYMENT_TARGET}
 toolchain=${CMAKE_C_COMPILER_ID}|${CMAKE_C_COMPILER_VERSION}|${CMAKE_C_COMPILER_TARGET}|${CMAKE_LINKER}
@@ -471,6 +472,7 @@ config_module_linker_flags=${CMAKE_MODULE_LINKER_FLAGS_${config_upper}}
       owned-dma-hblank-increment.gba
       owned-hle-input.gba
       owned-hle-input-disabled.gba
+      owned-hle-checkpoint.gba
       owned-hle-frame-stop.gba
       owned-progress-slow.gba
       owned-progress-stall.gba
@@ -540,6 +542,20 @@ config_module_linker_flags=${CMAKE_MODULE_LINKER_FLAGS_${config_upper}}
       gbl_warnings ${CMAKE_DL_LIBS})
     add_dependencies(libretro_hle_session
       gbl_owned_instruction_images gamebloke_libretro)
+
+    if(GBL_LANE STREQUAL "ci")
+      gbl_add_test(
+        NAME checkpoint.replay.process
+        LABELS core integration libretro
+        COMMAND "${CMAKE_COMMAND}"
+          "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}"
+          "-DBIN=${CMAKE_CURRENT_BINARY_DIR}"
+          "-DMODULE=$<TARGET_FILE:gamebloke_libretro>"
+          "-DCONSUMER=$<TARGET_FILE:libretro_hle_session>"
+          "-DFIXTURES=${GBL_FIXTURE_DIR}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/gates/libretro_checkpoint_session.cmake")
+      set_tests_properties(checkpoint.replay.process PROPERTIES TIMEOUT 90)
+    endif()
 
     # Phase 60 audio characterization consumer: counts offered and accepted
     # audio frames around a bounded retro_run schedule and prints one JSON

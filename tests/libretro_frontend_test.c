@@ -1802,6 +1802,7 @@ static void checkpoint_poll(void)
 {
     test_input_poll();
     checkpoint_callback_refused =
+        checkpoint_callback_api->serialize_size() == checkpoint_callback_size &&
         !checkpoint_callback_api->serialize(checkpoint_callback_output,
                                             checkpoint_callback_size) &&
         !checkpoint_callback_api->unserialize(checkpoint_callback_input,

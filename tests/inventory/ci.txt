@@ -46,6 +46,7 @@ checkpoint.libretro.contract core,integration,libretro
 checkpoint.libretro.refusals control,core,libretro
 checkpoint.machine.refusals control,core,machine
 checkpoint.machine.roundtrip core,machine,unit
+checkpoint.replay.process core,integration,libretro
 ci.actions.nc.no_version_comment ci,control
 ci.actions.nc.unpinned ci,control
 ci.actions.pinned ci,gate

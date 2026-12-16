@@ -1066,10 +1066,12 @@ deliver:
             gbl_retro_message(RETRO_LOG_DEBUG,
                 "Gamebloke marker frame-observation run=%u"
                 " start_epoch=%" PRIu64 " end_epoch=%" PRIu64
-                " capture_state=%u captured_rows=%u fresh=%u",
+                " capture_state=%u captured_rows=%u fresh=%u"
+                " guest_cycles=%" PRIu64,
                 (unsigned)gbl_retro_run_index, run_start_epoch,
                 ppu->capture_epoch, (unsigned)ppu->capture_state,
-                (unsigned)ppu->captured_rows, fresh ? 1u : 0u);
+                (unsigned)ppu->captured_rows, fresh ? 1u : 0u,
+                gbl_retro_machine->master_cycles);
         }
     }
     gbl_retro_progress_observe(named_stop);
@@ -1539,7 +1541,7 @@ static bool gbl_retro_checkpoint_is_lower_hex(const char *text)
 
 static bool gbl_retro_checkpoint_supported(void)
 {
-    return !gbl_retro_in_run && gbl_retro_loaded &&
+    return gbl_retro_loaded &&
         gbl_retro_machine != NULL &&
         gbl_retro_hle_mask == GBL_HLE_SERVICE_MASK_ALL &&
         gbl_retro_machine->hle_service_mask == GBL_HLE_SERVICE_MASK_ALL &&
@@ -1584,7 +1586,8 @@ RETRO_API bool retro_serialize(void *data, size_t size)
     char digest[GBL_SHA256_HEX_CAPACITY];
     uint8_t *bytes = gbl_retro_checkpoint_encode_scratch;
 
-    if (!gbl_retro_checkpoint_supported() || data == NULL || total == 0u ||
+    if (gbl_retro_in_run || !gbl_retro_checkpoint_supported() ||
+        data == NULL || total == 0u ||
         size < total || total > sizeof(gbl_retro_checkpoint_encode_scratch)) {
         return false;
     }
@@ -1672,7 +1675,8 @@ RETRO_API bool retro_unserialize(const void *data, size_t size)
     size_t index;
     bool presentation_matches;
 
-    if (!gbl_retro_checkpoint_supported() || data == NULL || total == 0u ||
+    if (gbl_retro_in_run || !gbl_retro_checkpoint_supported() ||
+        data == NULL || total == 0u ||
         size != total || total > sizeof(gbl_retro_checkpoint_encode_scratch) ||
         memcmp(bytes, gbl_retro_checkpoint_magic,
                sizeof(gbl_retro_checkpoint_magic)) != 0 ||
