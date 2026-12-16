@@ -589,9 +589,6 @@ static bool dma_valid(const gbl_machine *machine)
         const uint8_t destination_mode =
             (uint8_t)((channel->control >> 5u) & 3u);
         const uint8_t start_mode = (uint8_t)((channel->control >> 12u) & 3u);
-        const uint32_t width = (channel->control & UINT16_C(0x0400)) != 0u
-                                   ? UINT32_C(4)
-                                   : UINT32_C(2);
         const uint32_t source_mask = index == 0u ? UINT32_C(0x07FFFFFF)
                                                  : UINT32_C(0x0FFFFFFF);
         const uint32_t destination_mask = index == 3u
@@ -599,9 +596,6 @@ static bool dma_valid(const gbl_machine *machine)
                                              : UINT32_C(0x07FFFFFF);
         const uint32_t count_mask = index == 3u ? UINT32_C(0x10000)
                                                 : UINT32_C(0x4000);
-        const uint32_t requested = channel->count == 0u
-                                       ? count_mask
-                                       : channel->count;
         const bool enabled =
             (channel->control & UINT16_C(0x8000)) != 0u;
         const bool drq = (channel->control & UINT16_C(0x0800)) != 0u;
@@ -618,7 +612,9 @@ static bool dma_valid(const gbl_machine *machine)
             (index != 3u && (channel->count & UINT16_C(0xC000)) != 0u) ||
             (channel->source_address & ~source_mask) != 0u ||
             (channel->destination_address & ~destination_mask) != 0u ||
-            (enabled && channel->remaining > requested) ||
+            (channel->current_source & ~source_mask) != 0u ||
+            (channel->current_destination & ~destination_mask) != 0u ||
+            channel->remaining > count_mask ||
             (!enabled && (channel->pending || channel->armed ||
                           channel->active || channel->remaining != 0u)) ||
             (channel->startup_complete && !channel->active) ||
@@ -627,9 +623,10 @@ static bool dma_valid(const gbl_machine *machine)
             (channel->pending && channel->remaining == 0u) ||
             (channel->pending && channel->armed) ||
             (channel->armed && (channel->pending || channel->active)) ||
-            (enabled && (channel->current_source & (width - 1u)) != 0u) ||
-            (enabled &&
-             (channel->current_destination & (width - 1u)) != 0u) ||
+            /* Register writes while enabled can change count and width
+             * without changing the already latched transfer. */
+            (enabled && (channel->current_source & UINT32_C(1)) != 0u) ||
+            (enabled && (channel->current_destination & UINT32_C(1)) != 0u) ||
             (channel->trigger_origin == GBL_DMA_TRIGGER_ORIGIN_SOUND_FIFO_A &&
              (index != 1u || start_mode != 3u)) ||
             (channel->trigger_origin == GBL_DMA_TRIGGER_ORIGIN_SOUND_FIFO_B &&
@@ -789,7 +786,9 @@ static bool machine_values_valid(const gbl_machine *machine,
 
 static size_t checkpoint_wire_size(void)
 {
-    gbl_machine zero_state = { 0 };
+    /* Measurement never writes state. Keep a large scratch machine off the
+     * frontend thread's stack, including when called from the encoder. */
+    static gbl_machine zero_state;
     gbl_checkpoint_wire wire = {
         NULL, NULL, SIZE_MAX, 0u, GBL_CHECKPOINT_MEASURE, true
     };
@@ -807,8 +806,8 @@ size_t gbl_machine_checkpoint_size(const gbl_machine *machine)
         machine->rom_length < 0xC0u ||
         machine->rom_length > UINT32_C(0x02000000) ||
         machine->allocator.allocate == NULL ||
-        machine->allocator.release == NULL ||
-        !machine_values_valid(machine, false)) {
+        machine->allocator.release == NULL || machine->hle_service_mask == 0u ||
+        (machine->hle_service_mask & ~GBL_HLE_SERVICE_MASK_ALL) != 0u) {
         return 0u;
     }
     return checkpoint_wire_size();
@@ -822,6 +821,7 @@ bool gbl_machine_checkpoint_encode(const gbl_machine *machine,
     const size_t required = gbl_machine_checkpoint_size(machine);
 
     if (required == 0u || destination == NULL || capacity < required ||
+        !machine_values_valid(machine, false) ||
         spans_overlap(machine, sizeof(*machine), destination, required)) {
         return false;
     }
@@ -888,11 +888,8 @@ bool gbl_machine_checkpoint_publish(gbl_machine *receiving,
     if (receiving == NULL || staging == NULL || receiving == staging ||
         spans_overlap(receiving, sizeof(*receiving), staging,
                       sizeof(*staging)) ||
-        !receiving->initialized || receiving->rom == NULL ||
-        receiving->rom_length < 0xC0u ||
-        receiving->allocator.allocate == NULL ||
-        receiving->allocator.release == NULL ||
-        !machine_values_valid(receiving, false) ||
+        gbl_machine_checkpoint_size(receiving) == 0u ||
+        receiving->hle_service_mask != staging->hle_service_mask ||
         !machine_values_valid(staging, true)) {
         return false;
     }

@@ -108,9 +108,12 @@ static bool install_active_devices(gbl_machine *machine)
                    GBL_BUS_OUTCOME_IO_DMA_SUBSET) ||
         !write_bus(machine, dma_base + 4u, 4u, UINT32_C(0x02000100),
                    GBL_BUS_OUTCOME_IO_DMA_SUBSET) ||
-        !write_bus(machine, dma_base + 8u, 2u, UINT16_C(1),
+        !write_bus(machine, dma_base + 8u, 2u, UINT16_C(2),
                    GBL_BUS_OUTCOME_IO_DMA_SUBSET) ||
         !write_bus(machine, dma_base + 10u, 2u, UINT16_C(0x8000),
+                   GBL_BUS_OUTCOME_IO_DMA_SUBSET) ||
+        /* An enabled channel keeps its original latched count. */
+        !write_bus(machine, dma_base + 8u, 2u, UINT16_C(1),
                    GBL_BUS_OUTCOME_IO_DMA_SUBSET)) {
         (void)fprintf(stderr, "active fixture: DMA setup refused\n");
         return false;
@@ -196,6 +199,8 @@ static int roundtrip(void)
     CHECK(source.cpu.retired_instructions != 0u);
     CHECK(source.ppu.frame_started);
     CHECK(source.dma_channels[0].pending);
+    CHECK(source.dma_channels[0].remaining == 2u);
+    CHECK(source.dma_channels[0].count == 1u);
     CHECK(source.timers[0].enabled);
     CHECK(source.audio.fifo[0].count != 0u);
     CHECK(source.input_event_count == 2u && source.input_event_cursor == 0u);

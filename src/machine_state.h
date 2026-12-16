@@ -3,8 +3,9 @@
 
 #include "gamebloke/gamebloke.h"
 
-/* Private same-build checkpoint codec. The fixed payload excludes host-owned
- * ROM and allocator bindings and may only be published into a loaded machine.
+/* Private same-build checkpoint codec. The fixed payload size is stable for
+ * a loaded HLE profile. Encoding validates live values independently.
+ * The payload excludes ROM and allocator bindings.
  */
 size_t gbl_machine_checkpoint_size(const gbl_machine *machine);
 bool gbl_machine_checkpoint_encode(const gbl_machine *machine,
