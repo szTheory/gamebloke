@@ -182,9 +182,14 @@ replace the owner Deck session.
 
 ## What this evidence establishes
 
-The core metadata declares `libretro_saves = false` and `savestate = false`;
-persistent cartridge saves and save states are unsupported. Phase 24.1's
-scripted dynamic Libretro consumer captured the expected deterministic
+The core metadata declares `savestate = true`, `savestate_features = basic`
+and `libretro_saves = false`. RetroArch owns checkpoint files and slots. A
+checkpoint captures an `agb-hle` session at a frame boundary. To restore it,
+start the exact same core build with the exact same cartridge and profile.
+Checkpoint compatibility across builds and cartridge save files are outside
+this support.
+
+Phase 24.1's scripted dynamic Libretro consumer captured the expected deterministic
 signed-16 stereo software PCM at 32,768 samples per second. That is evidence at
 the Libretro consumer callback boundary, not evidence of RetroArch host audio
 or audible correctness. Phase 25 verified the relocated installed module and

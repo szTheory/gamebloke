@@ -1,7 +1,10 @@
 #include "gamebloke/gamebloke.h"
 #include "audio_internal.h"
+#include "checkpoint_build_identity.h"
 #include "libretro.h"
+#include "machine_state.h"
 #include "progress_observer.h"
+#include "sha256.h"
 #include "stop_record.h"
 
 #include <inttypes.h>
@@ -16,6 +19,68 @@
 #define GBL_RETRO_PROGRESS_REPORT_MAX 32u
 #define GBL_RETRO_PRESSED_START UINT16_C(0x0008)
 
+#ifndef GBL_CHECKPOINT_BUILD_IDENTITY
+#error "Libretro checkpoint support requires the generated full build identity"
+#endif
+
+#define GBL_RETRO_CHECKPOINT_HEADER_BYTES 192u
+#define GBL_RETRO_CHECKPOINT_FOOTER_BYTES 64u
+#define GBL_RETRO_CHECKPOINT_VERSION 1u
+#define GBL_RETRO_CHECKPOINT_ADAPTER_VERSION 1u
+#define GBL_RETRO_CHECKPOINT_ADAPTER_BASE_BYTES 40u
+#define GBL_RETRO_CHECKPOINT_PROGRESS_BYTES 151u
+#define GBL_RETRO_CHECKPOINT_PIXEL_BYTES \
+    (GBL_RETRO_FRAME_PIXELS * sizeof(uint32_t))
+#define GBL_RETRO_CHECKPOINT_AUDIO_BYTES \
+    (4u + GBL_RETRO_AUDIO_QUEUE_FRAMES * 2u * sizeof(int16_t))
+#define GBL_RETRO_CHECKPOINT_ADAPTER_BYTES \
+    (GBL_RETRO_CHECKPOINT_ADAPTER_BASE_BYTES + \
+     GBL_RETRO_CHECKPOINT_PROGRESS_BYTES + \
+     GBL_RETRO_CHECKPOINT_PIXEL_BYTES + GBL_RETRO_CHECKPOINT_AUDIO_BYTES)
+#define GBL_RETRO_CHECKPOINT_MACHINE_OFFSET GBL_RETRO_CHECKPOINT_HEADER_BYTES
+#define GBL_RETRO_CHECKPOINT_ADAPTER_OFFSET(machine_bytes) \
+    (GBL_RETRO_CHECKPOINT_MACHINE_OFFSET + (machine_bytes))
+#define GBL_RETRO_CHECKPOINT_MAX_BYTES \
+    (sizeof(gbl_machine) + GBL_RETRO_CHECKPOINT_HEADER_BYTES + \
+     GBL_RETRO_CHECKPOINT_ADAPTER_BYTES + GBL_RETRO_CHECKPOINT_FOOTER_BYTES)
+
+typedef struct gbl_retro_checkpoint_adapter {
+    uint32_t hle_mask;
+    uint64_t next_deadline;
+    uint64_t run_index;
+    bool have_frame;
+    bool terminal_reported;
+    bool delivery_marker_reported;
+    bool complete_marker_reported;
+    bool audio_overflow_reported;
+    bool audio_invalid_batch_reported;
+    bool audio_capture_failure_reported;
+    bool progress_enabled;
+    bool progress_window_open;
+    bool progress_window_seen;
+    bool progress_start_held;
+    bool progress_stopped;
+    uint32_t progress_reports;
+    gbl_progress_observer progress;
+    uint32_t pixels[GBL_RETRO_FRAME_PIXELS];
+    uint32_t audio_count;
+    int16_t audio[GBL_RETRO_AUDIO_QUEUE_FRAMES * 2u];
+} gbl_retro_checkpoint_adapter;
+
+typedef struct gbl_retro_checkpoint_writer {
+    uint8_t *bytes;
+    size_t capacity;
+    size_t offset;
+    bool valid;
+} gbl_retro_checkpoint_writer;
+
+typedef struct gbl_retro_checkpoint_reader {
+    const uint8_t *bytes;
+    size_t length;
+    size_t offset;
+    bool valid;
+} gbl_retro_checkpoint_reader;
+
 static retro_environment_t gbl_retro_environment;
 static retro_video_refresh_t gbl_retro_video;
 static retro_audio_sample_t gbl_retro_audio_sample;
@@ -29,7 +94,9 @@ static uint64_t gbl_retro_next_deadline;
 static bool gbl_retro_pixel_format_ready;
 static bool gbl_retro_can_dupe;
 static bool gbl_retro_loaded;
+static bool gbl_retro_in_run;
 static bool gbl_retro_have_frame;
+static bool gbl_retro_presentation_ready;
 static bool gbl_retro_terminal_reported;
 static bool gbl_retro_delivery_marker_reported;
 static bool gbl_retro_complete_marker_reported;
@@ -53,6 +120,12 @@ static bool gbl_retro_progress_window_seen;
 static bool gbl_retro_progress_start_held;
 static bool gbl_retro_progress_stopped;
 static unsigned gbl_retro_progress_reports;
+static char gbl_retro_rom_sha256[GBL_SHA256_HEX_CAPACITY];
+static bool gbl_retro_rom_sha256_ready;
+static gbl_machine gbl_retro_checkpoint_machine_staging;
+static gbl_retro_checkpoint_adapter gbl_retro_checkpoint_adapter_staging;
+static uint8_t gbl_retro_checkpoint_encode_scratch[
+    GBL_RETRO_CHECKPOINT_MAX_BYTES];
 
 /* First-stop diagnostics: the stop-kind, mode, time-status, and SWI-decode
  * vocabulary lives in the shared stop headers so the log line and the runner
@@ -558,8 +631,11 @@ static void gbl_retro_machine_destroy(void)
     gbl_retro_next_deadline = (uint64_t)GBL_PPU_VISIBLE_LINES *
                               GBL_PPU_LINE_CYCLES;
     gbl_retro_have_frame = false;
+    gbl_retro_presentation_ready = false;
     gbl_retro_terminal_reported = false;
     gbl_retro_hle_mask = 0u;
+    gbl_retro_rom_sha256_ready = false;
+    memset(gbl_retro_rom_sha256, 0, sizeof(gbl_retro_rom_sha256));
     gbl_retro_run_index = 0u;
     memset(gbl_retro_pixels, 0, sizeof(gbl_retro_pixels));
     gbl_retro_audio_clear(true);
@@ -759,6 +835,7 @@ RETRO_API void retro_reset(void)
         gbl_retro_next_deadline = (uint64_t)GBL_PPU_VISIBLE_LINES *
                                   GBL_PPU_LINE_CYCLES;
         gbl_retro_have_frame = false;
+        gbl_retro_presentation_ready = false;
         gbl_retro_terminal_reported = false;
         memset(gbl_retro_pixels, 0, sizeof(gbl_retro_pixels));
         if (gbl_retro_hle_mask != 0u) {
@@ -793,6 +870,8 @@ RETRO_API void retro_run(void)
     bool copied_complete_frame = false;
     bool named_stop = false;
 
+    if (gbl_retro_in_run) return;
+    gbl_retro_in_run = true;
     if (gbl_retro_input_poll != NULL) gbl_retro_input_poll();
     if (!gbl_retro_loaded || gbl_retro_machine == NULL) {
         if (gbl_retro_video != NULL) {
@@ -800,6 +879,7 @@ RETRO_API void retro_run(void)
                             GBL_PPU_VISIBLE_LINES,
                             (size_t)GBL_PPU_WIDTH * sizeof(uint32_t));
         }
+        gbl_retro_in_run = false;
         return;
     }
     const uint64_t run_start_epoch = gbl_retro_machine->ppu.capture_epoch;
@@ -1005,35 +1085,680 @@ deliver:
     if (gbl_retro_video != NULL) {
         if (gbl_retro_terminal_reported && gbl_retro_have_frame &&
             gbl_retro_can_dupe) {
-            gbl_retro_video(NULL, GBL_PPU_WIDTH, GBL_PPU_VISIBLE_LINES,
-                            (size_t)GBL_PPU_WIDTH * sizeof(uint32_t));
+            if (!gbl_retro_presentation_ready) {
+                gbl_retro_video(gbl_retro_pixels, GBL_PPU_WIDTH,
+                                GBL_PPU_VISIBLE_LINES,
+                                (size_t)GBL_PPU_WIDTH * sizeof(uint32_t));
+                gbl_retro_presentation_ready = true;
+            } else {
+                gbl_retro_video(NULL, GBL_PPU_WIDTH, GBL_PPU_VISIBLE_LINES,
+                                (size_t)GBL_PPU_WIDTH * sizeof(uint32_t));
+            }
             gbl_retro_record_video_delivery(false, true);
         } else {
             gbl_retro_video(gbl_retro_pixels, GBL_PPU_WIDTH,
                             GBL_PPU_VISIBLE_LINES,
                             (size_t)GBL_PPU_WIDTH * sizeof(uint32_t));
             gbl_retro_record_video_delivery(copied_complete_frame, false);
+            if (gbl_retro_have_frame) gbl_retro_presentation_ready = true;
         }
     }
+    gbl_retro_in_run = false;
+}
+
+static const uint8_t gbl_retro_checkpoint_magic[8] = {
+    'G', 'B', 'L', 'C', 'K', 'P', 'T', '1'
+};
+static const uint8_t gbl_retro_checkpoint_profile[16] = {
+    'a', 'g', 'b', '-', 'h', 'l', 'e', '-', 'v', '1', 0, 0, 0, 0, 0, 0
+};
+static const char gbl_retro_checkpoint_build_identity[] =
+    GBL_CHECKPOINT_BUILD_IDENTITY;
+
+static void gbl_retro_checkpoint_put(gbl_retro_checkpoint_writer *writer,
+                                    const void *data, size_t length)
+{
+    if (writer == NULL || !writer->valid ||
+        length > SIZE_MAX - writer->offset ||
+        (writer->bytes != NULL &&
+         (writer->offset > writer->capacity ||
+          length > writer->capacity - writer->offset))) {
+        if (writer != NULL) writer->valid = false;
+        return;
+    }
+    if (writer->bytes != NULL && length != 0u) {
+        if (data == NULL) {
+            writer->valid = false;
+            return;
+        }
+        memcpy(writer->bytes + writer->offset, data, length);
+    }
+    writer->offset += length;
+}
+
+static void gbl_retro_checkpoint_put_u8(gbl_retro_checkpoint_writer *writer,
+                                        uint8_t value)
+{
+    gbl_retro_checkpoint_put(writer, &value, sizeof(value));
+}
+
+static void gbl_retro_checkpoint_put_u16(gbl_retro_checkpoint_writer *writer,
+                                         uint16_t value)
+{
+    const uint8_t bytes[2] = {
+        (uint8_t)value, (uint8_t)(value >> 8u)
+    };
+    gbl_retro_checkpoint_put(writer, bytes, sizeof(bytes));
+}
+
+static void gbl_retro_checkpoint_put_u32(gbl_retro_checkpoint_writer *writer,
+                                         uint32_t value)
+{
+    const uint8_t bytes[4] = {
+        (uint8_t)value, (uint8_t)(value >> 8u),
+        (uint8_t)(value >> 16u), (uint8_t)(value >> 24u)
+    };
+    gbl_retro_checkpoint_put(writer, bytes, sizeof(bytes));
+}
+
+static void gbl_retro_checkpoint_put_u64(gbl_retro_checkpoint_writer *writer,
+                                         uint64_t value)
+{
+    unsigned index;
+    uint8_t bytes[8];
+    for (index = 0u; index < 8u; ++index) {
+        bytes[index] = (uint8_t)(value >> (index * 8u));
+    }
+    gbl_retro_checkpoint_put(writer, bytes, sizeof(bytes));
+}
+
+static void gbl_retro_checkpoint_put_bool(
+    gbl_retro_checkpoint_writer *writer, bool value)
+{
+    gbl_retro_checkpoint_put_u8(writer, value ? 1u : 0u);
+}
+
+static void gbl_retro_checkpoint_get(gbl_retro_checkpoint_reader *reader,
+                                    void *destination, size_t length)
+{
+    if (reader == NULL || !reader->valid || destination == NULL ||
+        reader->offset > reader->length ||
+        length > reader->length - reader->offset) {
+        if (reader != NULL) reader->valid = false;
+        return;
+    }
+    if (length != 0u) {
+        memcpy(destination, reader->bytes + reader->offset, length);
+    }
+    reader->offset += length;
+}
+
+static uint8_t gbl_retro_checkpoint_get_u8(
+    gbl_retro_checkpoint_reader *reader)
+{
+    uint8_t value = 0u;
+    gbl_retro_checkpoint_get(reader, &value, sizeof(value));
+    return value;
+}
+
+static uint16_t gbl_retro_checkpoint_get_u16(
+    gbl_retro_checkpoint_reader *reader)
+{
+    uint8_t bytes[2] = { 0u, 0u };
+    gbl_retro_checkpoint_get(reader, bytes, sizeof(bytes));
+    return (uint16_t)((uint16_t)bytes[0] | ((uint16_t)bytes[1] << 8u));
+}
+
+static uint32_t gbl_retro_checkpoint_get_u32(
+    gbl_retro_checkpoint_reader *reader)
+{
+    uint8_t bytes[4] = { 0u, 0u, 0u, 0u };
+    gbl_retro_checkpoint_get(reader, bytes, sizeof(bytes));
+    return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8u) |
+           ((uint32_t)bytes[2] << 16u) | ((uint32_t)bytes[3] << 24u);
+}
+
+static uint64_t gbl_retro_checkpoint_get_u64(
+    gbl_retro_checkpoint_reader *reader)
+{
+    uint8_t bytes[8] = { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
+    uint64_t value = 0u;
+    unsigned index;
+    gbl_retro_checkpoint_get(reader, bytes, sizeof(bytes));
+    for (index = 0u; index < 8u; ++index) {
+        value |= (uint64_t)bytes[index] << (index * 8u);
+    }
+    return value;
+}
+
+static bool gbl_retro_checkpoint_get_bool(
+    gbl_retro_checkpoint_reader *reader, bool *value_out)
+{
+    const uint8_t value = gbl_retro_checkpoint_get_u8(reader);
+    if (value > 1u) {
+        reader->valid = false;
+        return false;
+    }
+    *value_out = value != 0u;
+    return true;
+}
+
+#define GBL_CHECKPOINT_PUT_PROGRESS_U64(field) \
+    gbl_retro_checkpoint_put_u64(writer, progress->field)
+#define GBL_CHECKPOINT_GET_PROGRESS_U64(field) \
+    progress->field = gbl_retro_checkpoint_get_u64(reader)
+#define GBL_CHECKPOINT_PUT_PROGRESS_BOOL(field) \
+    gbl_retro_checkpoint_put_bool(writer, progress->field)
+#define GBL_CHECKPOINT_GET_PROGRESS_BOOL(field) \
+    (void)gbl_retro_checkpoint_get_bool(reader, &progress->field)
+
+static void gbl_retro_checkpoint_write_progress(
+    gbl_retro_checkpoint_writer *writer,
+    const gbl_progress_observer *progress)
+{
+    GBL_CHECKPOINT_PUT_PROGRESS_U64(anchor_cycle);
+    GBL_CHECKPOINT_PUT_PROGRESS_U64(blank_min_frames);
+    GBL_CHECKPOINT_PUT_PROGRESS_U64(seen_capture_epoch);
+    GBL_CHECKPOINT_PUT_PROGRESS_U64(last_cycle);
+    GBL_CHECKPOINT_PUT_PROGRESS_U64(last_frame_epoch);
+    GBL_CHECKPOINT_PUT_PROGRESS_U64(previous_digest);
+    GBL_CHECKPOINT_PUT_PROGRESS_BOOL(has_previous_digest);
+    GBL_CHECKPOINT_PUT_PROGRESS_U64(anchor_frame_epoch);
+    GBL_CHECKPOINT_PUT_PROGRESS_BOOL(baseline_present);
+    GBL_CHECKPOINT_PUT_PROGRESS_U64(published);
+    GBL_CHECKPOINT_PUT_PROGRESS_U64(unsampled);
+    GBL_CHECKPOINT_PUT_PROGRESS_U64(content_changes);
+    GBL_CHECKPOINT_PUT_PROGRESS_U64(changes_after_onset);
+    GBL_CHECKPOINT_PUT_PROGRESS_U64(blank);
+    GBL_CHECKPOINT_PUT_PROGRESS_BOOL(has_onset);
+    GBL_CHECKPOINT_PUT_PROGRESS_U64(onset_frame_epoch);
+    GBL_CHECKPOINT_PUT_PROGRESS_BOOL(has_change);
+    GBL_CHECKPOINT_PUT_PROGRESS_U64(last_change_frame_epoch);
+    GBL_CHECKPOINT_PUT_PROGRESS_BOOL(has_publication);
+    GBL_CHECKPOINT_PUT_PROGRESS_BOOL(final_uniform);
+    GBL_CHECKPOINT_PUT_PROGRESS_U64(uniform_since_frame_epoch);
+    gbl_retro_checkpoint_put_u32(writer, progress->invalid_reason_mask);
+    GBL_CHECKPOINT_PUT_PROGRESS_BOOL(sustained_reached);
+    GBL_CHECKPOINT_PUT_PROGRESS_U64(sustained_onset_frame_epoch);
+    GBL_CHECKPOINT_PUT_PROGRESS_U64(new_content_after);
+    gbl_retro_checkpoint_put_u32(writer, (uint32_t)progress->reports_due);
+}
+
+static void gbl_retro_checkpoint_read_progress(
+    gbl_retro_checkpoint_reader *reader,
+    gbl_progress_observer *progress)
+{
+    GBL_CHECKPOINT_GET_PROGRESS_U64(anchor_cycle);
+    GBL_CHECKPOINT_GET_PROGRESS_U64(blank_min_frames);
+    GBL_CHECKPOINT_GET_PROGRESS_U64(seen_capture_epoch);
+    GBL_CHECKPOINT_GET_PROGRESS_U64(last_cycle);
+    GBL_CHECKPOINT_GET_PROGRESS_U64(last_frame_epoch);
+    GBL_CHECKPOINT_GET_PROGRESS_U64(previous_digest);
+    GBL_CHECKPOINT_GET_PROGRESS_BOOL(has_previous_digest);
+    GBL_CHECKPOINT_GET_PROGRESS_U64(anchor_frame_epoch);
+    GBL_CHECKPOINT_GET_PROGRESS_BOOL(baseline_present);
+    GBL_CHECKPOINT_GET_PROGRESS_U64(published);
+    GBL_CHECKPOINT_GET_PROGRESS_U64(unsampled);
+    GBL_CHECKPOINT_GET_PROGRESS_U64(content_changes);
+    GBL_CHECKPOINT_GET_PROGRESS_U64(changes_after_onset);
+    GBL_CHECKPOINT_GET_PROGRESS_U64(blank);
+    GBL_CHECKPOINT_GET_PROGRESS_BOOL(has_onset);
+    GBL_CHECKPOINT_GET_PROGRESS_U64(onset_frame_epoch);
+    GBL_CHECKPOINT_GET_PROGRESS_BOOL(has_change);
+    GBL_CHECKPOINT_GET_PROGRESS_U64(last_change_frame_epoch);
+    GBL_CHECKPOINT_GET_PROGRESS_BOOL(has_publication);
+    GBL_CHECKPOINT_GET_PROGRESS_BOOL(final_uniform);
+    GBL_CHECKPOINT_GET_PROGRESS_U64(uniform_since_frame_epoch);
+    progress->invalid_reason_mask = gbl_retro_checkpoint_get_u32(reader);
+    GBL_CHECKPOINT_GET_PROGRESS_BOOL(sustained_reached);
+    GBL_CHECKPOINT_GET_PROGRESS_U64(sustained_onset_frame_epoch);
+    GBL_CHECKPOINT_GET_PROGRESS_U64(new_content_after);
+    progress->reports_due = gbl_retro_checkpoint_get_u32(reader);
+}
+
+#undef GBL_CHECKPOINT_PUT_PROGRESS_U64
+#undef GBL_CHECKPOINT_GET_PROGRESS_U64
+#undef GBL_CHECKPOINT_PUT_PROGRESS_BOOL
+#undef GBL_CHECKPOINT_GET_PROGRESS_BOOL
+
+static bool gbl_retro_checkpoint_snapshot_adapter(
+    gbl_retro_checkpoint_adapter *state)
+{
+    size_t index;
+    if (state == NULL || gbl_retro_audio_queue_read >=
+            (size_t)GBL_RETRO_AUDIO_QUEUE_FRAMES ||
+        gbl_retro_audio_queue_count >
+            (size_t)GBL_RETRO_AUDIO_QUEUE_FRAMES) {
+        return false;
+    }
+    memset(state, 0, sizeof(*state));
+    state->hle_mask = gbl_retro_hle_mask;
+    state->next_deadline = gbl_retro_next_deadline;
+    state->run_index = gbl_retro_run_index;
+    state->have_frame = gbl_retro_have_frame;
+    state->terminal_reported = gbl_retro_terminal_reported;
+    state->delivery_marker_reported = gbl_retro_delivery_marker_reported;
+    state->complete_marker_reported = gbl_retro_complete_marker_reported;
+    state->audio_overflow_reported = gbl_retro_audio_overflow_reported;
+    state->audio_invalid_batch_reported =
+        gbl_retro_audio_invalid_batch_reported;
+    state->audio_capture_failure_reported =
+        gbl_retro_audio_capture_failure_reported;
+    state->progress_enabled = gbl_retro_progress_enabled;
+    state->progress_window_open = gbl_retro_progress_window_open;
+    state->progress_window_seen = gbl_retro_progress_window_seen;
+    state->progress_start_held = gbl_retro_progress_start_held;
+    state->progress_stopped = gbl_retro_progress_stopped;
+    state->progress_reports = (uint32_t)gbl_retro_progress_reports;
+    state->progress = gbl_retro_progress;
+    memcpy(state->pixels, gbl_retro_pixels, sizeof(state->pixels));
+    state->audio_count = (uint32_t)gbl_retro_audio_queue_count;
+    for (index = 0u; index < gbl_retro_audio_queue_count; ++index) {
+        const size_t queue_index =
+            (gbl_retro_audio_queue_read + index) %
+            (size_t)GBL_RETRO_AUDIO_QUEUE_FRAMES;
+        state->audio[index * 2u] = gbl_retro_audio_queue[queue_index * 2u];
+        state->audio[index * 2u + 1u] =
+            gbl_retro_audio_queue[queue_index * 2u + 1u];
+    }
+    return true;
+}
+
+static void gbl_retro_checkpoint_write_adapter(
+    gbl_retro_checkpoint_writer *writer,
+    const gbl_retro_checkpoint_adapter *state)
+{
+    size_t index;
+    gbl_retro_checkpoint_put_u32(writer,
+                                 GBL_RETRO_CHECKPOINT_ADAPTER_VERSION);
+    gbl_retro_checkpoint_put_u32(writer, state->hle_mask);
+    gbl_retro_checkpoint_put_u64(writer, state->next_deadline);
+    gbl_retro_checkpoint_put_u64(writer, state->run_index);
+    gbl_retro_checkpoint_put_bool(writer, state->have_frame);
+    gbl_retro_checkpoint_put_bool(writer, state->terminal_reported);
+    gbl_retro_checkpoint_put_bool(writer, state->delivery_marker_reported);
+    gbl_retro_checkpoint_put_bool(writer, state->complete_marker_reported);
+    gbl_retro_checkpoint_put_bool(writer, state->audio_overflow_reported);
+    gbl_retro_checkpoint_put_bool(writer,
+                                  state->audio_invalid_batch_reported);
+    gbl_retro_checkpoint_put_bool(writer,
+                                  state->audio_capture_failure_reported);
+    gbl_retro_checkpoint_put_bool(writer, state->progress_enabled);
+    gbl_retro_checkpoint_put_bool(writer, state->progress_window_open);
+    gbl_retro_checkpoint_put_bool(writer, state->progress_window_seen);
+    gbl_retro_checkpoint_put_bool(writer, state->progress_start_held);
+    gbl_retro_checkpoint_put_bool(writer, state->progress_stopped);
+    gbl_retro_checkpoint_put_u32(writer, state->progress_reports);
+    gbl_retro_checkpoint_write_progress(writer, &state->progress);
+    for (index = 0u; index < GBL_RETRO_FRAME_PIXELS; ++index) {
+        gbl_retro_checkpoint_put_u32(writer, state->pixels[index]);
+    }
+    gbl_retro_checkpoint_put_u32(writer, state->audio_count);
+    for (index = 0u; index < GBL_RETRO_AUDIO_QUEUE_FRAMES * 2u; ++index) {
+        gbl_retro_checkpoint_put_u16(writer, (uint16_t)state->audio[index]);
+    }
+}
+
+static bool gbl_retro_checkpoint_read_adapter(
+    const uint8_t *bytes, size_t length,
+    gbl_retro_checkpoint_adapter *state)
+{
+    size_t index;
+    gbl_retro_checkpoint_reader reader = { bytes, length, 0u, true };
+    if (bytes == NULL || state == NULL || length !=
+            (size_t)GBL_RETRO_CHECKPOINT_ADAPTER_BYTES) {
+        return false;
+    }
+    memset(state, 0, sizeof(*state));
+    if (gbl_retro_checkpoint_get_u32(&reader) !=
+            GBL_RETRO_CHECKPOINT_ADAPTER_VERSION) return false;
+    state->hle_mask = gbl_retro_checkpoint_get_u32(&reader);
+    state->next_deadline = gbl_retro_checkpoint_get_u64(&reader);
+    state->run_index = gbl_retro_checkpoint_get_u64(&reader);
+    (void)gbl_retro_checkpoint_get_bool(&reader, &state->have_frame);
+    (void)gbl_retro_checkpoint_get_bool(&reader, &state->terminal_reported);
+    (void)gbl_retro_checkpoint_get_bool(&reader,
+                                        &state->delivery_marker_reported);
+    (void)gbl_retro_checkpoint_get_bool(&reader,
+                                        &state->complete_marker_reported);
+    (void)gbl_retro_checkpoint_get_bool(&reader,
+                                        &state->audio_overflow_reported);
+    (void)gbl_retro_checkpoint_get_bool(&reader,
+                                        &state->audio_invalid_batch_reported);
+    (void)gbl_retro_checkpoint_get_bool(&reader,
+                                        &state->audio_capture_failure_reported);
+    (void)gbl_retro_checkpoint_get_bool(&reader, &state->progress_enabled);
+    (void)gbl_retro_checkpoint_get_bool(&reader,
+                                        &state->progress_window_open);
+    (void)gbl_retro_checkpoint_get_bool(&reader,
+                                        &state->progress_window_seen);
+    (void)gbl_retro_checkpoint_get_bool(&reader,
+                                        &state->progress_start_held);
+    (void)gbl_retro_checkpoint_get_bool(&reader, &state->progress_stopped);
+    state->progress_reports = gbl_retro_checkpoint_get_u32(&reader);
+    gbl_retro_checkpoint_read_progress(&reader, &state->progress);
+    for (index = 0u; index < GBL_RETRO_FRAME_PIXELS; ++index) {
+        state->pixels[index] = gbl_retro_checkpoint_get_u32(&reader);
+    }
+    state->audio_count = gbl_retro_checkpoint_get_u32(&reader);
+    for (index = 0u; index < GBL_RETRO_AUDIO_QUEUE_FRAMES * 2u; ++index) {
+        const uint16_t encoded = gbl_retro_checkpoint_get_u16(&reader);
+        const int32_t decoded = encoded <= (uint16_t)INT16_MAX
+            ? (int32_t)encoded : (int32_t)encoded - INT32_C(65536);
+        state->audio[index] = (int16_t)decoded;
+    }
+    return reader.valid && reader.offset == reader.length;
+}
+
+static bool gbl_retro_checkpoint_deadline_valid(uint64_t deadline,
+                                                uint64_t machine_cycle,
+                                                bool terminal)
+{
+    const uint64_t first_deadline =
+        (uint64_t)GBL_PPU_VISIBLE_LINES * GBL_PPU_LINE_CYCLES;
+    const uint64_t frame_cycles = GBL_PPU_FRAME_CYCLES;
+
+    if (deadline < first_deadline ||
+        (deadline - first_deadline) % frame_cycles != 0u) {
+        return false;
+    }
+    if (deadline >= machine_cycle) {
+        return deadline - machine_cycle <= frame_cycles;
+    }
+    /* retro_run can leave an aligned expired deadline only when advancing it
+     * would overflow the absolute cycle range; that path marks the session
+     * terminal before returning to the frontend. */
+    return terminal && deadline > UINT64_MAX - frame_cycles &&
+           machine_cycle - deadline <= frame_cycles;
+}
+
+static bool gbl_retro_checkpoint_adapter_valid(
+    const gbl_retro_checkpoint_adapter *state,
+    const gbl_machine *machine)
+{
+    const gbl_progress_observer *progress;
+    size_t index;
+    if (state == NULL || machine == NULL ||
+        state->hle_mask != GBL_HLE_SERVICE_MASK_ALL ||
+        machine->hle_service_mask != GBL_HLE_SERVICE_MASK_ALL ||
+        state->audio_count > GBL_RETRO_AUDIO_QUEUE_FRAMES ||
+        !gbl_retro_checkpoint_deadline_valid(
+            state->next_deadline, machine->master_cycles,
+            state->terminal_reported) ||
+        state->progress_reports > GBL_RETRO_PROGRESS_REPORT_MAX ||
+        (state->progress_window_open &&
+         (!state->progress_enabled || !state->progress_window_seen)) ||
+        (state->progress_stopped && state->progress_window_open)) {
+        return false;
+    }
+    progress = &state->progress;
+    if (progress->blank_min_frames != GBL_PROGRESS_BLANK_FRAMES_DEFAULT ||
+        progress->anchor_cycle > machine->master_cycles ||
+        progress->last_cycle > machine->master_cycles ||
+        progress->seen_capture_epoch > machine->ppu.capture_epoch ||
+        progress->last_frame_epoch > machine->ppu.capture_epoch ||
+        progress->anchor_frame_epoch > machine->ppu.capture_epoch ||
+        progress->reports_due > 2u ||
+        progress->content_changes > progress->published ||
+        progress->changes_after_onset > progress->content_changes ||
+        progress->blank > progress->published ||
+        progress->new_content_after > progress->content_changes ||
+        (progress->has_onset &&
+         progress->onset_frame_epoch > machine->ppu.capture_epoch) ||
+        (progress->has_change &&
+         progress->last_change_frame_epoch > machine->ppu.capture_epoch) ||
+        (progress->has_publication && progress->final_uniform &&
+         progress->uniform_since_frame_epoch > machine->ppu.capture_epoch) ||
+        (progress->sustained_reached &&
+         progress->sustained_onset_frame_epoch > machine->ppu.capture_epoch)) {
+        return false;
+    }
+    for (index = (size_t)state->audio_count * 2u;
+         index < GBL_RETRO_AUDIO_QUEUE_FRAMES * 2u; ++index) {
+        if (state->audio[index] != 0) return false;
+    }
+    if (!state->progress_enabled &&
+        (state->progress_window_open || state->progress_window_seen ||
+         state->progress_start_held || state->progress_stopped ||
+         state->progress_reports != 0u)) {
+        return false;
+    }
+    return true;
+}
+
+static bool gbl_retro_checkpoint_is_lower_hex(const char *text)
+{
+    size_t index;
+    if (text == NULL || strlen(text) != 64u) return false;
+    for (index = 0u; index < 64u; ++index) {
+        if (!((text[index] >= '0' && text[index] <= '9') ||
+              (text[index] >= 'a' && text[index] <= 'f'))) return false;
+    }
+    return true;
+}
+
+static bool gbl_retro_checkpoint_supported(void)
+{
+    return !gbl_retro_in_run && gbl_retro_loaded &&
+        gbl_retro_machine != NULL &&
+        gbl_retro_hle_mask == GBL_HLE_SERVICE_MASK_ALL &&
+        gbl_retro_machine->hle_service_mask == GBL_HLE_SERVICE_MASK_ALL &&
+        gbl_retro_rom_sha256_ready &&
+        gbl_retro_checkpoint_is_lower_hex(
+            gbl_retro_checkpoint_build_identity) &&
+        gbl_retro_checkpoint_is_lower_hex(gbl_retro_rom_sha256);
+}
+
+static size_t gbl_retro_checkpoint_size_for_machine(size_t machine_bytes)
+{
+    if (machine_bytes == 0u || machine_bytes > UINT32_MAX ||
+        GBL_RETRO_CHECKPOINT_ADAPTER_BYTES > UINT32_MAX ||
+        machine_bytes > SIZE_MAX - GBL_RETRO_CHECKPOINT_HEADER_BYTES -
+                        GBL_RETRO_CHECKPOINT_ADAPTER_BYTES -
+                        GBL_RETRO_CHECKPOINT_FOOTER_BYTES) {
+        return 0u;
+    }
+    return (size_t)GBL_RETRO_CHECKPOINT_HEADER_BYTES + machine_bytes +
+           (size_t)GBL_RETRO_CHECKPOINT_ADAPTER_BYTES +
+           (size_t)GBL_RETRO_CHECKPOINT_FOOTER_BYTES;
 }
 
 RETRO_API size_t retro_serialize_size(void)
 {
-    return 0u;
+    size_t machine_bytes;
+    if (!gbl_retro_checkpoint_supported()) return 0u;
+    machine_bytes = gbl_machine_checkpoint_size(gbl_retro_machine);
+    return gbl_retro_checkpoint_size_for_machine(machine_bytes);
 }
 
 RETRO_API bool retro_serialize(void *data, size_t size)
 {
-    (void)data;
-    (void)size;
-    return false;
+    const size_t machine_bytes = gbl_retro_machine != NULL
+        ? gbl_machine_checkpoint_size(gbl_retro_machine) : 0u;
+    const size_t total = gbl_retro_checkpoint_size_for_machine(machine_bytes);
+    const size_t adapter_offset = GBL_RETRO_CHECKPOINT_ADAPTER_OFFSET(
+        machine_bytes);
+    const size_t footer_offset = total >= GBL_RETRO_CHECKPOINT_FOOTER_BYTES
+        ? total - GBL_RETRO_CHECKPOINT_FOOTER_BYTES : 0u;
+    gbl_retro_checkpoint_writer writer;
+    char digest[GBL_SHA256_HEX_CAPACITY];
+    uint8_t *bytes = gbl_retro_checkpoint_encode_scratch;
+
+    if (!gbl_retro_checkpoint_supported() || data == NULL || total == 0u ||
+        size < total || total > sizeof(gbl_retro_checkpoint_encode_scratch)) {
+        return false;
+    }
+    if (!gbl_retro_checkpoint_snapshot_adapter(
+            &gbl_retro_checkpoint_adapter_staging)) return false;
+    memset(bytes, 0, total);
+    memcpy(bytes, gbl_retro_checkpoint_magic,
+           sizeof(gbl_retro_checkpoint_magic));
+    bytes[8] = (uint8_t)GBL_RETRO_CHECKPOINT_VERSION;
+    bytes[9] = 0u;
+    bytes[10] = 0u;
+    bytes[11] = 0u;
+    bytes[12] = (uint8_t)GBL_RETRO_CHECKPOINT_HEADER_BYTES;
+    bytes[13] = 0u;
+    bytes[14] = 0u;
+    bytes[15] = 0u;
+    {
+        unsigned index;
+        const uint64_t wire_total = (uint64_t)total;
+        for (index = 0u; index < 8u; ++index) {
+            bytes[16u + index] = (uint8_t)(wire_total >> (index * 8u));
+        }
+    }
+    memcpy(bytes + 24u, gbl_retro_checkpoint_build_identity, 64u);
+    memcpy(bytes + 88u, gbl_retro_rom_sha256, 64u);
+    memcpy(bytes + 152u, gbl_retro_checkpoint_profile,
+           sizeof(gbl_retro_checkpoint_profile));
+    bytes[168] = (uint8_t)machine_bytes;
+    bytes[169] = (uint8_t)(machine_bytes >> 8u);
+    bytes[170] = (uint8_t)(machine_bytes >> 16u);
+    bytes[171] = (uint8_t)(machine_bytes >> 24u);
+    bytes[172] = (uint8_t)GBL_RETRO_CHECKPOINT_ADAPTER_BYTES;
+    bytes[173] = (uint8_t)(GBL_RETRO_CHECKPOINT_ADAPTER_BYTES >> 8u);
+    bytes[174] = (uint8_t)(GBL_RETRO_CHECKPOINT_ADAPTER_BYTES >> 16u);
+    bytes[175] = (uint8_t)(GBL_RETRO_CHECKPOINT_ADAPTER_BYTES >> 24u);
+    if (!gbl_machine_checkpoint_encode(gbl_retro_machine,
+            bytes + GBL_RETRO_CHECKPOINT_MACHINE_OFFSET, machine_bytes)) {
+        return false;
+    }
+    writer.bytes = bytes + adapter_offset;
+    writer.capacity = (size_t)GBL_RETRO_CHECKPOINT_ADAPTER_BYTES;
+    writer.offset = 0u;
+    writer.valid = true;
+    gbl_retro_checkpoint_write_adapter(
+        &writer, &gbl_retro_checkpoint_adapter_staging);
+    if (!writer.valid || writer.offset != writer.capacity ||
+        !gbl_sha256_span(bytes, footer_offset, digest)) {
+        return false;
+    }
+    memcpy(bytes + footer_offset, digest, GBL_RETRO_CHECKPOINT_FOOTER_BYTES);
+    memcpy(data, bytes, total);
+    return true;
+}
+
+static uint32_t gbl_retro_checkpoint_header_u32(const uint8_t *bytes,
+                                                size_t offset)
+{
+    return (uint32_t)bytes[offset] | ((uint32_t)bytes[offset + 1u] << 8u) |
+           ((uint32_t)bytes[offset + 2u] << 16u) |
+           ((uint32_t)bytes[offset + 3u] << 24u);
+}
+
+static uint64_t gbl_retro_checkpoint_header_u64(const uint8_t *bytes,
+                                                size_t offset)
+{
+    uint64_t value = 0u;
+    unsigned index;
+    for (index = 0u; index < 8u; ++index) {
+        value |= (uint64_t)bytes[offset + index] << (index * 8u);
+    }
+    return value;
 }
 
 RETRO_API bool retro_unserialize(const void *data, size_t size)
 {
-    (void)data;
-    (void)size;
-    return false;
+    const uint8_t *bytes = data;
+    const size_t machine_bytes = gbl_retro_machine != NULL
+        ? gbl_machine_checkpoint_size(gbl_retro_machine) : 0u;
+    const size_t total = gbl_retro_checkpoint_size_for_machine(machine_bytes);
+    const size_t adapter_offset = GBL_RETRO_CHECKPOINT_ADAPTER_OFFSET(
+        machine_bytes);
+    const size_t footer_offset = total >= GBL_RETRO_CHECKPOINT_FOOTER_BYTES
+        ? total - GBL_RETRO_CHECKPOINT_FOOTER_BYTES : 0u;
+    char digest[GBL_SHA256_HEX_CAPACITY];
+    size_t index;
+    bool presentation_matches;
+
+    if (!gbl_retro_checkpoint_supported() || data == NULL || total == 0u ||
+        size != total || total > sizeof(gbl_retro_checkpoint_encode_scratch) ||
+        memcmp(bytes, gbl_retro_checkpoint_magic,
+               sizeof(gbl_retro_checkpoint_magic)) != 0 ||
+        gbl_retro_checkpoint_header_u32(bytes, 8u) !=
+            GBL_RETRO_CHECKPOINT_VERSION ||
+        gbl_retro_checkpoint_header_u32(bytes, 12u) !=
+            GBL_RETRO_CHECKPOINT_HEADER_BYTES ||
+        gbl_retro_checkpoint_header_u64(bytes, 16u) != (uint64_t)total ||
+        memcmp(bytes + 24u, gbl_retro_checkpoint_build_identity, 64u) != 0 ||
+        memcmp(bytes + 88u, gbl_retro_rom_sha256, 64u) != 0 ||
+        memcmp(bytes + 152u, gbl_retro_checkpoint_profile,
+               sizeof(gbl_retro_checkpoint_profile)) != 0 ||
+        gbl_retro_checkpoint_header_u32(bytes, 168u) != machine_bytes ||
+        gbl_retro_checkpoint_header_u32(bytes, 172u) !=
+            GBL_RETRO_CHECKPOINT_ADAPTER_BYTES) {
+        return false;
+    }
+    for (index = 176u; index < GBL_RETRO_CHECKPOINT_HEADER_BYTES; ++index) {
+        if (bytes[index] != 0u) return false;
+    }
+    if (!gbl_sha256_span(bytes, footer_offset, digest) ||
+        memcmp(bytes + footer_offset, digest,
+               GBL_RETRO_CHECKPOINT_FOOTER_BYTES) != 0 ||
+        !gbl_machine_checkpoint_decode(
+            bytes + GBL_RETRO_CHECKPOINT_MACHINE_OFFSET, machine_bytes,
+            &gbl_retro_checkpoint_machine_staging) ||
+        !gbl_retro_checkpoint_read_adapter(
+            bytes + adapter_offset,
+            (size_t)GBL_RETRO_CHECKPOINT_ADAPTER_BYTES,
+            &gbl_retro_checkpoint_adapter_staging) ||
+        !gbl_retro_checkpoint_adapter_valid(
+            &gbl_retro_checkpoint_adapter_staging,
+            &gbl_retro_checkpoint_machine_staging)) {
+        return false;
+    }
+    presentation_matches = gbl_retro_presentation_ready &&
+        gbl_retro_have_frame &&
+        gbl_retro_checkpoint_adapter_staging.have_frame &&
+        memcmp(gbl_retro_pixels,
+               gbl_retro_checkpoint_adapter_staging.pixels,
+               sizeof(gbl_retro_pixels)) == 0;
+    if (!gbl_machine_checkpoint_publish(gbl_retro_machine,
+            &gbl_retro_checkpoint_machine_staging)) return false;
+
+    gbl_retro_hle_mask = gbl_retro_checkpoint_adapter_staging.hle_mask;
+    gbl_retro_next_deadline =
+        gbl_retro_checkpoint_adapter_staging.next_deadline;
+    gbl_retro_run_index = gbl_retro_checkpoint_adapter_staging.run_index;
+    gbl_retro_have_frame =
+        gbl_retro_checkpoint_adapter_staging.have_frame;
+    gbl_retro_terminal_reported =
+        gbl_retro_checkpoint_adapter_staging.terminal_reported;
+    gbl_retro_delivery_marker_reported =
+        gbl_retro_checkpoint_adapter_staging.delivery_marker_reported;
+    gbl_retro_complete_marker_reported =
+        gbl_retro_checkpoint_adapter_staging.complete_marker_reported;
+    gbl_retro_audio_overflow_reported =
+        gbl_retro_checkpoint_adapter_staging.audio_overflow_reported;
+    gbl_retro_audio_invalid_batch_reported =
+        gbl_retro_checkpoint_adapter_staging.audio_invalid_batch_reported;
+    gbl_retro_audio_capture_failure_reported =
+        gbl_retro_checkpoint_adapter_staging.audio_capture_failure_reported;
+    gbl_retro_progress_enabled =
+        gbl_retro_checkpoint_adapter_staging.progress_enabled;
+    gbl_retro_progress_window_open =
+        gbl_retro_checkpoint_adapter_staging.progress_window_open;
+    gbl_retro_progress_window_seen =
+        gbl_retro_checkpoint_adapter_staging.progress_window_seen;
+    gbl_retro_progress_start_held =
+        gbl_retro_checkpoint_adapter_staging.progress_start_held;
+    gbl_retro_progress_stopped =
+        gbl_retro_checkpoint_adapter_staging.progress_stopped;
+    gbl_retro_progress_reports =
+        gbl_retro_checkpoint_adapter_staging.progress_reports;
+    gbl_retro_progress = gbl_retro_checkpoint_adapter_staging.progress;
+    memcpy(gbl_retro_pixels,
+           gbl_retro_checkpoint_adapter_staging.pixels,
+           sizeof(gbl_retro_pixels));
+    gbl_retro_audio_queue_read = 0u;
+    gbl_retro_audio_queue_count =
+        gbl_retro_checkpoint_adapter_staging.audio_count;
+    memcpy(gbl_retro_audio_queue,
+           gbl_retro_checkpoint_adapter_staging.audio,
+           sizeof(gbl_retro_audio_queue));
+    gbl_retro_presentation_ready = presentation_matches;
+    return true;
 }
 
 RETRO_API void retro_cheat_reset(void)
@@ -1050,9 +1775,13 @@ RETRO_API void retro_cheat_set(unsigned index, bool enabled, const char *code)
 RETRO_API bool retro_load_game(const struct retro_game_info *game)
 {
     gbl_load_result load;
+    const char *checkpoint_status =
+        "checkpoints are unavailable for this profile";
 
     gbl_retro_delivery_marker_reported = false;
     gbl_retro_complete_marker_reported = false;
+    gbl_retro_rom_sha256_ready = false;
+    memset(gbl_retro_rom_sha256, 0, sizeof(gbl_retro_rom_sha256));
     gbl_retro_audio_clear(false);
     gbl_retro_progress_clear();
 
@@ -1096,6 +1825,21 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
             return false;
         }
         gbl_retro_hle_mask = hle_mask;
+        if (hle_mask == GBL_HLE_SERVICE_MASK_ALL) {
+            if (gbl_retro_machine->rom == NULL ||
+                gbl_retro_machine->rom_length != game->size ||
+                !gbl_sha256_span(gbl_retro_machine->rom,
+                                 gbl_retro_machine->rom_length,
+                                 gbl_retro_rom_sha256)) {
+                gbl_retro_message(RETRO_LOG_ERROR,
+                    "Gamebloke refused load: cartridge identity could not be prepared.");
+                gbl_retro_machine_destroy();
+                return false;
+            }
+            gbl_retro_rom_sha256_ready = true;
+            checkpoint_status =
+                "same-build agb-hle checkpoints are supported";
+        }
         gbl_retro_progress_enabled = gbl_retro_progress_option();
         gbl_retro_message(RETRO_LOG_DEBUG,
             "Gamebloke marker hle-option value=%s mask=0x%08" PRIx32
@@ -1107,12 +1851,13 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     gbl_retro_next_deadline = (uint64_t)GBL_PPU_VISIBLE_LINES *
                               GBL_PPU_LINE_CYCLES;
     gbl_retro_have_frame = false;
+    gbl_retro_presentation_ready = false;
     gbl_retro_terminal_reported = false;
     gbl_retro_audio_clear(true);
     memset(gbl_retro_pixels, 0, sizeof(gbl_retro_pixels));
     gbl_retro_message(RETRO_LOG_INFO,
-        "Gamebloke local BIOS-free .gba content loaded (%zu bytes); audio output is available, saves and serialization are unsupported.",
-        game->size);
+        "Gamebloke local BIOS-free .gba content loaded (%zu bytes); audio output is available, %s, cartridge saves are unsupported.",
+        game->size, checkpoint_status);
     return true;
 }
 

@@ -145,10 +145,12 @@ message(STATUS
 file(READ "${GBL_SOURCE_DIR}/adapters/libretro/gamebloke_libretro.info"
   libretro_core_info)
 foreach(core_claim IN ITEMS
-    "savestate = \"false\""
+    "savestate = \"true\""
+    "savestate_features = \"basic\""
     "libretro_saves = \"false\""
     "deterministic software audio output"
-    "Persistent cartridge saves and save states are not supported.")
+    "Basic agb-hle checkpoints require the same core build and exact cartridge."
+    "Persistent cartridge saves are unsupported.")
   string(FIND "${libretro_core_info}" "${core_claim}" core_claim_position)
   if(core_claim_position EQUAL -1)
     message(FATAL_ERROR

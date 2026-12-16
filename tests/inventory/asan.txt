@@ -40,6 +40,10 @@ bus.video bus,core,unit
 bus.waitcnt.boundary bus,core,unit
 bus.waitcnt.matrix bus,core,unit
 bus.waitcnt.registers bus,core,unit
+checkpoint.libretro.contract core,integration,libretro
+checkpoint.libretro.refusals control,core,libretro
+checkpoint.machine.refusals control,core,machine
+checkpoint.machine.roundtrip core,machine,unit
 core.nc.comment control,core
 core.nc.computed control,core
 core.nc.continuation control,core
@@ -935,8 +939,6 @@ loader.nc.refusal_state control,core,loader
 loader.pos.clean core,loader,positive
 loader.transaction core,loader,unit
 logo_digest.authority_cases control,loader
-checkpoint.machine.refusals control,core,machine
-checkpoint.machine.roundtrip core,machine,unit
 machine.state core,machine,unit
 phase10.policy gate,ppu,profile,time
 phase10.policy.control control,ppu,profile,time

@@ -35,7 +35,9 @@ BIOS-free `.gba` content, but it is not yet a compatibility or accuracy claim.
 ## Known limitations
 
 - No Nintendo BIOS is included or required; the core runs BIOS-free content.
-- No cartridge save/backup media, no save states, and no serialization.
+- Libretro checkpoints for `agb-hle` at frame boundaries with the same core
+  build and exact cartridge. The frontend owns checkpoint files.
+- Cartridge save and backup media are unsupported.
 - The `agb-hle` path implements a bounded, specification-based service batch
   (`CpuSet`, `CpuFastSet`, `Halt`, `IntrWait`, `VBlankIntrWait`, an IRQ
   trampoline, `Div`, and `Sqrt`). It is experimental and not BIOS-equivalent.

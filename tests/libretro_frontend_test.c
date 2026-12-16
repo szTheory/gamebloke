@@ -2,9 +2,7 @@
 #define _DARWIN_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "libretro.h"
-#if defined(GBL_LIBRETRO_AUDIO_EXPECTED_SHA256)
 #include "sha256.h"
-#endif
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -192,9 +190,8 @@ static void test_log(enum retro_log_level level, const char *format, ...)
         ++audio_overflow_notices;
     }
     if (level == RETRO_LOG_INFO &&
-        strstr(message,
-               "audio output is available, saves and serialization are unsupported") !=
-            NULL) {
+        strstr(message, "audio output is available") != NULL &&
+        strstr(message, "cartridge saves are unsupported") != NULL) {
         ++audio_load_notices;
     }
     if (level == RETRO_LOG_ERROR) {
@@ -1795,6 +1792,208 @@ static bool run_stop_message(core_api *api, const char *directory)
     return true;
 }
 
+static const core_api *checkpoint_callback_api;
+static uint8_t *checkpoint_callback_output;
+static const uint8_t *checkpoint_callback_input;
+static size_t checkpoint_callback_size;
+static bool checkpoint_callback_refused;
+
+static void checkpoint_poll(void)
+{
+    test_input_poll();
+    checkpoint_callback_refused =
+        !checkpoint_callback_api->serialize(checkpoint_callback_output,
+                                            checkpoint_callback_size) &&
+        !checkpoint_callback_api->unserialize(checkpoint_callback_input,
+                                              checkpoint_callback_size);
+}
+
+static bool checkpoint_mutations(const core_api *api, const uint8_t *baseline,
+                                 uint8_t *mutation, uint8_t *observed,
+                                 size_t size, const void *ram)
+{
+    /* The v1 envelope uses a 192-byte header and a 64-byte ASCII SHA-256
+     * footer. The first machine enum is the power state at payload + 16. */
+    const size_t header_size = 192u;
+    const size_t footer_size = 64u;
+    char digest[GBL_SHA256_HEX_CAPACITY];
+    const size_t callback_count = frontend.frames;
+    const size_t audio_callback_count = audio_output.batch_calls;
+
+    if (size <= header_size + footer_size + 25u) return false;
+    memcpy(mutation, baseline, size);
+    mutation[size] = 0u;
+    if (api->unserialize(NULL, size) ||
+        api->unserialize(baseline, size - 1u) ||
+        api->unserialize(mutation, size + 1u)) {
+        return false;
+    }
+    const size_t machine_size = (size_t)baseline[168u] |
+        ((size_t)baseline[169u] << 8u) | ((size_t)baseline[170u] << 16u) |
+        ((size_t)baseline[171u] << 24u);
+    if (machine_size > size - header_size - footer_size - 25u) return false;
+    const size_t adapter_offset = header_size + machine_size;
+    /* Keep independently targeted version, build, ROM, profile, reserved
+     * bytes, and digest controls. Recompute the digest for semantic mutations
+     * of the machine power enum and the adapter's have-frame flag. */
+    const size_t offsets[] = { 0u, 8u, 16u, 24u, 88u, 152u, 176u, size - 1u,
+                               header_size + 16u, adapter_offset + 24u };
+    for (size_t index = 0; index < sizeof offsets / sizeof offsets[0]; ++index) {
+        const size_t offset = offsets[index];
+        memcpy(mutation, baseline, size);
+        mutation[offset] ^= UINT8_C(0x80);
+        if (offset < size - footer_size) {
+            if (!gbl_sha256_span(mutation, size - footer_size, digest)) {
+                return false;
+            }
+            memcpy(mutation + size - footer_size, digest, footer_size);
+        }
+        if (api->unserialize(mutation, size) ||
+            api->get_memory_data(RETRO_MEMORY_SYSTEM_RAM) != ram ||
+            frontend.frames != callback_count ||
+            audio_output.batch_calls != audio_callback_count ||
+            !api->serialize(observed, size) ||
+            memcmp(observed, baseline, size) != 0) {
+            fprintf(stderr, "libretro-test: checkpoint refusal control failed at byte %zu\n",
+                    offset);
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool exercise_checkpoint_callbacks(const core_api *api,
+                                          const struct retro_game_info *game,
+                                          bool refusals)
+{
+    bool okay = false;
+    const char *step = "initial load";
+    uint8_t *baseline = NULL;
+    uint8_t *observed = NULL;
+    uint8_t *reference = NULL;
+    uint8_t *content_twin = NULL;
+    int16_t *reference_samples = NULL;
+    struct retro_game_info different = *game;
+    const void *ram;
+    size_t size;
+    size_t audio_frames;
+    size_t offered_frames;
+    uint64_t frame_digest;
+
+    api->set_audio_sample_batch(test_audio_batch);
+    can_dupe_answer = CAN_DUPE_TRUE;
+    api->set_environment(test_environment);
+    if (api->serialize_size() != 0u || !api->load_game(game)) goto done;
+    size = api->serialize_size();
+    if (size == 0u || size > 1024u * 1024u) goto done;
+    baseline = malloc(size);
+    observed = malloc(size + 1u);
+    reference = malloc(size);
+    if (baseline == NULL || observed == NULL || reference == NULL) goto done;
+    step = "initial video, audio and memory observations";
+    audio_batch_mode = AUDIO_BATCH_ZERO;
+    for (unsigned run = 0u; run < 8u; ++run) api->run();
+    ram = api->get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
+    observed[0] = UINT8_C(0xBD);
+    observed[size] = UINT8_C(0xDA);
+    if (ram == NULL || frontend.nonzero_pixels == 0u ||
+        audio_output.offered_frames == 0u ||
+        api->get_memory_size(RETRO_MEMORY_SAVE_RAM) != 0u ||
+        api->get_memory_data(RETRO_MEMORY_SAVE_RAM) != NULL) {
+        fprintf(stderr, "libretro-test: frame pixels=%u audio offered=%zu RAM exposed=%u\n",
+                frontend.nonzero_pixels, audio_output.offered_frames,
+                ram != NULL ? 1u : 0u);
+        goto done;
+    }
+    step = "serialization capacity and short buffers";
+    if (api->serialize_size() != size || api->serialize(NULL, size) ||
+        api->serialize(observed, size - 1u) || observed[0] != UINT8_C(0xBD)) {
+        goto done;
+    }
+    step = "valid serialization";
+    if (!api->serialize(baseline, size)) goto done;
+    step = "larger caller output allocation";
+    if (!api->serialize(observed, size + 1u) ||
+        observed[size] != UINT8_C(0xDA) ||
+        memcmp(baseline, observed, size) != 0) goto done;
+
+    step = "reentrant callback refusal";
+    checkpoint_callback_api = api;
+    checkpoint_callback_output = observed;
+    checkpoint_callback_input = baseline;
+    checkpoint_callback_size = size;
+    checkpoint_callback_refused = false;
+    observed[0] = UINT8_C(0xBD);
+    api->set_input_poll(checkpoint_poll);
+    api->run();
+    api->set_input_poll(test_input_poll);
+    if (!checkpoint_callback_refused || observed[0] != UINT8_C(0xBD) ||
+        !api->serialize(observed, size) ||
+        memcmp(baseline, observed, size) == 0 ||
+        !api->unserialize(baseline, size) ||
+        api->get_memory_data(RETRO_MEMORY_SYSTEM_RAM) != ram) goto done;
+
+    step = "reference continuation and refusal postconditions";
+    audio_batch_mode = AUDIO_BATCH_FULL;
+    audio_test_reset();
+    api->run();
+    frame_digest = frontend.frame_digest;
+    audio_frames = audio_output.frames;
+    offered_frames = audio_output.offered_frames;
+    reference_samples = malloc(audio_frames * 2u * sizeof(*reference_samples));
+    if (audio_frames == 0u || reference_samples == NULL ||
+        !api->serialize(reference, size) ||
+        !api->unserialize(baseline, size)) goto done;
+    memcpy(reference_samples, audio_output.samples,
+           audio_frames * 2u * sizeof(*reference_samples));
+    if (refusals) {
+        uint8_t *mutation = malloc(size + 1u);
+        const bool safely_refused = mutation != NULL &&
+            checkpoint_mutations(api, baseline, mutation, observed, size, ram);
+        free(mutation);
+        if (!safely_refused) goto done;
+    }
+    audio_test_reset();
+    api->run();
+    if (frontend.frame_digest != frame_digest ||
+        audio_output.frames != audio_frames ||
+        audio_output.offered_frames != offered_frames ||
+        memcmp(audio_output.samples, reference_samples,
+               audio_frames * 2u * sizeof(*reference_samples)) != 0 ||
+        !api->serialize(observed, size) ||
+        memcmp(observed, reference, size) != 0) goto done;
+
+    step = "profile and exact content identity";
+    if (refusals) {
+        content_twin = malloc(game->size);
+        if (content_twin == NULL || game->size <= 0xC0u) goto done;
+        memcpy(content_twin, game->data, game->size);
+        content_twin[game->size - 1u] ^= UINT8_C(1);
+        different.data = content_twin;
+        api->unload_game();
+        if (!api->load_game(&different) || api->serialize_size() != size ||
+            api->unserialize(baseline, size)) goto done;
+    }
+    api->unload_game();
+    stop_record_no_hle = true;
+    if (!api->load_game(game) || api->serialize_size() != 0u ||
+        api->serialize(observed, size) ||
+        api->unserialize(baseline, size)) goto done;
+    okay = true;
+done:
+    api->unload_game();
+    stop_record_no_hle = false;
+    free(reference_samples);
+    free(content_twin);
+    free(reference);
+    free(observed);
+    free(baseline);
+    if (!okay) {
+        fprintf(stderr, "libretro-test: checkpoint failed at %s\n", step);
+    }
+    return okay;
+}
+
 static int run_tracer(const char *module_path, const char *content_path,
                       const char *mode)
 {
@@ -1881,6 +2080,14 @@ static int run_tracer(const char *module_path, const char *content_path,
     game.data = content;
     game.size = content_size;
     api.init();
+    if (strncmp(mode, "checkpoint-", 11u) == 0) {
+        const bool okay = exercise_checkpoint_callbacks(
+            &api, &game, strcmp(mode, "checkpoint-refusals") == 0);
+        api.deinit();
+        free(content);
+        (void)dlclose(library);
+        return okay ? 0 : 1;
+    }
     if (strcmp(mode, "stop-record") == 0) {
         bool stop_record_ok = false;
         captured_stop_line[0] = '\0';
@@ -2270,10 +2477,83 @@ static int run_identity(const char *module_path, const char *expected_version)
     return 0;
 }
 
+static void *open_checkpoint_core(const char *path, core_api *api,
+                                  const struct retro_game_info *game)
+{
+    void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (library == NULL) {
+        fprintf(stderr, "libretro-test: dlopen failed: %s\n", dlerror());
+        return NULL;
+    }
+    if (!load_api(library, api)) {
+        (void)dlclose(library);
+        return NULL;
+    }
+    frontend.allow_pixel_format = true;
+    api->set_environment(test_environment);
+    api->init();
+    if (!api->load_game(game)) {
+        api->deinit();
+        (void)dlclose(library);
+        return NULL;
+    }
+    return library;
+}
+
+static int run_checkpoint_build(const char *source_path,
+                                const char *receiving_path,
+                                const char *fixture, bool expect_success)
+{
+    struct retro_game_info game = { 0 };
+    core_api api;
+    size_t checkpoint_size = 0u;
+    uint8_t *checkpoint = NULL;
+    uint8_t *content = read_content(fixture, &game.size);
+    void *library;
+    bool okay = false;
+
+    if (content == NULL) return 1;
+    game.data = content;
+    library = open_checkpoint_core(source_path, &api, &game);
+    if (library != NULL) {
+        api.run();
+        checkpoint_size = api.serialize_size();
+        if (checkpoint_size != 0u && checkpoint_size <= 1024u * 1024u) {
+            checkpoint = malloc(checkpoint_size);
+        }
+        if (checkpoint != NULL && !api.serialize(checkpoint, checkpoint_size)) {
+            free(checkpoint);
+            checkpoint = NULL;
+        }
+        api.unload_game();
+        api.deinit();
+        (void)dlclose(library);
+    }
+    if (checkpoint != NULL) {
+        library = open_checkpoint_core(receiving_path, &api, &game);
+        if (library != NULL) {
+            okay = api.serialize_size() == checkpoint_size &&
+                api.unserialize(checkpoint, checkpoint_size) == expect_success;
+            api.unload_game();
+            api.deinit();
+            (void)dlclose(library);
+        }
+    }
+    free(checkpoint);
+    free(content);
+    if (!okay) fputs("libretro-test: checkpoint build comparison failed\n", stderr);
+    return okay ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 4 && strcmp(argv[1], "identity") == 0) {
         return run_identity(argv[2], argv[3]);
+    }
+    if (argc == 6 && strcmp(argv[1], "checkpoint-build") == 0 &&
+        (strcmp(argv[2], "accept") == 0 || strcmp(argv[2], "refuse") == 0)) {
+        return run_checkpoint_build(argv[3], argv[4], argv[5],
+                                    strcmp(argv[2], "accept") == 0);
     }
     if (argc == 4 &&
         (strcmp(argv[1], "tracer") == 0 || strcmp(argv[1], "live") == 0 ||
@@ -2282,10 +2562,12 @@ int main(int argc, char **argv)
          strcmp(argv[1], "stop-record") == 0 ||
          strcmp(argv[1], "stop-message") == 0 ||
          strcmp(argv[1], "negative-input") == 0 ||
-         strcmp(argv[1], "negative-color") == 0)) {
+         strcmp(argv[1], "negative-color") == 0 ||
+         strcmp(argv[1], "checkpoint-contract") == 0 ||
+         strcmp(argv[1], "checkpoint-refusals") == 0)) {
         return run_tracer(argv[2], argv[3], argv[1]);
     }
-    fprintf(stderr, "usage: %s identity MODULE EXPECTED_VERSION | {tracer|live|audio|duplicate|stop-record|stop-message|negative-input|negative-color} MODULE CONTENT.gba\n",
+    fprintf(stderr, "usage: %s identity MODULE EXPECTED_VERSION | checkpoint-build {accept|refuse} SOURCE_MODULE RECEIVING_MODULE CONTENT.gba | {tracer|live|audio|duplicate|stop-record|stop-message|negative-input|negative-color|checkpoint-contract|checkpoint-refusals} MODULE CONTENT.gba\n",
             argv[0]);
     return 2;
 }
