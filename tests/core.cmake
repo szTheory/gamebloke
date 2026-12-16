@@ -236,6 +236,7 @@ gbl_add_test(
   LABELS core unit
   COMMAND $<TARGET_FILE:progress_observer_test>)
 
+
 foreach(selector IN ITEMS smoke lifecycle media refusal)
   if(selector STREQUAL "refusal")
     set(api_v1_labels api control core)

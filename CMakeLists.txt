@@ -203,7 +203,7 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
 
   # Both targets compile the same host-independent core sources and options;
   # only their private configure-time expectation differs.
-  set(GBL_CORE_SOURCES src/version.c src/machine.c src/audio.c src/bus.c
+  set(GBL_CORE_SOURCES src/version.c src/machine.c src/machine_state.c src/audio.c src/bus.c
     src/loader.c src/cpu.c src/inspect.c)
   function(gbl__add_core_target target expected_digest)
     add_library(${target} STATIC ${GBL_CORE_SOURCES})
@@ -768,6 +768,18 @@ endif()
 if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan")
   include(tests/core.cmake)
   include(tests/determinism.cmake)
+  add_executable(machine_checkpoint_test tests/machine_checkpoint_test.c)
+  target_include_directories(machine_checkpoint_test PRIVATE src)
+  target_link_libraries(machine_checkpoint_test PRIVATE
+    gamebloke_core gbl_warnings)
+  gbl_add_test(
+    NAME checkpoint.machine.roundtrip
+    LABELS core machine unit
+    COMMAND $<TARGET_FILE:machine_checkpoint_test>)
+  gbl_add_test(
+    NAME checkpoint.machine.refusals
+    LABELS control core machine
+    COMMAND $<TARGET_FILE:machine_checkpoint_test> refusals)
 elseif(GBL_LANE STREQUAL "diagnostics")
   include(tests/determinism.cmake)
   if(GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
