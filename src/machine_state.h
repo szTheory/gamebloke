@@ -13,6 +13,11 @@
  * a loaded HLE profile. Encoding validates live values independently.
  * The payload excludes ROM and allocator bindings.
  */
+/* gbl_timer_read over any timer bank at any cycle. address must be a timer
+ * register byte. */
+uint8_t gbl_timer_read_state(const gbl_timer_state *timers, uint64_t cycle,
+                             uint32_t address);
+
 size_t gbl_machine_checkpoint_size(const gbl_machine *machine);
 bool gbl_machine_checkpoint_encode(const gbl_machine *machine,
                                    uint8_t *destination, size_t capacity);

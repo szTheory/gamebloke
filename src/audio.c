@@ -1300,13 +1300,15 @@ static void gbl_audio_write_frame_candidate(
     gbl_audio_write_s16le(destination + 2u, right);
 }
 
-gbl_time_status gbl_audio_advance_span_until(
-    gbl_machine_time_preview *candidate, uint64_t target, uint8_t *staging,
+/* state is the audio being advanced: the candidate's, or the machine's on the
+ * direct path, which passes a NULL candidate and provider. */
+static gbl_time_status gbl_audio_advance_state_until(
+    gbl_audio_state *state, const gbl_machine_time_preview *candidate,
+    uint64_t target, uint8_t *staging,
     size_t staging_capacity, size_t *staged_bytes,
     gbl_audio_sample_provider provider, void *provider_context,
     uint64_t capture_end_cycle)
 {
-    gbl_audio_state *state = candidate == NULL ? NULL : &candidate->audio;
     uint64_t first_frame;
     uint64_t sample_target;
     uint64_t final_frame;
@@ -1344,13 +1346,47 @@ gbl_time_status gbl_audio_advance_span_until(
         const uint64_t cycle = frame * GBL_AUDIO_SAMPLE_CYCLES;
 
         gbl_audio_advance_to(state, cycle);
-        gbl_audio_write_frame_candidate(candidate, cycle,
-                                        staging + *staged_bytes, provider,
-                                        provider_context);
+        if (candidate == NULL) {
+            gbl_audio_write_frame(state, cycle, staging + *staged_bytes);
+        } else {
+            gbl_audio_write_frame_candidate(candidate, cycle,
+                                            staging + *staged_bytes, provider,
+                                            provider_context);
+        }
         *staged_bytes += GBL_AUDIO_FRAME_BYTES;
     }
     gbl_audio_advance_to(state, target);
     return GBL_TIME_STATUS_OK;
+}
+
+gbl_time_status gbl_audio_advance_span_until(
+    gbl_machine_time_preview *candidate, uint64_t target, uint8_t *staging,
+    size_t staging_capacity, size_t *staged_bytes,
+    gbl_audio_sample_provider provider, void *provider_context,
+    uint64_t capture_end_cycle)
+{
+    return gbl_audio_advance_state_until(
+        candidate == NULL ? NULL : &candidate->audio, candidate, target,
+        staging, staging_capacity, staged_bytes, provider, provider_context,
+        capture_end_cycle);
+}
+
+void gbl_machine_direct_advance(gbl_machine *machine, uint64_t cycles,
+                                gbl_audio_stage *stage)
+{
+    const uint64_t target = machine->master_cycles + cycles;
+
+    if (stage->staging == NULL || stage->overflowed) {
+        gbl_audio_advance_to(&machine->audio, target);
+    } else if (gbl_audio_advance_state_until(
+                   &machine->audio, NULL, target, stage->staging,
+                   stage->capacity, &stage->staged_bytes, NULL, NULL,
+                   stage->end_cycle) != GBL_TIME_STATUS_OK) {
+        /* Eligibility proved the frames fit, so this is unreachable there. */
+        stage->overflowed = true;
+        gbl_audio_advance_to(&machine->audio, target);
+    }
+    machine->master_cycles = target;
 }
 
 gbl_time_status gbl_audio_advance_span(

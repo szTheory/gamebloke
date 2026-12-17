@@ -69,6 +69,7 @@ cpu.arm_transfer core,cpu,unit
 cpu.boot_state core,cpu,unit
 cpu.budget core,cpu,unit
 cpu.decode core,cpu,unit
+cpu.direct_path core,cpu,integration
 cpu.dma.cpu core,cpu,unit
 cpu.dma.refusal core,cpu,unit
 cpu.dma.tracer core,cpu,unit

@@ -85,6 +85,38 @@ typedef struct gbl_audio_stage {
     bool overflowed;
 } gbl_audio_stage;
 
+/* The direct (no-preview) path. Its caller has already proved that the whole
+ * unit reaches no queued event, so only time and audio move. */
+void gbl_machine_direct_advance(gbl_machine *machine, uint64_t cycles,
+                                gbl_audio_stage *stage);
+/* One access on the direct path: a read, or a write to EWRAM or IWRAM. The
+ * result matches gbl_bus_read, gbl_bus_read_fetch or gbl_bus_write. */
+gbl_bus_result gbl_bus_direct_access(
+    gbl_machine *machine, gbl_bus_direction direction,
+    gbl_bus_access_role role, uint32_t address, uint8_t width,
+    gbl_bus_access_class access_class, uint32_t value,
+    gbl_audio_stage *stage);
+
+/* gbl_cpu_run_audio takes the direct path for eligible units. The flags are
+ * for tests only and are never a user option: SLOW forces the preview path for
+ * every unit, and each ADMIT_* flag waives one eligibility rule so a test can
+ * show the differential proof catches the wrongly admitted unit. */
+#define GBL_CPU_PATH_SLOW UINT32_C(0x001)
+#define GBL_CPU_PATH_ADMIT_KIND UINT32_C(0x002)
+#define GBL_CPU_PATH_ADMIT_RESULT_FETCH UINT32_C(0x004)
+#define GBL_CPU_PATH_ADMIT_STATE UINT32_C(0x008)
+#define GBL_CPU_PATH_ADMIT_WRITE UINT32_C(0x010)
+#define GBL_CPU_PATH_ADMIT_BUDGET UINT32_C(0x020)
+#define GBL_CPU_PATH_ADMIT_TRACE UINT32_C(0x040)
+#define GBL_CPU_PATH_ADMIT_EVENT UINT32_C(0x080)
+#define GBL_CPU_PATH_ADMIT_AUDIO UINT32_C(0x100)
+/* fast_units, when not NULL, counts the units that took the direct path. */
+gbl_run_status gbl_cpu_run_audio_path(
+    gbl_machine *machine, const gbl_run_options *options,
+    gbl_run_result *result, gbl_audio_capture *capture, uint8_t *staging,
+    size_t staging_capacity, uint64_t capture_end_cycle, uint32_t path_flags,
+    uint64_t *fast_units);
+
 /* Advance a caller-owned preview in place by the operation prefix. The preview
  * must already hold the machine state (a zero-operation prepare); a caller
  * that keeps it between calls builds one candidate incrementally. stage may be
