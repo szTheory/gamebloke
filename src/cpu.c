@@ -5496,6 +5496,30 @@ static bool gbl_cpu_audio_capture_arguments_valid(
     return true;
 }
 
+/* The staged frames must cover exactly the interval the preview advances and
+ * fit what remains of the capture destination. */
+static gbl_time_status gbl_cpu_check_audio_capture(
+    const gbl_machine_time_preview *preview,
+    const gbl_audio_capture *capture, size_t staged_bytes,
+    uint64_t capture_end_cycle)
+{
+    const uint64_t target_cycle = preview->master_cycles < capture_end_cycle
+                                      ? preview->master_cycles
+                                      : capture_end_cycle;
+    const uint64_t expected_frames =
+        target_cycle / GBL_AUDIO_SAMPLE_CYCLES -
+        capture->last_accepted_cycle / GBL_AUDIO_SAMPLE_CYCLES;
+
+    if (expected_frames > (uint64_t)(SIZE_MAX / GBL_AUDIO_FRAME_BYTES) ||
+        staged_bytes != (size_t)expected_frames * GBL_AUDIO_FRAME_BYTES ||
+        staged_bytes > capture->capacity - capture->bytes_written ||
+        capture->bytes_written > GBL_AUDIO_MAX_CAPTURE_BYTES -
+                                     staged_bytes) {
+        return GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT;
+    }
+    return GBL_TIME_STATUS_OK;
+}
+
 static gbl_time_status gbl_cpu_prepare_audio_capture_operations(
     const gbl_machine *machine, const gbl_time_operation *operations,
     size_t operation_count, gbl_machine_time_preview *preview,
@@ -5503,9 +5527,6 @@ static gbl_time_status gbl_cpu_prepare_audio_capture_operations(
     size_t staging_capacity, uint64_t capture_end_cycle,
     size_t *staged_bytes)
 {
-    uint64_t target_cycle;
-    uint64_t expected_frames;
-    size_t expected_bytes;
     gbl_time_status status;
 
     if (capture == NULL || preview == NULL || staged_bytes == NULL) {
@@ -5523,23 +5544,8 @@ static gbl_time_status gbl_cpu_prepare_audio_capture_operations(
     if (status != GBL_TIME_STATUS_OK) {
         return status;
     }
-    target_cycle = preview->master_cycles < capture_end_cycle
-                       ? preview->master_cycles
-                       : capture_end_cycle;
-    expected_frames = target_cycle / GBL_AUDIO_SAMPLE_CYCLES -
-                      capture->last_accepted_cycle /
-                          GBL_AUDIO_SAMPLE_CYCLES;
-    if (expected_frames > (uint64_t)(SIZE_MAX / GBL_AUDIO_FRAME_BYTES)) {
-        return GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT;
-    }
-    expected_bytes = (size_t)expected_frames * GBL_AUDIO_FRAME_BYTES;
-    if (*staged_bytes != expected_bytes ||
-        *staged_bytes > capture->capacity - capture->bytes_written ||
-        capture->bytes_written > GBL_AUDIO_MAX_CAPTURE_BYTES -
-                                     *staged_bytes) {
-        return GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT;
-    }
-    return GBL_TIME_STATUS_OK;
+    return gbl_cpu_check_audio_capture(preview, capture, *staged_bytes,
+                                       capture_end_cycle);
 }
 
 static void gbl_cpu_publish_audio_capture(
@@ -5828,7 +5834,8 @@ static bool gbl_cpu_advance_time_operation(
     const gbl_machine *machine,
     const gbl_time_operation operations[GBL_TIME_OPERATION_MAX],
     size_t count, gbl_machine_time_preview *candidate,
-    gbl_time_status *status, const gbl_time_operation **refused)
+    gbl_audio_stage *stage, gbl_time_status *status,
+    const gbl_time_operation **refused)
 {
     /* The builder appends exactly one operation, then advances the one
      * candidate it has kept since the zero-operation initialization. */
@@ -5837,7 +5844,7 @@ static bool gbl_cpu_advance_time_operation(
     }
     if (gbl_machine_prepare_operations_from(machine, candidate,
                                             &operations[count - 1u], 1u,
-                                            status)) {
+                                            stage, status)) {
         return true;
     }
     if (*status == GBL_TIME_STATUS_INVALID_ARGUMENT) {
@@ -5851,10 +5858,11 @@ static bool gbl_cpu_build_time_operations(
     gbl_time_operation operations[GBL_TIME_OPERATION_MAX], size_t *count,
     gbl_machine_time_preview *prepared_time,
     gbl_machine_time_preview *hle_time_preview,
-    gbl_time_status *time_status,
+    gbl_audio_stage *stage, gbl_time_status *time_status,
     const gbl_time_operation **refused_operation)
 {
-    gbl_machine_time_preview candidate;
+    /* Built in place; the caller reads it only after a successful build. */
+    gbl_machine_time_preview *const candidate = prepared_time;
     uint32_t projected_open_bus;
     uint64_t bus_total = 0u;
     uint64_t internal_total = 0u;
@@ -5876,7 +5884,7 @@ static bool gbl_cpu_build_time_operations(
     /* Initialize the one candidate for this instruction from the machine. Each
      * appended operation then advances this candidate in place, so the whole
      * prefix is never re-prepared. */
-    if (!gbl_cpu_prepare_time_prefix(machine, operations, 0u, &candidate,
+    if (!gbl_cpu_prepare_time_prefix(machine, operations, 0u, candidate,
                                      time_status)) {
         return false;
     }
@@ -5889,7 +5897,7 @@ static bool gbl_cpu_build_time_operations(
         }
         internal_total = unit->internal_cycles;
         if (!gbl_cpu_advance_time_operation(machine, operations, *count,
-                                            &candidate, time_status,
+                                            candidate, stage, time_status,
                                             refused_operation)) {
             return false;
         }
@@ -5905,14 +5913,14 @@ static bool gbl_cpu_build_time_operations(
         }
         internal_total += unit->hle_internal_cycles;
         if (!gbl_cpu_advance_time_operation(machine, operations, *count,
-                                            &candidate, time_status,
+                                            candidate, stage, time_status,
                                             refused_operation)) {
             return false;
         }
         /* HLE source reads sample here: after the fixed dispatch/transfer
          * charge but before the data slots, post-data work and next fetch. */
         if (hle_time_preview != NULL) {
-            gbl_machine_time_preview_assign(hle_time_preview, &candidate);
+            gbl_machine_time_preview_assign(hle_time_preview, candidate);
         }
     }
     for (index = 0u; index < unit->data_slot_count; ++index) {
@@ -5924,7 +5932,7 @@ static bool gbl_cpu_build_time_operations(
         gbl_cycle_cost quote;
 
         if (!gbl_bus_quote_waitcnt(
-                candidate.waitcnt, slot->address,
+                candidate->waitcnt, slot->address,
                 slot->operation == GBL_CPU_DATA_WRITE
                     ? GBL_BUS_DIRECTION_WRITE
                     : GBL_BUS_DIRECTION_READ,
@@ -5937,7 +5945,7 @@ static bool gbl_cpu_build_time_operations(
         }
         bus_total += quote.cycles;
         if (!gbl_cpu_advance_time_operation(machine, operations, *count,
-                                            &candidate, time_status,
+                                            candidate, stage, time_status,
                                             refused_operation)) {
             return false;
         }
@@ -5946,7 +5954,7 @@ static bool gbl_cpu_build_time_operations(
             uint32_t next_open_bus;
 
             if (!gbl_bus_project_read(
-                    machine, &candidate, slot->address, slot->width,
+                    machine, candidate, slot->address, slot->width,
                     slot->access_class, GBL_BUS_ROLE_DATA,
                     projected_open_bus, &projected, &next_open_bus) ||
                 projected.status != GBL_BUS_STATUS_OK ||
@@ -5968,7 +5976,7 @@ static bool gbl_cpu_build_time_operations(
         }
         internal_total += unit->post_data_internal_cycles;
         if (!gbl_cpu_advance_time_operation(machine, operations, *count,
-                                            &candidate, time_status,
+                                            candidate, stage, time_status,
                                             refused_operation)) {
             return false;
         }
@@ -5983,7 +5991,7 @@ static bool gbl_cpu_build_time_operations(
         ++bus_total;
         ++pipeline_total;
         if (!gbl_cpu_advance_time_operation(machine, operations, *count,
-                                            &candidate, time_status,
+                                            candidate, stage, time_status,
                                             refused_operation)) {
             return false;
         }
@@ -5999,7 +6007,7 @@ static bool gbl_cpu_build_time_operations(
             unit->fetch_address[index] = address;
         }
         if (!gbl_bus_quote_waitcnt(
-                candidate.waitcnt, address, GBL_BUS_DIRECTION_READ,
+                candidate->waitcnt, address, GBL_BUS_DIRECTION_READ,
                 unit->fetch_width, unit->fetch_class[index],
                 GBL_BUS_ROLE_FETCH, &quote) ||
             quote.cycles > UINT64_MAX - bus_total ||
@@ -6010,7 +6018,7 @@ static bool gbl_cpu_build_time_operations(
         }
         bus_total += quote.cycles;
         if (!gbl_cpu_advance_time_operation(machine, operations, *count,
-                                            &candidate, time_status,
+                                            candidate, stage, time_status,
                                             refused_operation)) {
             return false;
         }
@@ -6025,14 +6033,13 @@ static bool gbl_cpu_build_time_operations(
     unit->post_data_pipeline_cost = pipeline_total;
     unit->fetch_target_projected = unit->fetch_address_from_result;
     unit->timing_prepared = true;
-    if (candidate.master_cycles < machine->master_cycles ||
-        candidate.master_cycles - machine->master_cycles !=
+    if (candidate->master_cycles < machine->master_cycles ||
+        candidate->master_cycles - machine->master_cycles !=
             unit->cycle_cost) {
         *time_status = GBL_TIME_STATUS_INVALID_ARGUMENT;
         unit->timing_prepared = false;
         return false;
     }
-    gbl_machine_time_preview_assign(prepared_time, &candidate);
     *time_status = GBL_TIME_STATUS_OK;
     return true;
 }
@@ -6456,7 +6463,7 @@ static bool gbl_cpu_wait_halted(gbl_machine *machine, uint64_t remaining,
     uint64_t dispatches;
     uint64_t elapsed;
     size_t staged_audio_bytes = 0u;
-    gbl_machine_time_preview preview = { 0 };
+    gbl_machine_time_preview preview;
     gbl_time_status time_status;
 
     if (machine->event_count > GBL_EVENT_CAPACITY ||
@@ -6499,7 +6506,8 @@ static bool gbl_cpu_wait_halted(gbl_machine *machine, uint64_t remaining,
         return false;
     }
     if (capture == NULL) {
-        time_status = gbl_machine_prepare_time(machine, target, &preview);
+        time_status = gbl_machine_prepare_time_unpublished(machine, target,
+                                                           &preview);
     } else {
         const gbl_time_operation operation = {
             .kind = GBL_TIME_OPERATION_INTERNAL,
@@ -7026,7 +7034,7 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
         gbl_machine_time_preview hle_time_preview;
         size_t time_operation_count = 0u;
         size_t trace_record_count = 0u;
-        size_t staged_audio_bytes = 0u;
+        gbl_audio_stage audio_stage = { 0 };
         uint64_t unit_start_cycle;
         gbl_cpu_irq_observation boundary_irq = { 0 };
         bool asynchronous_irq = false;
@@ -7399,14 +7407,21 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             run_result.reason = gbl_cpu_stop_result(machine->cpu.stop_reason);
             break;
         }
-        /* Everything but the ignored row-capture tail is defined before the
-         * builder publishes into it (see gbl_machine_time_preview_reset). */
-        gbl_machine_time_preview_reset(&prepared_time);
-        gbl_machine_time_preview_reset(&hle_time_preview);
+        /* Only HLE services read this; the builder copies into it at the
+         * point where they sample. */
+        if (unit.kind == GBL_CPU_UNIT_HLE_SWI) {
+            gbl_machine_time_preview_reset(&hle_time_preview);
+        }
+        /* One pass prepares the unit and stages its audio. */
+        if (capture != NULL && machine->master_cycles < capture_end_cycle) {
+            audio_stage.staging = staging;
+            audio_stage.capacity = staging_capacity;
+            audio_stage.end_cycle = capture_end_cycle;
+        }
         if (!gbl_cpu_build_time_operations(
                 machine, &unit, time_operations, &time_operation_count,
-                &prepared_time, &hle_time_preview, &time_status,
-                &refused_operation)) {
+                &prepared_time, &hle_time_preview, &audio_stage,
+                &time_status, &refused_operation)) {
             run_result.termination = GBL_RUN_STOPPED;
             run_result.reason = time_status == GBL_TIME_STATUS_INVALID_ARGUMENT
                                     ? GBL_RUN_REASON_INVALID_CPU_STATE
@@ -7450,11 +7465,13 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             run_result.reason = preflight_reason;
             break;
         }
-        if (capture != NULL) {
-            time_status = gbl_cpu_prepare_audio_capture_operations(
-                machine, time_operations, time_operation_count,
-                &prepared_time, capture, staging, staging_capacity,
-                capture_end_cycle, &staged_audio_bytes);
+        if (audio_stage.staging != NULL) {
+            time_status = audio_stage.overflowed
+                              ? GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT
+                              : gbl_cpu_check_audio_capture(
+                                    &prepared_time, capture,
+                                    audio_stage.staged_bytes,
+                                    capture_end_cycle);
             if (time_status != GBL_TIME_STATUS_OK) {
                 run_result.termination = GBL_RUN_STOPPED;
                 run_result.reason =
@@ -7544,7 +7561,7 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             }
             if (capture != NULL) {
                 gbl_cpu_publish_audio_capture(
-                    capture, staging, staged_audio_bytes,
+                    capture, staging, audio_stage.staged_bytes,
                     machine->master_cycles, capture_end_cycle);
             }
             if (boundary_irq.sampled) {
@@ -7782,7 +7799,8 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
         }
         if (capture != NULL) {
             gbl_cpu_publish_audio_capture(
-                capture, staging, staged_audio_bytes, machine->master_cycles,
+                capture, staging, audio_stage.staged_bytes,
+                machine->master_cycles,
                 capture_end_cycle);
         }
         if (boundary_irq.sampled) {

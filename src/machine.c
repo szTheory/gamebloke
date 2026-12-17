@@ -3141,17 +3141,10 @@ static void gbl_machine_time_load_preview(
     gbl_dma_bind_sound_channels(preview);
 }
 
+/* input_events and the ppu_row_captures entries past the count are left as
+ * they were: a candidate is committed or published through
+ * gbl_machine_time_preview_assign, and neither reads them. */
 static void gbl_machine_time_copy_preview(
-    const gbl_machine *machine, gbl_machine_time_preview *preview)
-{
-    *preview = (gbl_machine_time_preview){ 0 };
-    gbl_machine_time_load_preview(machine, preview);
-}
-
-/* Same candidate as gbl_machine_time_copy_preview, except the ignored tail of
- * ppu_row_captures is not zeroed. For candidates that leave only through
- * gbl_machine_time_preview_assign. */
-static void gbl_machine_time_copy_preview_for_assign(
     const gbl_machine *machine, gbl_machine_time_preview *preview)
 {
     gbl_machine_time_preview_reset(preview);
@@ -3465,11 +3458,10 @@ static void gbl_machine_time_publish_inputs(
     }
 }
 
-gbl_time_status gbl_machine_prepare_time(
+gbl_time_status gbl_machine_prepare_time_unpublished(
     const gbl_machine *machine, uint64_t target,
     gbl_machine_time_preview *preview)
 {
-    gbl_machine_time_preview candidate;
     gbl_time_status status;
     size_t dispatched = machine != NULL && machine->dma_transaction_active
                             ? machine->dma_transaction_dispatched
@@ -3482,22 +3474,40 @@ gbl_time_status gbl_machine_prepare_time(
         machine->input_event_cursor > machine->input_event_count) {
         return GBL_TIME_STATUS_INVALID_ARGUMENT;
     }
-    gbl_machine_time_copy_preview(machine, &candidate);
-    status = gbl_preview_advance_to(machine, &candidate, target, &dispatched,
+    gbl_machine_time_copy_preview(machine, preview);
+    status = gbl_preview_advance_to(machine, preview, target, &dispatched,
                                     NULL, 0u, &staged_bytes, NULL, NULL,
                                     UINT64_MAX);
     if (status != GBL_TIME_STATUS_OK) {
         return status;
     }
-    gbl_machine_copy_bytes(candidate.ppu_affine_prepared,
-                           candidate.ppu.affine,
-                           sizeof(candidate.ppu_affine_prepared));
-    gbl_ppu_bind_prepared_registers(&candidate);
-    candidate.audio_prepared = candidate.audio;
-    candidate.audio_fifo_reset_mask_prepared =
-        candidate.audio_fifo_reset_mask;
-    gbl_dma_bind_sound_channels(&candidate);
-    *preview = candidate;
+    gbl_machine_copy_bytes(preview->ppu_affine_prepared,
+                           preview->ppu.affine,
+                           sizeof(preview->ppu_affine_prepared));
+    gbl_ppu_bind_prepared_registers(preview);
+    preview->audio_prepared = preview->audio;
+    preview->audio_fifo_reset_mask_prepared =
+        preview->audio_fifo_reset_mask;
+    gbl_dma_bind_sound_channels(preview);
+    return GBL_TIME_STATUS_OK;
+}
+
+gbl_time_status gbl_machine_prepare_time(
+    const gbl_machine *machine, uint64_t target,
+    gbl_machine_time_preview *preview)
+{
+    gbl_machine_time_preview candidate;
+    gbl_time_status status;
+
+    if (preview == NULL) {
+        return GBL_TIME_STATUS_INVALID_ARGUMENT;
+    }
+    status = gbl_machine_prepare_time_unpublished(machine, target,
+                                                  &candidate);
+    if (status != GBL_TIME_STATUS_OK) {
+        return status;
+    }
+    gbl_machine_time_preview_assign(preview, &candidate);
     gbl_machine_time_publish_inputs(machine, preview);
     return GBL_TIME_STATUS_OK;
 }
@@ -3883,12 +3893,11 @@ static bool gbl_machine_prepare_operations_args_valid(
 static gbl_time_status gbl_machine_advance_operations_in_place(
     const gbl_machine *machine, gbl_machine_time_preview *candidate,
     const gbl_time_operation *operations, size_t operation_count,
-    uint8_t *staging, size_t staging_capacity, size_t *staged_bytes_out,
+    uint8_t *staging, size_t staging_capacity, size_t *staged_bytes,
     gbl_audio_sample_provider provider, void *provider_context,
     uint64_t capture_end_cycle)
 {
     size_t dispatched = candidate->dma_transaction_dispatched;
-    size_t staged_bytes = 0u;
     size_t index;
 
     for (index = 0u; index < operation_count; ++index) {
@@ -3923,7 +3932,7 @@ static gbl_time_status gbl_machine_advance_operations_in_place(
         target = candidate->master_cycles + operation->cycles;
         status = gbl_preview_advance_to(machine, candidate, target,
                                         &dispatched, staging,
-                                        staging_capacity, &staged_bytes,
+                                        staging_capacity, staged_bytes,
                                         provider, provider_context,
                                         capture_end_cycle);
         if (status != GBL_TIME_STATUS_OK) {
@@ -3962,56 +3971,67 @@ static gbl_time_status gbl_machine_advance_operations_in_place(
     candidate->audio_fifo_reset_mask_prepared =
         candidate->audio_fifo_reset_mask;
     gbl_dma_bind_sound_channels(candidate);
-    if (staged_bytes_out != NULL) {
-        *staged_bytes_out = staged_bytes;
-    }
     return GBL_TIME_STATUS_OK;
 }
 
-static gbl_time_status gbl_machine_prepare_operations_audio_internal(
-    const gbl_machine *machine,
-    const gbl_time_operation *operations,
-    size_t operation_count, gbl_machine_time_preview *preview,
-    uint8_t *staging, size_t staging_capacity, size_t *staged_bytes_out,
-    gbl_audio_sample_provider provider, void *provider_context,
-    uint64_t capture_end_cycle)
+/* Whether the frames the operations would append still fit the stage. */
+static bool gbl_audio_stage_fits(
+    const gbl_machine_time_preview *preview,
+    const gbl_time_operation *operations, size_t operation_count,
+    const gbl_audio_stage *stage)
 {
-    gbl_machine_time_preview candidate;
-    gbl_time_status status;
+    const uint64_t first = preview->audio.cycle_anchor /
+                           GBL_AUDIO_SAMPLE_CYCLES;
+    uint64_t cycle = preview->master_cycles;
+    uint64_t end;
+    size_t index;
 
-    if (!gbl_machine_prepare_operations_args_valid(
-            machine, operations, operation_count, preview, staging,
-            staging_capacity)) {
-        return GBL_TIME_STATUS_INVALID_ARGUMENT;
+    for (index = 0u; index < operation_count; ++index) {
+        if (operations[index].cycles > UINT64_MAX - cycle) {
+            break;
+        }
+        cycle += operations[index].cycles;
     }
-    gbl_machine_time_copy_preview_for_assign(machine, &candidate);
-    status = gbl_machine_advance_operations_in_place(
-        machine, &candidate, operations, operation_count, staging,
-        staging_capacity, staged_bytes_out, provider, provider_context,
-        capture_end_cycle);
-    if (status != GBL_TIME_STATUS_OK) {
-        return status;
-    }
-    gbl_machine_time_preview_assign(preview, &candidate);
-    return GBL_TIME_STATUS_OK;
+    end = cycle < stage->end_cycle ? cycle : stage->end_cycle;
+    end /= GBL_AUDIO_SAMPLE_CYCLES;
+    return stage->staged_bytes <= stage->capacity &&
+           (end <= first ||
+            end - first <= (uint64_t)((stage->capacity -
+                                       stage->staged_bytes) /
+                                      GBL_AUDIO_FRAME_BYTES));
 }
 
-/* Advance a caller-owned preview in place. The preview must already hold the
- * machine state, so the CPU time builder can keep one candidate per
- * instruction and advance it by each appended operation instead of
- * re-preparing the whole prefix. */
 bool gbl_machine_prepare_operations_from(
     const gbl_machine *machine, gbl_machine_time_preview *preview,
     const gbl_time_operation *operations, size_t operation_count,
-    gbl_time_status *status_out)
+    gbl_audio_stage *stage, gbl_time_status *status_out)
 {
     gbl_time_status status = GBL_TIME_STATUS_INVALID_ARGUMENT;
 
     if (gbl_machine_prepare_operations_args_valid(
             machine, operations, operation_count, preview, NULL, 0u)) {
+        uint8_t *staging = NULL;
+        size_t staging_capacity = 0u;
+        size_t staged_bytes = 0u;
+        uint64_t end_cycle = UINT64_MAX;
+
+        if (stage != NULL && stage->staging != NULL && !stage->overflowed) {
+            if (gbl_audio_stage_fits(preview, operations, operation_count,
+                                     stage)) {
+                staging = stage->staging;
+                staging_capacity = stage->capacity;
+                staged_bytes = stage->staged_bytes;
+                end_cycle = stage->end_cycle;
+            } else {
+                stage->overflowed = true;
+            }
+        }
         status = gbl_machine_advance_operations_in_place(
-            machine, preview, operations, operation_count, NULL, 0u, NULL,
-            NULL, NULL, UINT64_MAX);
+            machine, preview, operations, operation_count, staging,
+            staging_capacity, &staged_bytes, NULL, NULL, end_cycle);
+        if (status == GBL_TIME_STATUS_OK && staging != NULL) {
+            stage->staged_bytes = staged_bytes;
+        }
     }
     if (status_out != NULL) {
         *status_out = status;
@@ -4019,6 +4039,34 @@ bool gbl_machine_prepare_operations_from(
     return status == GBL_TIME_STATUS_OK;
 }
 
+/* Build in the destination itself, which is unspecified after a refusal. */
+static gbl_time_status gbl_machine_prepare_operations_direct(
+    const gbl_machine *machine, const gbl_time_operation *operations,
+    size_t operation_count, gbl_machine_time_preview *preview,
+    uint8_t *staging, size_t staging_capacity, size_t *staged_bytes_out,
+    gbl_audio_sample_provider provider, void *provider_context,
+    uint64_t capture_end_cycle)
+{
+    size_t staged_bytes = 0u;
+    gbl_time_status status;
+
+    if (!gbl_machine_prepare_operations_args_valid(
+            machine, operations, operation_count, preview, staging,
+            staging_capacity)) {
+        return GBL_TIME_STATUS_INVALID_ARGUMENT;
+    }
+    gbl_machine_time_copy_preview(machine, preview);
+    status = gbl_machine_advance_operations_in_place(
+        machine, preview, operations, operation_count, staging,
+        staging_capacity, &staged_bytes, provider, provider_context,
+        capture_end_cycle);
+    if (status == GBL_TIME_STATUS_OK && staged_bytes_out != NULL) {
+        *staged_bytes_out = staged_bytes;
+    }
+    return status;
+}
+
+/* The preview is unchanged on refusal: build aside, then assign. */
 gbl_time_status gbl_machine_prepare_operations_audio_with_provider(
     const gbl_machine *machine,
     const gbl_time_operation *operations,
@@ -4026,10 +4074,20 @@ gbl_time_status gbl_machine_prepare_operations_audio_with_provider(
     uint8_t *staging, size_t staging_capacity, size_t *staged_bytes_out,
     gbl_audio_sample_provider provider, void *provider_context)
 {
-    return gbl_machine_prepare_operations_audio_internal(
-        machine, operations, operation_count, preview, staging,
+    gbl_machine_time_preview candidate;
+    gbl_time_status status;
+
+    if (preview == NULL) {
+        return GBL_TIME_STATUS_INVALID_ARGUMENT;
+    }
+    status = gbl_machine_prepare_operations_direct(
+        machine, operations, operation_count, &candidate, staging,
         staging_capacity, staged_bytes_out, provider, provider_context,
         UINT64_MAX);
+    if (status == GBL_TIME_STATUS_OK) {
+        gbl_machine_time_preview_assign(preview, &candidate);
+    }
+    return status;
 }
 
 gbl_time_status gbl_machine_prepare_operations_audio_until(
@@ -4038,7 +4096,7 @@ gbl_time_status gbl_machine_prepare_operations_audio_until(
     uint8_t *staging, size_t staging_capacity, size_t *staged_bytes_out,
     uint64_t capture_end_cycle)
 {
-    return gbl_machine_prepare_operations_audio_internal(
+    return gbl_machine_prepare_operations_direct(
         machine, operations, operation_count, preview, staging,
         staging_capacity, staged_bytes_out, NULL, NULL, capture_end_cycle);
 }
@@ -4058,17 +4116,17 @@ gbl_time_status gbl_machine_prepare_operations_unpublished(
     const gbl_machine *machine, const gbl_time_operation *operations,
     size_t operation_count, gbl_machine_time_preview *preview)
 {
-    return gbl_machine_prepare_operations_audio(
-        machine, operations, operation_count, preview, NULL, 0u, NULL);
+    return gbl_machine_prepare_operations_direct(
+        machine, operations, operation_count, preview, NULL, 0u, NULL, NULL,
+        NULL, UINT64_MAX);
 }
 
 gbl_time_status gbl_machine_prepare_operations(
     const gbl_machine *machine, const gbl_time_operation *operations,
     size_t operation_count, gbl_machine_time_preview *preview)
 {
-    const gbl_time_status status =
-        gbl_machine_prepare_operations_unpublished(
-            machine, operations, operation_count, preview);
+    const gbl_time_status status = gbl_machine_prepare_operations_audio(
+        machine, operations, operation_count, preview, NULL, 0u, NULL);
 
     if (status == GBL_TIME_STATUS_OK) {
         gbl_machine_time_publish_inputs(machine, preview);
