@@ -252,7 +252,8 @@ static gbl_time_status gbl_preview_insert_timer_event(
 }
 
 static gbl_time_status gbl_preview_insert_input_event(
-    gbl_machine_time_preview *preview, size_t input_index)
+    gbl_machine_time_preview *preview, const gbl_input_event *input_events,
+    size_t input_index)
 {
     gbl_event event = { 0 };
     size_t position;
@@ -267,7 +268,7 @@ static gbl_time_status gbl_preview_insert_input_event(
         input_index > UINT16_MAX) {
         return GBL_TIME_STATUS_INVALID_ARGUMENT;
     }
-    event.cycle = preview->input_events[input_index].cycle;
+    event.cycle = input_events[input_index].cycle;
     event.sequence = preview->next_event_sequence;
     event.generation = preview->input_generation;
     event.priority = GBL_KEYPAD_EVENT_PRIORITY;
@@ -2604,12 +2605,12 @@ static gbl_time_status gbl_preview_dispatch_ppu_event(
 }
 
 static gbl_time_status gbl_preview_schedule_next_input(
-    gbl_machine_time_preview *preview)
+    gbl_machine_time_preview *preview, const gbl_input_event *input_events)
 {
     if (preview->input_event_cursor >= preview->input_event_count) {
         return GBL_TIME_STATUS_OK;
     }
-    return gbl_preview_insert_input_event(preview,
+    return gbl_preview_insert_input_event(preview, input_events,
                                           preview->input_event_cursor);
 }
 
@@ -2806,15 +2807,16 @@ static gbl_time_status gbl_preview_dispatch_event(
         }
         if (input_index >= preview->input_event_count ||
             input_index != preview->input_event_cursor ||
-            preview->input_events[input_index].cycle != event->cycle) {
+            machine->input_events[input_index].cycle != event->cycle) {
             return GBL_TIME_STATUS_INVALID_ARGUMENT;
         }
         preview->pressed_keys = (uint16_t)(
-            preview->input_events[input_index].pressed_mask &
+            machine->input_events[input_index].pressed_mask &
             GBL_KEYPAD_INPUT_MASK);
         gbl_preview_evaluate_keypad(preview);
         ++preview->input_event_cursor;
-        return gbl_preview_schedule_next_input(preview);
+        return gbl_preview_schedule_next_input(preview,
+                                               machine->input_events);
     }
     if (event->kind != (uint8_t)GBL_EVENT_KIND_TIMER_OVERFLOW ||
         event->timer_index >= GBL_TIMER_COUNT) {
@@ -3026,6 +3028,20 @@ static bool gbl_dma_sound_binding_valid(
     return true;
 }
 
+/* Time previews carry only the input timeline's generation, count and cursor.
+ * The events stay in the machine, which cannot change between prepare and
+ * commit, so reset, load and assign all skip preview->input_events. Readers
+ * must use machine->input_events; only the two public prepare functions fill
+ * the preview's copy, for their callers. */
+_Static_assert(offsetof(gbl_machine_time_preview, input_events) +
+                       sizeof(((gbl_machine_time_preview *)0)->input_events) <=
+                   offsetof(gbl_machine_time_preview, ppu_row_captures),
+               "the skipped input events precede the row captures");
+
+#define GBL_PREVIEW_INPUT_EVENTS_END                                 \
+    (offsetof(gbl_machine_time_preview, input_events) +              \
+     sizeof(((gbl_machine_time_preview *)0)->input_events))
+
 /* reset and assign split the preview at ppu_row_captures: a head copy/zero
  * over [0, ppu_row_captures) and a tail over [ppu_memory_write_count, end).
  * Pin the field order they assume so a field inserted between the array and
@@ -3047,11 +3063,12 @@ _Static_assert(offsetof(gbl_machine_time_preview, ppu_memory_write_count) -
                "no field may sit between ppu_row_captures and "
                "ppu_memory_write_count");
 
-/* Zero every byte of a time preview except the ppu_row_captures array (the
- * dominant 28 KB of the struct). The head (through ppu_row_capture_count) and
+/* Zero every byte of a time preview except the input_events array and the
+ * ppu_row_captures array (the dominant 28 KB of the struct). The head (through
+ * ppu_row_capture_count) and
  * the trailing memory-write fields end up exactly as a whole-struct zero would
- * leave them, including the events and input_events tails that the commit path
- * copies back in full. Entries of ppu_row_captures at or beyond
+ * leave them, including the events tail that the commit path copies back in
+ * full. Entries of ppu_row_captures at or beyond
  * ppu_row_capture_count keep their prior bytes: every reader bounds the array
  * by the count and the writer zeroes an entry before filling it. Use only
  * where the preview is published through gbl_machine_time_preview_assign,
@@ -3059,7 +3076,11 @@ _Static_assert(offsetof(gbl_machine_time_preview, ppu_memory_write_count) -
 void gbl_machine_time_preview_reset(gbl_machine_time_preview *preview)
 {
     gbl_machine_clear_bytes(preview, offsetof(gbl_machine_time_preview,
-                                              ppu_row_captures));
+                                              input_events));
+    gbl_machine_clear_bytes(
+        (uint8_t *)preview + GBL_PREVIEW_INPUT_EVENTS_END,
+        offsetof(gbl_machine_time_preview, ppu_row_captures) -
+            GBL_PREVIEW_INPUT_EVENTS_END);
     gbl_machine_clear_bytes(
         (uint8_t *)preview +
             offsetof(gbl_machine_time_preview, ppu_memory_write_count),
@@ -3117,12 +3138,6 @@ static void gbl_machine_time_load_preview(
     preview->input_generation = machine->input_generation;
     preview->input_event_count = machine->input_event_count;
     preview->input_event_cursor = machine->input_event_cursor;
-    /* Entries before the cursor are consumed and never read again, so only the
-     * live prefix is copied; the reset already zeroed the rest. */
-    for (index = machine->input_event_cursor;
-         index < machine->input_event_count; ++index) {
-        preview->input_events[index] = machine->input_events[index];
-    }
     gbl_dma_bind_sound_channels(preview);
 }
 
@@ -3434,6 +3449,22 @@ static gbl_time_status gbl_preview_advance_to(
     return GBL_TIME_STATUS_OK;
 }
 
+/* The public preview keeps its documented content: the not yet consumed
+ * entries of the timeline the preview was prepared from, zero elsewhere. */
+static void gbl_machine_time_publish_inputs(
+    const gbl_machine *machine, gbl_machine_time_preview *preview)
+{
+    size_t index;
+
+    for (index = 0u; index < GBL_INPUT_EVENT_CAPACITY; ++index) {
+        preview->input_events[index] = (gbl_input_event){ 0 };
+    }
+    for (index = machine->input_event_cursor;
+         index < machine->input_event_count; ++index) {
+        preview->input_events[index] = machine->input_events[index];
+    }
+}
+
 gbl_time_status gbl_machine_prepare_time(
     const gbl_machine *machine, uint64_t target,
     gbl_machine_time_preview *preview)
@@ -3467,6 +3498,7 @@ gbl_time_status gbl_machine_prepare_time(
         candidate.audio_fifo_reset_mask;
     gbl_dma_bind_sound_channels(&candidate);
     *preview = candidate;
+    gbl_machine_time_publish_inputs(machine, preview);
     return GBL_TIME_STATUS_OK;
 }
 
@@ -3809,8 +3841,12 @@ void gbl_machine_time_preview_assign(
         return;
     }
     gbl_machine_copy_bytes(destination, source,
-                           offsetof(gbl_machine_time_preview,
-                                    ppu_row_captures));
+                           offsetof(gbl_machine_time_preview, input_events));
+    gbl_machine_copy_bytes(
+        (uint8_t *)destination + GBL_PREVIEW_INPUT_EVENTS_END,
+        (const uint8_t *)source + GBL_PREVIEW_INPUT_EVENTS_END,
+        offsetof(gbl_machine_time_preview, ppu_row_captures) -
+            GBL_PREVIEW_INPUT_EVENTS_END);
     for (index = 0u; index < live; ++index) {
         destination->ppu_row_captures[index] =
             source->ppu_row_captures[index];
@@ -4018,12 +4054,26 @@ gbl_time_status gbl_machine_prepare_operations_audio(
         staging_capacity, staged_bytes_out, NULL, NULL);
 }
 
-gbl_time_status gbl_machine_prepare_operations(
+gbl_time_status gbl_machine_prepare_operations_unpublished(
     const gbl_machine *machine, const gbl_time_operation *operations,
     size_t operation_count, gbl_machine_time_preview *preview)
 {
     return gbl_machine_prepare_operations_audio(
         machine, operations, operation_count, preview, NULL, 0u, NULL);
+}
+
+gbl_time_status gbl_machine_prepare_operations(
+    const gbl_machine *machine, const gbl_time_operation *operations,
+    size_t operation_count, gbl_machine_time_preview *preview)
+{
+    const gbl_time_status status =
+        gbl_machine_prepare_operations_unpublished(
+            machine, operations, operation_count, preview);
+
+    if (status == GBL_TIME_STATUS_OK) {
+        gbl_machine_time_publish_inputs(machine, preview);
+    }
+    return status;
 }
 
 static bool gbl_audio_extent(const void *pointer, size_t length,
@@ -4342,7 +4392,7 @@ static bool gbl_ppu_commit_preview_valid(
     return true;
 }
 
-bool gbl_machine_commit_time_checked(
+static bool gbl_machine_commit_preview(
     gbl_machine *machine, const gbl_machine_time_preview *preview)
 {
     size_t index;
@@ -4397,13 +4447,20 @@ bool gbl_machine_commit_time_checked(
     machine->input_generation = preview->input_generation;
     machine->input_event_count = preview->input_event_count;
     machine->input_event_cursor = preview->input_event_cursor;
-    /* Consumed entries before the cursor are dead: leave the machine's own
-     * bytes untouched instead of zeroing them. */
-    for (index = preview->input_event_cursor;
-         index < preview->input_event_count; ++index) {
-        machine->input_events[index] = preview->input_events[index];
-    }
     return true;
+}
+
+bool gbl_machine_commit_time_checked(
+    gbl_machine *machine, const gbl_machine_time_preview *preview)
+{
+    /* A preview holds no events of its own, so one prepared against a
+     * timeline that has since been replaced must not move the cursor. */
+    if (machine == NULL || preview == NULL ||
+        preview->input_generation != machine->input_generation ||
+        preview->input_event_count != machine->input_event_count) {
+        return false;
+    }
+    return gbl_machine_commit_preview(machine, preview);
 }
 
 void gbl_machine_commit_time(gbl_machine *machine,
@@ -5272,7 +5329,7 @@ static gbl_dma_status gbl_machine_dma_step_single(gbl_machine *machine,
             *result = step;
             return step.status;
         }
-        time_status = gbl_machine_prepare_operations(
+        time_status = gbl_machine_prepare_operations_unpublished(
             machine, &startup, 1u, &preview);
         if (time_status != GBL_TIME_STATUS_OK) {
             step.status = gbl_dma_status_from_time(time_status);
@@ -5810,17 +5867,18 @@ gbl_time_status gbl_machine_set_input_timeline(
     ++candidate.input_generation;
     candidate.input_event_count = count;
     candidate.input_event_cursor = 0u;
-    for (index = 0u; index < GBL_INPUT_EVENT_CAPACITY; ++index) {
-        candidate.input_events[index] = (gbl_input_event){ 0 };
-    }
-    for (index = 0u; index < count; ++index) {
-        candidate.input_events[index] = events[index];
-    }
-    status = gbl_preview_schedule_next_input(&candidate);
+    status = gbl_preview_schedule_next_input(&candidate, events);
     if (status != GBL_TIME_STATUS_OK) {
         return status;
     }
-    gbl_machine_commit_time(machine, &candidate);
+    /* Every refusal is above or in this commit; the events are stored only
+     * after it succeeds. The new generation skips the public stale check. */
+    if (!gbl_machine_commit_preview(machine, &candidate)) {
+        return GBL_TIME_STATUS_INVALID_ARGUMENT;
+    }
+    for (index = 0u; index < count; ++index) {
+        machine->input_events[index] = events[index];
+    }
     return GBL_TIME_STATUS_OK;
 }
 

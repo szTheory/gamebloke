@@ -1651,6 +1651,86 @@ static int run_timer_devices(void)
     return 1;
 }
 
+/* A time preview carries no timeline of its own: the scheduler and commit read
+ * the machine's events. These cases fail if the two are ever allowed to part. */
+static void check_preview_input_authority(void)
+{
+    const gbl_input_event events[] = {
+        { UINT64_C(1), UINT16_C(0x0001) },
+        { UINT64_C(4), UINT16_C(0x0002) },
+        { UINT64_C(9), UINT16_C(0x0004) }
+    };
+    const gbl_input_event replacement[] = {
+        { UINT64_C(6), UINT16_C(0x0008) },
+        { UINT64_C(7), 0u },
+        { UINT64_C(8), UINT16_C(0x0010) }
+    };
+    const gbl_input_event refused[] = {
+        { UINT64_C(20), UINT16_C(0x0020) },
+        { UINT64_C(21), 0u },
+        { UINT64_C(22), UINT16_C(0x0040) }
+    };
+    gbl_machine *machine = new_empty_machine();
+    gbl_machine_time_preview preview = { 0 };
+    time_snapshot snapshot;
+    size_t index;
+
+    CHECK(machine != NULL);
+    if (machine == NULL) {
+        return;
+    }
+    CHECK(gbl_machine_set_input_timeline(machine, events, 3u) ==
+          GBL_TIME_STATUS_OK);
+
+    /* The public preview publishes the unconsumed entries and no others. */
+    CHECK(gbl_machine_prepare_time(machine, UINT64_C(2), &preview) ==
+          GBL_TIME_STATUS_OK);
+    for (index = 0u; index < GBL_INPUT_EVENT_CAPACITY; ++index) {
+        const gbl_input_event expected =
+            index < 3u ? events[index] : (gbl_input_event){ 0 };
+
+        CHECK(input_event_equal(&preview.input_events[index], &expected));
+    }
+
+    /* Commit never writes the preview's copy back into the machine. */
+    preview.input_events[1].cycle = UINT64_C(999);
+    preview.input_events[1].pressed_mask = UINT16_C(0x0200);
+    gbl_machine_commit_time(machine, &preview);
+    CHECK(machine->master_cycles == UINT64_C(2) &&
+          machine->input_event_cursor == 1u &&
+          machine->pressed_keys == UINT16_C(0x0001));
+    for (index = 0u; index < 3u; ++index) {
+        CHECK(input_event_equal(&machine->input_events[index],
+                                &events[index]));
+    }
+
+    /* Time advance dispatches the machine's events, in order. */
+    CHECK(gbl_machine_advance_to(machine, UINT64_C(4)) == GBL_TIME_STATUS_OK);
+    CHECK(machine->input_event_cursor == 2u &&
+          machine->pressed_keys == UINT16_C(0x0002));
+
+    /* A preview from a replaced timeline is refused and changes nothing. */
+    CHECK(gbl_machine_prepare_operations(machine, NULL, 0u, &preview) ==
+          GBL_TIME_STATUS_OK);
+    CHECK(gbl_machine_set_input_timeline(machine, replacement, 3u) ==
+          GBL_TIME_STATUS_OK);
+    take_time_snapshot(machine, &snapshot);
+    gbl_machine_commit_time(machine, &preview);
+    CHECK(time_matches_snapshot(machine, &snapshot));
+
+    /* A timeline refused while scheduling keeps the previous events. */
+    machine->next_event_sequence = UINT64_MAX;
+    take_time_snapshot(machine, &snapshot);
+    CHECK(gbl_machine_set_input_timeline(machine, refused, 3u) ==
+          GBL_TIME_STATUS_SEQUENCE_EXHAUSTED);
+    CHECK(time_matches_snapshot(machine, &snapshot));
+    for (index = 0u; index < 3u; ++index) {
+        CHECK(input_event_equal(&machine->input_events[index],
+                                &replacement[index]));
+    }
+    free_machine(machine);
+}
+
 static int run_keypad_timeline(void)
 {
     gbl_input_event events[] = {
@@ -1685,6 +1765,7 @@ static int run_keypad_timeline(void)
     if (machine == NULL) {
         return 1;
     }
+    check_preview_input_authority();
     CHECK(gbl_machine_set_input_timeline(machine, events, 3u) ==
           GBL_TIME_STATUS_OK);
     CHECK(machine->input_event_count == 3u &&

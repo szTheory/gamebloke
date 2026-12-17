@@ -1003,7 +1003,7 @@ static gbl_bus_result gbl_bus_read_role(gbl_machine *machine,
     time_operation = (gbl_time_operation){
         GBL_TIME_OPERATION_BUS_READ, width, address, 0u, cost.cycles
     };
-    time_status = gbl_machine_prepare_operations(
+    time_status = gbl_machine_prepare_operations_unpublished(
         machine, &time_operation, 1u, &time_preview);
     if (time_status != GBL_TIME_STATUS_OK) {
         return gbl_bus_error(gbl_bus_status_from_time(time_status),
@@ -1083,7 +1083,7 @@ gbl_bus_result gbl_bus_write(gbl_machine *machine, uint32_t address,
     time_operation = (gbl_time_operation){
         GBL_TIME_OPERATION_BUS_WRITE, width, address, value, cost.cycles
     };
-    time_status = gbl_machine_prepare_operations(
+    time_status = gbl_machine_prepare_operations_unpublished(
         machine, &time_operation, 1u, &time_preview);
     if (time_status != GBL_TIME_STATUS_OK) {
         return gbl_bus_error(gbl_bus_status_from_time(time_status),
@@ -1260,7 +1260,7 @@ gbl_dma_status gbl_bus_dma_transfer_unit(
         GBL_TIME_OPERATION_BUS_READ, width, source_address, 0u,
         source_cost.cycles
     };
-    time_status = gbl_machine_prepare_operations(
+    time_status = gbl_machine_prepare_operations_unpublished(
         machine, &source_operation, 1u, &source_preview);
     if (time_status != GBL_TIME_STATUS_OK) {
         return gbl_bus_dma_refuse_unit(
@@ -1293,7 +1293,7 @@ gbl_dma_status gbl_bus_dma_transfer_unit(
         GBL_TIME_OPERATION_BUS_WRITE, width, destination_address, value,
         destination_cost.cycles
     };
-    time_status = gbl_machine_prepare_operations(machine, operations, 2u,
+    time_status = gbl_machine_prepare_operations_unpublished(machine, operations, 2u,
                                                  &unit_preview);
     if (time_status != GBL_TIME_STATUS_OK) {
         return gbl_bus_dma_refuse_unit(
@@ -1365,7 +1365,7 @@ gbl_bus_result gbl_bus_internal(gbl_machine *machine, uint64_t cycles)
         return gbl_bus_error(GBL_BUS_STATUS_INVALID_ARGUMENT,
                              GBL_BUS_CLASS_NONSEQUENTIAL);
     }
-    time_status = gbl_machine_prepare_operations(
+    time_status = gbl_machine_prepare_operations_unpublished(
         machine, &time_operation, 1u, &time_preview);
     if (time_status != GBL_TIME_STATUS_OK) {
         return gbl_bus_error(gbl_bus_status_from_time(time_status),

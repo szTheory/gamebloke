@@ -3119,7 +3119,7 @@ static bool gbl_cpu_hle_plan_lz77(gbl_machine *machine, gbl_cpu_unit *unit)
     /* A zero-size probe checks the source start before the header is read. */
     ok = gbl_hle_transfer_source_limit(machine, source, destination, 0u) !=
              0u &&
-         gbl_machine_prepare_operations(machine, NULL, 0u, &preview) ==
+         gbl_machine_prepare_operations_unpublished(machine, NULL, 0u, &preview) ==
          GBL_TIME_STATUS_OK;
     if (ok) {
         uint32_t next_open_bus = open_bus;
@@ -3474,7 +3474,7 @@ static bool gbl_cpu_hle_plan_decompress(gbl_machine *machine,
     /* A zero-size probe checks the source start before the header is read. */
     ok = gbl_hle_decomp_source_limit(machine, source, destination, 0u) !=
              0u &&
-         gbl_machine_prepare_operations(machine, NULL, 0u, &preview) ==
+         gbl_machine_prepare_operations_unpublished(machine, NULL, 0u, &preview) ==
              GBL_TIME_STATUS_OK &&
          gbl_bus_project_read(
              machine, &preview, source, GBL_HLE_DECOMP_HEADER_BYTES,
@@ -5513,7 +5513,7 @@ static gbl_time_status gbl_cpu_prepare_audio_capture_operations(
     }
     *staged_bytes = 0u;
     if (machine->master_cycles >= capture_end_cycle) {
-        status = gbl_machine_prepare_operations(machine, operations,
+        status = gbl_machine_prepare_operations_unpublished(machine, operations,
                                                 operation_count, preview);
         return status;
     }
@@ -5819,7 +5819,7 @@ static bool gbl_cpu_prepare_time_prefix(
     size_t count, gbl_machine_time_preview *candidate,
     gbl_time_status *status)
 {
-    *status = gbl_machine_prepare_operations(machine, operations, count,
+    *status = gbl_machine_prepare_operations_unpublished(machine, operations, count,
                                              candidate);
     return *status == GBL_TIME_STATUS_OK;
 }
@@ -6217,18 +6217,6 @@ static bool gbl_cpu_time_preview_matches_machine(
             actual->pending != expected->pending ||
             actual->active != expected->active ||
             actual->startup_complete != expected->startup_complete) {
-            return false;
-        }
-    }
-    /* The consumed prefix before the cursor is dead: it is intentionally
-     * neither copied nor compared. */
-    for (index = preview->input_event_cursor;
-         index < preview->input_event_count; ++index) {
-        const gbl_input_event *actual = &machine->input_events[index];
-        const gbl_input_event *expected = &preview->input_events[index];
-
-        if (actual->cycle != expected->cycle ||
-            actual->pressed_mask != expected->pressed_mask) {
             return false;
         }
     }
