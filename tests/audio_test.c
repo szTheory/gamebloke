@@ -782,13 +782,15 @@ typedef struct mix_vector {
     uint8_t expected[GBL_AUDIO_FRAME_BYTES];
 } mix_vector;
 
+/* An active channel at full volume; value selects its high (15) or low (0)
+ * level. */
 static void mix_vector_set_psg_source(gbl_audio_state *state,
                                       unsigned channel, uint8_t value)
 {
     state->active_channels |= (uint8_t)(UINT8_C(1) << channel);
-    state->channel_volume[channel] = value;
+    state->channel_volume[channel] = UINT8_C(15);
     if (channel < 2u) {
-        state->square_high[channel] = true;
+        state->square_high[channel] = value != 0u;
     } else if (channel == 2u) {
         state->registers[8] = UINT16_C(0x0080);
         state->registers[9] = UINT16_C(0x2000);
@@ -866,7 +868,7 @@ static const mix_vector mix_vectors[] = {
       .psg_right_routes = UINT8_C(0x08), .psg_right_level = 7u,
       .psg_ratio = 2u, .master_enabled = true,
       .expected = { 0x00u, 0x00u, 0x00u, 0x78u } },
-    { .name = "routed PSG zero level is centered below zero",
+    { .name = "active PSG low phase at full volume is centered below zero",
       .psg_channels = UINT8_C(0x01), .psg_value = 0u,
       .psg_left_routes = UINT8_C(0x01), .psg_left_level = 7u,
       .psg_ratio = 2u, .master_enabled = true,
@@ -987,8 +989,131 @@ static const mix_vector mix_vectors[] = {
       .psg_channels = UINT8_C(0x03), .psg_value = 15u,
       .psg_left_routes = UINT8_C(0x03), .psg_left_level = 1u,
       .psg_ratio = 1u, .master_enabled = true,
-      .expected = { 0x25u, 0x11u, 0x00u, 0x00u } }
+      .expected = { 0x25u, 0x11u, 0x00u, 0x00u } },
+    { .name = "inactive routed PSG channels contribute nothing",
+      .psg_left_routes = UINT8_C(0x0F),
+      .psg_right_routes = UINT8_C(0x0F), .psg_left_level = 7u,
+      .psg_right_level = 7u, .psg_ratio = 2u, .master_enabled = true,
+      .expected = { 0x00u, 0x00u, 0x00u, 0x00u } },
+    { .name = "inactive routed PSG channels do not bias Direct Sound",
+      .psg_left_routes = UINT8_C(0x0F), .psg_left_level = 7u,
+      .psg_ratio = 2u, .fifo_left_routes = UINT8_C(0x01),
+      .fifo_full_gain = UINT8_C(0x01), .fifo_sample = { 1, 0 },
+      .master_enabled = true,
+      .expected = { 0x00u, 0x01u, 0x00u, 0x00u } },
+    { .name = "inactive routed PSG channels do not bias an active channel",
+      .psg_channels = UINT8_C(0x02), .psg_value = 15u,
+      .psg_left_routes = UINT8_C(0x0F), .psg_left_level = 7u,
+      .psg_ratio = 2u, .master_enabled = true,
+      .expected = { 0x00u, 0x78u, 0x00u, 0x00u } }
 };
+
+/* Left level 7 at the full ratio makes the left sample equal the source's
+ * signed contribution. */
+static int16_t mix_single_source_left(const gbl_audio_state *state)
+{
+    int16_t left = INT16_C(1);
+
+    gbl_audio_sample(state, UINT64_C(512), &left, NULL);
+    return left;
+}
+
+/* One routed source of each phase at a given volume setting. CH1, CH2 and CH4
+ * take the envelope volume; CH3 takes its SOUND3CNT_H volume field bits. */
+static bool mix_active_levels_vector(unsigned channel, uint8_t envelope_volume,
+                                     uint16_t wave_volume, int16_t high_level,
+                                     int16_t low_level)
+{
+    bool valid = true;
+    unsigned phase;
+
+    for (phase = 0u; phase < 2u; ++phase) {
+        const bool high = phase == 0u;
+        gbl_audio_state state = { 0 };
+
+        state.registers[18] = UINT16_C(0x0080);
+        state.registers[16] =
+            (uint16_t)((UINT16_C(1) << (12u + channel)) | UINT16_C(0x0070));
+        state.registers[17] = UINT16_C(0x0002);
+        mix_vector_set_psg_source(&state, channel,
+                                  high ? UINT8_C(15) : UINT8_C(0));
+        state.channel_volume[channel] = envelope_volume;
+        if (channel == 2u) {
+            state.registers[9] = wave_volume;
+        }
+        valid = valid && mix_single_source_left(&state) ==
+                             (high ? high_level : low_level);
+    }
+    return valid;
+}
+
+static bool mix_guest_frame_is_silent(gbl_machine *machine)
+{
+    uint8_t frame[GBL_AUDIO_FRAME_BYTES] = { 1u, 1u, 1u, 1u };
+    static const uint8_t silence[GBL_AUDIO_FRAME_BYTES] = { 0u };
+
+    gbl_audio_write_frame(&machine->audio, UINT64_C(512), frame);
+    return memcmp(frame, silence, sizeof(frame)) == 0;
+}
+
+static bool mix_guest_write(gbl_machine *machine, uint32_t address,
+                            uint16_t value)
+{
+    return write16(machine, address, value).status == GBL_BUS_STATUS_OK;
+}
+
+static bool mix_guest_trigger_all(gbl_machine *machine, uint16_t envelope,
+                                  uint16_t wave_enable)
+{
+    return mix_guest_write(machine, UINT32_C(0x04000062), envelope) &&
+           mix_guest_write(machine, UINT32_C(0x04000064), UINT16_C(0x8000)) &&
+           mix_guest_write(machine, UINT32_C(0x04000068), envelope) &&
+           mix_guest_write(machine, UINT32_C(0x0400006C), UINT16_C(0x8000)) &&
+           mix_guest_write(machine, UINT32_C(0x04000070), wave_enable) &&
+           mix_guest_write(machine, UINT32_C(0x04000072), UINT16_C(0x0000)) &&
+           mix_guest_write(machine, UINT32_C(0x04000074), UINT16_C(0x8000)) &&
+           mix_guest_write(machine, UINT32_C(0x04000078), envelope) &&
+           mix_guest_write(machine, UINT32_C(0x0400007C), UINT16_C(0x8000));
+}
+
+static void run_mix_guest_silence(void)
+{
+    gbl_machine *machine = new_machine();
+    const bool ready =
+        machine != NULL &&
+        mix_guest_write(machine, UINT32_C(0x04000084), UINT16_C(0x0080)) &&
+        mix_guest_write(machine, UINT32_C(0x04000080), UINT16_C(0xFF77)) &&
+        mix_guest_write(machine, UINT32_C(0x04000082), UINT16_C(0x0002));
+
+    tap_check("guest-routed untriggered PSG channels are silent",
+              ready && machine->audio.active_channels == 0u &&
+                  mix_guest_frame_is_silent(machine));
+    tap_check("guest DAC-off triggers leave all four channels silent",
+              ready &&
+                  mix_guest_trigger_all(machine, UINT16_C(0x0000),
+                                        UINT16_C(0x0000)) &&
+                  machine->audio.active_channels == 0u &&
+                  mix_guest_frame_is_silent(machine));
+    /* Volume 0 with the increase bit keeps a DAC on; CH3 uses volume mute. */
+    tap_check("guest active volume-zero channels add no offset",
+              ready &&
+                  mix_guest_trigger_all(machine, UINT16_C(0x0800),
+                                        UINT16_C(0x0080)) &&
+                  machine->audio.active_channels == UINT8_C(0x0F) &&
+                  mix_guest_frame_is_silent(machine));
+    tap_check("guest DAC disable after trigger silences all four channels",
+              ready &&
+                  mix_guest_trigger_all(machine, UINT16_C(0xF000),
+                                        UINT16_C(0x0080)) &&
+                  machine->audio.active_channels == UINT8_C(0x0F) &&
+                  mix_guest_write(machine, UINT32_C(0x04000062), 0u) &&
+                  mix_guest_write(machine, UINT32_C(0x04000068), 0u) &&
+                  mix_guest_write(machine, UINT32_C(0x04000070), 0u) &&
+                  mix_guest_write(machine, UINT32_C(0x04000078), 0u) &&
+                  machine->audio.active_channels == 0u &&
+                  mix_guest_frame_is_silent(machine));
+    free_machine(machine);
+}
 
 static bool mix_fifo_byte_vector(unsigned fifo_index, uint32_t fifo_byte,
                                  uint16_t soundcnt_h,
@@ -1081,6 +1206,34 @@ static int run_mix_vectors(void)
         }
     }
 
+    tap_check("CH1 volume 5 swings evenly around zero",
+              mix_active_levels_vector(0u, 5u, 0u, INT16_C(10240),
+                                       INT16_C(-10240)));
+    tap_check("CH2 volume 1 swings evenly around zero",
+              mix_active_levels_vector(1u, 1u, 0u, INT16_C(2048),
+                                       INT16_C(-2048)));
+    tap_check("CH4 volume 9 swings evenly around zero",
+              mix_active_levels_vector(3u, 9u, 0u, INT16_C(18432),
+                                       INT16_C(-18432)));
+    tap_check("CH1, CH2 and CH4 at volume zero contribute nothing",
+              mix_active_levels_vector(0u, 0u, 0u, 0, 0) &&
+                  mix_active_levels_vector(1u, 0u, 0u, 0, 0) &&
+                  mix_active_levels_vector(3u, 0u, 0u, 0, 0));
+    tap_check("CH3 mute contributes nothing",
+              mix_active_levels_vector(2u, 0u, UINT16_C(0x0000), 0, 0));
+    tap_check("CH3 full volume swings evenly around zero",
+              mix_active_levels_vector(2u, 0u, UINT16_C(0x2000),
+                                       INT16_C(30720), INT16_C(-30720)));
+    tap_check("CH3 half volume swings evenly around zero",
+              mix_active_levels_vector(2u, 0u, UINT16_C(0x4000),
+                                       INT16_C(14336), INT16_C(-14336)));
+    tap_check("CH3 quarter volume swings evenly around zero",
+              mix_active_levels_vector(2u, 0u, UINT16_C(0x6000),
+                                       INT16_C(6144), INT16_C(-6144)));
+    tap_check("CH3 forced three-quarter volume swings evenly around zero",
+              mix_active_levels_vector(2u, 0u, UINT16_C(0x8000),
+                                       INT16_C(22528), INT16_C(-22528)));
+    run_mix_guest_silence();
     tap_check("FIFO byte 0x80 latches signed negative 128",
               mix_fifo_byte_vector(0u, UINT32_C(0x00000080),
                                    UINT16_C(0x0206), fifo_a_negative));
