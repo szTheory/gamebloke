@@ -146,9 +146,13 @@ if(GBL_LANE STREQUAL "diagnostics" AND GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
     add_executable(phase35_rkanoid
       tests/benchmarks/phase35_rkanoid.c
       tests/benchmarks/phase35_libretro.c
-      runner/sha256.c)
+      runner/sha256.c
+      "${gbl_checkpoint_build_header}")
     target_include_directories(phase35_rkanoid PRIVATE
-      include src runner third_party/libretro)
+      include src runner third_party/libretro "${gbl_checkpoint_gen}")
+    # The benchmark compiles the adapter source, so it shares the module's
+    # generated header; the dependency keeps one generator for both.
+    add_dependencies(phase35_rkanoid gamebloke_libretro)
     target_compile_definitions(phase35_rkanoid PRIVATE
       "GBL_LIBRETRO_BUILD_VERSION=\"${GBL_LIBRETRO_BUILD_VERSION}\"")
     target_link_libraries(phase35_rkanoid PRIVATE gamebloke_core gbl_warnings)
