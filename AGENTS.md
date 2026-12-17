@@ -51,7 +51,7 @@ Use the interactive `$gsd-new-milestone` workflow for milestone kickoff. A
 selected product direction informs discovery. Preserve the workflow's scope,
 research, requirements, and roadmap reviews before advancing to a phase.
 
-Use Claude for OpenGSD (owner switched from Codex on 2026-12-04) until the
+Use Claude for OpenGSD (owner switched from Codex on 2026-12-16) until the
 owner explicitly switches runtimes again. The owner switches between Codex and
 Claude regularly; preserve both runtime model mappings in
 `.planning/config.json`, which is the source of truth for model and effort
