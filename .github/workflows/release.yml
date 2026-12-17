@@ -121,7 +121,11 @@ jobs:
           ## Known limitations
 
           - No Nintendo BIOS is included or required; BIOS-free content only.
-          - No cartridge saves, save states, or serialization.
+          - No cartridge saves.
+          - Save states work only for an \`agb-hle\` session with the exact same
+            core build and cartridge; states from another build are refused.
+          - Save states are verified by a generated-fixture round trip and are
+            not yet qualified on Steam Deck.
           - \`agb-hle\` is experimental: a bounded specification-based service
             batch (CpuSet, CpuFastSet, Halt, IntrWait, VBlankIntrWait, IRQ
             trampoline, Div, Sqrt), not BIOS-equivalent.
