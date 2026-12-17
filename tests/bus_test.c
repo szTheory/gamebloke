@@ -8620,6 +8620,86 @@ static int run_ppu_boundary(void)
     return 1;
 }
 
+/* Software reads BGxCNT to find where a background's tiles and map live, then
+ * writes there. A read served by the open-bus latch sends those writes into
+ * unrelated VRAM, so every case poisons the latch before reading. Unused bits
+ * read as zero (project policy); write-only neighbors still return the latch. */
+static bool ppu_control_registers_read_back(void)
+{
+    static const struct {
+        uint32_t address;
+        uint16_t written;
+        uint16_t expected;
+    } readable[] = {
+        { UINT32_C(0x04000008), UINT16_C(0xFFFF), UINT16_C(0xDFFF) },
+        { UINT32_C(0x0400000A), UINT16_C(0x3E5D), UINT16_C(0x1E5D) },
+        { UINT32_C(0x0400000C), UINT16_C(0x3A0D), UINT16_C(0x3A0D) },
+        { UINT32_C(0x0400000E), UINT16_C(0x1E8C), UINT16_C(0x1E8C) },
+        { UINT32_C(0x04000048), UINT16_C(0xFFFF), UINT16_C(0x3F3F) },
+        { UINT32_C(0x0400004A), UINT16_C(0xEA95), UINT16_C(0x2A15) },
+        { UINT32_C(0x04000050), UINT16_C(0xFFFF), UINT16_C(0x3FFF) },
+        { UINT32_C(0x04000052), UINT16_C(0xF7F3), UINT16_C(0x1713) }
+    };
+    static const uint32_t write_only[] = {
+        UINT32_C(0x04000010), UINT32_C(0x04000040), UINT32_C(0x04000054)
+    };
+    const uint32_t latch = UINT32_C(0x5A5A5A5A);
+    gbl_machine *machine = new_machine();
+    gbl_bus_result result;
+    bool ok = true;
+    size_t index;
+
+    if (machine == NULL) {
+        return false;
+    }
+    for (index = 0u; index < sizeof(readable) / sizeof(readable[0]);
+         ++index) {
+        result = gbl_bus_write(machine, readable[index].address, 2u,
+                               GBL_BUS_CLASS_NONSEQUENTIAL,
+                               readable[index].written);
+        ok = ok && result.status == GBL_BUS_STATUS_OK;
+    }
+    for (index = 0u; index < sizeof(readable) / sizeof(readable[0]);
+         ++index) {
+        uint32_t lane;
+
+        machine->open_bus = latch;
+        result = gbl_bus_read(machine, readable[index].address, 2u,
+                              GBL_BUS_CLASS_NONSEQUENTIAL);
+        ok = ok && result.status == GBL_BUS_STATUS_OK &&
+             result.outcome == GBL_BUS_OUTCOME_IO_PPU_SUBSET &&
+             result.value == readable[index].expected;
+        for (lane = 0u; lane < 2u; ++lane) {
+            machine->open_bus = latch;
+            result = gbl_bus_read(machine, readable[index].address + lane, 1u,
+                                  GBL_BUS_CLASS_NONSEQUENTIAL);
+            ok = ok && result.status == GBL_BUS_STATUS_OK &&
+                 result.value == ((uint32_t)(readable[index].expected >>
+                                             (lane * 8u)) &
+                                  UINT32_C(0xFF));
+        }
+    }
+    machine->open_bus = latch;
+    result = gbl_bus_read(machine, UINT32_C(0x04000008), 4u,
+                          GBL_BUS_CLASS_NONSEQUENTIAL);
+    ok = ok && result.status == GBL_BUS_STATUS_OK &&
+         result.value == UINT32_C(0x1E5DDFFF);
+    for (index = 0u; index < sizeof(write_only) / sizeof(write_only[0]);
+         ++index) {
+        result = gbl_bus_write(machine, write_only[index], 2u,
+                               GBL_BUS_CLASS_NONSEQUENTIAL,
+                               UINT32_C(0x0102));
+        ok = ok && result.status == GBL_BUS_STATUS_OK;
+        machine->open_bus = latch;
+        result = gbl_bus_read(machine, write_only[index], 2u,
+                              GBL_BUS_CLASS_NONSEQUENTIAL);
+        ok = ok && result.status == GBL_BUS_STATUS_OK &&
+             result.value == (latch & UINT32_C(0xFFFF));
+    }
+    free_machine(machine);
+    return ok;
+}
+
 static int run_ppu_registers(void)
 {
     gbl_machine *machine = new_machine();
@@ -8694,6 +8774,8 @@ static int run_ppu_registers(void)
     CHECK((machine->ppu.dispstat & UINT16_C(0x0004)) != 0u);
     CHECK((machine->interrupt_flags & UINT16_C(0x0004)) == 0u);
     free_machine(machine);
+
+    CHECK(ppu_control_registers_read_back());
 
     {
         gbl_machine *same_cycle = new_machine();

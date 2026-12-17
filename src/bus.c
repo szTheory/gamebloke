@@ -584,6 +584,45 @@ static gbl_bus_status gbl_bus_status_from_time(gbl_time_status status)
     return GBL_BUS_STATUS_TIME_REFUSAL;
 }
 
+/* The read/write PPU control registers: BG0CNT..BG3CNT, WININ, WINOUT, BLDCNT
+ * and BLDALPHA (GBATEK LCD I/O map). Unused bits read as zero, a project
+ * choice. Scroll, affine, window bounds, MOSAIC and BLDY are write-only and
+ * stay on the open-bus path. */
+static bool gbl_bus_ppu_control_byte(const gbl_ppu_timing_state *ppu,
+                                     uint32_t address, uint8_t *value)
+{
+    const uint32_t lane = address & UINT32_C(1);
+
+    if (address >= UINT32_C(0x04000008) && address <= UINT32_C(0x0400000F)) {
+        const uint32_t offset = address - UINT32_C(0x04000008);
+        /* Bit 13 is unused on BG0CNT and BG1CNT only. */
+        const uint8_t mask =
+            lane != 0u && offset < 4u ? UINT8_C(0xDF) : UINT8_C(0xFF);
+
+        *value = (uint8_t)(ppu->bg_register_bytes[offset] & mask);
+        return true;
+    }
+    if (address >= UINT32_C(0x04000048) && address <= UINT32_C(0x0400004B)) {
+        *value = (uint8_t)(
+            ppu->window_register_bytes[address - UINT32_C(0x04000040)] &
+            UINT8_C(0x3F));
+        return true;
+    }
+    if (address >= UINT32_C(0x04000050) && address <= UINT32_C(0x04000053)) {
+        const uint8_t mask =
+            address >= UINT32_C(0x04000052) ? UINT8_C(0x1F)
+            : lane != 0u                    ? UINT8_C(0x3F)
+                                            : UINT8_C(0xFF);
+
+        *value = (uint8_t)(
+            ppu->render_register_bytes[18u + address -
+                                       UINT32_C(0x04000050)] &
+            mask);
+        return true;
+    }
+    return false;
+}
+
 static bool gbl_bus_read_lane(
     const gbl_machine *machine,
     const gbl_machine_time_preview *time_preview,
@@ -654,6 +693,10 @@ static bool gbl_bus_read_lane(
             *outcome = GBL_BUS_OUTCOME_IO_PPU_SUBSET;
             *value = (uint8_t)(time_preview->ppu.line >>
                                ((address & UINT32_C(1)) * 8u));
+            return true;
+        }
+        if (gbl_bus_ppu_control_byte(&time_preview->ppu, address, value)) {
+            *outcome = GBL_BUS_OUTCOME_IO_PPU_SUBSET;
             return true;
         }
         if (gbl_bus_is_dma_byte(address)) {

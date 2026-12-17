@@ -184,6 +184,14 @@ bounded work refuse the entire candidate with no transferred prefix. These are e
 Gamebloke model rules. The A/B channel mapping and edge choices remain
 hardware-unqualified, and the FIFO sample state is not mixed into PCM here.
 
+## PPU control read-back
+
+BG0CNT through BG3CNT, WININ, WINOUT, BLDCNT and BLDALPHA are readable, as the
+GBATEK LCD I/O map lists them. A read returns the written bytes with unused
+bits as zero (bit 13 of BG0CNT and BG1CNT only), which is project policy rather
+than a hardware measurement. BG scroll, affine, window bounds, MOSAIC and BLDY
+are write-only and still read as the open-bus latch.
+
 ## Deferred CPU and device behavior
 
 The bus contract does not imply the following behavior:
