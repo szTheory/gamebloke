@@ -4946,6 +4946,51 @@ static bool prepare_capture_interleaved_dma(gbl_machine *machine)
                GBL_BUS_STATUS_OK;
 }
 
+/* A CPU unit whose audio does not fit, in the staging buffer or in what is
+ * left of the destination, is refused before anything is changed. */
+static bool cpu_capture_limit_refused(size_t staging_capacity,
+                                      size_t output_capacity)
+{
+    uint8_t image[UINT32_C(0x100)] = { 0u };
+    uint8_t output[GBL_AUDIO_FRAME_BYTES];
+    uint8_t staging[GBL_AUDIO_FRAME_BYTES];
+    const gbl_run_options options = {
+        .cycle_budget = UINT64_C(64),
+        .unit_limit = 1u
+    };
+    gbl_run_result result = { 0 };
+    gbl_audio_capture capture = { 0 };
+    gbl_machine *machine = new_machine();
+    gbl_machine *before = malloc(sizeof(*before));
+    bool refused = false;
+
+    memset(output, UINT8_C(0xA5), sizeof(output));
+    if (machine != NULL && before != NULL &&
+        gbl_machine_advance_to(machine, UINT64_C(508)) ==
+            GBL_TIME_STATUS_OK &&
+        prepare_capture_cpu(machine, image, sizeof(image),
+                            UINT32_C(0xE1A00000)) &&
+        gbl_audio_capture_begin(machine, &capture, output,
+                                output_capacity) == GBL_TIME_STATUS_OK) {
+        memcpy(before, machine, sizeof(*before));
+        refused =
+            gbl_cpu_run_audio(machine, &options, &result, &capture, staging,
+                              staging_capacity, UINT64_C(1024)) ==
+                GBL_RUN_STATUS_OK &&
+            result.termination == GBL_RUN_STOPPED &&
+            result.time_refusal_status ==
+                GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT &&
+            result.instructions == 0u && result.cycles == 0u &&
+            memcmp(before, machine, sizeof(*before)) == 0 &&
+            capture.bytes_written == 0u &&
+            capture.last_accepted_cycle == UINT64_C(508) &&
+            output[0] == UINT8_C(0xA5);
+    }
+    free(before);
+    free_machine(machine);
+    return refused;
+}
+
 static int run_capture_cpu_wait(void)
 {
     uint8_t cpu_image[UINT32_C(0x100)] = { 0u };
@@ -5066,6 +5111,11 @@ static int run_capture_cpu_wait(void)
                   wait_output[2] == 0u && wait_output[3] == 0u &&
                   wait_output[8] == UINT8_C(0xA5) &&
                   wait_output[9] == UINT8_C(0xA5));
+
+    tap_check("CPU unit refuses audio that does not fit the staging buffer",
+              cpu_capture_limit_refused(2u, GBL_AUDIO_FRAME_BYTES));
+    tap_check("CPU unit refuses audio that does not fit the destination",
+              cpu_capture_limit_refused(GBL_AUDIO_FRAME_BYTES, 2u));
 
     printf("1..%u\n", tap_test_number);
     free(staging);

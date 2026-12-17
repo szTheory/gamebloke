@@ -74,15 +74,33 @@ gbl_time_status gbl_machine_prepare_operations_audio_with_provider(
     size_t operation_count, gbl_machine_time_preview *preview,
     uint8_t *staging, size_t staging_capacity, size_t *staged_bytes,
     gbl_audio_sample_provider provider, void *provider_context);
+/* Audio frames staged while one candidate is advanced across several calls.
+ * A frame that would not fit sets overflowed; staging then stops and the
+ * candidate keeps advancing, so the caller can report the limit later. */
+typedef struct gbl_audio_stage {
+    uint8_t *staging;
+    size_t capacity;
+    size_t staged_bytes;
+    uint64_t end_cycle;
+    bool overflowed;
+} gbl_audio_stage;
+
 /* Advance a caller-owned preview in place by the operation prefix. The preview
  * must already hold the machine state (a zero-operation prepare); a caller
- * that keeps it between calls builds one candidate incrementally. */
+ * that keeps it between calls builds one candidate incrementally. stage may be
+ * NULL. After a refusal the preview is unspecified. */
 bool gbl_machine_prepare_operations_from(
     const gbl_machine *machine, gbl_machine_time_preview *preview,
     const gbl_time_operation *operations, size_t operation_count,
-    gbl_time_status *status_out);
-/* gbl_machine_prepare_operations without filling preview->input_events, for
- * the in-library callers, which read the machine's timeline. */
+    gbl_audio_stage *stage, gbl_time_status *status_out);
+/* The two preparations below, and prepare_operations_audio_until above, are
+ * for in-library callers. They build directly in preview, which is scratch:
+ * it is unspecified after a refusal, input_events is never filled (these
+ * callers read the machine's timeline) and, as for the public calls,
+ * ppu_row_captures at or beyond the count is unspecified. */
+gbl_time_status gbl_machine_prepare_time_unpublished(
+    const gbl_machine *machine, uint64_t target,
+    gbl_machine_time_preview *preview);
 gbl_time_status gbl_machine_prepare_operations_unpublished(
     const gbl_machine *machine, const gbl_time_operation *operations,
     size_t operation_count, gbl_machine_time_preview *preview);
