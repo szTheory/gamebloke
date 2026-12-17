@@ -18,6 +18,7 @@
 #define GBL_RETRO_AUDIO_QUEUE_FRAMES 8192u
 #define GBL_RETRO_PROGRESS_REPORT_MAX 32u
 #define GBL_RETRO_PRESSED_START UINT16_C(0x0008)
+#define GBL_RETRO_MAX_BUDGET_SLACK (UINT64_C(1) << 20)
 
 #ifndef GBL_CHECKPOINT_BUILD_IDENTITY
 #error "Libretro checkpoint support requires the generated full build identity"
@@ -1013,10 +1014,10 @@ RETRO_API void retro_run(void)
              * geometrically so the unit can finish instead of stalling the
              * frame; the guest simply runs past the frame deadline, as on
              * hardware. The cap bounds a pathological guest. */
-            if (budget_slack < UINT64_C(1) << 20) {
+            if (budget_slack < GBL_RETRO_MAX_BUDGET_SLACK) {
                 budget_slack = budget_slack * 2u + 1u;
-                if (budget_slack > (UINT64_C(1) << 20)) {
-                    budget_slack = UINT64_C(1) << 20;
+                if (budget_slack > GBL_RETRO_MAX_BUDGET_SLACK) {
+                    budget_slack = GBL_RETRO_MAX_BUDGET_SLACK;
                 }
                 continue;
             }
@@ -1453,8 +1454,7 @@ static bool gbl_retro_checkpoint_read_adapter(
 }
 
 static bool gbl_retro_checkpoint_deadline_valid(uint64_t deadline,
-                                                uint64_t machine_cycle,
-                                                bool terminal)
+                                                uint64_t machine_cycle)
 {
     const uint64_t first_deadline =
         (uint64_t)GBL_PPU_VISIBLE_LINES * GBL_PPU_LINE_CYCLES;
@@ -1467,11 +1467,9 @@ static bool gbl_retro_checkpoint_deadline_valid(uint64_t deadline,
     if (deadline >= machine_cycle) {
         return deadline - machine_cycle <= frame_cycles;
     }
-    /* retro_run can leave an aligned expired deadline only when advancing it
-     * would overflow the absolute cycle range; that path marks the session
-     * terminal before returning to the frontend. */
-    return terminal && deadline > UINT64_MAX - frame_cycles &&
-           machine_cycle - deadline <= frame_cycles;
+    /* A long completed HLE operation may advance more than a frame.
+     * Preserve the aligned deadline and its bounded lag for the next run. */
+    return machine_cycle - deadline <= GBL_RETRO_MAX_BUDGET_SLACK;
 }
 
 static bool gbl_retro_checkpoint_adapter_valid(
@@ -1485,8 +1483,7 @@ static bool gbl_retro_checkpoint_adapter_valid(
         machine->hle_service_mask != GBL_HLE_SERVICE_MASK_ALL ||
         state->audio_count > GBL_RETRO_AUDIO_QUEUE_FRAMES ||
         !gbl_retro_checkpoint_deadline_valid(
-            state->next_deadline, machine->master_cycles,
-            state->terminal_reported) ||
+            state->next_deadline, machine->master_cycles) ||
         state->progress_reports > GBL_RETRO_PROGRESS_REPORT_MAX ||
         (state->progress_window_open &&
          (!state->progress_enabled || !state->progress_window_seen)) ||
@@ -1599,7 +1596,11 @@ RETRO_API bool retro_serialize(void *data, size_t size)
         return false;
     }
     if (!gbl_retro_checkpoint_snapshot_adapter(
-            &gbl_retro_checkpoint_adapter_staging)) return false;
+            &gbl_retro_checkpoint_adapter_staging) ||
+        !gbl_retro_checkpoint_adapter_valid(&gbl_retro_checkpoint_adapter_staging,
+                                             gbl_retro_machine)) {
+        return false;
+    }
     memset(bytes, 0, total);
     memcpy(bytes, gbl_retro_checkpoint_magic,
            sizeof(gbl_retro_checkpoint_magic));

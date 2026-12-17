@@ -20,6 +20,7 @@
 #define WIRE_EVENT_COUNT_OFFSET 48u
 #define WIRE_EVENT_ARRAY_OFFSET 52u
 #define WIRE_EVENT_BYTES 31u
+#define WIRE_EVENT_PRIORITY_OFFSET 24u
 #define WIRE_INPUT_COUNT_OFFSET 664u
 #define WIRE_INPUT_ARRAY_OFFSET 672u
 #define WIRE_INPUT_EVENT_BYTES 10u
@@ -379,6 +380,14 @@ static int refusals(void)
     CHECK(source.events[0].cycle > source.master_cycles);
     write_le64(bad, WIRE_EVENT_ARRAY_OFFSET + WIRE_EVENT_BYTES,
                source.master_cycles);
+    CHECK(decode_refuses(bad, length, &staging));
+
+    /* Each producer fixes the priority for its event kind. Raising the last
+     * event's priority keeps the queue sorted, so only that rule refuses it. */
+    memcpy(bad, good, length);
+    bad[WIRE_EVENT_ARRAY_OFFSET +
+        (source.event_count - 1u) * WIRE_EVENT_BYTES +
+        WIRE_EVENT_PRIORITY_OFFSET] += UINT8_C(1);
     CHECK(decode_refuses(bad, length, &staging));
 
     memcpy(bad, good, length);

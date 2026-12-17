@@ -3,6 +3,12 @@
 
 #include "gamebloke/gamebloke.h"
 
+/* Same-cycle dispatch order. A timer event uses its timer index (0-3) and a
+ * DMA event adds its channel to the base. The decoder refuses other values. */
+#define GBL_KEYPAD_EVENT_PRIORITY 4u
+#define GBL_DMA_EVENT_PRIORITY_BASE 5u
+#define GBL_PPU_EVENT_PRIORITY 9u
+
 /* Private same-build checkpoint codec. The fixed payload size is stable for
  * a loaded HLE profile. Encoding validates live values independently.
  * The payload excludes ROM and allocator bindings.

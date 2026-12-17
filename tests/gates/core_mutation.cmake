@@ -56,6 +56,8 @@ function(gbl__copy_inputs sandbox)
   endforeach()
   file(COPY_FILE "${SRC}/src/dma_internal.h"
     "${sandbox}/src/dma_internal.h")
+  file(COPY_FILE "${SRC}/src/machine_state.h"
+    "${sandbox}/src/machine_state.h")
   file(COPY_FILE "${SRC}/src/logo_sha256.h" "${sandbox}/src/logo_sha256.h")
   file(COPY_FILE "${SRC}/src/cpu_helpers.h" "${sandbox}/src/cpu_helpers.h")
   file(COPY_FILE "${SRC}/src/hle_services.h" "${sandbox}/src/hle_services.h")
@@ -188,6 +190,8 @@ function(gbl__copy_loader_inputs sandbox)
     "${sandbox}/src/audio_internal.h")
   file(COPY_FILE "${SRC}/src/dma_internal.h"
     "${sandbox}/src/dma_internal.h")
+  file(COPY_FILE "${SRC}/src/machine_state.h"
+    "${sandbox}/src/machine_state.h")
   file(COPY_FILE "${SRC}/include/gamebloke/gamebloke.h"
     "${sandbox}/include/gamebloke/gamebloke.h")
   file(COPY_FILE "${SRC}/tests/loader_test.c" "${sandbox}/tests/loader_test.c")
@@ -318,6 +322,8 @@ function(gbl__copy_cpu_inputs sandbox)
     "${sandbox}/src/audio_internal.h")
   file(COPY_FILE "${SRC}/src/dma_internal.h"
     "${sandbox}/src/dma_internal.h")
+  file(COPY_FILE "${SRC}/src/machine_state.h"
+    "${sandbox}/src/machine_state.h")
   file(COPY_FILE "${SRC}/src/stop_record.h"
     "${sandbox}/src/stop_record.h")
   file(COPY_FILE "${SRC}/src/stop_names.h"

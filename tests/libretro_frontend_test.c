@@ -2007,6 +2007,55 @@ done:
     return okay;
 }
 
+static bool exercise_checkpoint_budget_lag(const core_api *api)
+{
+    /* A 512 Ki-halfword CpuSet fill runs past the frame's normal allowance.
+     * The adapter retains its aligned next deadline and catches up over
+     * subsequent retro_run calls. Exercise that state through a real guest. */
+    uint8_t image[0x100u] = { 0 };
+    const uint32_t program[] = {
+        UINT32_C(0xE59F0010), UINT32_C(0xE59F1010), UINT32_C(0xE59F2010),
+        UINT32_C(0xEF0B0000), UINT32_C(0xEAFFFFFE), 0u,
+        UINT32_C(0x080000E4), UINT32_C(0x02000000), UINT32_C(0x01080000),
+        UINT32_C(0x00001234)
+    };
+    struct retro_game_info game = { 0 };
+    uint8_t *snapshot = NULL;
+    bool okay = false;
+
+    write_le32(image, UINT32_C(0xEA00002E));
+    for (size_t index = 0u; index < sizeof program / sizeof program[0]; ++index) {
+        write_le32(image + 0xC0u + index * 4u, program[index]);
+    }
+    game.data = image;
+    game.size = sizeof image;
+    api->set_audio_sample_batch(NULL);
+    if (!api->load_game(&game)) goto done;
+    api->run();
+    const size_t size = api->serialize_size();
+    if (size < 256u || size > 1024u * 1024u) goto done;
+    snapshot = malloc(size);
+    if (snapshot == NULL || !api->serialize(snapshot, size)) goto done;
+    const size_t adapter = 192u + (size_t)read_le32(snapshot + 168u);
+    if (adapter > size - 26u) goto done;
+    const uint32_t cycles = read_le32(snapshot + 192u);
+    const uint32_t deadline = read_le32(snapshot + adapter + 8u);
+    if (snapshot[adapter + 25u] != 0u || cycles <= deadline) {
+        fprintf(stderr, "libretro-test: overrun fixture did not reach live checkpoint (%" PRIu32
+                        " cycles and %" PRIu32 " deadline)\n", cycles, deadline);
+        goto done;
+    }
+    if (!api->unserialize(snapshot, size)) {
+        fputs("libretro-test: checkpoint rejected a produced frame overrun\n", stderr);
+        goto done;
+    }
+    okay = true;
+done:
+    api->unload_game();
+    free(snapshot);
+    return okay;
+}
+
 static int run_tracer(const char *module_path, const char *content_path,
                       const char *mode)
 {
@@ -2094,8 +2143,9 @@ static int run_tracer(const char *module_path, const char *content_path,
     game.size = content_size;
     api.init();
     if (strncmp(mode, "checkpoint-", 11u) == 0) {
-        const bool okay = exercise_checkpoint_callbacks(
-            &api, &game, strcmp(mode, "checkpoint-refusals") == 0);
+        const bool refusals = strcmp(mode, "checkpoint-refusals") == 0;
+        const bool okay = exercise_checkpoint_callbacks(&api, &game, refusals) &&
+            (refusals || exercise_checkpoint_budget_lag(&api));
         api.deinit();
         free(content);
         (void)dlclose(library);

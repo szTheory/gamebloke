@@ -1,14 +1,12 @@
 #include "gamebloke/gamebloke.h"
 #include "audio_internal.h"
 #include "dma_internal.h"
+#include "machine_state.h"
 #include "ppu_internal.h"
 
 #define GBL_KEYPAD_INPUT_MASK UINT16_C(0x03FF)
 #define GBL_KEYPAD_CONTROL_MASK UINT16_C(0xC3FF)
 #define GBL_KEYPAD_IRQ_BIT UINT16_C(0x1000)
-#define GBL_KEYPAD_EVENT_PRIORITY 4u
-#define GBL_DMA_EVENT_PRIORITY_BASE 5u
-#define GBL_PPU_EVENT_PRIORITY 9u
 #define GBL_PPU_BG_MEMORY_BYTES UINT32_C(0x00010000)
 #define GBL_PPU_BG_REGISTER_SCROLL_OFFSET UINT32_C(8)
 #define GBL_PPU_TEXT_BG_UNSUPPORTED_CONTROL_MASK UINT16_C(0x2010)

@@ -6,7 +6,8 @@ function(gbl__mutation_identity output)
   set(material "${compiler_path}|${compiler_sha}|${COMPILER_ID}|${VERSION}|${C_FLAGS}|${C_FLAGS_CONFIG}|${LINKER_FLAGS}|${LINKER_FLAGS_CONFIG}")
   foreach(input IN ITEMS tests/gates/core_mutation.cmake
       tests/gates/mutation_objects.cmake src/version.c src/machine.c src/bus.c
-      src/audio.c src/audio_internal.h src/dma_internal.h src/loader.c
+      src/audio.c src/audio_internal.h src/dma_internal.h src/machine_state.h
+      src/loader.c
       src/cpu.c src/inspect.c
       src/logo_sha256.h src/cpu_helpers.h src/ppu_internal.h
       src/hle_services.h src/stop_record.h src/stop_names.h

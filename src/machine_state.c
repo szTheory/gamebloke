@@ -695,12 +695,15 @@ static bool scheduler_valid(const gbl_machine *machine)
              (event->timer_index >= GBL_TIMER_COUNT ||
               event->generation !=
                   machine->timers[event->timer_index].generation ||
+              event->priority != event->timer_index ||
               !machine->timers[event->timer_index].enabled ||
               machine->timers[event->timer_index].cascade)) ||
             (event->kind == GBL_EVENT_KIND_DMA_READY &&
              (event->dma_channel >= GBL_DMA_CHANNEL_COUNT ||
               event->generation !=
                   machine->dma_channels[event->dma_channel].generation ||
+              event->priority !=
+                  GBL_DMA_EVENT_PRIORITY_BASE + event->dma_channel ||
               !machine->dma_channels[event->dma_channel].armed ||
               machine->dma_channels[event->dma_channel].trigger_cycle !=
                   event->cycle)) ||
@@ -708,10 +711,12 @@ static bool scheduler_valid(const gbl_machine *machine)
              (event->input_index >= machine->input_event_count ||
               event->input_index != machine->input_event_cursor ||
               event->generation != machine->input_generation ||
+              event->priority != GBL_KEYPAD_EVENT_PRIORITY ||
               machine->input_events[event->input_index].cycle !=
                   event->cycle)) ||
             (event->kind == GBL_EVENT_KIND_PPU_BOUNDARY &&
-             event->generation != machine->ppu.generation)) {
+             (event->generation != machine->ppu.generation ||
+              event->priority != GBL_PPU_EVENT_PRIORITY))) {
             return false;
         }
     }
