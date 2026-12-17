@@ -21,8 +21,10 @@
 #include "sha256.h"
 
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -49,6 +51,9 @@
 #define HLE_SESSION_PROGRESS_PREFIX "Gamebloke progress"
 #define HLE_SESSION_PROGRESS_LINES_MAX 16u
 #define HLE_SESSION_OPTION_VALUES_MAX 8u
+#define HLE_SESSION_AUDIO_PENDING_MAX 65536u
+#define HLE_SESSION_AUDIO_RUN_BYTES_MAX (HLE_SESSION_AUDIO_PENDING_MAX * 4u)
+#define HLE_SESSION_AUDIO_PREFIX_MAX 16u
 
 typedef void (*retro_set_environment_fn)(retro_environment_t);
 typedef void (*retro_set_video_refresh_fn)(retro_video_refresh_t);
@@ -67,6 +72,9 @@ typedef void (*retro_unload_game_fn)(void);
 typedef void (*retro_run_fn)(void);
 typedef void *(*retro_get_memory_data_fn)(unsigned);
 typedef size_t (*retro_get_memory_size_fn)(unsigned);
+typedef size_t (*retro_serialize_size_fn)(void);
+typedef bool (*retro_serialize_fn)(void *, size_t);
+typedef bool (*retro_unserialize_fn)(const void *, size_t);
 
 typedef struct core_api {
     retro_set_environment_fn set_environment;
@@ -86,7 +94,17 @@ typedef struct core_api {
     retro_run_fn run;
     retro_get_memory_data_fn get_memory_data;
     retro_get_memory_size_fn get_memory_size;
+    retro_serialize_size_fn serialize_size;
+    retro_serialize_fn serialize;
+    retro_unserialize_fn unserialize;
 } core_api;
+
+typedef enum hle_checkpoint_mode {
+    HLE_CHECKPOINT_NONE = 0,
+    HLE_CHECKPOINT_CAPTURE,
+    HLE_CHECKPOINT_RESTORE,
+    HLE_CHECKPOINT_FRESH
+} hle_checkpoint_mode;
 
 typedef struct hle_args {
     const char *module;
@@ -100,6 +118,13 @@ typedef struct hle_args {
     bool hold_a;
     bool progress;
     unsigned start_at;
+    hle_checkpoint_mode checkpoint_mode;
+    const char *checkpoint_path;
+    unsigned checkpoint_after;
+    unsigned checkpoint_prime;
+    unsigned run_offset;
+    unsigned audio_accept;
+    bool audio_accept_limited;
 } hle_args;
 
 typedef struct hle_run_marker {
@@ -109,11 +134,30 @@ typedef struct hle_run_marker {
     unsigned capture_state;
     unsigned captured_rows;
     unsigned fresh;
+    uint64_t guest_cycles;
 } hle_run_marker;
 
 typedef struct hle_run_result {
     bool frame_seen;
     char frame_sha256[GBL_SHA256_HEX_CAPACITY];
+    unsigned run;
+    unsigned marker_run;
+    bool marker_seen;
+    uint64_t guest_cycles;
+    bool mailbox_present;
+    uint32_t mailbox_state;
+    uint32_t mailbox_case;
+    uint16_t mailbox_keyinput;
+    unsigned video_callbacks;
+    unsigned video_null_callbacks;
+    unsigned video_pixel_callbacks;
+    unsigned video_fresh;
+    uint64_t audio_offered_frames;
+    uint64_t audio_accepted_frames;
+    size_t audio_byte_count;
+    char audio_sha256[GBL_SHA256_HEX_CAPACITY];
+    unsigned audio_prefix_count;
+    int16_t audio_prefix[HLE_SESSION_AUDIO_PREFIX_MAX * 2u];
 } hle_run_result;
 
 typedef struct hle_report {
@@ -138,6 +182,15 @@ typedef struct hle_report {
     uint32_t mailbox_boot_sp;
     size_t system_ram_size;
     size_t save_ram_size;
+    unsigned checkpoint_prime_runs;
+    size_t checkpoint_state_bytes;
+    bool checkpoint_restored;
+    bool checkpoint_serialized;
+    unsigned checkpoint_after;
+    uint64_t pending_audio_frames;
+    char pending_audio_sha256[GBL_SHA256_HEX_CAPACITY];
+    unsigned pending_audio_prefix_count;
+    int16_t pending_audio_prefix[HLE_SESSION_AUDIO_PREFIX_MAX * 2u];
 } hle_report;
 
 /*
@@ -166,6 +219,16 @@ typedef struct hle_state {
     bool progress;
     unsigned start_at;
     unsigned current_run;
+    unsigned current_result;
+    unsigned audio_accept;
+    bool audio_accept_limited;
+    bool checkpoint_mode;
+    bool checkpoint_audio_error;
+    hle_run_result *results;
+    size_t audio_run_byte_count;
+    uint8_t audio_run_bytes[HLE_SESSION_AUDIO_RUN_BYTES_MAX];
+    size_t pending_audio_count;
+    int16_t pending_audio[HLE_SESSION_AUDIO_PENDING_MAX * 2u];
     /* Lines beyond the stored ones are still counted. */
     unsigned progress_line_count;
     char progress_lines[HLE_SESSION_PROGRESS_LINES_MAX][256];
@@ -232,12 +295,14 @@ static bool hle_label_valid(const char *text)
 /* Returns NULL when valid, otherwise the offending argument name. */
 static const char *hle_parse(int argc, char **argv, hle_args *args)
 {
-    static const char *const names[11] = {
+    static const char *const names[18] = {
         "--module", "--rom", "--expect-sha", "--option", "--option-version",
         "--runs", "--reset-after", "--label", "--hold-a", "--progress",
-        "--start-at"
+        "--start-at", "--checkpoint-capture", "--checkpoint-after",
+        "--checkpoint-restore", "--checkpoint-no-restore", "--run-offset",
+        "--audio-accept", "--checkpoint-prime"
     };
-    bool seen[11] = { false };
+    bool seen[18] = { false };
     int index = 1;
     unsigned n;
     uint64_t number = 0u;
@@ -247,18 +312,20 @@ static const char *hle_parse(int argc, char **argv, hle_args *args)
     args->label = "session";
     args->option_version = 2u;
     args->runs = 4u;
+    args->audio_accept = UINT_MAX;
     while (index < argc) {
-        unsigned which = 11u;
+        unsigned which = 18u;
         const char *value;
-        for (n = 0u; n < 11u; ++n) {
+        for (n = 0u; n < 18u; ++n) {
             if (strcmp(argv[index], names[n]) == 0) which = n;
         }
-        if (which == 11u) return "unknown";
+        if (which == 18u) return "unknown";
         if (seen[which]) return names[which];
         seen[which] = true;
-        if (which == 8u || which == 9u) {
+        if (which == 8u || which == 9u || which == 14u) {
             if (which == 8u) args->hold_a = true;
             if (which == 9u) args->progress = true;
+            if (which == 14u) args->checkpoint_mode = HLE_CHECKPOINT_FRESH;
             ++index;
             continue;
         }
@@ -306,6 +373,42 @@ static const char *hle_parse(int argc, char **argv, hle_args *args)
             }
             args->start_at = (unsigned)number;
             break;
+        case 11:
+            if (value[0] == '\0') return names[which];
+            args->checkpoint_mode = HLE_CHECKPOINT_CAPTURE;
+            args->checkpoint_path = value;
+            break;
+        case 12:
+            if (!hle_decimal(value, HLE_SESSION_RUNS_MAX, &number) ||
+                number < 1u) {
+                return names[which];
+            }
+            args->checkpoint_after = (unsigned)number;
+            break;
+        case 13:
+            if (value[0] == '\0') return names[which];
+            args->checkpoint_mode = HLE_CHECKPOINT_RESTORE;
+            args->checkpoint_path = value;
+            break;
+        case 15:
+            if (!hle_decimal(value, HLE_SESSION_RUNS_MAX, &number)) {
+                return names[which];
+            }
+            args->run_offset = (unsigned)number;
+            break;
+        case 16:
+            if (!hle_decimal(value, HLE_SESSION_AUDIO_PENDING_MAX, &number)) {
+                return names[which];
+            }
+            args->audio_accept = (unsigned)number;
+            args->audio_accept_limited = true;
+            break;
+        case 17:
+            if (!hle_decimal(value, HLE_SESSION_RUNS_MAX, &number)) {
+                return names[which];
+            }
+            args->checkpoint_prime = (unsigned)number;
+            break;
         default:
             if (!hle_label_valid(value)) return names[which];
             args->label = value;
@@ -316,6 +419,29 @@ static const char *hle_parse(int argc, char **argv, hle_args *args)
     if (!seen[1]) return names[1];
     if (!seen[2]) return names[2];
     if (args->reset_after > args->runs) return names[6];
+    if (args->run_offset + args->runs > HLE_SESSION_RUNS_MAX ||
+        args->checkpoint_prime + args->run_offset + args->runs >
+            HLE_SESSION_RUNS_MAX) {
+        return "--runs";
+    }
+    if (args->checkpoint_mode == HLE_CHECKPOINT_CAPTURE) {
+        if (!seen[12] || args->checkpoint_after >= args->runs ||
+            args->checkpoint_prime != 0u || args->run_offset != 0u) {
+            return "--checkpoint-after";
+        }
+    } else if (args->checkpoint_mode == HLE_CHECKPOINT_RESTORE) {
+        if (args->checkpoint_after != 0u || args->run_offset == 0u) {
+            return "--run-offset";
+        }
+    } else if (args->checkpoint_mode == HLE_CHECKPOINT_FRESH) {
+        if (args->checkpoint_after != 0u || args->checkpoint_prime != 0u ||
+            args->run_offset == 0u) {
+            return "--run-offset";
+        }
+    } else if (args->checkpoint_after != 0u || args->checkpoint_prime != 0u ||
+               args->run_offset != 0u) {
+        return "--checkpoint-no-restore";
+    }
     return NULL;
 }
 
@@ -384,6 +510,7 @@ static void hle_parse_marker(const char *message)
     unsigned mask = 0u;
     unsigned long long start_epoch = 0u;
     unsigned long long end_epoch = 0u;
+    unsigned long long guest_cycles = 0u;
     char value[64];
     char boot[16];
 
@@ -405,6 +532,24 @@ static void hle_parse_marker(const char *message)
         g_state.hle_reset_mask = mask;
         snprintf(g_state.hle_reset_boot, sizeof(g_state.hle_reset_boot), "%s",
                  boot);
+        return;
+    }
+    if (sscanf(message,
+               "Gamebloke marker frame-observation run=%u start_epoch=%llu"
+               " end_epoch=%llu capture_state=%u captured_rows=%u fresh=%u"
+               " guest_cycles=%llu",
+               &run, &start_epoch, &end_epoch, &capture_state, &captured_rows,
+               &fresh, &guest_cycles) == 7) {
+        if (run >= 1u && run <= HLE_SESSION_RUNS_MAX) {
+            hle_run_marker *marker = &g_state.markers[run - 1u];
+            marker->seen = true;
+            marker->epoch_start = (uint64_t)start_epoch;
+            marker->epoch_end = (uint64_t)end_epoch;
+            marker->capture_state = capture_state;
+            marker->captured_rows = captured_rows;
+            marker->fresh = fresh;
+            marker->guest_cycles = (uint64_t)guest_cycles;
+        }
         return;
     }
     if (sscanf(message,
@@ -455,6 +600,12 @@ static void RETRO_CALLCONV hle_log(enum retro_log_level level,
 static void RETRO_CALLCONV hle_video(const void *data, unsigned width,
                                      unsigned height, size_t pitch)
 {
+    hle_run_result *result = g_state.results == NULL
+        ? NULL : &g_state.results[g_state.current_result];
+    if (result != NULL) {
+        ++result->video_callbacks;
+        if (data == NULL) ++result->video_null_callbacks;
+    }
     g_state.frames_delivered += 1u;
     if (data == NULL) return;
     if (width != HLE_SESSION_WIDTH || height != HLE_SESSION_HEIGHT ||
@@ -467,18 +618,82 @@ static void RETRO_CALLCONV hle_video(const void *data, unsigned width,
         return;
     }
     g_state.run_frame_seen = true;
+    if (result != NULL) ++result->video_pixel_callbacks;
+}
+
+static bool hle_audio_record(const int16_t *data, size_t frames,
+                             size_t accepted, bool update_pending)
+{
+    hle_run_result *result = g_state.results == NULL
+        ? NULL : &g_state.results[g_state.current_result];
+    size_t frame;
+    size_t sample_index;
+    size_t byte_count;
+
+    if (frames > HLE_SESSION_AUDIO_PENDING_MAX || frames > SIZE_MAX / 4u) {
+        return false;
+    }
+    byte_count = frames * 4u;
+    if (byte_count > sizeof(g_state.audio_run_bytes) -
+                         g_state.audio_run_byte_count) {
+        return false;
+    }
+    if (result != NULL) {
+        result->audio_offered_frames += (uint64_t)frames;
+        result->audio_accepted_frames += (uint64_t)accepted;
+        if (result->audio_prefix_count < HLE_SESSION_AUDIO_PREFIX_MAX) {
+            const size_t remaining = HLE_SESSION_AUDIO_PREFIX_MAX -
+                                     result->audio_prefix_count;
+            const size_t copy_frames = frames < remaining ? frames : remaining;
+            for (frame = 0u; frame < copy_frames; ++frame) {
+                result->audio_prefix[(result->audio_prefix_count + frame) * 2u] =
+                    data[frame * 2u];
+                result->audio_prefix[(result->audio_prefix_count + frame) * 2u + 1u] =
+                    data[frame * 2u + 1u];
+            }
+            result->audio_prefix_count += (unsigned)copy_frames;
+        }
+    }
+    for (sample_index = 0u; sample_index < frames * 2u; ++sample_index) {
+        const uint16_t sample = (uint16_t)data[sample_index];
+        g_state.audio_run_bytes[g_state.audio_run_byte_count++] =
+            (uint8_t)(sample & UINT16_C(0x00FF));
+        g_state.audio_run_bytes[g_state.audio_run_byte_count++] =
+            (uint8_t)(sample >> 8u);
+    }
+    if (update_pending && frames > 0u) {
+        g_state.pending_audio_count = frames - accepted;
+    }
+    if (update_pending && g_state.pending_audio_count > 0u) {
+        memmove(g_state.pending_audio, data + accepted * 2u,
+                g_state.pending_audio_count * 2u * sizeof(int16_t));
+    }
+    return true;
 }
 
 static void RETRO_CALLCONV hle_audio_sample(int16_t left, int16_t right)
 {
-    (void)left;
-    (void)right;
+    const int16_t pair[2] = { left, right };
+    if (!hle_audio_record(pair, 1u, 1u, false)) {
+        g_state.checkpoint_audio_error = true;
+    }
 }
 
 static size_t RETRO_CALLCONV hle_audio_batch(const int16_t *data, size_t frames)
 {
-    (void)data;
-    return frames;
+    size_t accepted = frames;
+    if (data == NULL && frames != 0u) {
+        g_state.checkpoint_audio_error = true;
+        return 0u;
+    }
+    if (g_state.audio_accept_limited && accepted > g_state.audio_accept) {
+        accepted = g_state.audio_accept;
+    }
+    if (!hle_audio_record(data, frames, accepted, true)) {
+        g_state.checkpoint_audio_error = true;
+        return 0u;
+    }
+    return accepted;
 }
 
 static void RETRO_CALLCONV hle_input_poll(void) {}
@@ -650,6 +865,9 @@ static bool hle_load_api(void *library, core_api *api)
     okay = LOAD(api, library, run, "retro_run") && okay;
     okay = LOAD(api, library, get_memory_data, "retro_get_memory_data") && okay;
     okay = LOAD(api, library, get_memory_size, "retro_get_memory_size") && okay;
+    okay = LOAD(api, library, serialize_size, "retro_serialize_size") && okay;
+    okay = LOAD(api, library, serialize, "retro_serialize") && okay;
+    okay = LOAD(api, library, unserialize, "retro_unserialize") && okay;
     return okay;
 }
 
@@ -683,22 +901,212 @@ static void hle_read_mailbox(const core_api *api, hle_report *report)
         report->mailbox_magic == HLE_SESSION_MAILBOX_MAGIC;
 }
 
-static void hle_run_schedule(const core_api *api, const hle_args *args,
+static bool hle_write_all(int fd, const uint8_t *bytes, size_t length)
+{
+    size_t offset = 0u;
+    while (offset < length) {
+        const ssize_t count = write(fd, bytes + offset, length - offset);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return false;
+        offset += (size_t)count;
+    }
+    return true;
+}
+
+static bool hle_read_all(int fd, uint8_t *bytes, size_t length)
+{
+    size_t offset = 0u;
+    while (offset < length) {
+        const ssize_t count = read(fd, bytes + offset, length - offset);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return false;
+        offset += (size_t)count;
+    }
+    return true;
+}
+
+static bool hle_checkpoint_write(const core_api *api, const hle_args *args,
+                                hle_report *report)
+{
+    const size_t size = api->serialize_size();
+    uint8_t *bytes;
+    int fd;
+    bool okay;
+
+    if (size == 0u || size > (size_t)(32u * 1024u * 1024u)) return false;
+    bytes = malloc(size);
+    if (bytes == NULL) return false;
+    if (!api->serialize(bytes, size)) {
+        free(bytes);
+        return false;
+    }
+    fd = open(args->checkpoint_path,
+              O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW,
+              S_IRUSR | S_IWUSR);
+    if (fd < 0) {
+        free(bytes);
+        return false;
+    }
+    okay = hle_write_all(fd, bytes, size);
+    if (close(fd) != 0) okay = false;
+    if (!okay) (void)unlink(args->checkpoint_path);
+    free(bytes);
+    if (!okay) return false;
+
+    report->checkpoint_state_bytes = size;
+    report->checkpoint_serialized = true;
+    report->checkpoint_after = args->checkpoint_after;
+    report->pending_audio_frames = (uint64_t)g_state.pending_audio_count;
+    report->pending_audio_prefix_count = (unsigned)(
+        g_state.pending_audio_count < HLE_SESSION_AUDIO_PREFIX_MAX
+            ? g_state.pending_audio_count : HLE_SESSION_AUDIO_PREFIX_MAX);
+    if (report->pending_audio_frames > 0u) {
+        size_t index;
+        for (index = 0u; index < report->pending_audio_prefix_count; ++index) {
+            report->pending_audio_prefix[index * 2u] =
+                g_state.pending_audio[index * 2u];
+            report->pending_audio_prefix[index * 2u + 1u] =
+                g_state.pending_audio[index * 2u + 1u];
+        }
+        for (index = 0u; index < (size_t)report->pending_audio_frames * 2u;
+             ++index) {
+            const uint16_t sample = (uint16_t)g_state.pending_audio[index];
+            g_state.audio_run_bytes[index * 2u] =
+                (uint8_t)(sample & UINT16_C(0x00FF));
+            g_state.audio_run_bytes[index * 2u + 1u] = (uint8_t)(sample >> 8u);
+        }
+        if (!gbl_sha256_span(g_state.audio_run_bytes,
+                             (size_t)report->pending_audio_frames * 4u,
+                             report->pending_audio_sha256)) {
+            return false;
+        }
+    } else if (!gbl_sha256_span(NULL, 0u, report->pending_audio_sha256)) {
+        return false;
+    }
+    return true;
+}
+
+static bool hle_checkpoint_restore(const core_api *api, const hle_args *args,
+                                   hle_report *report)
+{
+    struct stat info;
+    const size_t expected = api->serialize_size();
+    uint8_t *bytes;
+    int fd;
+    bool okay;
+
+    if (expected == 0u || expected > (size_t)(32u * 1024u * 1024u)) {
+        return false;
+    }
+    fd = open(args->checkpoint_path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) return false;
+    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0 ||
+        (uintmax_t)info.st_size != (uintmax_t)expected) {
+        (void)close(fd);
+        return false;
+    }
+    bytes = malloc(expected);
+    if (bytes == NULL) {
+        (void)close(fd);
+        return false;
+    }
+    okay = hle_read_all(fd, bytes, expected);
+    if (close(fd) != 0) okay = false;
+    if (okay) okay = api->unserialize(bytes, expected);
+    free(bytes);
+    if (!okay) return false;
+    report->checkpoint_state_bytes = expected;
+    report->checkpoint_restored = true;
+    return true;
+}
+
+static bool hle_checkpoint_audio_hash(hle_run_result *result)
+{
+    result->audio_byte_count = g_state.audio_run_byte_count;
+    return gbl_sha256_span(g_state.audio_run_bytes,
+                           g_state.audio_run_byte_count,
+                           result->audio_sha256);
+}
+
+static void hle_observe_mailbox(const core_api *api, hle_run_result *result)
+{
+    const uint8_t *ram =
+        (const uint8_t *)api->get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
+    const size_t size = api->get_memory_size(RETRO_MEMORY_SYSTEM_RAM);
+    const size_t offset =
+        (size_t)(HLE_SESSION_MAILBOX_ADDRESS - HLE_SESSION_IWRAM_BASE);
+    if (ram == NULL || size != HLE_SESSION_IWRAM_SIZE) return;
+    result->mailbox_present =
+        hle_read_u32(ram + offset) == HLE_SESSION_MAILBOX_MAGIC;
+    result->mailbox_state = hle_read_u32(ram + offset + 8u);
+    result->mailbox_case = hle_read_u32(ram + offset + 12u);
+    result->mailbox_keyinput =
+        hle_read_u16(ram + offset + HLE_SESSION_KEYINPUT_OFFSET);
+}
+
+static bool hle_run_one(const core_api *api, unsigned run_number,
+                        unsigned marker_number, unsigned result_index,
+                        hle_report *report)
+{
+    hle_run_result *result = &report->runs[result_index];
+    const hle_run_marker *marker;
+
+    memset(result, 0, sizeof(*result));
+    result->run = run_number;
+    result->marker_run = marker_number;
+    g_state.current_run = run_number;
+    g_state.current_result = result_index;
+    g_state.audio_run_byte_count = 0u;
+    g_state.run_frame_seen = false;
+    memset(g_state.run_frame_sha256, 0, sizeof(g_state.run_frame_sha256));
+    api->run();
+    result->frame_seen = g_state.run_frame_seen;
+    if (g_state.run_frame_seen) {
+        memcpy(result->frame_sha256, g_state.run_frame_sha256,
+               sizeof(result->frame_sha256));
+    }
+    if (!hle_checkpoint_audio_hash(result)) return false;
+    marker = marker_number >= 1u && marker_number <= HLE_SESSION_RUNS_MAX
+        ? &g_state.markers[marker_number - 1u] : NULL;
+    if (marker != NULL) {
+        result->marker_seen = marker->seen;
+        result->guest_cycles = marker->guest_cycles;
+        result->video_fresh = marker->fresh;
+    }
+    hle_observe_mailbox(api, result);
+    return !g_state.checkpoint_audio_error;
+}
+
+static bool hle_run_schedule(const core_api *api, const hle_args *args,
                              hle_report *report)
 {
     unsigned run;
+    unsigned result_index = 0u;
 
-    report->runs_count = args->runs;
+    report->checkpoint_prime_runs = args->checkpoint_prime;
+    report->checkpoint_after = args->checkpoint_after;
+    if (args->checkpoint_mode == HLE_CHECKPOINT_RESTORE &&
+        args->checkpoint_prime > 0u) {
+        for (run = 1u; run <= args->checkpoint_prime; ++run) {
+            if (!hle_run_one(api, run, run, result_index++, report)) return false;
+        }
+    }
+    if (args->checkpoint_mode == HLE_CHECKPOINT_RESTORE &&
+        !hle_checkpoint_restore(api, args, report)) {
+        return false;
+    }
+    report->runs_count = args->runs + args->checkpoint_prime;
     for (run = 1u; run <= args->runs; ++run) {
-        hle_run_result *result = &report->runs[run - 1u];
-        g_state.current_run = run;
-        g_state.run_frame_seen = false;
-        memset(g_state.run_frame_sha256, 0, sizeof(g_state.run_frame_sha256));
-        api->run();
-        result->frame_seen = g_state.run_frame_seen;
-        if (g_state.run_frame_seen) {
-            memcpy(result->frame_sha256, g_state.run_frame_sha256,
-                   sizeof(result->frame_sha256));
+        const unsigned global_run = args->run_offset + run;
+        const unsigned marker_run = args->checkpoint_mode == HLE_CHECKPOINT_FRESH
+            ? run : global_run;
+        if (!hle_run_one(api, global_run, marker_run, result_index++, report)) {
+            return false;
+        }
+        if (args->checkpoint_mode == HLE_CHECKPOINT_CAPTURE &&
+            run == args->checkpoint_after &&
+            !hle_checkpoint_write(api, args, report)) {
+            return false;
         }
         if (args->reset_after != 0u && run == args->reset_after) {
             api->reset();
@@ -714,6 +1122,7 @@ static void hle_run_schedule(const core_api *api, const hle_args *args,
         g_state.hle_reset_seen && strcmp(g_state.hle_reset_boot, "applied") == 0;
     report->reset_post_pass =
         report->reset_performed && report->mailbox_state == 2u;
+    return true;
 }
 
 /* ---------------------------------------------------------------- report */
@@ -733,6 +1142,28 @@ static void hle_json_string(const char *text)
         }
     }
     putchar('"');
+}
+
+static void hle_print_audio_prefix(const int16_t *samples, unsigned frames)
+{
+    unsigned index;
+    putchar('[');
+    for (index = 0u; index < frames; ++index) {
+        if (index != 0u) putchar(',');
+        printf("[%d,%d]", (int)samples[index * 2u],
+               (int)samples[index * 2u + 1u]);
+    }
+    putchar(']');
+}
+
+static const char *hle_checkpoint_mode_name(hle_checkpoint_mode mode)
+{
+    switch (mode) {
+    case HLE_CHECKPOINT_CAPTURE: return "capture";
+    case HLE_CHECKPOINT_RESTORE: return "restore";
+    case HLE_CHECKPOINT_FRESH: return "fresh";
+    default: return "none";
+    }
 }
 
 static void hle_print_report(const hle_args *args, const hle_report *report,
@@ -780,12 +1211,16 @@ static void hle_print_report(const hle_args *args, const hle_report *report,
     printf(",\"runs\":[");
     for (index = 0u; index < report->runs_count; ++index) {
         const hle_run_result *result = &report->runs[index];
-        const hle_run_marker *marker = &g_state.markers[index];
+        const unsigned marker_run = result->marker_run != 0u
+            ? result->marker_run : index + 1u;
+        const hle_run_marker *marker = marker_run <= HLE_SESSION_RUNS_MAX
+            ? &g_state.markers[marker_run - 1u] : &g_state.markers[0];
         if (index != 0u) putchar(',');
         printf("{\"run\":%u,\"epoch_start\":%" PRIu64 ",\"epoch_end\":%" PRIu64
                ",\"capture_state\":%u,\"captured_rows\":%u,\"fresh\":%s,"
                "\"frame_sha256\":\"%s\"}",
-               index + 1u, marker->epoch_start, marker->epoch_end,
+               result->run != 0u ? result->run : index + 1u,
+               marker->epoch_start, marker->epoch_end,
                marker->capture_state, marker->captured_rows,
                marker->fresh != 0u ? "true" : "false",
                result->frame_seen ? result->frame_sha256 : "");
@@ -814,7 +1249,57 @@ static void hle_print_report(const hle_args *args, const hle_report *report,
         if (index != 0u) putchar(',');
         hle_json_string(g_state.progress_lines[index]);
     }
-    printf("]}}\n");
+    printf("]}");
+    if (args->checkpoint_mode != HLE_CHECKPOINT_NONE) {
+        printf(",\"checkpoint\":{\"mode\":\"");
+        fputs(hle_checkpoint_mode_name(args->checkpoint_mode), stdout);
+        printf("\",\"restored\":%s,\"state_bytes\":%zu,"
+               "\"serialized\":%s,\"capture_after\":%u,"
+               "\"primed_runs\":%u,\"pending_audio\":{"
+               "\"frames\":%" PRIu64 ",\"sha256\":\"%s\","
+               "\"prefix_count\":%u,\"prefix\":",
+               report->checkpoint_restored ? "true" : "false",
+               report->checkpoint_state_bytes,
+               report->checkpoint_serialized ? "true" : "false",
+               report->checkpoint_after, report->checkpoint_prime_runs,
+               report->pending_audio_frames,
+               report->pending_audio_sha256,
+               report->pending_audio_prefix_count);
+        hle_print_audio_prefix(report->pending_audio_prefix,
+                               report->pending_audio_prefix_count);
+        printf("},\"runs\":[");
+        for (index = 0u; index < report->runs_count; ++index) {
+            const hle_run_result *result = &report->runs[index];
+            if (index != 0u) putchar(',');
+            printf("{\"run\":%u,\"marker_seen\":%s,"
+                   "\"guest_cycles\":%" PRIu64 ",\"mailbox\":{"
+                   "\"present\":%s,\"state\":%u,\"case_id\":%u,"
+                   "\"keyinput\":\"0x%04x\"},\"video\":{"
+                   "\"callbacks\":%u,\"null_callbacks\":%u,"
+                   "\"pixel_callbacks\":%u,\"fresh\":%s,"
+                   "\"frame_sha256\":\"%s\"},\"audio\":{"
+                   "\"offered_frames\":%" PRIu64 ","
+                   "\"accepted_frames\":%" PRIu64 ","
+                   "\"sample_sha256\":\"%s\",\"first_samples\":",
+                   result->run, result->marker_seen ? "true" : "false",
+                   result->guest_cycles,
+                   result->mailbox_present ? "true" : "false",
+                   result->mailbox_state, result->mailbox_case,
+                   (unsigned)result->mailbox_keyinput,
+                   result->video_callbacks, result->video_null_callbacks,
+                   result->video_pixel_callbacks,
+                   result->video_fresh != 0u ? "true" : "false",
+                   result->frame_seen ? result->frame_sha256 : "",
+                   result->audio_offered_frames,
+                   result->audio_accepted_frames,
+                   result->audio_sha256);
+            hle_print_audio_prefix(result->audio_prefix,
+                                   result->audio_prefix_count);
+            printf("}}");
+        }
+        printf("]}");
+    }
+    printf("}\n");
 }
 
 /* ------------------------------------------------------------------- main */
@@ -846,6 +1331,10 @@ int main(int argc, char **argv)
     g_state.hold_a = args.hold_a;
     g_state.progress = args.progress;
     g_state.start_at = args.start_at;
+    g_state.audio_accept = args.audio_accept;
+    g_state.audio_accept_limited = args.audio_accept_limited;
+    g_state.checkpoint_mode = args.checkpoint_mode != HLE_CHECKPOINT_NONE;
+    g_state.results = report.runs;
     snprintf(report.hle_boot_state, sizeof(report.hle_boot_state),
              "not-applied");
 
@@ -941,7 +1430,15 @@ int main(int argc, char **argv)
                  g_state.hle_option_boot);
     }
 
-    hle_run_schedule(&api, &args, &report);
+    if (!hle_run_schedule(&api, &args, &report)) {
+        api.unload_game();
+        api.deinit();
+        (void)dlclose(library);
+        free(rom);
+        return hle_refuse(g_state.checkpoint_audio_error
+                              ? "audio-observation-overflow"
+                              : "checkpoint-operation-failed");
+    }
     api.unload_game();
     if (api.get_memory_data(RETRO_MEMORY_SYSTEM_RAM) != NULL ||
         api.get_memory_size(RETRO_MEMORY_SYSTEM_RAM) != 0u) {

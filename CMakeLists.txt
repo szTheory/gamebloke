@@ -19,8 +19,14 @@ file(GLOB GBL_LIBRETRO_ID_FILES CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/adapters/libretro/*"
   "${CMAKE_SOURCE_DIR}/third_party/libretro/*.h"
   "${CMAKE_SOURCE_DIR}/profiles/agb.json"
+  "${CMAKE_SOURCE_DIR}/profiles/agb-hle.json"
+  "${CMAKE_SOURCE_DIR}/runner/sha256.c"
+  "${CMAKE_SOURCE_DIR}/runner/sha256.h"
+  "${CMAKE_SOURCE_DIR}/tests/signatures/logo.sha256"
   "${CMAKE_SOURCE_DIR}/CMakeLists.txt")
 list(SORT GBL_LIBRETRO_ID_FILES)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${GBL_LIBRETRO_ID_FILES}")
 set(GBL_LIBRETRO_ID_INPUT
   "${PROJECT_VERSION}|CMake-${CMAKE_VERSION}|${CMAKE_C_COMPILER_ID}-${CMAKE_C_COMPILER_VERSION}|${CMAKE_BUILD_TYPE}|${CMAKE_C_FLAGS}")
 string(TOUPPER "${CMAKE_BUILD_TYPE}" gbl_identity_build_type_upper)
@@ -203,7 +209,7 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
 
   # Both targets compile the same host-independent core sources and options;
   # only their private configure-time expectation differs.
-  set(GBL_CORE_SOURCES src/version.c src/machine.c src/audio.c src/bus.c
+  set(GBL_CORE_SOURCES src/version.c src/machine.c src/machine_state.c src/audio.c src/bus.c
     src/loader.c src/cpu.c src/inspect.c)
   function(gbl__add_core_target target expected_digest)
     add_library(${target} STATIC ${GBL_CORE_SOURCES})
@@ -262,9 +268,46 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
   # machine. Local guest execution remains opt-in and is never registered in
   # the public CI/ASAN inventories.
   set_target_properties(gamebloke_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
-  add_library(gamebloke_libretro MODULE adapters/libretro/gamebloke_libretro.c)
+  set(gbl_checkpoint_gen "${CMAKE_CURRENT_BINARY_DIR}/checkpoint/$<CONFIG>")
+  set(gbl_checkpoint_build_inputs "${gbl_checkpoint_gen}/inputs.txt")
+  set(gbl_checkpoint_build_header "${gbl_checkpoint_gen}/checkpoint_build_identity.h")
+  set(gbl_checkpoint_identity_script
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateCheckpointIdentity.cmake")
+  set(gbl_checkpoint_build_context
+    "source=${GBL_LIBRETRO_SOURCE_FINGERPRINT}
+revision=${GBL_LIBRETRO_SOURCE_REVISION}
+config=$<CONFIG>
+platform=${CMAKE_SYSTEM_NAME}|${CMAKE_SYSTEM_VERSION}|${CMAKE_SYSTEM_PROCESSOR}|${CMAKE_OSX_ARCHITECTURES}|${CMAKE_OSX_DEPLOYMENT_TARGET}
+toolchain=${CMAKE_C_COMPILER_ID}|${CMAKE_C_COMPILER_VERSION}|${CMAKE_C_COMPILER_TARGET}|${CMAKE_LINKER}
+cflags=${CMAKE_C_FLAGS}
+module_linker_flags=${CMAKE_MODULE_LINKER_FLAGS}
+logo_authority=${GBL_LOGO_EXPECTED_SHA256}
+")
+  set(gbl_checkpoint_build_configs ${CMAKE_CONFIGURATION_TYPES} ${CMAKE_BUILD_TYPE})
+  list(REMOVE_DUPLICATES gbl_checkpoint_build_configs)
+  foreach(config IN LISTS gbl_checkpoint_build_configs)
+    string(TOUPPER "${config}" config_upper)
+    string(APPEND gbl_checkpoint_build_context
+      "$<$<CONFIG:${config}>:config_cflags=${CMAKE_C_FLAGS_${config_upper}}
+config_module_linker_flags=${CMAKE_MODULE_LINKER_FLAGS_${config_upper}}
+>")
+  endforeach()
+  file(GENERATE OUTPUT "${gbl_checkpoint_build_inputs}"
+    CONTENT "${gbl_checkpoint_build_context}")
+  add_custom_command(
+    OUTPUT "${gbl_checkpoint_build_header}"
+    COMMAND "${CMAKE_COMMAND}"
+      "-DINPUT=${gbl_checkpoint_build_inputs}"
+      "-DOUTPUT=${gbl_checkpoint_build_header}"
+      -P "${gbl_checkpoint_identity_script}"
+    DEPENDS "${gbl_checkpoint_build_inputs}" "${gbl_checkpoint_identity_script}"
+      ${GBL_LIBRETRO_ID_FILES}
+    COMMENT "Generating the Libretro checkpoint build identity"
+    VERBATIM)
+  add_library(gamebloke_libretro MODULE adapters/libretro/gamebloke_libretro.c
+    runner/sha256.c "${gbl_checkpoint_build_header}")
   target_include_directories(gamebloke_libretro PRIVATE
-    include src third_party/libretro)
+    include src runner third_party/libretro "${gbl_checkpoint_gen}")
   target_compile_definitions(gamebloke_libretro PRIVATE
     "GBL_LIBRETRO_BUILD_VERSION=\"${GBL_LIBRETRO_BUILD_VERSION}\"")
   target_compile_options(gamebloke_libretro PRIVATE
@@ -281,8 +324,9 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
   install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/adapters/libretro/gamebloke_libretro.info"
     DESTINATION share/libretro/info COMPONENT GameblokeLibretro EXCLUDE_FROM_ALL)
 
-  add_executable(libretro_frontend_test tests/libretro_frontend_test.c)
-  target_include_directories(libretro_frontend_test PRIVATE third_party/libretro)
+  add_executable(libretro_frontend_test tests/libretro_frontend_test.c
+    runner/sha256.c)
+  target_include_directories(libretro_frontend_test PRIVATE runner third_party/libretro)
   target_link_libraries(libretro_frontend_test PRIVATE gbl_warnings ${CMAKE_DL_LIBS})
   if(GBL_LANE STREQUAL "ci")
     gbl_add_test(
@@ -428,6 +472,7 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
       owned-dma-hblank-increment.gba
       owned-hle-input.gba
       owned-hle-input-disabled.gba
+      owned-hle-checkpoint.gba
       owned-hle-frame-stop.gba
       owned-progress-slow.gba
       owned-progress-stall.gba
@@ -469,6 +514,21 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
     add_custom_target(gbl_owned_instruction_images
       DEPENDS ${GBL_OWNED_FIXTURE_FILES})
 
+    if(GBL_LANE MATCHES "^(ci|asan)$")
+      add_dependencies(libretro_frontend_test
+        gamebloke_libretro gbl_owned_instruction_images)
+      gbl_add_test(
+        NAME checkpoint.libretro.contract
+        LABELS core integration libretro
+        COMMAND "$<TARGET_FILE:libretro_frontend_test>" checkpoint-contract
+          "$<TARGET_FILE:gamebloke_libretro>" "${GBL_FIXTURE_DIR}/owned-hle-input.gba")
+      gbl_add_test(
+        NAME checkpoint.libretro.refusals
+        LABELS control core libretro
+        COMMAND "$<TARGET_FILE:libretro_frontend_test>" checkpoint-refusals
+          "$<TARGET_FILE:gamebloke_libretro>" "${GBL_FIXTURE_DIR}/owned-hle-input.gba")
+    endif()
+
     # HLE session consumer: exercises the built module through a real frontend
     # environment (v2/v0 core options), parses the adapter markers, reads
     # SYSTEM_RAM, and hashes delivered XRGB8888 frames. Defined after the
@@ -482,6 +542,20 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan" OR
       gbl_warnings ${CMAKE_DL_LIBS})
     add_dependencies(libretro_hle_session
       gbl_owned_instruction_images gamebloke_libretro)
+
+    if(GBL_LANE STREQUAL "ci")
+      gbl_add_test(
+        NAME checkpoint.replay.process
+        LABELS core integration libretro
+        COMMAND "${CMAKE_COMMAND}"
+          "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}"
+          "-DBIN=${CMAKE_CURRENT_BINARY_DIR}"
+          "-DMODULE=$<TARGET_FILE:gamebloke_libretro>"
+          "-DCONSUMER=$<TARGET_FILE:libretro_hle_session>"
+          "-DFIXTURES=${GBL_FIXTURE_DIR}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/gates/libretro_checkpoint_session.cmake")
+      set_tests_properties(checkpoint.replay.process PROPERTIES TIMEOUT 90)
+    endif()
 
     # Phase 60 audio characterization consumer: counts offered and accepted
     # audio frames around a bounded retro_run schedule and prints one JSON
@@ -768,6 +842,18 @@ endif()
 if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "asan")
   include(tests/core.cmake)
   include(tests/determinism.cmake)
+  add_executable(machine_checkpoint_test tests/machine_checkpoint_test.c)
+  target_include_directories(machine_checkpoint_test PRIVATE src)
+  target_link_libraries(machine_checkpoint_test PRIVATE
+    gamebloke_core gbl_warnings)
+  gbl_add_test(
+    NAME checkpoint.machine.roundtrip
+    LABELS core machine unit
+    COMMAND $<TARGET_FILE:machine_checkpoint_test>)
+  gbl_add_test(
+    NAME checkpoint.machine.refusals
+    LABELS control core machine
+    COMMAND $<TARGET_FILE:machine_checkpoint_test> refusals)
 elseif(GBL_LANE STREQUAL "diagnostics")
   include(tests/determinism.cmake)
   if(GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
@@ -875,8 +961,6 @@ elseif(GBL_LANE STREQUAL "local-libretro")
     "${CMAKE_BINARY_DIR}/generated/fixtures/${GBL_LIBRETRO_AUDIO_IMAGE_LEAF}")
   set(GBL_LIBRETRO_AUDIO_TOOLCHAIN
     "${CMAKE_BINARY_DIR}/generated/${GBL_LIBRETRO_AUDIO_TOOLCHAIN_LEAF}")
-  target_sources(libretro_frontend_test PRIVATE runner/sha256.c)
-  target_include_directories(libretro_frontend_test PRIVATE runner)
   target_compile_definitions(libretro_frontend_test PRIVATE
     "GBL_LIBRETRO_AUDIO_EXPECTED_SHA256=\"${GBL_LIBRETRO_AUDIO_MANIFEST_ARTIFACT_SHA256}\"")
   add_executable(gbl_libretro_audio_generator

@@ -13,7 +13,7 @@ enum {
     TIMER0_MAILBOX_OFFSET = 0x80u,
     ARM_LABEL_COUNT = 14u,
     ARM_BRANCH_CAPACITY = 48u,
-    ARM_LITERAL_CAPACITY = 24u
+    ARM_LITERAL_CAPACITY = 40u
 };
 
 #define MAILBOX_ADDRESS UINT32_C(0x03007FC0)
@@ -238,7 +238,7 @@ static bool write_image_sized(const char *directory, const char *name,
 static bool make_playable0_image_with_boot_sp(
     uint8_t image[PLAYABLE0_IMAGE_SIZE], bool input_disabled, bool wrong_color,
     bool wrong_address, bool continuous, bool record_boot_sp,
-    bool stop_after_first_frame)
+    bool stop_after_first_frame, bool enable_audio)
 {
     arm_image_builder builder = { 0 };
     const uint32_t neutral_color = wrong_color ? UINT32_C(0x001F) :
@@ -263,6 +263,28 @@ static bool make_playable0_image_with_boot_sp(
         /* Record the System-mode stack pointer once, before the frame loop. */
         arm_emit(&builder, UINT32_C(0xE1A0000D)); /* MOV r0, sp */
         arm_emit(&builder, UINT32_C(0xE58C0024)); /* STR r0, [r12, #0x24] */
+    }
+    if (enable_audio) {
+        /* Route PSG square channel 2 to both outputs at fixed volume. Start
+         * it before drawing to exercise oscillator phase and queued samples. */
+        static const struct {
+            uint32_t address;
+            uint32_t value;
+        } audio_setup[] = {
+            { UINT32_C(0x04000084), UINT32_C(0x0080) },
+            { UINT32_C(0x04000080), UINT32_C(0x2277) },
+            { UINT32_C(0x04000082), UINT32_C(0x0002) },
+            { UINT32_C(0x04000068), UINT32_C(0xF080) },
+            { UINT32_C(0x0400006C), UINT32_C(0x8500) }
+        };
+        for (size_t index = 0u;
+             index < sizeof(audio_setup) / sizeof(audio_setup[0]); ++index) {
+            arm_load_literal(&builder, 0u, audio_setup[index].address,
+                             ARM_CONDITION_AL);
+            arm_load_literal(&builder, 1u, audio_setup[index].value,
+                             ARM_CONDITION_AL);
+            arm_emit(&builder, UINT32_C(0xE1C010B0)); /* STRH r1, [r0] */
+        }
     }
     arm_load_literal(&builder, 5u, UINT32_C(0x04000006), ARM_CONDITION_AL);
     arm_load_literal(&builder, 6u, UINT32_C(0x04000130), ARM_CONDITION_AL);
@@ -448,7 +470,7 @@ static bool make_playable0_image(uint8_t image[PLAYABLE0_IMAGE_SIZE],
 {
     return make_playable0_image_with_boot_sp(image, input_disabled, wrong_color,
                                              wrong_address, continuous, false,
-                                             false);
+                                             false, false);
 }
 
 typedef enum progress_variant {
@@ -1382,7 +1404,7 @@ static bool generate_all(const char *directory, bool include_local_timer0,
      * the disabled control writes the raw key but always draws neutral. Both
      * record the System-mode boot stack pointer once for the HLE proof. */
     if (!make_playable0_image_with_boot_sp(playable0_image, false, false, false,
-                                           true, true, false)) {
+                                           true, true, false, false)) {
         fputs("instruction-image: could not assemble HLE input guest\n",
               stderr);
         return false;
@@ -1391,7 +1413,7 @@ static bool generate_all(const char *directory, bool include_local_timer0,
                              PLAYABLE0_IMAGE_SIZE) &&
            okay;
     if (!make_playable0_image_with_boot_sp(playable0_image, true, false, false,
-                                           true, true, false)) {
+                                           true, true, false, false)) {
         fputs("instruction-image: could not assemble input-disabled HLE control\n",
               stderr);
         return false;
@@ -1399,6 +1421,14 @@ static bool generate_all(const char *directory, bool include_local_timer0,
     okay = write_image_sized(directory, "owned-hle-input-disabled.gba",
                              playable0_image, PLAYABLE0_IMAGE_SIZE) &&
            okay;
+    if (!make_playable0_image_with_boot_sp(playable0_image, false, false, false,
+                                          true, true, false, true)) {
+        fputs("instruction-image: could not assemble HLE checkpoint guest\n",
+              stderr);
+        return false;
+    }
+    okay = write_image_sized(directory, "owned-hle-checkpoint.gba",
+                             playable0_image, PLAYABLE0_IMAGE_SIZE) && okay;
 
     /* Owned capture-epoch guest: draw the full background, wait for the VBlank
      * edge, then stop on the no-BIOS path. Runs before the stop publish a
@@ -1407,7 +1437,7 @@ static bool generate_all(const char *directory, bool include_local_timer0,
      * adapter's capture_epoch advance clause is exercised, not just
      * capture_state. */
     if (!make_playable0_image_with_boot_sp(playable0_image, false, false, false,
-                                           false, false, true)) {
+                                           false, false, true, false)) {
         fputs("instruction-image: could not assemble HLE frame-stop guest\n",
               stderr);
         return false;

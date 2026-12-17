@@ -42,6 +42,11 @@ bus.video bus,core,unit
 bus.waitcnt.boundary bus,core,unit
 bus.waitcnt.matrix bus,core,unit
 bus.waitcnt.registers bus,core,unit
+checkpoint.libretro.contract core,integration,libretro
+checkpoint.libretro.refusals control,core,libretro
+checkpoint.machine.refusals control,core,machine
+checkpoint.machine.roundtrip core,machine,unit
+checkpoint.replay.process core,integration,libretro
 ci.actions.nc.no_version_comment ci,control
 ci.actions.nc.unpinned ci,control
 ci.actions.pinned ci,gate

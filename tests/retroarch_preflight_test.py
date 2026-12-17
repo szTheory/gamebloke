@@ -235,14 +235,17 @@ class RetroArchPreflightTests(unittest.TestCase):
             target = (ROOT / "docs" / link.split("#", 1)[0]).resolve()
             self.assertTrue(target.is_file(), f"broken guide link: {link}")
 
-        for feature in ("libretro_saves = false", "savestate = false"):
-            self.assertIn(feature, guide)
-            metadata_key = feature.split("=", 1)[0].strip()
+        for metadata_key, value in (
+            ("libretro_saves", "false"),
+            ("savestate", "true"),
+            ("savestate_features", "basic"),
+        ):
+            self.assertIn(f"{metadata_key} = {value}", guide)
             metadata_row = next(
                 line for line in metadata.splitlines()
                 if line.strip().startswith(metadata_key + " ")
             )
-            self.assertRegex(metadata_row, r'=\s*"false"$')
+            self.assertRegex(metadata_row, rf'=\s*"{value}"$')
         normalized_guide = " ".join(guide.split()).lower()
         for evidence in (
             "phase 24.1", "scripted dynamic libretro consumer",
