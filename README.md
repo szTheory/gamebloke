@@ -41,9 +41,8 @@ BIOS-free `.gba` content, but it is not yet a compatibility or accuracy claim.
 - The `agb-hle` path implements a bounded, specification-based service batch
   (`CpuSet`, `CpuFastSet`, `Halt`, `IntrWait`, `VBlankIntrWait`, an IRQ
   trampoline, `Div`, and `Sqrt`). It is experimental and not BIOS-equivalent.
-- Performance is characterization-only. On the patched homebrew Arkanoid
-  fixture the measured rate is roughly 20–24 guest FPS against a 59.7275 Hz
-  derived cadence; there is no speed target or regression bar.
+- Speed on Steam Deck is unmeasured; there is no speed claim, target or
+  regression bar.
 - No compatibility, accuracy, playability, real-time, or presentation claim is
   made. Steam Deck and ES-DE are not yet qualified; the automated evidence is a
   headless Libretro session plus owned synthetic fixtures.
