@@ -1495,21 +1495,21 @@ static bool gbl_retro_checkpoint_adapter_valid(
         progress->anchor_cycle > machine->master_cycles ||
         progress->last_cycle > machine->master_cycles ||
         progress->seen_capture_epoch > machine->ppu.capture_epoch ||
-        progress->last_frame_epoch > machine->ppu.capture_epoch ||
-        progress->anchor_frame_epoch > machine->ppu.capture_epoch ||
+        progress->last_frame_epoch > machine->ppu.frame_epoch ||
+        progress->anchor_frame_epoch > machine->ppu.frame_epoch ||
         progress->reports_due > 2u ||
         progress->content_changes > progress->published ||
         progress->changes_after_onset > progress->content_changes ||
         progress->blank > progress->published ||
         progress->new_content_after > progress->content_changes ||
         (progress->has_onset &&
-         progress->onset_frame_epoch > machine->ppu.capture_epoch) ||
+         progress->onset_frame_epoch > machine->ppu.frame_epoch) ||
         (progress->has_change &&
-         progress->last_change_frame_epoch > machine->ppu.capture_epoch) ||
+         progress->last_change_frame_epoch > machine->ppu.frame_epoch) ||
         (progress->has_publication && progress->final_uniform &&
-         progress->uniform_since_frame_epoch > machine->ppu.capture_epoch) ||
+         progress->uniform_since_frame_epoch > machine->ppu.frame_epoch) ||
         (progress->sustained_reached &&
-         progress->sustained_onset_frame_epoch > machine->ppu.capture_epoch)) {
+         progress->sustained_onset_frame_epoch > machine->ppu.frame_epoch)) {
         return false;
     }
     for (index = 0u; index < GBL_RETRO_FRAME_PIXELS; ++index) {

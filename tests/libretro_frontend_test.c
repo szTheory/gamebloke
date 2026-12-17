@@ -2056,6 +2056,47 @@ done:
     return okay;
 }
 
+static bool exercise_checkpoint_progress_without_capture(const core_api *api)
+{
+    /* DISPCNT mode 6 yields no valid video capture, so the PPU frame epoch
+     * advances past the capture epoch while progress observation runs. */
+    uint8_t image[0x100u] = { 0 };
+    const uint32_t program[] = {
+        UINT32_C(0xE3A00301), UINT32_C(0xE3A01006), UINT32_C(0xE1C010B0),
+        UINT32_C(0xEAFFFFFE)
+    };
+    struct retro_game_info game = { 0 };
+    const bool progress_option = frontend.progress_option;
+    uint8_t *snapshot = NULL;
+    bool okay = false;
+
+    write_le32(image, UINT32_C(0xEA00002E));
+    for (size_t index = 0u; index < sizeof program / sizeof program[0]; ++index) {
+        write_le32(image + 0xC0u + index * 4u, program[index]);
+    }
+    game.data = image;
+    game.size = sizeof image;
+    frontend.progress_option = true;
+    api->set_audio_sample_batch(NULL);
+    if (!api->load_game(&game)) goto done;
+    for (unsigned frame = 0u; frame < 5u; ++frame) api->run();
+    const size_t size = api->serialize_size();
+    if (size < 256u || size > 1024u * 1024u) goto done;
+    snapshot = malloc(size);
+    if (snapshot == NULL || !api->serialize(snapshot, size) ||
+        !api->unserialize(snapshot, size)) {
+        fputs("libretro-test: progress checkpoint refused without video capture\n",
+              stderr);
+        goto done;
+    }
+    okay = true;
+done:
+    api->unload_game();
+    frontend.progress_option = progress_option;
+    free(snapshot);
+    return okay;
+}
+
 static int run_tracer(const char *module_path, const char *content_path,
                       const char *mode)
 {
@@ -2145,7 +2186,8 @@ static int run_tracer(const char *module_path, const char *content_path,
     if (strncmp(mode, "checkpoint-", 11u) == 0) {
         const bool refusals = strcmp(mode, "checkpoint-refusals") == 0;
         const bool okay = exercise_checkpoint_callbacks(&api, &game, refusals) &&
-            (refusals || exercise_checkpoint_budget_lag(&api));
+            (refusals || (exercise_checkpoint_budget_lag(&api) &&
+                          exercise_checkpoint_progress_without_capture(&api)));
         api.deinit();
         free(content);
         (void)dlclose(library);
