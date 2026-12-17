@@ -81,6 +81,11 @@ bool gbl_machine_prepare_operations_from(
     const gbl_machine *machine, gbl_machine_time_preview *preview,
     const gbl_time_operation *operations, size_t operation_count,
     gbl_time_status *status_out);
+/* gbl_machine_prepare_operations without filling preview->input_events, for
+ * the in-library callers, which read the machine's timeline. */
+gbl_time_status gbl_machine_prepare_operations_unpublished(
+    const gbl_machine *machine, const gbl_time_operation *operations,
+    size_t operation_count, gbl_machine_time_preview *preview);
 bool gbl_machine_commit_time_checked(
     gbl_machine *machine, const gbl_machine_time_preview *preview);
 void gbl_machine_time_preview_reset(gbl_machine_time_preview *preview);

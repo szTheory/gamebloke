@@ -370,7 +370,11 @@ typedef enum gbl_machine_power_state {
  * bus transaction mutates open bus, memory, or device state. PPU row captures
  * and ordered video-memory overlays remain candidates until commit. Callers
  * must not mutate the canonical machine between prepare and commit; the caller
- * owns synchronization across that interval. */
+ * owns synchronization across that interval. input_events is a copy of the
+ * unconsumed timeline entries, filled by gbl_machine_prepare_time and
+ * gbl_machine_prepare_operations for the caller to inspect. Time advance and
+ * commit read the machine's own timeline, never this array, and commit refuses
+ * a preview whose input generation or count no longer matches the machine. */
 typedef struct gbl_machine_time_preview {
     uint64_t master_cycles;
     uint64_t next_event_sequence;
