@@ -859,7 +859,7 @@ static bool gbl_test_runner_audio_output(const char *scratch_directory)
                     gbl_test_serialize_result(&complete, json,
                                               sizeof json) &&
                     strstr(json,
-                           "\"audio\":{\"model\":\"gamebloke-audio-model-4\"") != NULL &&
+                           "\"audio\":{\"model\":\"gamebloke-audio-model-5\"") != NULL &&
                     strstr(json, "\"requested\":true") != NULL &&
                     strstr(json, "\"capture_state\":\"complete\"") !=
                         NULL &&

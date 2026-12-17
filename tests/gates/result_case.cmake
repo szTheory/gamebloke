@@ -79,7 +79,7 @@ endfunction()
 
 function(result_add_audio path)
   gbl_json_mutate_set("${path}" [=[{
-    "model":"gamebloke-audio-model-4",
+    "model":"gamebloke-audio-model-5",
     "profile":{"id":"agb","version":16},
     "policy_classification":"project-selected",
     "hardware_qualification":"UNKNOWN",

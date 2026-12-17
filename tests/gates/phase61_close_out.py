@@ -44,8 +44,14 @@ PROFILE_PATH = REPO / "profiles" / "agb.json"
 GATE_NAME = "phase61-close-out"
 
 EXPECTED_PROFILE_VERSION = "16"
+# The Phase 61 record names the profile bytes that milestone ran against. Audio
+# model 5 later changed only the `agb` audio policy, so the live file has its own
+# pin and the dated record keeps the value it observed.
 EXPECTED_PROFILE_SHA256 = (
     "13173b1bd1df6daae9a21d1f6eda122f3214547ccd47eb04b6afe0fd500fd12d"
+)
+LIVE_PROFILE_SHA256 = (
+    "da72f9adcf2ea9ab07a285811824df37286470ecb48335b4ca4c486a72fe2f18"
 )
 
 REQUIREMENT_IDS = (
@@ -362,19 +368,15 @@ def check_close_out(
             % (CLOSE_OUT_NAME, describe(archive)))
 
     digest = hashlib.sha256(profile_bytes).hexdigest()
-    if digest != EXPECTED_PROFILE_SHA256:
+    if digest != LIVE_PROFILE_SHA256:
         findings.append(
             "profiles/agb.json: sha256 is %s, expected %s"
-            % (digest, EXPECTED_PROFILE_SHA256))
+            % (digest, LIVE_PROFILE_SHA256))
     recorded = header.get("agb_profile_sha256", "")
     if recorded and recorded != EXPECTED_PROFILE_SHA256:
         findings.append(
             "%s: agb_profile_sha256 is %s, expected %s"
             % (CLOSE_OUT_NAME, describe(recorded), EXPECTED_PROFILE_SHA256))
-    if recorded and recorded != digest:
-        findings.append(
-            "%s: agb_profile_sha256 does not match profiles/agb.json"
-            % CLOSE_OUT_NAME)
 
     body = body_of(text)
     flat = normalize(body)

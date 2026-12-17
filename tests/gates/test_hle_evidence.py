@@ -28,7 +28,7 @@ AGB_PROFILE = REPO_ROOT / "profiles" / "agb.json"
 AGB_HLE_PROFILE = REPO_ROOT / "profiles" / "agb-hle.json"
 
 SCHEMA = "gamebloke.hle-evidence/1"
-AGB_SHA256 = ("13173b1bd1df6daae9a21d1f6eda122f3214547ccd47eb04b6afe0fd500fd12d")
+AGB_SHA256 = ("da72f9adcf2ea9ab07a285811824df37286470ecb48335b4ca4c486a72fe2f18")
 AGB_VERSION = 16
 AGB_HLE_VERSION = 8
 AGB_HLE_CONTRACT_VERSION = 16

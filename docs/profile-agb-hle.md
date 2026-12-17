@@ -1116,7 +1116,7 @@ This profile does not state that the SP is identical to the AGB.
 
 ## Audio behavior policy
 
-The audio profile is the `gamebloke-audio-model-4` project-selected software
+The audio profile is the `gamebloke-audio-model-5` project-selected software
 contract. It mixes four modeled PSG sources and two signed Direct Sound FIFO
 latches into stereo PCM before PWM. PSG uses independent left/right routes and
 side levels, with the SOUNDCNT_H group ratio; Direct Sound A/B use independent
@@ -1141,7 +1141,7 @@ hardware qualification or broad game-compatibility claim is made.
 
 | Setting | Value |
 | --- | --- |
-| `audio_policy.model` | gamebloke-audio-model-4 |
+| `audio_policy.model` | gamebloke-audio-model-5 |
 | `audio_policy.classification` | project-selected |
 | `audio_policy.hardware_qualification` | UNKNOWN |
 | `audio_policy.tap` | pre-pwm |
@@ -1156,7 +1156,7 @@ hardware qualification or broad game-compatibility claim is made.
 | `audio_policy.sample_value` | six-source-mixed-signed-s16le |
 | `audio_policy.psg_channel_count` | 4 |
 | `audio_policy.direct_sound_channel_count` | 2 |
-| `audio_policy.psg_source_centering` | per-channel-(2*unsigned-level-15)*2048 |
+| `audio_policy.psg_source_centering` | per-channel-(2*unsigned-level-current-peak)*2048,inactive-or-DAC-off-contributes-0 |
 | `audio_policy.psg_route_gain_policy` | SOUNDCNT_L-independent-left-right-routes,side-level-0-through-7-over-7-applies-only-to-PSG |
 | `audio_policy.psg_group_ratio_policy` | SOUNDCNT_H-code-0-quarter,code-1-half,code-2-full,code-3-mutes-PSG |
 | `audio_policy.direct_sound_route_gain_policy` | FIFO-A/B-independent-left-right-routes,signed-S8-times-256,half-or-full-gain,SOUNDCNT_L-side-level-excluded |
@@ -1300,6 +1300,25 @@ minus its length register; a zero length register loads the full maximum, and
 only enabled lengths decrement at eligible sequencer clocks. Envelopes for
 channels 1, 2, and 4 latch initial volume, direction, and period on trigger,
 clock on step 7, and stop at 0 or 15; period zero disables envelope clocks.
+
+A PSG source is centered on half of its current peak level: the mixer takes
+`(2 * level - peak) * 2048` before routing, side level, and group ratio. The
+peak is the current envelope volume for channels 1, 2, and 4. For channel 3 it
+is the largest level the volume field allows: 15, 7, 3, forced 11, or 0 when
+muted. A channel that is not active, including one whose DAC is off, has level
+and peak 0 and contributes nothing, as does an active channel at volume 0.
+
+[Pan Docs](https://gbdev.io/pandocs/Audio_details.html) states that a disabled
+channel outputs digital 0, that turning off a DAC disables its channel, that the
+GBA has no DACs and treats a disabled one as receiving 0, and that the Game Boy
+high-pass filter removes the bias of idle channels and off-center waveforms.
+[GBATEK](https://problemkaputt.de/gbatek.htm#gbasoundcontrolregisters)
+describes signed channel levels added together before SOUNDBIAS. This model has
+no high-pass filter, so the peak-relative centering is a project selection. A
+non-50% duty cycle, uneven Wave RAM, or a stopped noise divider can still hold a
+mean offset. Start and stop transients, the GBA channel 3 output inversion that
+Pan Docs reports, and GBATEK's lower PSG-to-Direct-Sound gain ratio are
+unmodeled.
 
 Channels 1 and 2 use a square period of `128 * (2048 - fdat)` master cycles.
 The eight-part duty choices have 1/8, 2/8, 4/8, or 6/8 high time; trigger

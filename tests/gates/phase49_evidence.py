@@ -31,8 +31,10 @@ DEFAULT_DOCS_PATHS = (
 )
 
 EXPECTED_PROFILE_VERSION = 16
+# Audio model 5 changed only the `agb` audio policy rows. The dated v14.0 and
+# v15.0 records name the earlier bytes; this pins the live file.
 EXPECTED_PROFILE_SHA256 = (
-    "13173b1bd1df6daae9a21d1f6eda122f3214547ccd47eb04b6afe0fd500fd12d"
+    "da72f9adcf2ea9ab07a285811824df37286470ecb48335b4ca4c486a72fe2f18"
 )
 EXPECTED_PROFILE_ID = "agb"
 EXPECTED_PROFILE_SCHEMA = "gamebloke.profile/1"

@@ -329,6 +329,36 @@ static uint16_t gbl_audio_noise_step(uint16_t lfsr, bool width_7bit)
     return (uint16_t)(lfsr & width_mask);
 }
 
+static uint8_t gbl_audio_wave_level(uint16_t level_control, uint8_t sample)
+{
+    const unsigned volume =
+        (unsigned)((level_control >> 13u) & UINT16_C(3));
+
+    if ((level_control & UINT16_C(0x8000)) != 0u) {
+        return (uint8_t)(((unsigned)sample * 3u) / 4u);
+    }
+    if (volume == 0u) {
+        return 0u;
+    }
+    return (uint8_t)(sample >> (volume - 1u));
+}
+
+/* Highest level the channel can output at its current volume, or 0 when it is
+ * not active (DAC disable also clears active status). The mixer centers each
+ * source on half of this level. */
+static uint8_t gbl_audio_psg_peak(const gbl_audio_state *state,
+                                  unsigned channel_index)
+{
+    if ((state->active_channels & (uint8_t)(UINT8_C(1) << channel_index)) ==
+        0u) {
+        return 0u;
+    }
+    if (channel_index == 2u) {
+        return gbl_audio_wave_level(state->registers[9], UINT8_C(15));
+    }
+    return state->channel_volume[channel_index];
+}
+
 static void gbl_audio_advance_noise_steps(gbl_audio_state *state,
                                           uint64_t steps, bool width_7bit)
 {
@@ -1141,8 +1171,10 @@ void gbl_audio_sample(const gbl_audio_state *state, uint64_t cycle,
                 if ((soundcnt_l & route_mask) != 0u) {
                     const int64_t source =
                         (int64_t)gbl_audio_psg_sample(state, channel);
+                    const int64_t peak =
+                        (int64_t)gbl_audio_psg_peak(state, channel);
                     const int64_t centered =
-                        (INT64_C(2) * source - INT64_C(15)) * INT64_C(2048);
+                        (INT64_C(2) * source - peak) * INT64_C(2048);
 
                     side_numerators[side] +=
                         centered * (int64_t)side_level *
@@ -1210,7 +1242,6 @@ uint8_t gbl_audio_psg_sample(const gbl_audio_state *state,
         unsigned nibble_index;
         uint8_t packed;
         uint8_t sample;
-        unsigned volume;
 
         if (phase >= pattern_length) {
             return 0u;
@@ -1222,14 +1253,7 @@ uint8_t gbl_audio_psg_sample(const gbl_audio_state *state,
         sample = (nibble_index & 1u) == 0u
                      ? (uint8_t)(packed >> 4u)
                      : (uint8_t)(packed & UINT8_C(0x0F));
-        volume = (unsigned)((level_control >> 13u) & UINT16_C(3));
-        if ((level_control & UINT16_C(0x8000)) != 0u) {
-            return (uint8_t)(((unsigned)sample * 3u) / 4u);
-        }
-        if (volume == 0u) {
-            return 0u;
-        }
-        return (uint8_t)(sample >> (volume - 1u));
+        return gbl_audio_wave_level(level_control, sample);
     }
     if (!state->square_high[channel_index]) {
         return 0u;

@@ -8,7 +8,7 @@
   "agb_profile": {
     "path": "profiles/agb.json",
     "profile_version": 16,
-    "sha256": "13173b1bd1df6daae9a21d1f6eda122f3214547ccd47eb04b6afe0fd500fd12d"
+    "sha256": "da72f9adcf2ea9ab07a285811824df37286470ecb48335b4ca4c486a72fe2f18"
   },
   "agb_hle_profile": {
     "path": "profiles/agb-hle.json",

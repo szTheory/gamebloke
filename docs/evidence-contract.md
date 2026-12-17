@@ -136,7 +136,7 @@ these fields:
 - `audio`: an optional additive observation in `gamebloke.result/1`. Historical receipts may
   omit it. Current producer validation opts into requiring it with
   `-DGBL_RESULT_REQUIRE_AUDIO=ON`; a present object is always checked against the AGB
-  profile. Its model is the literal `gamebloke-audio-model-4`; its profile revision,
+  profile. Its model is the literal `gamebloke-audio-model-5`; its profile revision,
   project-selected classification, `UNKNOWN`
   qualification, PCM format, fixed cadence, implemented sources, unsupported edges, and
   evidence limits are closed and profile-bound. Requested and actual intervals use canonical
