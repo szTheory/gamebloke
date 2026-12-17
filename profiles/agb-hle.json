@@ -639,7 +639,7 @@
     "write_latch": "preserve"
   },
   "audio_policy": {
-    "model": "gamebloke-audio-model-4",
+    "model": "gamebloke-audio-model-5",
     "classification": "project-selected",
     "hardware_qualification": "UNKNOWN",
     "tap": "pre-pwm",
@@ -654,7 +654,7 @@
     "sample_value": "six-source-mixed-signed-s16le",
     "psg_channel_count": 4,
     "direct_sound_channel_count": 2,
-    "psg_source_centering": "per-channel-(2*unsigned-level-15)*2048",
+    "psg_source_centering": "per-channel-(2*unsigned-level-current-peak)*2048,inactive-or-DAC-off-contributes-0",
     "psg_route_gain_policy": "SOUNDCNT_L-independent-left-right-routes,side-level-0-through-7-over-7-applies-only-to-PSG",
     "psg_group_ratio_policy": "SOUNDCNT_H-code-0-quarter,code-1-half,code-2-full,code-3-mutes-PSG",
     "direct_sound_route_gain_policy": "FIFO-A/B-independent-left-right-routes,signed-S8-times-256,half-or-full-gain,SOUNDCNT_L-side-level-excluded",

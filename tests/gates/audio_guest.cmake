@@ -389,7 +389,7 @@ function(read_raw_run output_variable name audio_path trace_path)
     message(FATAL_ERROR "audio-guest: raw unregistered observation gained evidence claims")
   endif()
 
-  expect_json_field("${run_output}" gamebloke-audio-model-4 audio model)
+  expect_json_field("${run_output}" gamebloke-audio-model-5 audio model)
   expect_json_boolean("${run_output}" true audio requested)
   expect_json_field("${run_output}" complete audio capture_state)
   expect_json_boolean("${run_output}" true audio interval_complete)

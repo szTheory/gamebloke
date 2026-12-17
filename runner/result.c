@@ -1763,7 +1763,7 @@ static bool gbl_runner_write_audio_interval(
 static bool gbl_runner_write_audio_observation(
     FILE *output, const gbl_runner_audio_observation *obs)
 {
-    if (fputs("{\"model\":\"gamebloke-audio-model-4\","
+    if (fputs("{\"model\":\"gamebloke-audio-model-5\","
               "\"profile\":{\"id\":\"agb\",\"version\":16},"
               "\"policy_classification\":\"project-selected\","
               "\"hardware_qualification\":\"UNKNOWN\","
