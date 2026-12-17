@@ -5940,8 +5940,8 @@ gbl_time_status gbl_machine_set_input_timeline(
     return GBL_TIME_STATUS_OK;
 }
 
-uint8_t gbl_timer_read(const gbl_machine_time_preview *preview,
-                       uint32_t address)
+uint8_t gbl_timer_read_state(const gbl_timer_state *timers, uint64_t cycle,
+                             uint32_t address)
 {
     uint32_t offset;
     uint8_t timer_index;
@@ -5951,18 +5951,18 @@ uint8_t gbl_timer_read(const gbl_machine_time_preview *preview,
     uint16_t phase;
     uint8_t control;
 
-    if (preview == NULL || address < UINT32_C(0x04000100) ||
+    if (timers == NULL || address < UINT32_C(0x04000100) ||
         address > UINT32_C(0x0400010F)) {
         return 0u;
     }
     offset = address - UINT32_C(0x04000100);
     timer_index = (uint8_t)(offset / 4u);
     lane = offset % 4u;
-    timer = &preview->timers[timer_index];
+    timer = &timers[timer_index];
     counter = timer->counter;
     phase = timer->phase;
     if (timer->enabled && !timer->cascade &&
-        gbl_timer_counter_at(timer, preview->master_cycles, &counter,
+        gbl_timer_counter_at(timer, cycle, &counter,
                              &phase) != GBL_TIME_STATUS_OK) {
         return 0u;
     }
@@ -5986,6 +5986,15 @@ uint8_t gbl_timer_read(const gbl_machine_time_preview *preview,
         control |= UINT8_C(0x03);
     }
     return control;
+}
+
+uint8_t gbl_timer_read(const gbl_machine_time_preview *preview,
+                       uint32_t address)
+{
+    return preview == NULL ? 0u
+                           : gbl_timer_read_state(preview->timers,
+                                                  preview->master_cycles,
+                                                  address);
 }
 
 gbl_time_status gbl_timer_write(gbl_machine_time_preview *preview,

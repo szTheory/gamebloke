@@ -5249,7 +5249,10 @@ static bool gbl_cpu_preflight(const gbl_machine *machine,
     return true;
 }
 
+/* direct is NULL on the preview path, and the unit's audio stage on the
+ * direct path. */
 static bool gbl_cpu_fetch_unit(gbl_machine *machine,
+                               gbl_audio_stage *direct,
                                gbl_cpu_unit *unit,
                                gbl_cpu_pipeline_entry fetched[2],
                                const gbl_run_options *options,
@@ -5276,9 +5279,15 @@ static bool gbl_cpu_fetch_unit(gbl_machine *machine,
                 unit->branch_target = fetch_address;
             }
         }
-        const gbl_bus_result result = gbl_bus_read_fetch(
-            machine, fetch_address, unit->fetch_width,
-            unit->fetch_class[index]);
+        const gbl_bus_result result =
+            direct != NULL
+                ? gbl_bus_direct_access(
+                      machine, GBL_BUS_DIRECTION_READ, GBL_BUS_ROLE_FETCH,
+                      fetch_address, unit->fetch_width,
+                      unit->fetch_class[index], 0u, direct)
+                : gbl_bus_read_fetch(machine, fetch_address,
+                                     unit->fetch_width,
+                                     unit->fetch_class[index]);
 
         if (result.status != GBL_BUS_STATUS_OK) {
             /* Bus reads only affect time and the open-bus latch. Restore both
@@ -6980,6 +6989,137 @@ static bool gbl_cpu_hle_intrwait_complete(gbl_machine *machine)
     return true;
 }
 
+static gbl_bus_result gbl_cpu_internal(gbl_machine *machine,
+                                       uint64_t cycles,
+                                       gbl_audio_stage *direct)
+{
+    if (direct == NULL) {
+        return gbl_bus_internal(machine, cycles);
+    }
+    gbl_machine_direct_advance(machine, cycles, direct);
+    return (gbl_bus_result){ GBL_BUS_STATUS_OK, GBL_BUS_OUTCOME_NONE, 0u,
+                             cycles, GBL_BUS_CLASS_NONSEQUENTIAL };
+}
+
+static gbl_bus_result gbl_cpu_data_write(
+    gbl_audio_stage *direct, gbl_machine *machine, uint32_t address,
+    uint8_t width, gbl_bus_access_class access_class, uint32_t value)
+{
+    if (direct == NULL) {
+        return gbl_bus_write(machine, address, width, access_class, value);
+    }
+    return gbl_bus_direct_access(machine, GBL_BUS_DIRECTION_WRITE,
+                                 GBL_BUS_ROLE_DATA, address, width,
+                                 access_class, value, direct);
+}
+
+static bool gbl_cpu_direct_ram_span(uint32_t address, uint8_t width)
+{
+    const gbl_bus_region region = gbl_bus_region_for_address(address);
+
+    return (region == GBL_BUS_REGION_EWRAM ||
+            region == GBL_BUS_REGION_IWRAM) &&
+           gbl_bus_region_for_address(address + ((uint32_t)width - 1u)) ==
+               region;
+}
+
+/* Decides, before anything changes, whether this decoded unit can run with no
+ * time preview: it reaches no queued event, writes only work RAM, and could
+ * not be refused by the preview path. Then only time, audio, the open-bus
+ * latch and the CPU's own effects move, so there is nothing for a preview to
+ * commit and no commit validation or preview comparison runs. Decoded accesses
+ * are aligned to their width, so none is a request the bus would refuse. Every
+ * "no" takes the preview path, which names the refusal. Fills the unit's cycle
+ * costs, which the preview path recomputes. admit waives rules, for tests
+ * only. */
+static bool gbl_cpu_direct_eligible(
+    const gbl_machine *machine, gbl_cpu_unit *unit,
+    const gbl_run_options *options, uint64_t remaining_budget,
+    const gbl_audio_capture *capture, size_t staging_capacity,
+    uint64_t capture_end_cycle, uint32_t admit)
+{
+    gbl_run_reason reason;
+    uint64_t target;
+    size_t index;
+
+    if ((admit & GBL_CPU_PATH_ADMIT_KIND) == 0u &&
+        ((unit->kind != GBL_CPU_UNIT_REFILL &&
+          unit->kind != GBL_CPU_UNIT_DATA_PROCESSING &&
+          unit->kind != GBL_CPU_UNIT_TRANSFER &&
+          unit->kind != GBL_CPU_UNIT_SEQUENTIAL &&
+          unit->kind != GBL_CPU_UNIT_BRANCH) ||
+         unit->asynchronous || unit->hle_internal_cycles != 0u)) {
+        return false;
+    }
+    /* A loaded refill target is not known until the read is made. */
+    if ((admit & GBL_CPU_PATH_ADMIT_RESULT_FETCH) == 0u &&
+        unit->fetch_address_from_result) {
+        return false;
+    }
+    /* A commit would normalize these; the direct path does not. */
+    if ((admit & GBL_CPU_PATH_ADMIT_STATE) == 0u &&
+        (machine->audio.cycle_anchor != machine->master_cycles ||
+         machine->ppu.dispcnt != machine->dispcnt ||
+         machine->interrupt_enable > UINT16_C(0x3FFF) ||
+         machine->interrupt_master_enable > UINT16_C(1))) {
+        return false;
+    }
+    if (machine->event_count > GBL_EVENT_CAPACITY ||
+        machine->input_event_count > GBL_INPUT_EVENT_CAPACITY ||
+        machine->input_event_cursor > machine->input_event_count ||
+        !gbl_cpu_refresh_cycle_cost_for_machine(machine, unit) ||
+        !gbl_cpu_preflight(machine, unit,
+                           (admit & GBL_CPU_PATH_ADMIT_BUDGET) != 0u
+                               ? UINT64_MAX
+                               : remaining_budget,
+                           NULL, 0u, &reason)) {
+        return false;
+    }
+    for (index = 0u; index < unit->data_slot_count; ++index) {
+        const gbl_cpu_data_slot *slot = &unit->data_slots[index];
+
+        if ((admit & GBL_CPU_PATH_ADMIT_WRITE) == 0u &&
+            slot->operation == GBL_CPU_DATA_WRITE &&
+            !gbl_cpu_direct_ram_span(slot->address, slot->width)) {
+            return false;
+        }
+    }
+    if ((admit & GBL_CPU_PATH_ADMIT_TRACE) == 0u &&
+        !gbl_cpu_trace_preflight(
+            options,
+            gbl_cpu_trace_required_records(unit, options->category_mask),
+            &reason)) {
+        return false;
+    }
+    if (unit->cycle_cost > UINT64_MAX - machine->master_cycles) {
+        return false;
+    }
+    target = machine->master_cycles + unit->cycle_cost;
+    if ((admit & GBL_CPU_PATH_ADMIT_EVENT) == 0u) {
+        for (index = 0u; index < machine->event_count; ++index) {
+            if (machine->events[index].cycle <= target) {
+                return false;
+            }
+        }
+    }
+    if ((admit & GBL_CPU_PATH_ADMIT_AUDIO) == 0u && capture != NULL &&
+        machine->master_cycles < capture_end_cycle) {
+        const uint64_t end =
+            target < capture_end_cycle ? target : capture_end_cycle;
+        const uint64_t bytes =
+            (end / GBL_AUDIO_SAMPLE_CYCLES -
+             machine->master_cycles / GBL_AUDIO_SAMPLE_CYCLES) *
+            GBL_AUDIO_FRAME_BYTES;
+
+        if (bytes > staging_capacity ||
+            bytes > capture->capacity - capture->bytes_written ||
+            capture->bytes_written > GBL_AUDIO_MAX_CAPTURE_BYTES - bytes) {
+            return false;
+        }
+    }
+    return true;
+}
+
 gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                                  const gbl_run_options *options,
                                  gbl_run_result *result,
@@ -6987,6 +7127,17 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                                  uint8_t *staging,
                                  size_t staging_capacity,
                                  uint64_t capture_end_cycle)
+{
+    return gbl_cpu_run_audio_path(machine, options, result, capture, staging,
+                                  staging_capacity, capture_end_cycle, 0u,
+                                  NULL);
+}
+
+gbl_run_status gbl_cpu_run_audio_path(
+    gbl_machine *machine, const gbl_run_options *options,
+    gbl_run_result *result, gbl_audio_capture *capture, uint8_t *staging,
+    size_t staging_capacity, uint64_t capture_end_cycle, uint32_t path_flags,
+    uint64_t *fast_units)
 {
     gbl_run_options run_options;
     gbl_run_result run_result = {
@@ -7039,6 +7190,8 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
         gbl_cpu_irq_observation boundary_irq = { 0 };
         bool asynchronous_irq = false;
         bool effects_committed_before_fetch = false;
+        bool fast = false;
+        gbl_audio_stage *direct = NULL;
         gbl_time_status time_status = GBL_TIME_STATUS_INVALID_ARGUMENT;
         const gbl_time_operation *refused_operation = NULL;
 
@@ -7418,7 +7571,18 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             audio_stage.capacity = staging_capacity;
             audio_stage.end_cycle = capture_end_cycle;
         }
-        if (!gbl_cpu_build_time_operations(
+        fast = (path_flags & GBL_CPU_PATH_SLOW) == 0u &&
+               gbl_cpu_direct_eligible(
+                   machine, &unit, &run_options,
+                   run_options.cycle_budget - run_result.cycles, capture,
+                   staging_capacity, capture_end_cycle, path_flags);
+        if (fast) {
+            direct = &audio_stage;
+            if (fast_units != NULL) {
+                ++*fast_units;
+            }
+        }
+        if (!fast && !gbl_cpu_build_time_operations(
                 machine, &unit, time_operations, &time_operation_count,
                 &prepared_time, &hle_time_preview, &audio_stage,
                 &time_status, &refused_operation)) {
@@ -7439,13 +7603,14 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             }
             break;
         }
-        if (time_status != GBL_TIME_STATUS_OK) {
+        if (!fast && time_status != GBL_TIME_STATUS_OK) {
             run_result.termination = GBL_RUN_STOPPED;
             run_result.reason = gbl_cpu_time_refusal_reason(time_status);
             run_result.time_refusal_status = time_status;
             break;
         }
-        if (!gbl_cpu_preflight(machine, &unit,
+        if (!fast &&
+            !gbl_cpu_preflight(machine, &unit,
                                run_options.cycle_budget - run_result.cycles,
                                time_operations, time_operation_count,
                                &preflight_reason)) {
@@ -7456,7 +7621,8 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             run_result.reason = preflight_reason;
             break;
         }
-        if (!gbl_cpu_trace_preflight(
+        if (!fast &&
+            !gbl_cpu_trace_preflight(
                 &run_options,
                 gbl_cpu_trace_required_records(&unit,
                                                run_options.category_mask),
@@ -7465,7 +7631,7 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             run_result.reason = preflight_reason;
             break;
         }
-        if (audio_stage.staging != NULL) {
+        if (!fast && audio_stage.staging != NULL) {
             time_status = audio_stage.overflowed
                               ? GBL_TIME_STATUS_AUDIO_CAPTURE_LIMIT
                               : gbl_cpu_check_audio_capture(
@@ -7495,8 +7661,9 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             }
         }
         if (unit.kind == GBL_CPU_UNIT_REFILL &&
-            !gbl_cpu_fetch_unit(machine, &unit, fetched, &run_options,
-                                trace_records, &trace_record_count)) {
+            !gbl_cpu_fetch_unit(machine, direct, &unit, fetched,
+                                &run_options, trace_records,
+                                &trace_record_count)) {
             run_result.termination = GBL_RUN_STOPPED;
             run_result.reason = GBL_RUN_REASON_BUS_ERROR;
             break;
@@ -7551,8 +7718,8 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             run_result.cycles += unit.cycle_cost;
             run_result.bus_cycles += unit.bus_cycle_cost;
             run_result.internal_cycles += unit.internal_cycle_cost;
-            if (!gbl_cpu_time_preview_matches_machine(machine,
-                                                      &prepared_time)) {
+            if (!fast && !gbl_cpu_time_preview_matches_machine(
+                             machine, &prepared_time)) {
                 machine->cpu.stopped = true;
                 machine->cpu.stop_reason = GBL_CPU_STOP_INTERNAL_ERROR;
                 run_result.termination = GBL_RUN_STOPPED;
@@ -7581,7 +7748,8 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
         }
         if (unit.internal_cycles != 0u) {
             const gbl_bus_result internal_result =
-                gbl_bus_internal(machine, (uint64_t)unit.internal_cycles);
+                gbl_cpu_internal(machine, (uint64_t)unit.internal_cycles,
+                                 direct);
 
             if (internal_result.status != GBL_BUS_STATUS_OK ||
                 internal_result.cycles != (uint64_t)unit.internal_cycles) {
@@ -7597,7 +7765,7 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
          * next fetch. The guard path never reaches this block. */
         if (unit.hle_internal_cycles != 0u) {
             const gbl_bus_result internal_result =
-                gbl_bus_internal(machine, unit.hle_internal_cycles);
+                gbl_cpu_internal(machine, unit.hle_internal_cycles, direct);
 
             if (internal_result.status != GBL_BUS_STATUS_OK ||
                 internal_result.cycles != unit.hle_internal_cycles) {
@@ -7621,9 +7789,14 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                 if (slot->operation == GBL_CPU_DATA_READ) {
                     uint32_t value;
 
-                    data_result = gbl_bus_read(
-                        machine, slot->address, slot->width,
-                        slot->access_class);
+                    data_result =
+                        fast ? gbl_bus_direct_access(
+                                   machine, GBL_BUS_DIRECTION_READ,
+                                   GBL_BUS_ROLE_DATA, slot->address,
+                                   slot->width, slot->access_class, 0u,
+                                   direct)
+                             : gbl_bus_read(machine, slot->address,
+                                            slot->width, slot->access_class);
                     if (data_result.status != GBL_BUS_STATUS_OK) {
                         run_result.termination = GBL_RUN_STOPPED;
                         run_result.reason = GBL_RUN_REASON_BUS_ERROR;
@@ -7635,7 +7808,8 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                                                         data_result.value);
                     unit.results[slot->result_index] = value;
                 } else {
-                    data_result = gbl_bus_write(
+                    data_result = gbl_cpu_data_write(
+                        direct,
                         machine, slot->address, slot->width,
                         slot->access_class, slot->write_value);
                     if (data_result.status != GBL_BUS_STATUS_OK) {
@@ -7680,7 +7854,7 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
                     unit.internal_cycle_cost;
             }
         }
-        if (unit.kind == GBL_CPU_UNIT_HLE_SWI &&
+        if (!fast && unit.kind == GBL_CPU_UNIT_HLE_SWI &&
             !gbl_cpu_hle_swi_execute(machine, &unit, &hle_time_preview)) {
             run_result.termination = GBL_RUN_STOPPED;
             run_result.reason = GBL_RUN_REASON_BUS_ERROR;
@@ -7689,8 +7863,8 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             break;
         }
         if (unit.post_data_internal_cycles != 0u) {
-            const gbl_bus_result internal_result = gbl_bus_internal(
-                machine, (uint64_t)unit.post_data_internal_cycles);
+            const gbl_bus_result internal_result = gbl_cpu_internal(
+                machine, (uint64_t)unit.post_data_internal_cycles, direct);
 
             if (internal_result.status != GBL_BUS_STATUS_OK ||
                 internal_result.cycles !=
@@ -7706,8 +7880,8 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             /* The selected LDM-to-PC S pipeline interval is bus/model work.
              * The loaded target is already read by the refill path, so this
              * advances time without duplicating a guest memory transaction. */
-            const gbl_bus_result pipeline_result = gbl_bus_internal(
-                machine, unit.post_data_pipeline_cost);
+            const gbl_bus_result pipeline_result = gbl_cpu_internal(
+                machine, unit.post_data_pipeline_cost, direct);
 
             if (pipeline_result.status != GBL_BUS_STATUS_OK ||
                 pipeline_result.cycles !=
@@ -7728,8 +7902,9 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
             effects_committed_before_fetch = true;
         }
         if (unit.kind != GBL_CPU_UNIT_REFILL &&
-            !gbl_cpu_fetch_unit(machine, &unit, fetched, &run_options,
-                                trace_records, &trace_record_count)) {
+            !gbl_cpu_fetch_unit(machine, direct, &unit, fetched,
+                                &run_options, trace_records,
+                                &trace_record_count)) {
             run_result.termination = GBL_RUN_STOPPED;
             run_result.reason = GBL_RUN_REASON_BUS_ERROR;
             break;
@@ -7790,7 +7965,8 @@ gbl_run_status gbl_cpu_run_audio(gbl_machine *machine,
         machine->cpu.next_fetch_sequential =
             unit.kind != GBL_CPU_UNIT_HLE_IRQ_RETURN;
         machine->cpu.force_nonsequential_fetch = false;
-        if (!gbl_cpu_time_preview_matches_machine(machine, &prepared_time)) {
+        if (!fast &&
+            !gbl_cpu_time_preview_matches_machine(machine, &prepared_time)) {
             machine->cpu.stopped = true;
             machine->cpu.stop_reason = GBL_CPU_STOP_INTERNAL_ERROR;
             run_result.termination = GBL_RUN_STOPPED;

@@ -1,6 +1,7 @@
 #include "gamebloke/gamebloke.h"
 #include "audio_internal.h"
 #include "dma_internal.h"
+#include "machine_state.h"
 #include "ppu_internal.h"
 
 #define GBL_EWRAM_MASK 0x3FFFFu
@@ -542,8 +543,47 @@ static bool gbl_bus_is_haltcnt_byte(uint32_t address)
     return address == GBL_HLE_HALTCNT_ADDRESS;
 }
 
+/* The register state a read samples: a time preview's, or on the direct path
+ * the machine's own. */
+typedef struct gbl_bus_io_view {
+    const gbl_audio_state *audio;
+    const gbl_ppu_timing_state *ppu;
+    const gbl_dma_channel_state *dma_channels;
+    const gbl_timer_state *timers;
+    uint64_t cycle;
+    uint16_t waitcnt;
+    uint16_t pressed_keys;
+    uint16_t key_control;
+    uint16_t interrupt_enable;
+    uint16_t interrupt_flags;
+    uint16_t interrupt_master_enable;
+} gbl_bus_io_view;
+
+static gbl_bus_io_view gbl_bus_preview_view(
+    const gbl_machine_time_preview *preview)
+{
+    return (gbl_bus_io_view){
+        &preview->audio, &preview->ppu, preview->dma_channels,
+        preview->timers, preview->master_cycles, preview->waitcnt,
+        preview->pressed_keys, preview->key_control,
+        preview->interrupt_enable, preview->interrupt_flags,
+        preview->interrupt_master_enable
+    };
+}
+
+static gbl_bus_io_view gbl_bus_machine_view(const gbl_machine *machine)
+{
+    return (gbl_bus_io_view){
+        &machine->audio, &machine->ppu, machine->dma_channels,
+        machine->timers, machine->master_cycles, machine->waitcnt,
+        machine->pressed_keys, machine->key_control,
+        machine->interrupt_enable, machine->interrupt_flags,
+        machine->interrupt_master_enable
+    };
+}
+
 static uint8_t gbl_bus_dma_register_byte(
-    const gbl_machine_time_preview *preview, uint32_t address)
+    const gbl_dma_channel_state *channels, uint32_t address)
 {
     const uint32_t offset = address - UINT32_C(0x040000B0);
     const uint8_t channel_index = (uint8_t)(offset / UINT32_C(12));
@@ -551,10 +591,10 @@ static uint8_t gbl_bus_dma_register_byte(
     const gbl_dma_channel_state *channel;
     uint32_t value;
 
-    if (preview == NULL || channel_index >= GBL_DMA_CHANNEL_COUNT) {
+    if (channels == NULL || channel_index >= GBL_DMA_CHANNEL_COUNT) {
         return 0u;
     }
-    channel = &preview->dma_channels[channel_index];
+    channel = &channels[channel_index];
     if (register_offset < 4u) {
         value = channel->source_address;
     } else if (register_offset < 8u) {
@@ -625,7 +665,7 @@ static bool gbl_bus_ppu_control_byte(const gbl_ppu_timing_state *ppu,
 
 static bool gbl_bus_read_lane(
     const gbl_machine *machine,
-    const gbl_machine_time_preview *time_preview,
+    const gbl_bus_io_view *view,
     uint32_t address, uint8_t *value, gbl_bus_outcome *outcome)
 {
     gbl_bus_region region = gbl_bus_region_for_address(address);
@@ -654,35 +694,35 @@ static bool gbl_bus_read_lane(
         if (gbl_audio_register_address(address)) {
             *outcome = GBL_BUS_OUTCOME_IO_AUDIO_SUBSET;
             *value = (uint8_t)(gbl_audio_read_register(
-                                   &time_preview->audio, address) >>
+                                   view->audio, address) >>
                                ((address & UINT32_C(1)) * 8u));
             return true;
         }
         if (address >= GBL_AUDIO_WAVE_FIRST &&
             address <= GBL_AUDIO_WAVE_LAST) {
             *outcome = GBL_BUS_OUTCOME_IO_AUDIO_SUBSET;
-            return gbl_audio_wave_read_byte(&time_preview->audio, address,
+            return gbl_audio_wave_read_byte(view->audio, address,
                                             value);
         }
         if (address == UINT32_C(0x04000088) ||
             address == UINT32_C(0x04000089)) {
             *outcome = GBL_BUS_OUTCOME_IO_AUDIO_SUBSET;
             *value = (uint8_t)(gbl_audio_read_soundbias(
-                                   &time_preview->audio) >>
+                                   view->audio) >>
                                ((address & UINT32_C(1)) * 8u));
             return true;
         }
         if (gbl_bus_is_dispcnt_byte(address)) {
             *outcome = GBL_BUS_OUTCOME_IO_MODE_SUBSET;
             *value = address == 0x04000000u
-                         ? (uint8_t)time_preview->ppu.dispcnt
-                         : (uint8_t)(time_preview->ppu.dispcnt >> 8u);
+                         ? (uint8_t)view->ppu->dispcnt
+                         : (uint8_t)(view->ppu->dispcnt >> 8u);
             return true;
         }
         if (gbl_bus_is_dispstat_byte(address)) {
             const uint16_t value16 = (uint16_t)(
-                (time_preview->ppu.dispstat & UINT16_C(0x00FF)) |
-                (uint16_t)(time_preview->ppu.compare << 8u));
+                (view->ppu->dispstat & UINT16_C(0x00FF)) |
+                (uint16_t)(view->ppu->compare << 8u));
 
             *outcome = GBL_BUS_OUTCOME_IO_PPU_SUBSET;
             *value = (uint8_t)(value16 >>
@@ -691,11 +731,11 @@ static bool gbl_bus_read_lane(
         }
         if (gbl_bus_is_vcount_byte(address)) {
             *outcome = GBL_BUS_OUTCOME_IO_PPU_SUBSET;
-            *value = (uint8_t)(time_preview->ppu.line >>
+            *value = (uint8_t)(view->ppu->line >>
                                ((address & UINT32_C(1)) * 8u));
             return true;
         }
-        if (gbl_bus_ppu_control_byte(&time_preview->ppu, address, value)) {
+        if (gbl_bus_ppu_control_byte(view->ppu, address, value)) {
             *outcome = GBL_BUS_OUTCOME_IO_PPU_SUBSET;
             return true;
         }
@@ -708,18 +748,19 @@ static bool gbl_bus_read_lane(
                 *value = 0u;
                 return false;
             }
-            *value = gbl_bus_dma_register_byte(time_preview, address);
+            *value = gbl_bus_dma_register_byte(view->dma_channels, address);
             return true;
         }
         if (gbl_bus_is_waitcnt_byte(address)) {
             *outcome = GBL_BUS_OUTCOME_IO_WAITCNT_SUBSET;
-            *value = (uint8_t)(time_preview->waitcnt >>
+            *value = (uint8_t)(view->waitcnt >>
                                ((address & UINT32_C(1)) * 8u));
             return true;
         }
         if (gbl_bus_is_timer_byte(address)) {
             *outcome = GBL_BUS_OUTCOME_IO_TIMER_SUBSET;
-            *value = gbl_timer_read(time_preview, address);
+            *value = gbl_timer_read_state(view->timers,
+                                          view->cycle, address);
             return true;
         }
         if (gbl_bus_is_keypad_byte(address)) {
@@ -728,10 +769,10 @@ static bool gbl_bus_read_lane(
             *outcome = GBL_BUS_OUTCOME_IO_KEYPAD_SUBSET;
             if (address <= UINT32_C(0x04000131)) {
                 register_value = (uint16_t)(
-                    (uint16_t)~time_preview->pressed_keys &
+                    (uint16_t)~view->pressed_keys &
                     UINT16_C(0x03FF));
             } else {
-                register_value = time_preview->key_control;
+                register_value = view->key_control;
             }
             *value = (uint8_t)(register_value >>
                                ((address & UINT32_C(1)) * 8u));
@@ -741,15 +782,15 @@ static bool gbl_bus_read_lane(
             *outcome = GBL_BUS_OUTCOME_IO_INTERRUPT_SUBSET;
             if (address <= UINT32_C(0x04000201)) {
                 *value = (uint8_t)(
-                    (time_preview->interrupt_enable & UINT16_C(0x3FFF)) >>
+                    (view->interrupt_enable & UINT16_C(0x3FFF)) >>
                     ((address & UINT32_C(1)) * 8u));
             } else if (address <= UINT32_C(0x04000203)) {
                 *value = (uint8_t)(
-                    (time_preview->interrupt_flags & UINT16_C(0x3FFF)) >>
+                    (view->interrupt_flags & UINT16_C(0x3FFF)) >>
                     ((address & UINT32_C(1)) * 8u));
             } else {
                 *value = (uint8_t)(
-                    (time_preview->interrupt_master_enable &
+                    (view->interrupt_master_enable &
                      UINT16_C(0x0001)) >>
                     ((address & UINT32_C(1)) * 8u));
             }
@@ -766,6 +807,36 @@ static bool gbl_bus_read_lane(
     *value = 0u;
     *outcome = GBL_BUS_OUTCOME_UNMAPPED;
     return false;
+}
+
+/* The little-endian value of one read request. A lane with no data takes its
+ * byte from the open-bus latch and sets has_fallback. */
+static uint32_t gbl_bus_read_value(
+    const gbl_machine *machine, const gbl_bus_io_view *view, uint32_t address,
+    uint8_t width, uint32_t open_bus, bool *has_fallback,
+    gbl_bus_outcome *first_outcome, gbl_bus_outcome *fallback_outcome)
+{
+    uint32_t value = 0u;
+    uint32_t lane;
+
+    for (lane = 0u; lane < (uint32_t)width; ++lane) {
+        uint8_t byte_value;
+        gbl_bus_outcome lane_outcome;
+        const bool has_data = gbl_bus_read_lane(
+            machine, view, address + lane, &byte_value, &lane_outcome);
+
+        if (lane == 0u) {
+            *first_outcome = lane_outcome;
+        }
+        if (!has_data) {
+            byte_value = gbl_bus_latch_byte(open_bus, lane);
+            *has_fallback = true;
+            *fallback_outcome = gbl_bus_fallback_priority(*fallback_outcome,
+                                                          lane_outcome);
+        }
+        value |= (uint32_t)byte_value << (lane * 8u);
+    }
+    return value;
 }
 
 bool gbl_bus_dma_read_word_checked(
@@ -792,12 +863,13 @@ bool gbl_bus_dma_read_word_checked(
         return false;
     }
     (void)cost;
+    const gbl_bus_io_view view = gbl_bus_preview_view(time_preview);
     for (lane = 0u; lane < 4u; ++lane) {
         uint8_t byte_value;
         gbl_bus_outcome outcome;
 
         if (gbl_bus_region_for_address(address + lane) != region ||
-            !gbl_bus_read_lane(machine, time_preview, address + lane,
+            !gbl_bus_read_lane(machine, &view, address + lane,
                                &byte_value, &outcome)) {
             return false;
         }
@@ -817,7 +889,6 @@ bool gbl_bus_project_read(
     gbl_cycle_cost cost;
     gbl_bus_result result;
     uint32_t value = 0u;
-    uint32_t lane;
     bool has_fallback = false;
     gbl_bus_outcome first_outcome = GBL_BUS_OUTCOME_NONE;
     gbl_bus_outcome fallback_outcome = GBL_BUS_OUTCOME_NONE;
@@ -832,24 +903,10 @@ bool gbl_bus_project_read(
                                &cost)) {
         return false;
     }
-    for (lane = 0u; lane < (uint32_t)width; ++lane) {
-        uint8_t byte_value;
-        gbl_bus_outcome lane_outcome;
-        const bool has_data = gbl_bus_read_lane(
-            machine, time_preview, address + lane, &byte_value,
-            &lane_outcome);
-
-        if (lane == 0u) {
-            first_outcome = lane_outcome;
-        }
-        if (!has_data) {
-            byte_value = gbl_bus_latch_byte(open_bus, lane);
-            has_fallback = true;
-            fallback_outcome = gbl_bus_fallback_priority(fallback_outcome,
-                                                         lane_outcome);
-        }
-        value |= (uint32_t)byte_value << (lane * 8u);
-    }
+    const gbl_bus_io_view view = gbl_bus_preview_view(time_preview);
+    value = gbl_bus_read_value(machine, &view, address, width, open_bus,
+                               &has_fallback, &first_outcome,
+                               &fallback_outcome);
     result = gbl_bus_make_result(
         GBL_BUS_STATUS_OK,
         has_fallback ? fallback_outcome : first_outcome, value,
@@ -986,7 +1043,6 @@ static gbl_bus_result gbl_bus_read_role(gbl_machine *machine,
     gbl_time_status time_status;
     gbl_time_operation time_operation;
     uint32_t value = 0u;
-    uint32_t lane;
     bool has_fallback = false;
     gbl_bus_outcome first_outcome = GBL_BUS_OUTCOME_NONE;
     gbl_bus_outcome fallback_outcome = GBL_BUS_OUTCOME_NONE;
@@ -1010,24 +1066,10 @@ static gbl_bus_result gbl_bus_read_role(gbl_machine *machine,
                              access_class);
     }
 
-    for (lane = 0u; lane < (uint32_t)width; ++lane) {
-        uint8_t byte_value;
-        gbl_bus_outcome lane_outcome;
-        bool has_data = gbl_bus_read_lane(machine, &time_preview,
-                                          address + lane, &byte_value,
-                                          &lane_outcome);
-
-        if (lane == 0u) {
-            first_outcome = lane_outcome;
-        }
-        if (!has_data) {
-            byte_value = gbl_bus_latch_byte(machine->open_bus, lane);
-            has_fallback = true;
-            fallback_outcome = gbl_bus_fallback_priority(fallback_outcome,
-                                                         lane_outcome);
-        }
-        value |= (uint32_t)byte_value << (lane * 8u);
-    }
+    const gbl_bus_io_view view = gbl_bus_preview_view(&time_preview);
+    value = gbl_bus_read_value(machine, &view, address, width,
+                               machine->open_bus, &has_fallback,
+                               &first_outcome, &fallback_outcome);
 
     if (!has_fallback) {
         machine->open_bus = gbl_bus_latch_replication(value, width);
@@ -1112,6 +1154,53 @@ gbl_bus_result gbl_bus_write(gbl_machine *machine, uint32_t address,
                                                  : first_outcome,
         0u, cost.cycles, access_class);
     return result;
+}
+
+gbl_bus_result gbl_bus_direct_access(
+    gbl_machine *machine, gbl_bus_direction direction,
+    gbl_bus_access_role role, uint32_t address, uint8_t width,
+    gbl_bus_access_class access_class, uint32_t value,
+    gbl_audio_stage *stage)
+{
+    gbl_cycle_cost cost;
+    bool has_fallback = false;
+    gbl_bus_outcome first_outcome = GBL_BUS_OUTCOME_NONE;
+    gbl_bus_outcome fallback_outcome = GBL_BUS_OUTCOME_NONE;
+    uint32_t lane;
+
+    if (!gbl_bus_quote(machine, address, direction, width, access_class, role,
+                       &cost)) {
+        return gbl_bus_error(GBL_BUS_STATUS_INVALID_ARGUMENT, access_class);
+    }
+    gbl_machine_direct_advance(machine, cost.cycles, stage);
+    machine->dma_stream_valid = false;
+    if (direction == GBL_BUS_DIRECTION_READ) {
+        const gbl_bus_io_view view = gbl_bus_machine_view(machine);
+
+        value = gbl_bus_read_value(machine, &view, address, width,
+                                   machine->open_bus, &has_fallback,
+                                   &first_outcome, &fallback_outcome);
+        if (!has_fallback) {
+            machine->open_bus = gbl_bus_latch_replication(value, width);
+        }
+        return gbl_bus_make_result(
+            GBL_BUS_STATUS_OK,
+            has_fallback ? fallback_outcome : first_outcome, value,
+            cost.cycles, access_class);
+    }
+    for (lane = 0u; lane < (uint32_t)width; ++lane) {
+        const gbl_bus_region region =
+            gbl_bus_region_for_address(address + lane);
+        uint8_t *byte = gbl_bus_memory_byte(machine, region, address + lane);
+
+        /* Eligibility admits RAM writes only. */
+        if (byte != NULL && (region == GBL_BUS_REGION_EWRAM ||
+                             region == GBL_BUS_REGION_IWRAM)) {
+            *byte = (uint8_t)((value >> (lane * 8u)) & 0xFFu);
+        }
+    }
+    return gbl_bus_make_result(GBL_BUS_STATUS_OK, GBL_BUS_OUTCOME_RAM, 0u,
+                               cost.cycles, access_class);
 }
 
 /* Fills the additive refusal diagnosis on a refused DMA unit and returns the
@@ -1276,11 +1365,13 @@ gbl_dma_status gbl_bus_dma_transfer_unit(
                 ? GBL_DMA_REFUSAL_CAUSE_CYCLE_OVERFLOW
                 : GBL_DMA_REFUSAL_CAUSE_TIME);
     }
+    const gbl_bus_io_view source_view =
+        gbl_bus_preview_view(&source_preview);
     for (lane = 0u; lane < width; ++lane) {
         uint8_t byte_value;
         gbl_bus_outcome lane_outcome;
 
-        if (!gbl_bus_read_lane(machine, &source_preview,
+        if (!gbl_bus_read_lane(machine, &source_view,
                                source_address + lane, &byte_value,
                                &lane_outcome)) {
             byte_value = gbl_bus_latch_byte(dma->read_latch, lane);

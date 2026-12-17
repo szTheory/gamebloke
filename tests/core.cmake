@@ -509,6 +509,18 @@ add_executable(cpu_test tests/cpu_test.c)
 target_link_libraries(cpu_test PRIVATE gamebloke_core gbl_warnings)
 add_executable(dma_test tests/dma_test.c)
 target_link_libraries(dma_test PRIVATE gamebloke_core gbl_warnings)
+# The CPU direct path against the forced preview path, unit by unit, with one
+# seeded control per eligibility rule.
+add_executable(fast_path_test tests/fast_path_test.c)
+target_link_libraries(fast_path_test PRIVATE gamebloke_core gbl_warnings)
+gbl_add_test(
+  NAME cpu.direct_path
+  LABELS cpu core integration
+  COMMAND $<TARGET_FILE:fast_path_test>
+    "${GBL_FIXTURE_DIR}/owned-arm-pass.gba"
+    "${GBL_FIXTURE_DIR}/owned-arm-thumb-bx-pass.gba"
+    "${GBL_FIXTURE_DIR}/owned-arm-swi.gba"
+    "${GBL_FIXTURE_DIR}/owned-hle-checkpoint.gba")
 gbl_add_test(
   NAME cpu.tracer
   LABELS cpu core unit
