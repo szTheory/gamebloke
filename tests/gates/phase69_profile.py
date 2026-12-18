@@ -224,7 +224,10 @@ def build_receipt(*, tool: str, tool_version: str,
                   created_utc: Optional[str] = None) -> Dict[str, Any]:
     if tool not in TOOLS:
         refuse("arguments-invalid", "tool must be perf or callgrind")
-    verdict = dominance(leaves, total_self, captures)
+    # The receipt keeps only the most expensive leaves. A leaf outside the top
+    # LEAVES_MAX cannot clear the 20 percent bar, and share_ppm stays relative to
+    # the full total_self, so trimming cannot change the verdict.
+    verdict = dominance(sort_leaves(leaves)[:LEAVES_MAX], total_self, captures)
     verdict["unit"] = UNITS[tool]
     receipt = {
         "schema": SCHEMA,

@@ -110,6 +110,41 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(verdict["verdict"], "dominant")
         self.assertEqual(verdict["dominant_leaf"], "edge")
 
+    def test_receipt_trims_to_top_leaves_without_changing_the_verdict(self) -> None:
+        leaves = [
+            {"symbol": "f%03d" % index, "self": 1000 - index, "share_ppm": 0}
+            for index in range(144)]
+        total = sum(leaf["self"] for leaf in leaves)
+        for leaf in leaves:
+            leaf["share_ppm"] = leaf["self"] * 1_000_000 // total
+        receipt = profile.build_receipt(
+            tool="callgrind", tool_version="valgrind-3.22.0",
+            fallback_reason="perf-unavailable", captures=1,
+            host={
+                "runner_image": "ubuntu-26.04",
+                "arch": "x86_64",
+                "cpu_model": "AMD EPYC 7763",
+                "kernel": "6.8.0-1021-azure",
+            },
+            build={
+                "build_type": "Release",
+                "c_flags_release": "-O3 -DNDEBUG -g",
+                "compiler": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0",
+            },
+            workload={
+                "fixture_sha256": FIXTURE_SHA,
+                "frames": 40,
+                "schedule": "runs=40,start=5:3,a=8:2,right=10:2",
+                "label": "profile",
+            },
+            leaves=leaves, total_self=total,
+            created_utc="2026-12-18T00:00:00Z")
+        self.assertEqual(len(receipt["dominance"]["leaves"]), profile.LEAVES_MAX)
+        self.assertEqual(receipt["dominance"]["total_self"], total)
+        self.assertEqual(receipt["dominance"]["leaves"][0]["symbol"], "f000")
+        self.assertEqual(receipt["dominance"]["verdict"], "no-dominant-cost")
+        profile.validate_receipt(receipt)
+
     def test_callgrind_comma_grouped_counts(self) -> None:
         leaves = profile.parse_callgrind_annotate(CALLGRIND_REPORT)
         self.assertEqual(leaves[0]["symbol"], "gbl_cpu_run")
