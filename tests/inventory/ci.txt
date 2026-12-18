@@ -1116,6 +1116,7 @@ libretro.core.identity.nc.stale control,libretro
 libretro.frontend.stop-message core,integration,libretro
 libretro.package.layout gate,integration,libretro
 libretro.telemetry.cadence core,integration,libretro
+libretro.telemetry.cost core,libretro,unit
 linux.snapshot control,linux
 loader.diagnostics core,loader,unit
 loader.integration core,integration,loader,unit

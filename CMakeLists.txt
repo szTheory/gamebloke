@@ -563,6 +563,11 @@ config_module_linker_flags=${CMAKE_MODULE_LINKER_FLAGS_${config_upper}}
         COMMAND "$<TARGET_FILE:libretro_frontend_test>" audio-status-registration
           "$<TARGET_FILE:gamebloke_libretro>" "${GBL_FIXTURE_DIR}/owned-hle-input.gba")
       set_tests_properties(libretro.audio-status.registration PROPERTIES TIMEOUT 60)
+      gbl_add_test(
+        NAME libretro.telemetry.cost
+        LABELS core libretro unit
+        COMMAND "${CMAKE_COMMAND}" "-DSRC=${CMAKE_SOURCE_DIR}"
+          -P "${CMAKE_SOURCE_DIR}/tests/gates/telemetry_cost.cmake")
     endif()
 
     # HLE session consumer: exercises the built module through a real frontend

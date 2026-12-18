@@ -1175,6 +1175,37 @@ not evidence of how RetroArch paces, presents or plays audio. RetroArch
 qualification remains the separate `blocking-human` gate described in the
 RetroArch first-use guide.
 
+## Core telemetry
+
+This section is read from `adapters/libretro/gamebloke_libretro.c`.
+
+The core writes one `Gamebloke telemetry` line every 300 completed `retro_run`
+calls and one session line at Close Content or a named stop. The claim ceiling
+is the Libretro callback boundary on one host: the counts are guest frames and
+host wall spans measured at that boundary, and the line makes no presentation,
+real-time, audio-quality, frontend or hardware claim. It does not prove audible
+output, frontend pacing, or a frame rate on any other host.
+
+The method reads `CLOCK_MONOTONIC` once per window boundary, once at a restart
+(load, reset, unserialize) and once at the session close. No ordinary
+`retro_run` reads the clock; it only increments counters. The window span
+therefore includes any frontend time between calls and is not a pure
+`retro_run` timer. `run_mean_ns` and `fps_milli` are recomputed from the span
+and the frame count, and a zero span or zero frames reports zero.
+
+The audio status is one of three states. `available` means the frontend
+offered `RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK` and called it with
+an active buffer; `inactive` means it was registered but never active;
+`unavailable` means it was never offered. Only `available` reports a measured
+underrun count and occupancy minimum; the other two print `null`, because an
+unavailable callback is not a zero underrun count. Batch shortfall and
+core-side queue drops are separate counters and are never reported as
+underruns.
+
+The line does not show audible output, frontend pacing, presentation, or a
+frame rate on another host. It counts guest frames and host spans at the
+Libretro callback boundary.
+
 ## Golden Sun stop attribution
 
 Phase 44 attributes the first stop of one owner-supplied Golden Sun file under
