@@ -610,7 +610,7 @@ static void gbl_retro_telemetry_observe(bool named_stop)
     const char *underrun_out = "null";
     const char *occupancy_out = "null";
 
-    if (gbl_retro_log == NULL) return;
+    if (gbl_retro_log == NULL || gbl_retro_telemetry_closed) return;
     ++gbl_retro_telemetry_window_frames;
     ++gbl_retro_telemetry_session_frames;
     if (gbl_retro_telemetry_window_frames >= GBL_RETRO_TELEMETRY_WINDOW_FRAMES) {

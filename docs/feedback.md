@@ -140,10 +140,12 @@ presentation claim: it counts guest frames, not what reached your screen.
 
 ## Core telemetry
 
-The core writes one telemetry line every 300 guest frames and one session line
-when you Close Content or when the core reports a named stop. It is always on
-at Info and has no core option. A session shorter than 300 guest frames writes
-only the session line. A core log level above Info hides the lines.
+The core writes one telemetry line every 300 completed `retro_run` calls while
+the session is open and one session line when you Close Content or when the
+core reports a named stop. It is always on
+at Info and has no core option. A session shorter than 300 completed
+`retro_run` calls writes only the session line. A core log level above Info
+hides the lines.
 
 Each record is one line that starts with `Gamebloke telemetry` and carries
 `key=value` fields in this fixed order: `schema`, `kind`, `window_frames` or

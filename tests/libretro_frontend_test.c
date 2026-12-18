@@ -2282,6 +2282,56 @@ static void telemetry_status_invoke(bool active, unsigned occupancy,
     }
 }
 
+/* A frontend may keep calling retro_run after a named stop. The core must stop
+ * counting and must not emit a window line for those duplicate-frame runs: the
+ * session line already closed the session. The undefined-space encoding stops
+ * the no-BIOS guest on its first run. */
+static bool run_post_stop_telemetry(core_api *api,
+                                    const struct retro_game_info *game)
+{
+    uint8_t *stopped_content;
+    struct retro_game_info stopped_game;
+    unsigned frame;
+
+    if (game == NULL || game->data == NULL || game->size < 4u) {
+        return telemetry_fail("post-stop control has no source content");
+    }
+    stopped_content = malloc(game->size);
+    if (stopped_content == NULL) {
+        return telemetry_fail("post-stop control allocation failed");
+    }
+    memcpy(stopped_content, game->data, game->size);
+    stopped_content[0] = UINT8_C(0xF0);
+    stopped_content[1] = UINT8_C(0x00);
+    stopped_content[2] = UINT8_C(0xF0);
+    stopped_content[3] = UINT8_C(0xE7);
+    stopped_game = *game;
+    stopped_game.data = stopped_content;
+    telemetry_status_reset();
+    frontend.telemetry_session_frames = 0u;
+    if (!api->load_game(&stopped_game)) {
+        memset(stopped_content, 0, game->size);
+        free(stopped_content);
+        return telemetry_fail("post-stop load refused");
+    }
+    /* Run far past the 300-run window so an unfixed counter would emit one. */
+    for (frame = 0u; frame < 400u; ++frame) api->run();
+    api->unload_game();
+    memset(stopped_content, 0, game->size);
+    free(stopped_content);
+    if (frontend.telemetry_window_lines != 0u) {
+        return telemetry_fail("window line after a terminal stop");
+    }
+    if (frontend.telemetry_session_lines != 1u) {
+        return telemetry_fail("session line count after a terminal stop");
+    }
+    if (frontend.telemetry_session_frames != 1u) {
+        return telemetry_fail("session frames counted after a terminal stop");
+    }
+    printf("PASS libretro.telemetry.post-stop window_lines=0 session_frames=1\n");
+    return true;
+}
+
 static bool run_telemetry_mode(core_api *api,
                                const struct retro_game_info *game,
                                const char *mode)
@@ -2386,6 +2436,7 @@ static bool run_telemetry_mode(core_api *api,
                frontend.telemetry_window_frames,
                frontend.telemetry_window_wall_ns,
                frontend.telemetry_session_wall_ns);
+        if (!run_post_stop_telemetry(api, game)) return false;
     } else {
         printf("PASS %s audio_status=%s underrun_likely=%s occupancy_min=%s"
                " sink=%s\n", mode, frontend.telemetry_audio_status,
