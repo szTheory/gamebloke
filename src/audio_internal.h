@@ -117,6 +117,11 @@ gbl_bus_result gbl_bus_direct_access_quoted(
 #define GBL_CPU_PATH_ADMIT_TRACE UINT32_C(0x040)
 #define GBL_CPU_PATH_ADMIT_EVENT UINT32_C(0x080)
 #define GBL_CPU_PATH_ADMIT_AUDIO UINT32_C(0x100)
+/* STALE_QUOTE seeds a stale carried quote after eligibility quotes the unit:
+ * it perturbs one carried access cycle and the matching aggregate so the unit
+ * stays eligible. The differential must catch it, proving execution advances
+ * from the carried quote rather than re-quoting. Tests only. */
+#define GBL_CPU_PATH_STALE_QUOTE UINT32_C(0x200)
 /* fast_units, when not NULL, counts the units that took the direct path. */
 gbl_run_status gbl_cpu_run_audio_path(
     gbl_machine *machine, const gbl_run_options *options,

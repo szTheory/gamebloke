@@ -7133,8 +7133,23 @@ static bool gbl_cpu_direct_eligible(
     if (machine->event_count > GBL_EVENT_CAPACITY ||
         machine->input_event_count > GBL_INPUT_EVENT_CAPACITY ||
         machine->input_event_cursor > machine->input_event_count ||
-        !gbl_cpu_refresh_cycle_cost_for_machine(machine, unit) ||
-        !gbl_cpu_preflight(machine, unit,
+        !gbl_cpu_refresh_cycle_cost_for_machine(machine, unit)) {
+        return false;
+    }
+    if ((admit & GBL_CPU_PATH_STALE_QUOTE) != 0u) {
+        /* Tests only: make one carried access cycle stale while moving the
+         * matching aggregate with it, so the unit stays eligible. Execution
+         * must consume the carried quote, so the differential catches this;
+         * re-quoting at execution would hide it. */
+        uint64_t *carried = unit->data_slot_count > 0u
+                                ? &unit->data_access_cycles[0]
+                                : &unit->fetch_access_cycles[0];
+
+        *carried += UINT64_C(1);
+        unit->bus_cycle_cost += UINT64_C(1);
+        unit->cycle_cost += UINT64_C(1);
+    }
+    if (!gbl_cpu_preflight(machine, unit,
                            (admit & GBL_CPU_PATH_ADMIT_BUDGET) != 0u
                                ? UINT64_MAX
                                : remaining_budget,

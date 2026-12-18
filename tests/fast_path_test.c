@@ -612,6 +612,12 @@ static void run_controls(void)
     emit(&p, UINT32_C(0xEAFFFFFE));
     plan = plain(&p, 400u);
     expect_caught("due event", &plan, GBL_CPU_PATH_ADMIT_EVENT);
+
+    /* The direct path must advance from the eligibility quote. A stale carried
+     * cycle is invisible unless execution consumes it. */
+    make_loop(&p);
+    plan = plain(&p, 1000u);
+    expect_caught("carried quote", &plan, GBL_CPU_PATH_STALE_QUOTE);
 }
 
 int main(int argc, char **argv)
