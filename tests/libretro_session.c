@@ -57,6 +57,7 @@
 #define SESSION_A_MASK 1u
 #define SESSION_RIGHT_MASK 16u
 #define SESSION_ACTION_HOLD_RUNS 2u
+#define SESSION_UNDERRUN_RUN 7u
 #define SESSION_FACTS_MAX 16384u
 
 typedef void (*retro_set_environment_fn)(retro_environment_t);
@@ -105,6 +106,7 @@ typedef struct session_args {
     unsigned hold_runs;
     unsigned a_run;
     unsigned right_run;
+    bool audio_refuse;   /* control: the consumer refuses the audio-status callback */
     bool probe;
     bool sink_none;      /* control: the sink never consumes audio */
     unsigned throttle_k; /* control: sleep K x the measured retro_run time */
@@ -135,12 +137,34 @@ typedef struct session_sample {
 } session_sample;
 
 /*
+ * The core writes one `Gamebloke telemetry` line per window and one session
+ * line on unload. The consumer captures the session line so the report can
+ * carry the core's own numbers; a literal `null` means the value is absent.
+ */
+typedef struct session_telemetry {
+    unsigned window_lines;
+    unsigned session_lines;
+    uint64_t session_frames;
+    uint64_t session_wall_ns;
+    char audio_status[16];
+    bool underrun_present;
+    uint64_t underrun;
+    bool occupancy_present;
+    uint64_t occupancy;
+} session_telemetry;
+
+/*
  * Callback state. The Libretro callbacks carry no user pointer, so the
  * per-run observations live in one file-scope record.
  */
 typedef struct session_state {
     unsigned current_run;
     uint16_t active_mask;
+    /* Audio-buffer status: the core's callback, stored when the consumer
+     * accepts the registration command. NULL when the consumer refuses it. */
+    retro_audio_buffer_status_callback_t audio_status_callback;
+    bool audio_refuse;
+    session_telemetry telemetry;
     /* Video. frames_delivered counts every callback, NULL included. */
     uint64_t frames_delivered;
     uint64_t video_null_callbacks;
@@ -240,12 +264,12 @@ static bool session_label_valid(const char *text)
 /* Returns NULL when valid, otherwise the offending argument name. */
 static const char *session_parse(int argc, char **argv, session_args *args)
 {
-    static const char *const names[12] = {
+    static const char *const names[13] = {
         "--module", "--rom", "--facts", "--label", "--runs", "--press-run",
         "--hold-runs", "--probe", "--sink-accept", "--throttle-k", "--a-run",
-        "--right-run"
+        "--right-run", "--audio-status"
     };
-    bool seen[12] = { false };
+    bool seen[13] = { false };
     int index = 1;
     unsigned n;
     uint64_t number = 0u;
@@ -253,12 +277,12 @@ static const char *session_parse(int argc, char **argv, session_args *args)
     args->press_run = 5u;
     args->hold_runs = 3u;
     while (index < argc) {
-        unsigned which = 12u;
+        unsigned which = 13u;
         const char *value;
-        for (n = 0u; n < 12u; ++n) {
+        for (n = 0u; n < 13u; ++n) {
             if (strcmp(argv[index], names[n]) == 0) which = n;
         }
-        if (which == 12u) return "unknown";
+        if (which == 13u) return "unknown";
         if (seen[which]) return names[which];
         seen[which] = true;
         if (which == 7u) {
@@ -311,6 +335,15 @@ static const char *session_parse(int argc, char **argv, session_args *args)
         case 11:
             if (!session_decimal(value, SESSION_RUNS_MAX, &number)) return names[which];
             args->right_run = (unsigned)number;
+            break;
+        case 12:
+            if (strcmp(value, "accept") == 0) {
+                args->audio_refuse = false;
+            } else if (strcmp(value, "refuse") == 0) {
+                args->audio_refuse = true;
+            } else {
+                return names[which];
+            }
             break;
         default:
             return names[which];
@@ -615,6 +648,83 @@ static int16_t RETRO_CALLCONV session_input_state(unsigned port, unsigned device
     return (g_state.active_mask & bit) != 0u ? 1 : 0;
 }
 
+/* Finds the value text of ` key=` inside one telemetry line. Every key after
+ * the prefix is preceded by a space, so the leading space avoids matching a
+ * shorter key that ends with the same word. */
+static const char *session_field(const char *line, const char *key)
+{
+    char needle[64];
+    const int written = snprintf(needle, sizeof(needle), " %s=", key);
+    const char *at;
+    if (written < 0 || (size_t)written >= sizeof(needle)) return NULL;
+    at = strstr(line, needle);
+    if (at == NULL) return NULL;
+    return at + (size_t)written;
+}
+
+static bool session_field_word(const char *line, const char *key, char *out,
+                               size_t capacity)
+{
+    const char *value = session_field(line, key);
+    size_t length = 0u;
+    if (value == NULL || capacity == 0u) return false;
+    while (value[length] != '\0' && !isspace((unsigned char)value[length]) &&
+           length + 1u < capacity) {
+        out[length] = value[length];
+        ++length;
+    }
+    out[length] = '\0';
+    return length > 0u;
+}
+
+static bool session_field_u64(const char *line, const char *key, uint64_t *out)
+{
+    char word[32];
+    uint64_t value = 0u;
+    if (!session_field_word(line, key, word, sizeof(word))) return false;
+    if (!session_decimal(word, UINT64_MAX, &value)) return false;
+    *out = value;
+    return true;
+}
+
+/* Captures the core's own telemetry: count window lines and parse the one
+ * session line. A literal `null` underrun or occupancy is recorded as absent,
+ * never as a measured zero. */
+static void session_telemetry_observe(const char *message)
+{
+    uint64_t value = 0u;
+    char word[32];
+    if (strncmp(message, "Gamebloke telemetry", 19) != 0) return;
+    if (strstr(message, " kind=window") != NULL) {
+        ++g_state.telemetry.window_lines;
+        return;
+    }
+    if (strstr(message, " kind=session") == NULL) return;
+    ++g_state.telemetry.session_lines;
+    if (session_field_u64(message, "session_frames", &value)) {
+        g_state.telemetry.session_frames = value;
+    }
+    if (session_field_u64(message, "session_wall_ns", &value)) {
+        g_state.telemetry.session_wall_ns = value;
+    }
+    if (session_field_word(message, "audio_status", word, sizeof(word))) {
+        (void)snprintf(g_state.telemetry.audio_status,
+                       sizeof(g_state.telemetry.audio_status), "%s", word);
+    }
+    if (session_field_word(message, "audio_underrun_likely", word, sizeof(word)) &&
+        strcmp(word, "null") != 0 &&
+        session_decimal(word, UINT64_MAX, &value)) {
+        g_state.telemetry.underrun_present = true;
+        g_state.telemetry.underrun = value;
+    }
+    if (session_field_word(message, "audio_occupancy_min", word, sizeof(word)) &&
+        strcmp(word, "null") != 0 &&
+        session_decimal(word, UINT64_MAX, &value)) {
+        g_state.telemetry.occupancy_present = true;
+        g_state.telemetry.occupancy = value;
+    }
+}
+
 static void RETRO_CALLCONV session_log(enum retro_log_level level,
                                        const char *format, ...)
     __attribute__((format(printf, 2, 3)));
@@ -622,11 +732,12 @@ static void RETRO_CALLCONV session_log(enum retro_log_level level,
 static void RETRO_CALLCONV session_log(enum retro_log_level level,
                                        const char *format, ...)
 {
-    char message[256];
+    char message[512];
     va_list arguments;
     va_start(arguments, format);
     (void)vsnprintf(message, sizeof(message), format, arguments);
     va_end(arguments);
+    session_telemetry_observe(message);
     if (strstr(message, "audio queue full") != NULL) {
         g_state.overrun_warning_seen = true;
     }
@@ -646,6 +757,15 @@ static bool RETRO_CALLCONV session_environment(unsigned command, void *data)
     case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
         if (data == NULL) return false;
         ((struct retro_log_callback *)data)->log = session_log;
+        return true;
+    case RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK:
+        /* Refuse mode leaves the callback unset, so the core must report the
+         * status as unavailable rather than as a measured zero. */
+        if (g_state.audio_refuse) return false;
+        if (data != NULL) {
+            g_state.audio_status_callback =
+                ((const struct retro_audio_buffer_status_callback *)data)->callback;
+        }
         return true;
     case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
         return true;
@@ -812,6 +932,13 @@ static const char *session_run_schedule(const core_api *api,
         g_state.run_error_logged = false;
         before = session_now_ns();
         if (run == 1u) wall_start = before;
+        if (g_state.audio_status_callback != NULL) {
+            /* The frontend calls this before retro_run. One run reports a
+             * likely underrun at low occupancy so the core's session summary
+             * has a measured underrun count to report. */
+            const bool underrun = run == SESSION_UNDERRUN_RUN;
+            g_state.audio_status_callback(true, underrun ? 10u : 100u, underrun);
+        }
         api->run();
         after = session_now_ns();
         report->core_run_ns += after - before;
@@ -905,10 +1032,12 @@ static void session_print_report(const session_args *args,
            "\"bios\":\"none\"}");
     printf(",\"schedule\":{\"runs\":%u,\"press_run\":%u,\"hold_runs\":%u,"
            "\"mask\":%u,\"sink_accept\":\"%s\",\"throttle_k\":%u,"
-           "\"a_run\":%u,\"right_run\":%u,\"action_hold_runs\":%u}",
+           "\"a_run\":%u,\"right_run\":%u,\"action_hold_runs\":%u,"
+           "\"audio_status\":\"%s\"}",
            args->runs, args->press_run, args->hold_runs, SESSION_START_MASK,
            args->sink_none ? "none" : "all", args->throttle_k,
-           args->a_run, args->right_run, SESSION_ACTION_HOLD_RUNS);
+           args->a_run, args->right_run, SESSION_ACTION_HOLD_RUNS,
+           args->audio_refuse ? "refuse" : "accept");
     printf(",\"deterministic\":{\"frames_delivered\":%" PRIu64
            ",\"video_null_callbacks\":%" PRIu64
            ",\"video_hash_duplicates\":%" PRIu64
@@ -937,7 +1066,25 @@ static void session_print_report(const session_args *args,
                sample->blocks_bonusx_nonzero, sample->frame_sha256,
                sample->audio_offered, sample->audio_accepted);
     }
-    printf("]},\"observation\":{\"clock\":\"CLOCK_MONOTONIC\",\"wall_ns\":%" PRIu64
+    printf("]},\"telemetry\":{\"window_lines\":%u,\"session_lines\":%u,"
+           "\"session_frames\":%" PRIu64 ",\"session_wall_ns\":%" PRIu64
+           ",\"audio_status\":",
+           g_state.telemetry.window_lines, g_state.telemetry.session_lines,
+           g_state.telemetry.session_frames, g_state.telemetry.session_wall_ns);
+    session_json_string(g_state.telemetry.audio_status);
+    printf(",\"audio_underrun_likely\":");
+    if (g_state.telemetry.underrun_present) {
+        printf("%" PRIu64, g_state.telemetry.underrun);
+    } else {
+        printf("null");
+    }
+    printf(",\"audio_occupancy_min\":");
+    if (g_state.telemetry.occupancy_present) {
+        printf("%" PRIu64, g_state.telemetry.occupancy);
+    } else {
+        printf("null");
+    }
+    printf("},\"observation\":{\"clock\":\"CLOCK_MONOTONIC\",\"wall_ns\":%" PRIu64
            ",\"core_run_ns\":%" PRIu64 ",\"core_duty_permille\":%" PRIu64
            ",\"ratio_ppm\":%" PRIu64 "}}\n",
            report->wall_ns, report->core_run_ns, duty, ratio_ppm);
@@ -972,6 +1119,7 @@ int main(int argc, char **argv)
     bad = session_parse(argc, argv, &args);
     if (bad != NULL) return session_usage(bad);
     g_state.sink_none = args.sink_none;
+    g_state.audio_refuse = args.audio_refuse;
     if (!session_facts_load(args.facts, &facts)) return session_refuse("facts-invalid");
     if (!session_read_rom(args.rom, &rom, &rom_length, &refusal)) {
         return session_refuse(refusal == 1 ? "rom-open-refused" : "rom-shape-refused");

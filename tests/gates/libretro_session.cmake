@@ -522,6 +522,53 @@ message(STATUS "libretro-session: frames_delivered=${frames_delivered} video_nul
 message(STATUS "libretro-session: audio offered_total=${audio_offered_total} consumed=${audio_consumed} queued_end=${audio_queued_end} produced_derived=${audio_produced_derived} overrun_runs=${audio_overrun_runs} underrun_runs=${audio_underrun_runs}")
 message(STATUS "libretro-session: observation ratio_ppm=${ratio_ppm} core_duty_permille=${core_duty_permille} (characterization only, no limit applied)")
 message(STATUS "libretro-session: first_in_game_run=${first_in_game_run} stable=${stable_runs}")
+
+# Concatenate the judged runs' frame hashes and hash the result, so two
+# scenarios can be compared without trusting any single run.
+function(session_judged_digest out report)
+  math(EXPR last_judged "${SESSION_FIRST_RUN} + ${SESSION_JUDGED_RUNS} - 1")
+  set(text "")
+  foreach(run RANGE ${SESSION_FIRST_RUN} ${last_judged})
+    math(EXPR index "${run} - 1")
+    string(JSON sha GET "${report}" deterministic samples ${index} frame_sha256)
+    string(APPEND text "${sha}")
+  endforeach()
+  string(SHA256 digest "${text}")
+  set(${out} "${digest}" PARENT_SCOPE)
+endfunction()
+session_judged_digest(play_digest "${play_report}")
+
+# Movement control: Start and A, no Right. It must reach IN_GAME, and its
+# judged frames must differ from the play run so the check tells movement with
+# Right apart from movement without it.
+session_run(noright_report no-right 11 --press-run 5 --a-run 8)
+session_evaluate_report(noright_verdict "${noright_report}" "${expected_rom_sha}" "${blocks_total_expected}")
+if(NOT noright_verdict STREQUAL "PASS")
+  session_fail("movement-control: ${noright_verdict}")
+endif()
+session_judged_digest(noright_digest "${noright_report}")
+if("${play_digest}" STREQUAL "${noright_digest}")
+  session_fail("movement-not-observed")
+endif()
+message(STATUS "libretro-session: movement_control=distinct judged_digest=${noright_digest}")
+
+# Refused audio status: the same play schedule, but the consumer refuses the
+# buffer-status callback. The report must say unavailable with null values, so
+# an unmeasured run is never reported as a zero underrun.
+session_run(refused_report audio-refused 11 --press-run 5 --a-run 8 --right-run 10 --audio-status refuse)
+session_evaluate_report(refused_verdict "${refused_report}" "${expected_rom_sha}" "${blocks_total_expected}")
+if(NOT refused_verdict STREQUAL "PASS")
+  session_fail("audio-refused: ${refused_verdict}")
+endif()
+session_read(refused_audio_status "${refused_report}" telemetry audio_status)
+if(NOT refused_audio_status STREQUAL "unavailable")
+  session_fail("audio-status-inconsistent: refused run reports '${refused_audio_status}'")
+endif()
+session_read(play_audio_status "${play_report}" telemetry audio_status)
+if(NOT play_audio_status STREQUAL "available")
+  session_fail("audio-status-inconsistent: play run reports '${play_audio_status}'")
+endif()
+message(STATUS "libretro-session: telemetry_audio_status=${play_audio_status}")
 list(REMOVE_ITEM checks_remaining session)
 set(stage replay)
 
@@ -565,10 +612,16 @@ endfunction()
 
 set(session_negative_lines "")
 
-# Stalled: START is never pressed, so the guest stays in MENU.
+# Stalled: START is never pressed, so the guest stays in MENU. Its judged
+# frames are the silent control and must differ from the play run.
 session_run(stalled_report stalled 11 --press-run 0)
 session_evaluate_report(stalled_verdict "${stalled_report}" "${expected_rom_sha}" "${blocks_total_expected}")
 session_negative(stalled "${stalled_verdict}" "no-transition-observed")
+session_judged_digest(stalled_digest "${stalled_report}")
+if("${play_digest}" STREQUAL "${stalled_digest}")
+  session_fail("silent-not-distinguished")
+endif()
+message(STATUS "libretro-session: silent_control=no-transition-observed judged_digest=${stalled_digest}")
 
 # Early press: START at run 4 (held runs 4 to 6) lands before the menu loop
 # polls START as a fresh edge, so the guest stays in MENU. Recorded probe: no
@@ -650,6 +703,7 @@ string(APPEND receipt "host=${CMAKE_HOST_SYSTEM_NAME}/${host_platform}\n")
 string(APPEND receipt "module=${module_name}\n")
 string(APPEND receipt "first_in_game_run=${first_in_game_run}\nstable=${stable_runs}\n")
 string(APPEND receipt "deterministic_sha256=${deterministic_sha}\n")
+string(APPEND receipt "movement_control=distinct\ntelemetry_audio_status=${play_audio_status}\n")
 string(APPEND receipt "${session_negative_lines}")
 string(APPEND receipt "observation_ratio_ppm=${ratio_ppm}\nobservation_core_duty_permille=${core_duty_permille}\n")
 file(WRITE "${receipt_file}" "${receipt}")
