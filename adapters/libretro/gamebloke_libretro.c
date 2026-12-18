@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define GBL_RETRO_ROM_MAX ((size_t)UINT32_C(0x02000000))
 #define GBL_RETRO_FRAME_PIXELS ((size_t)GBL_PPU_WIDTH * GBL_PPU_VISIBLE_LINES)
@@ -19,6 +20,8 @@
 #define GBL_RETRO_PROGRESS_REPORT_MAX 32u
 #define GBL_RETRO_PRESSED_START UINT16_C(0x0008)
 #define GBL_RETRO_MAX_BUDGET_SLACK (UINT64_C(1) << 20)
+#define GBL_RETRO_TELEMETRY_WINDOW_FRAMES 300u
+#define GBL_RETRO_TELEMETRY_LINE_BYTES 512u
 
 #ifndef GBL_CHECKPOINT_BUILD_IDENTITY
 #error "Libretro checkpoint support requires the generated full build identity"
@@ -113,6 +116,14 @@ static size_t gbl_retro_audio_queue_count;
 static bool gbl_retro_audio_overflow_reported;
 static bool gbl_retro_audio_invalid_batch_reported;
 static bool gbl_retro_audio_capture_failure_reported;
+/* In-core telemetry. Counters are bumped per run; the clock is read only at a
+ * window boundary, a restart and the session close. */
+static uint64_t gbl_retro_telemetry_window_frames;
+static uint64_t gbl_retro_telemetry_session_frames;
+static uint64_t gbl_retro_telemetry_window_start_ns;
+static uint64_t gbl_retro_telemetry_session_start_ns;
+static bool gbl_retro_telemetry_session_reported;
+static bool gbl_retro_telemetry_closed;
 /* Opt-in bounded progress report. Nothing below is read while it is off. */
 static bool gbl_retro_progress_enabled;
 static gbl_progress_observer gbl_retro_progress;
@@ -357,6 +368,127 @@ static void gbl_retro_progress_line(const char *format, ...)
     (void)vsnprintf(line, sizeof(line), format, arguments);
     va_end(arguments);
     gbl_retro_log(RETRO_LOG_INFO, "%s\n", line);
+}
+
+/* The only clock read in the adapter. Callers read it once per window
+ * boundary, once per restart and once per session close. */
+static uint64_t gbl_retro_now_ns(void)
+{
+    struct timespec now;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0u;
+    return (uint64_t)now.tv_sec * UINT64_C(1000000000) +
+           (uint64_t)now.tv_nsec;
+}
+
+/* Telemetry goes to the log only, never to the screen. The buffer is larger
+ * than the message path's so a full window line cannot be cut; every caller
+ * guards on gbl_retro_log != NULL. */
+static void gbl_retro_telemetry_line(const char *format, ...)
+{
+    char line[GBL_RETRO_TELEMETRY_LINE_BYTES];
+    va_list arguments;
+
+    va_start(arguments, format);
+    (void)vsnprintf(line, sizeof(line), format, arguments);
+    va_end(arguments);
+    gbl_retro_log(RETRO_LOG_INFO, "%s\n", line);
+}
+
+/* A zero span or a zero frame count reports zero rather than dividing. */
+static void gbl_retro_telemetry_rates(uint64_t frames, uint64_t wall_ns,
+                                      uint64_t *run_mean_ns,
+                                      uint64_t *fps_milli)
+{
+    uint64_t milliseconds;
+
+    if (frames == 0u || wall_ns == 0u) {
+        *run_mean_ns = 0u;
+        *fps_milli = 0u;
+        return;
+    }
+    *run_mean_ns = wall_ns / frames;
+    milliseconds = wall_ns / UINT64_C(1000000);
+    *fps_milli = frames * UINT64_C(1000000) /
+                 (milliseconds == 0u ? UINT64_C(1) : milliseconds);
+}
+
+/* A new guest timeline opens a window and a session. The session start stays
+ * put across window boundaries so the session span is measured from load. */
+static void gbl_retro_telemetry_restart(void)
+{
+    const uint64_t now = gbl_retro_now_ns();
+
+    gbl_retro_telemetry_window_frames = 0u;
+    gbl_retro_telemetry_session_frames = 0u;
+    gbl_retro_telemetry_window_start_ns = now;
+    gbl_retro_telemetry_session_start_ns = now;
+    gbl_retro_telemetry_session_reported = false;
+    gbl_retro_telemetry_closed = false;
+}
+
+static void gbl_retro_telemetry_session_line(void)
+{
+    uint64_t now;
+    uint64_t wall;
+    uint64_t run_mean;
+    uint64_t fps_milli;
+
+    if (gbl_retro_log == NULL || gbl_retro_telemetry_session_reported ||
+        gbl_retro_telemetry_closed) {
+        return;
+    }
+    now = gbl_retro_now_ns();
+    wall = now > gbl_retro_telemetry_session_start_ns
+        ? now - gbl_retro_telemetry_session_start_ns : 0u;
+    gbl_retro_telemetry_rates(gbl_retro_telemetry_session_frames, wall,
+                              &run_mean, &fps_milli);
+    gbl_retro_telemetry_line(
+        "Gamebloke telemetry schema=1 kind=session"
+        " session_frames=%" PRIu64 " session_wall_ns=%" PRIu64
+        " run_mean_ns=%" PRIu64 " fps_milli=%" PRIu64,
+        gbl_retro_telemetry_session_frames, wall, run_mean, fps_milli);
+    gbl_retro_telemetry_session_reported = true;
+    gbl_retro_telemetry_closed = true;
+}
+
+/* Once per retro_run. A full window reports and reopens; a named stop writes
+ * the one session line. Nothing here reads the clock on an ordinary run. */
+static void gbl_retro_telemetry_observe(bool named_stop)
+{
+    uint64_t now;
+    uint64_t wall;
+    uint64_t run_mean;
+    uint64_t fps_milli;
+
+    if (gbl_retro_log == NULL) return;
+    ++gbl_retro_telemetry_window_frames;
+    ++gbl_retro_telemetry_session_frames;
+    if (gbl_retro_telemetry_window_frames >= GBL_RETRO_TELEMETRY_WINDOW_FRAMES) {
+        now = gbl_retro_now_ns();
+        wall = now > gbl_retro_telemetry_window_start_ns
+            ? now - gbl_retro_telemetry_window_start_ns : 0u;
+        gbl_retro_telemetry_rates(gbl_retro_telemetry_window_frames, wall,
+                                  &run_mean, &fps_milli);
+        gbl_retro_telemetry_line(
+            "Gamebloke telemetry schema=1 kind=window"
+            " window_frames=%" PRIu64 " window_wall_ns=%" PRIu64
+            " run_mean_ns=%" PRIu64 " fps_milli=%" PRIu64,
+            gbl_retro_telemetry_window_frames, wall, run_mean, fps_milli);
+        gbl_retro_telemetry_window_frames = 0u;
+        gbl_retro_telemetry_window_start_ns = now;
+    }
+    if (named_stop) gbl_retro_telemetry_session_line();
+}
+
+/* Unload and deinit write the session line once. */
+static void gbl_retro_telemetry_close(void)
+{
+    if (!gbl_retro_loaded || gbl_retro_telemetry_session_reported ||
+        gbl_retro_telemetry_closed) {
+        return;
+    }
+    gbl_retro_telemetry_session_line();
 }
 
 static const char *gbl_retro_progress_number(char (*text)[24], bool present,
@@ -814,6 +946,7 @@ RETRO_API void retro_init(void)
 
 RETRO_API void retro_deinit(void)
 {
+    gbl_retro_telemetry_close();
     gbl_retro_machine_destroy();
     gbl_retro_environment = NULL;
     gbl_retro_video = NULL;
@@ -833,6 +966,7 @@ RETRO_API void retro_reset(void)
         gbl_retro_progress_restart();
         gbl_machine_reset(gbl_retro_machine);
         gbl_retro_audio_clear(false);
+        gbl_retro_telemetry_restart();
         gbl_retro_next_deadline = (uint64_t)GBL_PPU_VISIBLE_LINES *
                                   GBL_PPU_LINE_CYCLES;
         gbl_retro_have_frame = false;
@@ -1085,6 +1219,7 @@ deliver:
         }
         gbl_retro_audio_deliver();
     }
+    gbl_retro_telemetry_observe(named_stop);
     if (gbl_retro_video != NULL) {
         if (gbl_retro_terminal_reported && gbl_retro_have_frame &&
             gbl_retro_can_dupe) {
@@ -1770,6 +1905,7 @@ RETRO_API bool retro_unserialize(const void *data, size_t size)
            gbl_retro_checkpoint_adapter_staging.audio,
            sizeof(gbl_retro_audio_queue));
     gbl_retro_presentation_ready = presentation_matches;
+    gbl_retro_telemetry_restart();
     return true;
 }
 
@@ -1866,6 +2002,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     gbl_retro_presentation_ready = false;
     gbl_retro_terminal_reported = false;
     gbl_retro_audio_clear(true);
+    gbl_retro_telemetry_restart();
     memset(gbl_retro_pixels, 0, sizeof(gbl_retro_pixels));
     gbl_retro_message(RETRO_LOG_INFO,
         "Gamebloke local BIOS-free .gba content loaded (%zu bytes); audio output is available, %s, cartridge saves are unsupported.",
@@ -1885,6 +2022,7 @@ RETRO_API bool retro_load_game_special(unsigned game_type,
 
 RETRO_API void retro_unload_game(void)
 {
+    gbl_retro_telemetry_close();
     gbl_retro_progress_close();
     if (gbl_retro_loaded) gbl_retro_progress_no_start();
     gbl_retro_machine_destroy();

@@ -111,6 +111,15 @@ typedef struct frontend_state {
     unsigned message_notices;
     char captured_message[128];
     unsigned captured_message_frames;
+    unsigned telemetry_window_lines;
+    unsigned telemetry_session_lines;
+    uint64_t telemetry_window_frames;
+    uint64_t telemetry_session_frames;
+    uint64_t telemetry_window_wall_ns;
+    uint64_t telemetry_session_wall_ns;
+    uint64_t telemetry_run_mean_ns;
+    uint64_t telemetry_fps_milli;
+    bool telemetry_truncated;
 } frontend_state;
 
 typedef enum can_dupe_reply {
@@ -151,6 +160,43 @@ static char captured_time_operation_line[512];
 static unsigned audio_load_notices;
 static can_dupe_reply can_dupe_answer = CAN_DUPE_UNAVAILABLE;
 
+static bool telemetry_value(const char *line, const char *key, uint64_t *out)
+{
+    char needle[48];
+    const char *found;
+    char *end = NULL;
+    unsigned long long value;
+
+    (void)snprintf(needle, sizeof(needle), " %s=", key);
+    found = strstr(line, needle);
+    if (found == NULL) return false;
+    found += strlen(needle);
+    errno = 0;
+    value = strtoull(found, &end, 10);
+    if (end == found || errno != 0) return false;
+    *out = (uint64_t)value;
+    return true;
+}
+
+/* The line must end with the named key's decimal value before the newline, so
+ * a truncated record that lost its tail fails. */
+static bool telemetry_ends_with_decimal(const char *line, const char *key)
+{
+    char needle[48];
+    const char *found;
+    size_t index;
+
+    (void)snprintf(needle, sizeof(needle), " %s=", key);
+    found = strstr(line, needle);
+    if (found == NULL) return false;
+    found += strlen(needle);
+    for (index = 0u; found[index] != '\0'; ++index) {
+        if (found[index] == '\n') return index != 0u;
+        if (found[index] < '0' || found[index] > '9') return false;
+    }
+    return false;
+}
+
 static void test_log(enum retro_log_level level, const char *format, ...)
 {
     char message[512];
@@ -158,6 +204,36 @@ static void test_log(enum retro_log_level level, const char *format, ...)
     va_start(arguments, format);
     (void)vsnprintf(message, sizeof(message), format, arguments);
     va_end(arguments);
+    if (strncmp(message, "Gamebloke telemetry", 19) == 0) {
+        if (strlen(message) >= 511u) frontend.telemetry_truncated = true;
+        if (strstr(message, "kind=window") != NULL) {
+            ++frontend.telemetry_window_lines;
+            if (!telemetry_value(message, "window_frames",
+                                 &frontend.telemetry_window_frames) ||
+                !telemetry_value(message, "window_wall_ns",
+                                 &frontend.telemetry_window_wall_ns) ||
+                !telemetry_value(message, "run_mean_ns",
+                                 &frontend.telemetry_run_mean_ns) ||
+                !telemetry_value(message, "fps_milli",
+                                 &frontend.telemetry_fps_milli) ||
+                !telemetry_ends_with_decimal(message, "fps_milli")) {
+                frontend.telemetry_truncated = true;
+            }
+        } else if (strstr(message, "kind=session") != NULL) {
+            ++frontend.telemetry_session_lines;
+            if (!telemetry_value(message, "session_frames",
+                                 &frontend.telemetry_session_frames) ||
+                !telemetry_value(message, "session_wall_ns",
+                                 &frontend.telemetry_session_wall_ns) ||
+                !telemetry_value(message, "run_mean_ns",
+                                 &frontend.telemetry_run_mean_ns) ||
+                !telemetry_value(message, "fps_milli",
+                                 &frontend.telemetry_fps_milli) ||
+                !telemetry_ends_with_decimal(message, "fps_milli")) {
+                frontend.telemetry_truncated = true;
+            }
+        }
+    }
     if (strncmp(message, "Gamebloke progress:", 19) == 0) {
         ++frontend.progress_lines;
         if (strstr(message, "class=null reason=no-start scope=within-bound"
@@ -2097,6 +2173,74 @@ done:
     return okay;
 }
 
+static bool telemetry_fail(const char *reason)
+{
+    fprintf(stderr, "libretro-test: telemetry mode failed: %s\n", reason);
+    return false;
+}
+
+static bool run_telemetry_mode(core_api *api,
+                               const struct retro_game_info *game,
+                               const char *mode)
+{
+    unsigned frame;
+    unsigned notices_before;
+
+    (void)mode;
+    audio_test_reset();
+    audio_batch_mode = AUDIO_BATCH_FULL;
+    api->set_audio_sample(NULL);
+    api->set_audio_sample_batch(test_audio_batch);
+    frontend.telemetry_window_lines = 0u;
+    frontend.telemetry_session_lines = 0u;
+    frontend.telemetry_truncated = false;
+    notices_before = frontend.message_notices;
+    if (!api->load_game(game)) return telemetry_fail("load refused");
+    for (frame = 0u; frame < 299u; ++frame) api->run();
+    if (frontend.telemetry_window_lines != 0u) {
+        api->unload_game();
+        return telemetry_fail("window line before 300 runs");
+    }
+    api->run();
+    if (frontend.telemetry_window_lines != 1u) {
+        api->unload_game();
+        return telemetry_fail("window line missing after 300 runs");
+    }
+    if (frontend.telemetry_window_frames != 300u ||
+        frontend.telemetry_window_wall_ns == 0u ||
+        frontend.telemetry_fps_milli == 0u ||
+        frontend.telemetry_run_mean_ns !=
+            frontend.telemetry_window_wall_ns / 300u) {
+        api->unload_game();
+        return telemetry_fail("window values disagree");
+    }
+    if (frontend.message_notices != notices_before) {
+        api->unload_game();
+        return telemetry_fail("telemetry painted a SET_MESSAGE notice");
+    }
+    api->unload_game();
+    if (frontend.telemetry_session_lines != 1u) {
+        return telemetry_fail("session line missing or repeated");
+    }
+    if (frontend.telemetry_session_frames != 300u ||
+        frontend.telemetry_session_wall_ns <
+            frontend.telemetry_window_wall_ns ||
+        frontend.telemetry_fps_milli == 0u ||
+        frontend.telemetry_run_mean_ns !=
+            frontend.telemetry_session_wall_ns / 300u) {
+        return telemetry_fail("session values disagree");
+    }
+    if (frontend.telemetry_truncated) {
+        return telemetry_fail("telemetry line truncated");
+    }
+    printf("PASS libretro.telemetry.cadence window_frames=%" PRIu64
+           " window_wall_ns=%" PRIu64 " session_wall_ns=%" PRIu64 "\n",
+           frontend.telemetry_window_frames,
+           frontend.telemetry_window_wall_ns,
+           frontend.telemetry_session_wall_ns);
+    return true;
+}
+
 static int run_tracer(const char *module_path, const char *content_path,
                       const char *mode)
 {
@@ -2183,6 +2327,13 @@ static int run_tracer(const char *module_path, const char *content_path,
     game.data = content;
     game.size = content_size;
     api.init();
+    if (strcmp(mode, "telemetry") == 0) {
+        const bool okay = run_telemetry_mode(&api, &game, mode);
+        api.deinit();
+        free(content);
+        (void)dlclose(library);
+        return okay ? 0 : 1;
+    }
     if (strncmp(mode, "checkpoint-", 11u) == 0) {
         const bool refusals = strcmp(mode, "checkpoint-refusals") == 0;
         const bool okay = exercise_checkpoint_callbacks(&api, &game, refusals) &&
@@ -2669,10 +2820,11 @@ int main(int argc, char **argv)
          strcmp(argv[1], "negative-input") == 0 ||
          strcmp(argv[1], "negative-color") == 0 ||
          strcmp(argv[1], "checkpoint-contract") == 0 ||
-         strcmp(argv[1], "checkpoint-refusals") == 0)) {
+         strcmp(argv[1], "checkpoint-refusals") == 0 ||
+         strcmp(argv[1], "telemetry") == 0)) {
         return run_tracer(argv[2], argv[3], argv[1]);
     }
-    fprintf(stderr, "usage: %s identity MODULE EXPECTED_VERSION | checkpoint-build {accept|refuse} SOURCE_MODULE RECEIVING_MODULE CONTENT.gba | {tracer|live|audio|duplicate|stop-record|stop-message|negative-input|negative-color|checkpoint-contract|checkpoint-refusals} MODULE CONTENT.gba\n",
+    fprintf(stderr, "usage: %s identity MODULE EXPECTED_VERSION | checkpoint-build {accept|refuse} SOURCE_MODULE RECEIVING_MODULE CONTENT.gba | {tracer|live|audio|duplicate|stop-record|stop-message|negative-input|negative-color|checkpoint-contract|checkpoint-refusals|telemetry} MODULE CONTENT.gba\n",
             argv[0]);
     return 2;
 }

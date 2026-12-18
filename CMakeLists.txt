@@ -529,6 +529,18 @@ config_module_linker_flags=${CMAKE_MODULE_LINKER_FLAGS_${config_upper}}
           "$<TARGET_FILE:gamebloke_libretro>" "${GBL_FIXTURE_DIR}/owned-hle-input.gba")
     endif()
 
+    # Telemetry and audio-status tests are ci-only: the asan lane has its own
+    # inventory file and does not need these. This block sits after the fixture
+    # target and the module dependency added above.
+    if(GBL_LANE STREQUAL "ci")
+      gbl_add_test(
+        NAME libretro.telemetry.cadence
+        LABELS core integration libretro
+        COMMAND "$<TARGET_FILE:libretro_frontend_test>" telemetry
+          "$<TARGET_FILE:gamebloke_libretro>" "${GBL_FIXTURE_DIR}/owned-hle-input.gba")
+      set_tests_properties(libretro.telemetry.cadence PROPERTIES TIMEOUT 60)
+    endif()
+
     # HLE session consumer: exercises the built module through a real frontend
     # environment (v2/v0 core options), parses the adapter markers, reads
     # SYSTEM_RAM, and hashes delivered XRGB8888 frames. Defined after the
