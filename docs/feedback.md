@@ -164,7 +164,7 @@ Each record is one line that starts with `Gamebloke telemetry` and carries
 | `fps_milli` | guest frames per second in thousandths: `frames * 1000000 / max(1, wall_ns / 1000000)` |
 | `audio_sink` | `batch`, `single` or `none`: the frontend callback the core offered audio to |
 | `audio_offered`, `audio_accepted` | audio frames offered to the frontend and frames it consumed |
-| `audio_shortfall` | `audio_offered - audio_accepted`; backlog, never an underrun |
+| `audio_shortfall` | `audio_offered - audio_accepted`; cumulative frames offered but not consumed, not the current queue backlog, and never an underrun |
 | `audio_dropped` | audio frames the core dropped because its queue was full |
 | `audio_status` | `available`, `inactive` or `unavailable`; see below |
 | `audio_underrun_likely` | callbacks with `underrun_likely=true`, or `null` |
