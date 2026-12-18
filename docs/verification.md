@@ -911,6 +911,34 @@ host speed. It detects a consumer that starved the core; it says nothing about
 whether the core is fast enough. `ratio_ppm` (guest time over wall time, in
 parts per million) is recorded and never thresholded: no rule reads it.
 
+### Scripted play
+
+The primary scenario is a scripted play run of the fixture, not a Start-only
+press. The consumer holds Start at run 5 for three runs (the consumer default),
+then A at run 8 and Right at run 10 for two runs each. Every press lands inside
+the judged runs 4-11. The run reaches IN_GAME at run 5 and stays there through
+run 11, and a fresh process replays it byte-identically.
+
+Two controls tell the play run apart from other runs:
+
+- Silent control: no input at all. The guest stays in MENU and the oracle fails
+  `no-transition-observed`.
+- Movement control: Start and A but no Right. It reaches IN_GAME, and the
+  SHA-256 of its judged frame hashes (runs 4-11) differs from the play run's,
+  so the check distinguishes movement with Right from movement without it.
+
+The consumer also captures the core's `Gamebloke telemetry` lines. The report
+carries the window count, the session count, the session frame count, the
+session wall span and the audio status. When the consumer accepts the
+audio-buffer-status callback, the session line says `available` with a measured
+underrun count and occupancy minimum; a refused callback says `unavailable`
+with `null` values, never a zero underrun. The gate runs the play schedule once
+more with the callback refused and requires that honest `unavailable` report.
+
+This script exercises the menu-to-game transition, one action press and one
+directional press. It does not exercise level completion, scoring, audio
+content, long play, any other title, or a frontend's pacing or presentation.
+
 ### Controls
 
 Each control must fail for its own stable reason on the real image:
