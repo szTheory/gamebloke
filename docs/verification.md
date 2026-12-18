@@ -766,55 +766,6 @@ to a commit, checks it against that file when present, and records the result
 as `baseline_rev_binding` and `candidate_rev_binding` (`variant-sidecar` or
 `unbound`).
 
-### x86_64 profile method
-
-The x86_64 profile is produced by `tests/gates/phase69_profile.py` on a
-GitHub-hosted ubuntu-26.04 x86_64 runner. It is a dated characterization of the
-Phase 69 scripted-play workload beside the arm64 record; arm64 and x86_64
-numbers are never pooled.
-
-- Host: the ubuntu-26.04 x86_64 GitHub-hosted runner. The receipt records the
-  runner image, the CPU model and the kernel.
-- Tool: `perf record -g` when the runner permits sampling; otherwise
-  `valgrind --tool=callgrind` with `callgrind_annotate --inclusive=no`. The
-  receipt names the tool that actually ran and, for a fallback, the reason
-  (`perf-failed`, `perf-empty` or `perf-unavailable`). `perf` is best effort
-  because hosted runners set `perf_event_paranoid=4`; the runner's capabilities
-  are never widened.
-- Build: Release with `-O3 -DNDEBUG -g` (the `profile` preset). The receipt
-  records the build type, the release flags and the compiler version line, never
-  the compiler path.
-- Workload: the scripted-play run of the bundled MIT `rkanoid-fast-smoke`
-  fixture: 40 runs, Start at run 5 for three runs, A at run 8 and Right at run
-  10 for two runs each. The receipt records the fixture SHA-256, the frame
-  count, the schedule and the label.
-- Cost unit: a leaf's `self` is a perf row percentage in parts per million
-  (`total_self = 1,000,000`) or a callgrind instruction count (`total_self` is
-  the sum). `share_ppm = self * 1000000 // total_self` in both cases.
-- Bar: a leaf is dominant when it clears 20 percent of `total_self`. The
-  verdict is `dominant` with the first such leaf, otherwise `no-dominant-cost`.
-  `no-dominant-cost` is a passing verdict that forces a revision of the Phase 70
-  speed-step list before step 3; it is never an error.
-- The receipt is sanitized: it carries no path, home directory, private tree
-  token, ROM name or credential. Raw perf and callgrind output stays in the
-  ephemeral work directory and is never uploaded.
-
-Before merge, push a `gsd/phase-69-*` branch to trigger the workflow. After
-merge, dispatch it by hand:
-
-```sh
-gh workflow run profile.yml
-```
-
-Download the artifact and validate the receipt:
-
-```sh
-python3 -B tests/gates/phase69_profile.py validate --receipt 69-PROFILE-x86_64.json
-```
-
-The record makes no real-time, frontend, audio, hardware, Deck or speed verdict
-claim.
-
 ### Decision record
 
 The tracked record is
@@ -904,6 +855,57 @@ Total samples per capture: 6,916, 7,105 and 7,001.
 These leaves are a characterization of this window, not a promotion decision and
 not a speed threshold. The profile claim ceiling above still applies; raw
 captures stay in ignored `private/`.
+
+## x86_64 profile capture (Phase 69)
+
+### x86_64 profile method
+
+The x86_64 profile is produced by `tests/gates/phase69_profile.py` on a
+GitHub-hosted ubuntu-26.04 x86_64 runner. It is a dated characterization of the
+Phase 69 scripted-play workload beside the arm64 record; arm64 and x86_64
+numbers are never pooled.
+
+- Host: the ubuntu-26.04 x86_64 GitHub-hosted runner. The receipt records the
+  runner image, the CPU model and the kernel.
+- Tool: `perf record -g` when the runner permits sampling; otherwise
+  `valgrind --tool=callgrind` with `callgrind_annotate --inclusive=no`. The
+  receipt names the tool that actually ran and, for a fallback, the reason
+  (`perf-failed`, `perf-empty` or `perf-unavailable`). `perf` is best effort
+  because hosted runners set `perf_event_paranoid=4`; the runner's capabilities
+  are never widened.
+- Build: Release with `-O3 -DNDEBUG -g` (the `profile` preset). The receipt
+  records the build type, the release flags and the compiler version line, never
+  the compiler path.
+- Workload: the scripted-play run of the bundled MIT `rkanoid-fast-smoke`
+  fixture: 40 runs, Start at run 5 for three runs, A at run 8 and Right at run
+  10 for two runs each. The receipt records the fixture SHA-256, the frame
+  count, the schedule and the label.
+- Cost unit: a leaf's `self` is a perf row percentage in parts per million
+  (`total_self = 1,000,000`) or a callgrind instruction count (`total_self` is
+  the sum). `share_ppm = self * 1000000 // total_self` in both cases.
+- Bar: a leaf is dominant when it clears 20 percent of `total_self`. The
+  verdict is `dominant` with the first such leaf, otherwise `no-dominant-cost`.
+  `no-dominant-cost` is a passing verdict that forces a revision of the Phase 70
+  speed-step list before step 3; it is never an error.
+- The receipt is sanitized: it carries no path, home directory, private tree
+  token, ROM name or credential. Raw perf and callgrind output stays in the
+  ephemeral work directory and is never uploaded.
+
+Before merge, push a `gsd/phase-69-*` branch to trigger the workflow. After
+merge, dispatch it by hand:
+
+```sh
+gh workflow run profile.yml
+```
+
+Download the artifact and validate the receipt:
+
+```sh
+python3 -B tests/gates/phase69_profile.py validate --receipt 69-PROFILE-x86_64.json
+```
+
+The record makes no real-time, frontend, audio, hardware, Deck or speed verdict
+claim.
 
 ### Dated capture (Phase 69)
 
