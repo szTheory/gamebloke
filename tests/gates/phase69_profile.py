@@ -141,7 +141,7 @@ def parse_callgrind_annotate(text: str) -> List[Dict[str, Any]]:
     ``<counts for unidentified lines ...>`` rows and call-count rows never
     reach this parser.
     """
-    leaves: List[Dict[str, Any]] = []
+    merged: Dict[str, int] = {}
     for line in text.splitlines():
         match = CALLGRIND_ROW.match(line)
         if match is None:
@@ -157,12 +157,14 @@ def parse_callgrind_annotate(text: str) -> List[Dict[str, Any]]:
         count = int(match.group(1).replace(",", ""))
         if not symbol or count <= 0:
             continue
-        leaves.append({"symbol": symbol, "self": count, "share_ppm": 0})
-    total = sum(leaf["self"] for leaf in leaves)
-    if not leaves or total <= 0:
+        merged[symbol] = merged.get(symbol, 0) + count
+    total = sum(merged.values())
+    if not merged or total <= 0:
         refuse("profile-empty-capture", "callgrind report has no self rows")
-    for leaf in leaves:
-        leaf["share_ppm"] = leaf["self"] * 1_000_000 // total
+    leaves = [
+        {"symbol": symbol, "self": count,
+         "share_ppm": count * 1_000_000 // total}
+        for symbol, count in merged.items()]
     return sort_leaves(leaves)
 
 

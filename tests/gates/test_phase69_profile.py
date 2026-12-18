@@ -153,6 +153,17 @@ class ParseTest(unittest.TestCase):
         total = sum(leaf["self"] for leaf in leaves)
         self.assertEqual(total, 8000000)
 
+    def test_callgrind_duplicate_symbols_merge(self) -> None:
+        report = (
+            " 1,000,000 ( 50.00%)  /a/x.c:same [/a/lib]\n"
+            "   500,000 ( 25.00%)  /b/y.c:same [/b/lib]\n"
+            "   500,000 ( 25.00%)  /a/x.c:other [/a/lib]\n")
+        leaves = profile.parse_callgrind_annotate(report)
+        by_symbol = {leaf["symbol"]: leaf for leaf in leaves}
+        self.assertEqual(by_symbol["same"]["self"], 1500000)
+        self.assertEqual(by_symbol["same"]["share_ppm"], 750000)
+        self.assertEqual(by_symbol["other"]["self"], 500000)
+
     def test_callgrind_program_totals_is_not_a_leaf(self) -> None:
         report = CALLGRIND_REPORT + " 8,000,000 (100.00%)  PROGRAM TOTALS\n"
         leaves = profile.parse_callgrind_annotate(report)
