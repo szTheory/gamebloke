@@ -905,6 +905,32 @@ These leaves are a characterization of this window, not a promotion decision and
 not a speed threshold. The profile claim ceiling above still applies; raw
 captures stay in ignored `private/`.
 
+### Dated capture (Phase 69)
+
+Dated 2026-12-18, `ubuntu-26.04` GitHub-hosted runner, x86_64, Release build
+(`-O3 -DNDEBUG -g`, `cc (Ubuntu 15.2.0-16ubuntu1) 15.2.0`), one callgrind
+capture (`valgrind-3.26.0`; `perf record` failed on the hosted runner, so the
+receipt records `fallback_reason: perf-failed`). Workload: the bundled
+`rkanoid-fast-smoke` fixture (sha256
+`b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48`), 40 runs,
+schedule `runs=40,start=5:3,a=8:2,right=10:2`, label `profile`. The sanitized
+receipt is `69-PROFILE-x86_64.json` in the Phase 69 directory and validates with
+`tests/gates/phase69_profile.py validate`.
+
+Top three self leaves (instruction counts and share of `total_self`):
+
+| leaf | self (instructions) | share |
+| --- | --- | --- |
+| `gbl_ppu_project_composed_row` | 1,612,482,911 | 19.09% |
+| `gbl_cpu_run_audio_path` | 1,365,508,968 | 16.17% |
+| `gbl_bus_quote_waitcnt` | 588,364,840 | 6.97% |
+
+Verdict: `no-dominant-cost` (no leaf clears the 20 percent bar). This is a
+passing verdict that forces a Phase 70 revision of the speed-step list; it is
+not an error. The x86_64 record is a dated characterization beside the arm64
+records, and arm64 and x86_64 numbers are never pooled. It carries no
+real-time, frontend, audio, hardware, Deck or speed verdict claim.
+
 ## Libretro session report
 
 Subject: the built `gamebloke_libretro` module, driven by the headless consumer
