@@ -230,6 +230,12 @@ ctl_set(rep "${base}" 12 telemetry session_frames)
 ctl_judge(r "${rep}")
 expect_fail(telemetry-session-frames "${r}" "telemetry-session-frames")
 
+# The passing path covers every completed retro_run call; a zero-frame (or any
+# short) session line must be refused, not merely upper-bounded.
+ctl_set(rep "${base}" 0 telemetry session_frames)
+ctl_judge(r "${rep}")
+expect_fail(telemetry-session-frames-zero "${r}" "telemetry-session-frames")
+
 ctl_set(rep "${base}" 0 telemetry session_wall_ns)
 ctl_judge(r "${rep}")
 expect_fail(telemetry-session-wall "${r}" "telemetry-session-wall")

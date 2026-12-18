@@ -275,7 +275,10 @@ function(session_evaluate_report out report_json expected_image_sha expected_blo
     set(${out} "FAIL telemetry-session-count" PARENT_SCOPE)
     return()
   endif()
-  if(session_frames GREATER runs)
+  # The session line covers exactly the completed retro_run calls, so on the
+  # passing path session_frames equals the run count. A short line means the
+  # core stopped counting before the schedule ended.
+  if(NOT session_frames EQUAL runs)
     set(${out} "FAIL telemetry-session-frames" PARENT_SCOPE)
     return()
   endif()
