@@ -1107,6 +1107,10 @@ keypad.condition core,time,timer,unit
 keypad.refusal core,time,timer,unit
 keypad.timeline core,time,timer,unit
 libfuturo.rgb24 gate,unit
+libretro.audio-status.available core,integration,libretro
+libretro.audio-status.inactive core,integration,libretro
+libretro.audio-status.registration core,integration,libretro
+libretro.audio-status.unavailable core,integration,libretro
 libretro.core.identity core,integration,libretro
 libretro.core.identity.nc.stale control,libretro
 libretro.frontend.stop-message core,integration,libretro
