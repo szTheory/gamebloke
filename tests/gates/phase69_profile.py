@@ -2,7 +2,7 @@
 """x86_64 profile receipt for the Phase 69 scripted-play workload.
 
 Subcommand ``parse`` turns a captured ``perf report --stdio`` or
-``callgrind_annotate --inclusive=no`` report into a sanitized receipt.
+``callgrind_annotate --inclusive=no --auto=no`` report into a sanitized receipt.
 Subcommand ``run`` probes ``perf record -g``, falls back to
 ``valgrind --tool=callgrind`` on a failed, empty or unavailable perf capture,
 and writes the receipt. Subcommand ``validate`` recomputes the receipt from its
@@ -133,9 +133,13 @@ def parse_perf_report(text: str) -> List[Dict[str, Any]]:
 
 
 def parse_callgrind_annotate(text: str) -> List[Dict[str, Any]]:
-    """Parse ``callgrind_annotate --inclusive=no`` self rows.
+    """Parse ``callgrind_annotate --inclusive=no --auto=no`` self rows.
 
     Each leaf's ``self`` is an instruction count; ``total_self`` is the sum.
+    The summary ``PROGRAM TOTALS`` row is not a function and is skipped. With
+    ``--auto=no`` the annotated-source section is absent, so source lines,
+    ``<counts for unidentified lines ...>`` rows and call-count rows never
+    reach this parser.
     """
     leaves: List[Dict[str, Any]] = []
     for line in text.splitlines():
@@ -143,6 +147,8 @@ def parse_callgrind_annotate(text: str) -> List[Dict[str, Any]]:
         if match is None:
             continue
         token = OBJECT_SUFFIX.sub("", match.group(3).strip())
+        if token.startswith("PROGRAM TOTALS"):
+            continue
         if ":" in token:
             _file, _sep, function = token.partition(":")
             symbol = function.strip() or token
@@ -555,6 +561,17 @@ def capture(work: Path, consumer: List[str]
     return callgrind_capture(work, consumer, reason)
 
 
+def callgrind_annotate_argv(output: Path) -> List[str]:
+    """The function-list-only annotate invocation.
+
+    ``--auto=no`` keeps the annotated-source section out of the output: its
+    source lines, ``<counts for unidentified lines ...>`` rows and call counts
+    would otherwise be parsed as functions and double-count the cost.
+    """
+    return ["callgrind_annotate", "--inclusive=no", "--auto=no",
+            "--threshold=99.9", str(output)]
+
+
 def callgrind_capture(work: Path, consumer: List[str], reason: str
                       ) -> Tuple[str, Optional[str], List[Dict[str, Any]], int, str, int]:
     output = work / "callgrind.out"
@@ -564,8 +581,7 @@ def callgrind_capture(work: Path, consumer: List[str], reason: str
     if rc != 0:
         refuse("profile-tool-failed", "valgrind callgrind failed")
     annotate_rc, annotate, _aerr, _aelapsed = run_bounded(
-        ["callgrind_annotate", "--inclusive=no", "--threshold=99.9",
-         str(output)], timeout=ANNOTATE_TIMEOUT, check=False)
+        callgrind_annotate_argv(output), timeout=ANNOTATE_TIMEOUT, check=False)
     if annotate_rc != 0:
         refuse("profile-tool-failed", "callgrind_annotate failed")
     leaves = parse_callgrind_annotate(annotate.decode("utf-8", "replace"))

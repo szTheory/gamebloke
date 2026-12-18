@@ -153,6 +153,18 @@ class ParseTest(unittest.TestCase):
         total = sum(leaf["self"] for leaf in leaves)
         self.assertEqual(total, 8000000)
 
+    def test_callgrind_program_totals_is_not_a_leaf(self) -> None:
+        report = CALLGRIND_REPORT + " 8,000,000 (100.00%)  PROGRAM TOTALS\n"
+        leaves = profile.parse_callgrind_annotate(report)
+        self.assertEqual([leaf["symbol"] for leaf in leaves],
+                         ["gbl_cpu_run", "memcpy", "helper"])
+        self.assertEqual(sum(leaf["self"] for leaf in leaves), 8000000)
+
+    def test_callgrind_annotate_disables_source_annotation(self) -> None:
+        argv = profile.callgrind_annotate_argv(Path("callgrind.out"))
+        self.assertIn("--auto=no", argv)
+        self.assertIn("--inclusive=no", argv)
+
     def test_empty_perf_refused(self) -> None:
         with self.assertRaises(profile.Phase69Error) as raised:
             profile.parse_perf_report("")
