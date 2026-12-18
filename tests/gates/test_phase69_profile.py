@@ -237,6 +237,19 @@ class ValidateReceiptTest(unittest.TestCase):
             lambda r: r["dominance"].__setitem__("verdict", "no-dominant-cost"),
             "receipt-dominance-mismatch")
 
+    def test_duplicate_leaf_symbol_refused(self) -> None:
+        # A dominant symbol split across three 15% rows would otherwise pass as
+        # no-dominant-cost and hide the dominance the bar exists to detect.
+        def mutate(receipt: Dict[str, Any]) -> None:
+            receipt["dominance"]["leaves"] = [
+                {"symbol": "gbl_cpu_run", "self": 150000, "share_ppm": 150000},
+                {"symbol": "gbl_cpu_run", "self": 150000, "share_ppm": 150000},
+                {"symbol": "memcpy", "self": 150000, "share_ppm": 150000},
+            ]
+            receipt["dominance"]["verdict"] = "no-dominant-cost"
+            receipt["dominance"]["dominant_leaf"] = None
+        self.assert_refused(mutate, "receipt-dominance-mismatch")
+
     def test_no_dominant_cost_accepted(self) -> None:
         receipt = valid_receipt()
         receipt["dominance"]["verdict"] = "no-dominant-cost"

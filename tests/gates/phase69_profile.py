@@ -363,6 +363,12 @@ def validate_receipt(receipt: Any) -> Dict[str, Any]:
         leaves.append({"symbol": symbol, "self": self_value, "share_ppm": share})
     if not leaves:
         refuse("profile-empty-capture", "the receipt has no leaves")
+    # The run path merges duplicate symbols before the verdict, so a validated
+    # receipt must carry one leaf per symbol. Without this, a receipt could
+    # split a dominant symbol across duplicate rows and hide the dominance.
+    symbols = [leaf["symbol"] for leaf in leaves]
+    if len(set(symbols)) != len(symbols):
+        refuse("receipt-dominance-mismatch", "duplicate leaf symbols")
     if len(leaves) > LEAVES_MAX:
         refuse("profile-too-many-leaves",
                "%d leaves exceeds the %d-leaf limit" % (len(leaves), LEAVES_MAX))
