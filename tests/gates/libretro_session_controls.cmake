@@ -251,6 +251,18 @@ ctl_set(rep "${rep}" "\"unavailable\"" telemetry audio_status)
 ctl_judge(r "${rep}")
 expect_fail(audio-status-refuse-with-numbers "${r}" "audio-status-inconsistent")
 
+# An unknown enum must be refused before any consistency rule, so a bogus value
+# cannot skip every audio-status check.
+ctl_set(rep "${base}" "\"bogus\"" schedule audio_status)
+ctl_judge(r "${rep}")
+expect_fail(audio-status-unknown-schedule "${r}"
+  "report-malformed:schedule.audio_status")
+
+ctl_set(rep "${base}" "\"bogus\"" telemetry audio_status)
+ctl_judge(r "${rep}")
+expect_fail(audio-status-unknown-telemetry "${r}"
+  "report-malformed:telemetry.audio_status")
+
 # --- duty cases --------------------------------------------------------------
 ctl_set(rep "${base}" 499 observation core_duty_permille)
 ctl_judge(r "${rep}")

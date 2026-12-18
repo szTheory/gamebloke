@@ -290,6 +290,18 @@ function(session_evaluate_report out report_json expected_image_sha expected_blo
   endif()
   string(JSON schedule_audio GET "${report_json}" schedule audio_status)
   string(JSON telemetry_audio GET "${report_json}" telemetry audio_status)
+  # Reject an unknown enum before the consistency rules, so a value outside the
+  # schema cannot skip every audio-status rule.
+  if(NOT schedule_audio STREQUAL "accept" AND NOT schedule_audio STREQUAL "refuse")
+    set(${out} "FAIL report-malformed:schedule.audio_status" PARENT_SCOPE)
+    return()
+  endif()
+  if(NOT telemetry_audio STREQUAL "available" AND
+     NOT telemetry_audio STREQUAL "inactive" AND
+     NOT telemetry_audio STREQUAL "unavailable")
+    set(${out} "FAIL report-malformed:telemetry.audio_status" PARENT_SCOPE)
+    return()
+  endif()
   string(JSON underrun_type TYPE "${report_json}" telemetry audio_underrun_likely)
   string(JSON occupancy_type TYPE "${report_json}" telemetry audio_occupancy_min)
   if(telemetry_audio STREQUAL "unavailable" OR telemetry_audio STREQUAL "inactive")
