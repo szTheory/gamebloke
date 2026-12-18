@@ -96,6 +96,13 @@ gbl_bus_result gbl_bus_direct_access(
     gbl_bus_access_role role, uint32_t address, uint8_t width,
     gbl_bus_access_class access_class, uint32_t value,
     gbl_audio_stage *stage);
+/* The same access, advancing by a cycle count the caller already quoted at
+ * eligibility time; it never calls gbl_bus_quote again. */
+gbl_bus_result gbl_bus_direct_access_quoted(
+    gbl_machine *machine, gbl_bus_direction direction,
+    gbl_bus_access_role role, uint32_t address, uint8_t width,
+    gbl_bus_access_class access_class, uint32_t value, uint64_t cycles,
+    gbl_audio_stage *stage);
 
 /* gbl_cpu_run_audio takes the direct path for eligible units. The flags are
  * for tests only and are never a user option: SLOW forces the preview path for

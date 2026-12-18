@@ -1203,6 +1203,53 @@ gbl_bus_result gbl_bus_direct_access(
                                cost.cycles, access_class);
 }
 
+/* The same access as gbl_bus_direct_access, but advancing by a cycle count the
+ * caller already quoted at eligibility time. The quote inputs are invariant on
+ * the direct path, so this must not call gbl_bus_quote again; every other side
+ * effect and the returned value/outcome/access_class/cycles stay identical. */
+gbl_bus_result gbl_bus_direct_access_quoted(
+    gbl_machine *machine, gbl_bus_direction direction,
+    gbl_bus_access_role role, uint32_t address, uint8_t width,
+    gbl_bus_access_class access_class, uint32_t value, uint64_t cycles,
+    gbl_audio_stage *stage)
+{
+    bool has_fallback = false;
+    gbl_bus_outcome first_outcome = GBL_BUS_OUTCOME_NONE;
+    gbl_bus_outcome fallback_outcome = GBL_BUS_OUTCOME_NONE;
+    uint32_t lane;
+
+    (void)role;
+    gbl_machine_direct_advance(machine, cycles, stage);
+    machine->dma_stream_valid = false;
+    if (direction == GBL_BUS_DIRECTION_READ) {
+        const gbl_bus_io_view view = gbl_bus_machine_view(machine);
+
+        value = gbl_bus_read_value(machine, &view, address, width,
+                                   machine->open_bus, &has_fallback,
+                                   &first_outcome, &fallback_outcome);
+        if (!has_fallback) {
+            machine->open_bus = gbl_bus_latch_replication(value, width);
+        }
+        return gbl_bus_make_result(
+            GBL_BUS_STATUS_OK,
+            has_fallback ? fallback_outcome : first_outcome, value,
+            cycles, access_class);
+    }
+    for (lane = 0u; lane < (uint32_t)width; ++lane) {
+        const gbl_bus_region region =
+            gbl_bus_region_for_address(address + lane);
+        uint8_t *byte = gbl_bus_memory_byte(machine, region, address + lane);
+
+        /* Eligibility admits RAM writes only. */
+        if (byte != NULL && (region == GBL_BUS_REGION_EWRAM ||
+                             region == GBL_BUS_REGION_IWRAM)) {
+            *byte = (uint8_t)((value >> (lane * 8u)) & 0xFFu);
+        }
+    }
+    return gbl_bus_make_result(GBL_BUS_STATUS_OK, GBL_BUS_OUTCOME_RAM, 0u,
+                               cycles, access_class);
+}
+
 /* Fills the additive refusal diagnosis on a refused DMA unit and returns the
  * status the caller should propagate. The accepted path never calls it. */
 static gbl_dma_status gbl_bus_dma_refuse_unit(
