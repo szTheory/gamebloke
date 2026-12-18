@@ -485,6 +485,14 @@ if(GBL_LANE STREQUAL "ci")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase43.profile.unit PROPERTIES TIMEOUT 60)
 
+  # Phase 69 x86_64 profile receipt: hermetic parser, dominance, claim and build controls.
+  gbl_add_test(
+    NAME gates.phase69.profile.unit
+    LABELS gate unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase69_profile
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase69.profile.unit PROPERTIES TIMEOUT 60)
+
   # Phase 44 trace record and options unit tests: hermetic, no private evidence, no Docker, no speed check.
   gbl_add_test(
     NAME gates.phase44.trace.unit
