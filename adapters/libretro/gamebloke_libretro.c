@@ -1,3 +1,7 @@
+/* clock_gettime and CLOCK_MONOTONIC are POSIX.1-2008; a strict -std=c17 build
+ * on glibc hides them without this feature-test macro. */
+#define _POSIX_C_SOURCE 200809L
+
 #include "gamebloke/gamebloke.h"
 #include "audio_internal.h"
 #include "checkpoint_build_identity.h"
