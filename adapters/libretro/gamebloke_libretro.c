@@ -1,3 +1,7 @@
+/* clock_gettime and CLOCK_MONOTONIC are POSIX.1-2008; a strict -std=c17 build
+ * on glibc hides them without this feature-test macro. */
+#define _POSIX_C_SOURCE 200809L
+
 #include "gamebloke/gamebloke.h"
 #include "audio_internal.h"
 #include "checkpoint_build_identity.h"
@@ -12,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define GBL_RETRO_ROM_MAX ((size_t)UINT32_C(0x02000000))
 #define GBL_RETRO_FRAME_PIXELS ((size_t)GBL_PPU_WIDTH * GBL_PPU_VISIBLE_LINES)
@@ -19,6 +24,8 @@
 #define GBL_RETRO_PROGRESS_REPORT_MAX 32u
 #define GBL_RETRO_PRESSED_START UINT16_C(0x0008)
 #define GBL_RETRO_MAX_BUDGET_SLACK (UINT64_C(1) << 20)
+#define GBL_RETRO_TELEMETRY_WINDOW_FRAMES 300u
+#define GBL_RETRO_TELEMETRY_LINE_BYTES 512u
 
 #ifndef GBL_CHECKPOINT_BUILD_IDENTITY
 #error "Libretro checkpoint support requires the generated full build identity"
@@ -82,6 +89,14 @@ typedef struct gbl_retro_checkpoint_reader {
     bool valid;
 } gbl_retro_checkpoint_reader;
 
+/* A telemetry report says whether the frontend offered the audio buffer
+ * status callback and whether it was ever active. Unavailable is not zero. */
+typedef enum gbl_retro_audio_status {
+    GBL_RETRO_AUDIO_STATUS_UNAVAILABLE = 0,
+    GBL_RETRO_AUDIO_STATUS_INACTIVE,
+    GBL_RETRO_AUDIO_STATUS_AVAILABLE
+} gbl_retro_audio_status;
+
 static retro_environment_t gbl_retro_environment;
 static retro_video_refresh_t gbl_retro_video;
 static retro_audio_sample_t gbl_retro_audio_sample;
@@ -113,6 +128,34 @@ static size_t gbl_retro_audio_queue_count;
 static bool gbl_retro_audio_overflow_reported;
 static bool gbl_retro_audio_invalid_batch_reported;
 static bool gbl_retro_audio_capture_failure_reported;
+/* In-core telemetry. Counters are bumped per run; the clock is read only at a
+ * window boundary, a restart and the session close. */
+static uint64_t gbl_retro_telemetry_window_frames;
+static uint64_t gbl_retro_telemetry_session_frames;
+static uint64_t gbl_retro_telemetry_window_start_ns;
+static uint64_t gbl_retro_telemetry_session_start_ns;
+static bool gbl_retro_telemetry_session_reported;
+static bool gbl_retro_telemetry_closed;
+/* Audio buffer status and the audio counters that feed both telemetry lines. */
+static retro_audio_buffer_status_callback_t gbl_retro_audio_status_callback;
+static bool gbl_retro_audio_status_registered;
+static const char *gbl_retro_audio_sink = "none";
+static uint64_t gbl_retro_audio_window_offered;
+static uint64_t gbl_retro_audio_window_accepted;
+static uint64_t gbl_retro_audio_window_shortfall;
+static uint64_t gbl_retro_audio_window_dropped;
+static uint64_t gbl_retro_audio_session_offered;
+static uint64_t gbl_retro_audio_session_accepted;
+static uint64_t gbl_retro_audio_session_shortfall;
+static uint64_t gbl_retro_audio_session_dropped;
+static uint64_t gbl_retro_audio_window_underrun;
+static uint64_t gbl_retro_audio_session_underrun;
+static unsigned gbl_retro_audio_window_occupancy_min;
+static unsigned gbl_retro_audio_session_occupancy_min;
+static bool gbl_retro_audio_window_occupancy_seen;
+static bool gbl_retro_audio_session_occupancy_seen;
+static bool gbl_retro_audio_window_active_seen;
+static bool gbl_retro_audio_session_active_seen;
 /* Opt-in bounded progress report. Nothing below is read while it is off. */
 static bool gbl_retro_progress_enabled;
 static gbl_progress_observer gbl_retro_progress;
@@ -359,6 +402,260 @@ static void gbl_retro_progress_line(const char *format, ...)
     gbl_retro_log(RETRO_LOG_INFO, "%s\n", line);
 }
 
+/* The only clock read in the adapter. Callers read it once per window
+ * boundary, once per restart and once per session close. */
+static uint64_t gbl_retro_now_ns(void)
+{
+    struct timespec now;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0u;
+    return (uint64_t)now.tv_sec * UINT64_C(1000000000) +
+           (uint64_t)now.tv_nsec;
+}
+
+/* Telemetry goes to the log only, never to the screen. The buffer is larger
+ * than the message path's so a full window line cannot be cut; every caller
+ * guards on gbl_retro_log != NULL. */
+static void gbl_retro_telemetry_line(const char *format, ...)
+{
+    char line[GBL_RETRO_TELEMETRY_LINE_BYTES];
+    va_list arguments;
+
+    va_start(arguments, format);
+    (void)vsnprintf(line, sizeof(line), format, arguments);
+    va_end(arguments);
+    gbl_retro_log(RETRO_LOG_INFO, "%s\n", line);
+}
+
+/* A zero span or a zero frame count reports zero rather than dividing. */
+static void gbl_retro_telemetry_rates(uint64_t frames, uint64_t wall_ns,
+                                      uint64_t *run_mean_ns,
+                                      uint64_t *fps_milli)
+{
+    uint64_t milliseconds;
+
+    if (frames == 0u || wall_ns == 0u) {
+        *run_mean_ns = 0u;
+        *fps_milli = 0u;
+        return;
+    }
+    *run_mean_ns = wall_ns / frames;
+    milliseconds = wall_ns / UINT64_C(1000000);
+    *fps_milli = frames * UINT64_C(1000000) /
+                 (milliseconds == 0u ? UINT64_C(1) : milliseconds);
+}
+
+static const char *gbl_retro_audio_status_name(gbl_retro_audio_status status)
+{
+    switch (status) {
+    case GBL_RETRO_AUDIO_STATUS_AVAILABLE: return "available";
+    case GBL_RETRO_AUDIO_STATUS_INACTIVE: return "inactive";
+    default: return "unavailable";
+    }
+}
+
+static const char *gbl_retro_audio_sink_name(void)
+{
+    return gbl_retro_audio_sink;
+}
+
+/* The frontend calls this before a run when it offered the callback. Values
+ * are clamped and only an active buffer contributes occupancy and underruns. */
+static void RETRO_CALLCONV gbl_retro_audio_buffer_status(bool active,
+                                                         unsigned occupancy,
+                                                         bool underrun_likely)
+{
+    if (occupancy > 100u) occupancy = 100u;
+    if (!active) return;
+    gbl_retro_audio_window_active_seen = true;
+    gbl_retro_audio_session_active_seen = true;
+    if (underrun_likely) {
+        ++gbl_retro_audio_window_underrun;
+        ++gbl_retro_audio_session_underrun;
+    }
+    if (!gbl_retro_audio_window_occupancy_seen ||
+        occupancy < gbl_retro_audio_window_occupancy_min) {
+        gbl_retro_audio_window_occupancy_min = occupancy;
+        gbl_retro_audio_window_occupancy_seen = true;
+    }
+    if (!gbl_retro_audio_session_occupancy_seen ||
+        occupancy < gbl_retro_audio_session_occupancy_min) {
+        gbl_retro_audio_session_occupancy_min = occupancy;
+        gbl_retro_audio_session_occupancy_seen = true;
+    }
+}
+
+/* Register only on success. A later refusal must not erase an earlier one. */
+static void gbl_retro_audio_status_register(retro_environment_t callback)
+{
+    struct retro_audio_buffer_status_callback status;
+
+    if (callback == NULL || gbl_retro_audio_status_registered ||
+        gbl_retro_audio_status_callback != NULL) {
+        return;
+    }
+    status.callback = gbl_retro_audio_buffer_status;
+    if (callback(RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK, &status)) {
+        gbl_retro_audio_status_registered = true;
+        gbl_retro_audio_status_callback = status.callback;
+    }
+}
+
+static void gbl_retro_telemetry_audio_window_reset(void)
+{
+    gbl_retro_audio_window_offered = 0u;
+    gbl_retro_audio_window_accepted = 0u;
+    gbl_retro_audio_window_shortfall = 0u;
+    gbl_retro_audio_window_dropped = 0u;
+    gbl_retro_audio_window_underrun = 0u;
+    gbl_retro_audio_window_occupancy_min = 0u;
+    gbl_retro_audio_window_occupancy_seen = false;
+    gbl_retro_audio_window_active_seen = false;
+}
+
+static void gbl_retro_telemetry_audio_session_reset(void)
+{
+    gbl_retro_audio_session_offered = 0u;
+    gbl_retro_audio_session_accepted = 0u;
+    gbl_retro_audio_session_shortfall = 0u;
+    gbl_retro_audio_session_dropped = 0u;
+    gbl_retro_audio_session_underrun = 0u;
+    gbl_retro_audio_session_occupancy_min = 0u;
+    gbl_retro_audio_session_occupancy_seen = false;
+    gbl_retro_audio_session_active_seen = false;
+}
+
+/* A new guest timeline opens a window and a session. The session start stays
+ * put across window boundaries so the session span is measured from load. */
+static void gbl_retro_telemetry_restart(void)
+{
+    const uint64_t now = gbl_retro_now_ns();
+
+    gbl_retro_telemetry_window_frames = 0u;
+    gbl_retro_telemetry_session_frames = 0u;
+    gbl_retro_telemetry_window_start_ns = now;
+    gbl_retro_telemetry_session_start_ns = now;
+    gbl_retro_telemetry_session_reported = false;
+    gbl_retro_telemetry_closed = false;
+    gbl_retro_telemetry_audio_window_reset();
+    gbl_retro_telemetry_audio_session_reset();
+}
+
+static void gbl_retro_telemetry_session_line(void)
+{
+    uint64_t now;
+    uint64_t wall;
+    uint64_t run_mean;
+    uint64_t fps_milli;
+    const gbl_retro_audio_status status =
+        gbl_retro_audio_status_registered
+            ? (gbl_retro_audio_session_active_seen
+                   ? GBL_RETRO_AUDIO_STATUS_AVAILABLE
+                   : GBL_RETRO_AUDIO_STATUS_INACTIVE)
+            : GBL_RETRO_AUDIO_STATUS_UNAVAILABLE;
+    char underrun_text[24];
+    char occupancy_text[24];
+    const char *underrun_out = "null";
+    const char *occupancy_out = "null";
+
+    if (gbl_retro_log == NULL || gbl_retro_telemetry_session_reported ||
+        gbl_retro_telemetry_closed) {
+        return;
+    }
+    if (status == GBL_RETRO_AUDIO_STATUS_AVAILABLE) {
+        (void)snprintf(underrun_text, sizeof(underrun_text), "%" PRIu64,
+                       gbl_retro_audio_session_underrun);
+        (void)snprintf(occupancy_text, sizeof(occupancy_text), "%u",
+                       gbl_retro_audio_session_occupancy_min);
+        underrun_out = underrun_text;
+        occupancy_out = occupancy_text;
+    }
+    now = gbl_retro_now_ns();
+    wall = now > gbl_retro_telemetry_session_start_ns
+        ? now - gbl_retro_telemetry_session_start_ns : 0u;
+    gbl_retro_telemetry_rates(gbl_retro_telemetry_session_frames, wall,
+                              &run_mean, &fps_milli);
+    gbl_retro_telemetry_line(
+        "Gamebloke telemetry schema=1 kind=session"
+        " session_frames=%" PRIu64 " session_wall_ns=%" PRIu64
+        " run_mean_ns=%" PRIu64 " fps_milli=%" PRIu64
+        " audio_sink=%s audio_offered=%" PRIu64 " audio_accepted=%" PRIu64
+        " audio_shortfall=%" PRIu64 " audio_dropped=%" PRIu64
+        " audio_status=%s audio_underrun_likely=%s audio_occupancy_min=%s",
+        gbl_retro_telemetry_session_frames, wall, run_mean, fps_milli,
+        gbl_retro_audio_sink_name(), gbl_retro_audio_session_offered,
+        gbl_retro_audio_session_accepted,
+        gbl_retro_audio_session_shortfall, gbl_retro_audio_session_dropped,
+        gbl_retro_audio_status_name(status), underrun_out, occupancy_out);
+    gbl_retro_telemetry_session_reported = true;
+    gbl_retro_telemetry_closed = true;
+}
+
+/* Once per retro_run. A full window reports and reopens; a named stop writes
+ * the one session line. Nothing here reads the clock on an ordinary run. */
+static void gbl_retro_telemetry_observe(bool named_stop)
+{
+    uint64_t now;
+    uint64_t wall;
+    uint64_t run_mean;
+    uint64_t fps_milli;
+    const gbl_retro_audio_status status =
+        gbl_retro_audio_status_registered
+            ? (gbl_retro_audio_window_active_seen
+                   ? GBL_RETRO_AUDIO_STATUS_AVAILABLE
+                   : GBL_RETRO_AUDIO_STATUS_INACTIVE)
+            : GBL_RETRO_AUDIO_STATUS_UNAVAILABLE;
+    char underrun_text[24];
+    char occupancy_text[24];
+    const char *underrun_out = "null";
+    const char *occupancy_out = "null";
+
+    if (gbl_retro_log == NULL || gbl_retro_telemetry_closed) return;
+    ++gbl_retro_telemetry_window_frames;
+    ++gbl_retro_telemetry_session_frames;
+    if (gbl_retro_telemetry_window_frames >= GBL_RETRO_TELEMETRY_WINDOW_FRAMES) {
+        if (status == GBL_RETRO_AUDIO_STATUS_AVAILABLE) {
+            (void)snprintf(underrun_text, sizeof(underrun_text), "%" PRIu64,
+                           gbl_retro_audio_window_underrun);
+            (void)snprintf(occupancy_text, sizeof(occupancy_text), "%u",
+                           gbl_retro_audio_window_occupancy_min);
+            underrun_out = underrun_text;
+            occupancy_out = occupancy_text;
+        }
+        now = gbl_retro_now_ns();
+        wall = now > gbl_retro_telemetry_window_start_ns
+            ? now - gbl_retro_telemetry_window_start_ns : 0u;
+        gbl_retro_telemetry_rates(gbl_retro_telemetry_window_frames, wall,
+                                  &run_mean, &fps_milli);
+        gbl_retro_telemetry_line(
+            "Gamebloke telemetry schema=1 kind=window"
+            " window_frames=%" PRIu64 " window_wall_ns=%" PRIu64
+            " run_mean_ns=%" PRIu64 " fps_milli=%" PRIu64
+            " audio_sink=%s audio_offered=%" PRIu64 " audio_accepted=%" PRIu64
+            " audio_shortfall=%" PRIu64 " audio_dropped=%" PRIu64
+            " audio_status=%s audio_underrun_likely=%s audio_occupancy_min=%s",
+            gbl_retro_telemetry_window_frames, wall, run_mean, fps_milli,
+            gbl_retro_audio_sink_name(), gbl_retro_audio_window_offered,
+            gbl_retro_audio_window_accepted,
+            gbl_retro_audio_window_shortfall, gbl_retro_audio_window_dropped,
+            gbl_retro_audio_status_name(status), underrun_out, occupancy_out);
+        gbl_retro_telemetry_window_frames = 0u;
+        gbl_retro_telemetry_window_start_ns = now;
+        gbl_retro_telemetry_audio_window_reset();
+    }
+    if (named_stop) gbl_retro_telemetry_session_line();
+}
+
+/* Unload and deinit write the session line once. */
+static void gbl_retro_telemetry_close(void)
+{
+    if (!gbl_retro_loaded || gbl_retro_telemetry_session_reported ||
+        gbl_retro_telemetry_closed) {
+        return;
+    }
+    gbl_retro_telemetry_session_line();
+}
+
 static const char *gbl_retro_progress_number(char (*text)[24], bool present,
                                              uint64_t value)
 {
@@ -526,6 +823,8 @@ static void gbl_retro_audio_queue_push(int16_t left, int16_t right)
             (gbl_retro_audio_queue_read + 1u) %
             (size_t)GBL_RETRO_AUDIO_QUEUE_FRAMES;
         --gbl_retro_audio_queue_count;
+        ++gbl_retro_audio_window_dropped;
+        ++gbl_retro_audio_session_dropped;
         if (!gbl_retro_audio_overflow_reported) {
             gbl_retro_message(RETRO_LOG_WARN,
                 "Gamebloke audio queue full; dropping oldest samples.");
@@ -566,8 +865,10 @@ static void gbl_retro_audio_deliver(void)
 {
     size_t index;
 
+    gbl_retro_audio_sink = "none";
     if (gbl_retro_audio_batch != NULL) {
         size_t accepted;
+        gbl_retro_audio_sink = "batch";
         for (index = 0u; index < gbl_retro_audio_queue_count; ++index) {
             const size_t queue_index =
                 (gbl_retro_audio_queue_read + index) %
@@ -588,10 +889,22 @@ static void gbl_retro_audio_deliver(void)
             }
             return;
         }
+        gbl_retro_audio_window_offered +=
+            (uint64_t)gbl_retro_audio_queue_count;
+        gbl_retro_audio_session_offered +=
+            (uint64_t)gbl_retro_audio_queue_count;
+        gbl_retro_audio_window_accepted += (uint64_t)accepted;
+        gbl_retro_audio_session_accepted += (uint64_t)accepted;
+        gbl_retro_audio_window_shortfall +=
+            (uint64_t)(gbl_retro_audio_queue_count - accepted);
+        gbl_retro_audio_session_shortfall +=
+            (uint64_t)(gbl_retro_audio_queue_count - accepted);
         gbl_retro_audio_queue_consume(accepted);
         return;
     }
     if (gbl_retro_audio_sample != NULL) {
+        const size_t offered = gbl_retro_audio_queue_count;
+        gbl_retro_audio_sink = "single";
         while (gbl_retro_audio_queue_count != 0u) {
             const size_t read_index = gbl_retro_audio_queue_read;
             const int16_t left = gbl_retro_audio_queue[read_index * 2u];
@@ -599,6 +912,10 @@ static void gbl_retro_audio_deliver(void)
             gbl_retro_audio_sample(left, right);
             gbl_retro_audio_queue_consume(1u);
         }
+        gbl_retro_audio_window_offered += (uint64_t)offered;
+        gbl_retro_audio_session_offered += (uint64_t)offered;
+        gbl_retro_audio_window_accepted += (uint64_t)offered;
+        gbl_retro_audio_session_accepted += (uint64_t)offered;
         return;
     }
     gbl_retro_audio_queue_read = 0u;
@@ -725,6 +1042,8 @@ RETRO_API void retro_set_environment(retro_environment_t callback)
     if (callback == NULL) {
         gbl_retro_log = NULL;
         gbl_retro_pixel_format_ready = false;
+        gbl_retro_audio_status_callback = NULL;
+        gbl_retro_audio_status_registered = false;
         return;
     }
     gbl_retro_can_dupe =
@@ -732,6 +1051,7 @@ RETRO_API void retro_set_environment(retro_environment_t callback)
     if (callback(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log_callback)) {
         gbl_retro_log = log_callback.log;
     }
+    gbl_retro_audio_status_register(callback);
     /* RetroArch calls this again after load and refuses both queries then.
      * A late refusal must not erase what the early call obtained. */
     if (callback(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &pixel_format)) {
@@ -814,6 +1134,7 @@ RETRO_API void retro_init(void)
 
 RETRO_API void retro_deinit(void)
 {
+    gbl_retro_telemetry_close();
     gbl_retro_machine_destroy();
     gbl_retro_environment = NULL;
     gbl_retro_video = NULL;
@@ -824,6 +1145,8 @@ RETRO_API void retro_deinit(void)
     gbl_retro_log = NULL;
     gbl_retro_pixel_format_ready = false;
     gbl_retro_can_dupe = false;
+    gbl_retro_audio_status_callback = NULL;
+    gbl_retro_audio_status_registered = false;
 }
 
 RETRO_API void retro_reset(void)
@@ -833,6 +1156,7 @@ RETRO_API void retro_reset(void)
         gbl_retro_progress_restart();
         gbl_machine_reset(gbl_retro_machine);
         gbl_retro_audio_clear(false);
+        gbl_retro_telemetry_restart();
         gbl_retro_next_deadline = (uint64_t)GBL_PPU_VISIBLE_LINES *
                                   GBL_PPU_LINE_CYCLES;
         gbl_retro_have_frame = false;
@@ -1085,6 +1409,7 @@ deliver:
         }
         gbl_retro_audio_deliver();
     }
+    gbl_retro_telemetry_observe(named_stop);
     if (gbl_retro_video != NULL) {
         if (gbl_retro_terminal_reported && gbl_retro_have_frame &&
             gbl_retro_can_dupe) {
@@ -1770,6 +2095,7 @@ RETRO_API bool retro_unserialize(const void *data, size_t size)
            gbl_retro_checkpoint_adapter_staging.audio,
            sizeof(gbl_retro_audio_queue));
     gbl_retro_presentation_ready = presentation_matches;
+    gbl_retro_telemetry_restart();
     return true;
 }
 
@@ -1859,6 +2185,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
             hle_mask != 0u ? "agb-hle" : "none", hle_mask,
             hle_mask != 0u ? "applied" : "not-applied");
     }
+    gbl_retro_audio_status_register(gbl_retro_environment);
     gbl_retro_loaded = true;
     gbl_retro_next_deadline = (uint64_t)GBL_PPU_VISIBLE_LINES *
                               GBL_PPU_LINE_CYCLES;
@@ -1866,6 +2193,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     gbl_retro_presentation_ready = false;
     gbl_retro_terminal_reported = false;
     gbl_retro_audio_clear(true);
+    gbl_retro_telemetry_restart();
     memset(gbl_retro_pixels, 0, sizeof(gbl_retro_pixels));
     gbl_retro_message(RETRO_LOG_INFO,
         "Gamebloke local BIOS-free .gba content loaded (%zu bytes); audio output is available, %s, cartridge saves are unsupported.",
@@ -1885,6 +2213,7 @@ RETRO_API bool retro_load_game_special(unsigned game_type,
 
 RETRO_API void retro_unload_game(void)
 {
+    gbl_retro_telemetry_close();
     gbl_retro_progress_close();
     if (gbl_retro_loaded) gbl_retro_progress_no_start();
     gbl_retro_machine_destroy();

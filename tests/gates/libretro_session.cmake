@@ -484,13 +484,17 @@ function(session_run out label runs)
   set(${out} "${run_text}" PARENT_SCOPE)
 endfunction()
 
-session_run(pass_report pass 11)
-session_evaluate_report(pass_verdict "${pass_report}" "${expected_rom_sha}" "${blocks_total_expected}")
-if(NOT pass_verdict STREQUAL "PASS")
-  session_fail("${pass_verdict}")
+# Scripted play: Start at run 5 (the consumer's three-run default hold), A at
+# run 8 and Right at run 10, each held two runs. Every press lands inside the
+# oracle's judged runs 4-11.
+session_run(play_report play 11 --press-run 5 --a-run 8 --right-run 10)
+session_evaluate_report(play_verdict "${play_report}" "${expected_rom_sha}" "${blocks_total_expected}")
+if(NOT play_verdict STREQUAL "PASS")
+  session_fail("${play_verdict}")
 endif()
-set(first_in_game_run "${pass_verdict_FIRST_RUN}")
-set(stable_runs "${pass_verdict_STABLE}")
+set(first_in_game_run "${play_verdict_FIRST_RUN}")
+set(stable_runs "${play_verdict_STABLE}")
+set(play_status "in-game")
 
 # Characterization output only: nothing below compares a measurement to a limit.
 function(session_read out json)
@@ -500,33 +504,81 @@ function(session_read out json)
   endif()
   set(${out} "${value}" PARENT_SCOPE)
 endfunction()
-session_read(report_profile_machine "${pass_report}" profile machine)
-session_read(report_profile_boot "${pass_report}" profile boot)
-session_read(report_profile_bios "${pass_report}" profile bios)
-session_read(frames_delivered "${pass_report}" deterministic frames_delivered)
-session_read(video_null "${pass_report}" deterministic video_null_callbacks)
-session_read(video_duplicates "${pass_report}" deterministic video_hash_duplicates)
-session_read(guest_cycles "${pass_report}" deterministic guest_cycles_derived)
+session_read(report_profile_machine "${play_report}" profile machine)
+session_read(report_profile_boot "${play_report}" profile boot)
+session_read(report_profile_bios "${play_report}" profile bios)
+session_read(frames_delivered "${play_report}" deterministic frames_delivered)
+session_read(video_null "${play_report}" deterministic video_null_callbacks)
+session_read(video_duplicates "${play_report}" deterministic video_hash_duplicates)
+session_read(guest_cycles "${play_report}" deterministic guest_cycles_derived)
 foreach(audio_field IN ITEMS offered_total consumed queued_end produced_derived
     overrun_runs underrun_runs)
-  session_read(audio_${audio_field} "${pass_report}" deterministic audio ${audio_field})
+  session_read(audio_${audio_field} "${play_report}" deterministic audio ${audio_field})
 endforeach()
-session_read(ratio_ppm "${pass_report}" observation ratio_ppm)
-session_read(core_duty_permille "${pass_report}" observation core_duty_permille)
+session_read(ratio_ppm "${play_report}" observation ratio_ppm)
+session_read(core_duty_permille "${play_report}" observation core_duty_permille)
 set(report_profile "${report_profile_machine}/${report_profile_boot}/${report_profile_bios}")
 message(STATUS "libretro-session: image_sha256=${expected_rom_sha} profile=${report_profile}")
 message(STATUS "libretro-session: frames_delivered=${frames_delivered} video_null_callbacks=${video_null} video_hash_duplicates=${video_duplicates} guest_cycles_derived=${guest_cycles}")
 message(STATUS "libretro-session: audio offered_total=${audio_offered_total} consumed=${audio_consumed} queued_end=${audio_queued_end} produced_derived=${audio_produced_derived} overrun_runs=${audio_overrun_runs} underrun_runs=${audio_underrun_runs}")
 message(STATUS "libretro-session: observation ratio_ppm=${ratio_ppm} core_duty_permille=${core_duty_permille} (characterization only, no limit applied)")
 message(STATUS "libretro-session: first_in_game_run=${first_in_game_run} stable=${stable_runs}")
+
+# Concatenate the judged runs' frame hashes and hash the result, so two
+# scenarios can be compared without trusting any single run.
+function(session_judged_digest out report)
+  math(EXPR last_judged "${SESSION_FIRST_RUN} + ${SESSION_JUDGED_RUNS} - 1")
+  set(text "")
+  foreach(run RANGE ${SESSION_FIRST_RUN} ${last_judged})
+    math(EXPR index "${run} - 1")
+    string(JSON sha GET "${report}" deterministic samples ${index} frame_sha256)
+    string(APPEND text "${sha}")
+  endforeach()
+  string(SHA256 digest "${text}")
+  set(${out} "${digest}" PARENT_SCOPE)
+endfunction()
+session_judged_digest(play_digest "${play_report}")
+
+# Movement control: Start and A, no Right. It must reach IN_GAME, and its
+# judged frames must differ from the play run so the check tells movement with
+# Right apart from movement without it.
+session_run(noright_report no-right 11 --press-run 5 --a-run 8)
+session_evaluate_report(noright_verdict "${noright_report}" "${expected_rom_sha}" "${blocks_total_expected}")
+if(NOT noright_verdict STREQUAL "PASS")
+  session_fail("movement-control: ${noright_verdict}")
+endif()
+session_judged_digest(noright_digest "${noright_report}")
+if("${play_digest}" STREQUAL "${noright_digest}")
+  session_fail("movement-not-observed")
+endif()
+message(STATUS "libretro-session: movement_control=distinct judged_digest=${noright_digest}")
+
+# Refused audio status: the same play schedule, but the consumer refuses the
+# buffer-status callback. The report must say unavailable with null values, so
+# an unmeasured run is never reported as a zero underrun.
+session_run(refused_report audio-refused 11 --press-run 5 --a-run 8 --right-run 10 --audio-status refuse)
+session_evaluate_report(refused_verdict "${refused_report}" "${expected_rom_sha}" "${blocks_total_expected}")
+if(NOT refused_verdict STREQUAL "PASS")
+  session_fail("audio-refused: ${refused_verdict}")
+endif()
+session_read(refused_audio_status "${refused_report}" telemetry audio_status)
+if(NOT refused_audio_status STREQUAL "unavailable")
+  session_fail("audio-status-inconsistent: refused run reports '${refused_audio_status}'")
+endif()
+session_read(play_audio_status "${play_report}" telemetry audio_status)
+if(NOT play_audio_status STREQUAL "available")
+  session_fail("audio-status-inconsistent: play run reports '${play_audio_status}'")
+endif()
+message(STATUS "libretro-session: telemetry_audio_status=${play_audio_status}")
 list(REMOVE_ITEM checks_remaining session)
 set(stage replay)
 
 # --- replay in a fresh process ---------------------------------------------
 # The deterministic object must not depend on the host clock; the wall-clock
-# observation section is expected to differ and is not compared.
-session_read(first_deterministic "${pass_report}" deterministic)
-session_run(replay_report pass 11)
+# observation section is expected to differ and is not compared. The replay
+# uses the same scripted-play schedule as the first run.
+session_read(first_deterministic "${play_report}" deterministic)
+session_run(replay_report play 11 --press-run 5 --a-run 8 --right-run 10)
 session_read(replay_deterministic "${replay_report}" deterministic)
 if(NOT "${replay_deterministic}" STREQUAL "${first_deterministic}")
   session_fail("replay-deterministic-differs")
@@ -561,10 +613,17 @@ endfunction()
 
 set(session_negative_lines "")
 
-# Stalled: START is never pressed, so the guest stays in MENU.
+# Stalled: START is never pressed, so the guest stays in MENU. Its judged
+# frames are the silent control and must differ from the play run.
 session_run(stalled_report stalled 11 --press-run 0)
 session_evaluate_report(stalled_verdict "${stalled_report}" "${expected_rom_sha}" "${blocks_total_expected}")
 session_negative(stalled "${stalled_verdict}" "no-transition-observed")
+session_judged_digest(stalled_digest "${stalled_report}")
+if("${play_digest}" STREQUAL "${stalled_digest}")
+  session_fail("silent-not-distinguished")
+endif()
+set(silent_control "no-transition-observed")
+message(STATUS "libretro-session: silent_control=no-transition-observed judged_digest=${stalled_digest}")
 
 # Early press: START at run 4 (held runs 4 to 6) lands before the menu loop
 # polls START as a fresh edge, so the guest stays in MENU. Recorded probe: no
@@ -637,14 +696,19 @@ set(stage receipt)
 set(receipt_dir "${BIN}/session")
 set(receipt_file "${receipt_dir}/libretro-session-receipt.txt")
 file(MAKE_DIRECTORY "${receipt_dir}")
-set(receipt "ceiling=Libretro callback boundary, patched Arkanoid fixture, one host, BIOS-none: guest reached IN_GAME by the Phase 40 classifier; ratio recorded never thresholded; no playability, audible-output or frontend-qualification claim\n")
+set(receipt "ceiling=Libretro callback-boundary characterization, patched Arkanoid fixture, one host, BIOS-none: guest reached IN_GAME by the Phase 40 classifier; the script presses Start at run 5 for three runs, A at run 8 and Right at run 10 for two runs each; it exercises the menu-to-game transition, one action press and one directional press; it does not exercise level completion, scoring, audio content, long play, a frontend's pacing or presentation, or any other title; ratio and duty recorded never thresholded; no playability, audible-output or frontend-qualification claim\n")
 string(APPEND receipt "image_sha256=${actual_rom_sha}\npatch_sha256=${actual_patch_sha}\n")
 string(APPEND receipt "profile=${report_profile}\n")
 string(APPEND receipt "toolchain_host=${toolchain_host}\n")
 cmake_host_system_information(RESULT host_platform QUERY OS_PLATFORM)
 string(APPEND receipt "host=${CMAKE_HOST_SYSTEM_NAME}/${host_platform}\n")
 string(APPEND receipt "module=${module_name}\n")
+string(APPEND receipt "schedule=start:5:3,a:8:2,right:10:2\n")
+string(APPEND receipt "play=${play_status}\n")
 string(APPEND receipt "first_in_game_run=${first_in_game_run}\nstable=${stable_runs}\n")
+string(APPEND receipt "movement_control=distinct\n")
+string(APPEND receipt "silent_control=${silent_control}\n")
+string(APPEND receipt "telemetry_audio_status=${play_audio_status}\n")
 string(APPEND receipt "deterministic_sha256=${deterministic_sha}\n")
 string(APPEND receipt "${session_negative_lines}")
 string(APPEND receipt "observation_ratio_ppm=${ratio_ppm}\nobservation_core_duty_permille=${core_duty_permille}\n")

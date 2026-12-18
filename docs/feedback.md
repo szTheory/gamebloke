@@ -138,6 +138,50 @@ A class holds only within the logged window: "no change in the window" is not
 "never". Audio tearing is not measured. The report makes no real-time or
 presentation claim: it counts guest frames, not what reached your screen.
 
+## Core telemetry
+
+The core writes one telemetry line every 300 completed `retro_run` calls while
+the session is open and one session line when you Close Content or when the
+core reports a named stop. It is always on
+at Info and has no core option. A session shorter than 300 completed
+`retro_run` calls writes only the session line. A core log level above Info
+hides the lines.
+
+Each record is one line that starts with `Gamebloke telemetry` and carries
+`key=value` fields in this fixed order: `schema`, `kind`, `window_frames` or
+`session_frames`, `window_wall_ns` or `session_wall_ns`, `run_mean_ns`,
+`fps_milli`, `audio_sink`, `audio_offered`, `audio_accepted`,
+`audio_shortfall`, `audio_dropped`, `audio_status`, `audio_underrun_likely`,
+`audio_occupancy_min`.
+
+| field | meaning |
+|-------|---------|
+| `schema` | format version, `1` |
+| `kind` | `window` for the 300-frame record, `session` for the closing record |
+| `window_frames`, `session_frames` | completed `retro_run` calls the record covers |
+| `window_wall_ns`, `session_wall_ns` | host wall span since the previous window boundary, or since load (or the last reset or unserialize) for the session |
+| `run_mean_ns` | mean wall span per frame: `window_wall_ns / window_frames` or `session_wall_ns / session_frames` |
+| `fps_milli` | guest frames per second in thousandths: `frames * 1000000 / max(1, wall_ns / 1000000)` |
+| `audio_sink` | `batch`, `single` or `none`: the frontend callback the core offered audio to |
+| `audio_offered`, `audio_accepted` | audio frames offered to the frontend and frames it consumed |
+| `audio_shortfall` | `audio_offered - audio_accepted`; cumulative frames offered but not consumed, not the current queue backlog, and never an underrun |
+| `audio_dropped` | audio frames the core dropped because its queue was full |
+| `audio_status` | `available`, `inactive` or `unavailable`; see below |
+| `audio_underrun_likely` | callbacks with `underrun_likely=true`, or `null` |
+| `audio_occupancy_min` | lowest active buffer occupancy percentage, or `null` |
+
+`audio_status=available` means the frontend offered
+`RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK` and called it with an
+active buffer, so the two audio status values are measurements.
+`audio_status=inactive` means the callback was registered but the buffer was
+never active, and `audio_status=unavailable` means the frontend never offered
+it. Both of those print `null` for the underrun and occupancy values: an
+unavailable callback is not a zero underrun count.
+
+The wall span is measured once per window boundary, not per frame, and includes
+any time the frontend spent between calls. The lines are log-only: the core
+never paints telemetry on screen.
+
 ## Residual risk
 
 Redaction recognizes the shapes above, not intent. A log you choose can still

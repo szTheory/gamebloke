@@ -38,22 +38,35 @@ set(SESSION_CYCLES_PER_FRAME 280896)
 set(SESSION_AUDIO_CYCLES_PER_FRAME 512)
 
 # Check TYPE:dotted.path specs against a report. NUMBER specs must also be
-# unsigned decimal text so later math() calls cannot misread them. The out
-# variable receives PASS or "FAIL report-malformed:PATH".
+# unsigned decimal text so later math() calls cannot misread them.
+# NULLABLE_NUMBER accepts a JSON NUMBER of unsigned decimal text or NULL. The
+# out variable receives PASS or "FAIL report-malformed:PATH".
 function(session_check_fields out json)
   foreach(spec IN LISTS ARGN)
-    if(NOT spec MATCHES "^([A-Z]+):(.+)$")
+    if(NOT spec MATCHES "^([A-Z_]+):(.+)$")
       message(FATAL_ERROR "session_check_fields: bad spec '${spec}'")
     endif()
     set(wanted_type "${CMAKE_MATCH_1}")
     set(dotted "${CMAKE_MATCH_2}")
     string(REPLACE "." ";" path "${dotted}")
     string(JSON actual_type ERROR_VARIABLE type_error TYPE "${json}" ${path})
-    if(NOT type_error STREQUAL "NOTFOUND" OR NOT actual_type STREQUAL wanted_type)
+    if(NOT type_error STREQUAL "NOTFOUND")
       set(${out} "FAIL report-malformed:${dotted}" PARENT_SCOPE)
       return()
     endif()
-    if(wanted_type STREQUAL "NUMBER")
+    if(wanted_type STREQUAL "NULLABLE_NUMBER")
+      if(actual_type STREQUAL "NULL")
+        continue()
+      endif()
+      if(NOT actual_type STREQUAL "NUMBER")
+        set(${out} "FAIL report-malformed:${dotted}" PARENT_SCOPE)
+        return()
+      endif()
+    elseif(NOT actual_type STREQUAL wanted_type)
+      set(${out} "FAIL report-malformed:${dotted}" PARENT_SCOPE)
+      return()
+    endif()
+    if(wanted_type STREQUAL "NUMBER" OR wanted_type STREQUAL "NULLABLE_NUMBER")
       string(JSON value ERROR_VARIABLE value_error GET "${json}" ${path})
       if(NOT value_error STREQUAL "NOTFOUND" OR NOT value MATCHES "^[0-9]+$")
         set(${out} "FAIL report-malformed:${dotted}" PARENT_SCOPE)
@@ -82,6 +95,8 @@ function(session_evaluate_report out report_json expected_image_sha expected_blo
     STRING:profile.machine STRING:profile.boot STRING:profile.bios
     NUMBER:schedule.runs NUMBER:schedule.press_run NUMBER:schedule.hold_runs
     NUMBER:schedule.mask STRING:schedule.sink_accept NUMBER:schedule.throttle_k
+    NUMBER:schedule.a_run NUMBER:schedule.right_run NUMBER:schedule.action_hold_runs
+    STRING:schedule.audio_status
     NUMBER:deterministic.frames_delivered NUMBER:deterministic.video_null_callbacks
     NUMBER:deterministic.video_hash_duplicates NUMBER:deterministic.guest_cycles_derived
     NUMBER:deterministic.memory.system_ram_before_load
@@ -93,6 +108,11 @@ function(session_evaluate_report out report_json expected_image_sha expected_blo
     BOOLEAN:deterministic.audio.overrun_warning_seen
     NUMBER:deterministic.audio.single_sample_calls
     ARRAY:deterministic.samples
+    NUMBER:telemetry.window_lines NUMBER:telemetry.session_lines
+    NUMBER:telemetry.session_frames NUMBER:telemetry.session_wall_ns
+    STRING:telemetry.audio_status
+    NULLABLE_NUMBER:telemetry.audio_underrun_likely
+    NULLABLE_NUMBER:telemetry.audio_occupancy_min
     NUMBER:observation.wall_ns NUMBER:observation.core_run_ns
     NUMBER:observation.core_duty_permille NUMBER:observation.ratio_ppm)
   if(NOT shape STREQUAL "PASS")
@@ -158,6 +178,26 @@ function(session_evaluate_report out report_json expected_image_sha expected_blo
     set(${out} "FAIL schedule-mismatch" PARENT_SCOPE)
     return()
   endif()
+  # A play input must fall inside the judged run window; otherwise the oracle
+  # never observes it. A zero run index means the input is not scheduled.
+  string(JSON a_run GET "${report_json}" schedule a_run)
+  string(JSON right_run GET "${report_json}" schedule right_run)
+  math(EXPR last_judged_run "${SESSION_FIRST_RUN} + ${SESSION_JUDGED_RUNS} - 1")
+  set(bad_play_run "")
+  if(NOT a_run EQUAL 0 AND
+     (a_run LESS SESSION_FIRST_RUN OR a_run GREATER last_judged_run))
+    set(bad_play_run "${a_run}")
+  endif()
+  if(NOT right_run EQUAL 0 AND
+     (right_run LESS SESSION_FIRST_RUN OR right_run GREATER last_judged_run))
+    if(bad_play_run STREQUAL "" OR right_run LESS bad_play_run)
+      set(bad_play_run "${right_run}")
+    endif()
+  endif()
+  if(NOT bad_play_run STREQUAL "")
+    set(${out} "FAIL play-input-outside-judged-window:${bad_play_run}" PARENT_SCOPE)
+    return()
+  endif()
 
   # --- stage 2b: duty, frames, audio ------------------------------------------
   string(JSON duty GET "${report_json}" observation core_duty_permille)
@@ -221,6 +261,71 @@ function(session_evaluate_report out report_json expected_image_sha expected_blo
     return()
   endif()
   # video_hash_duplicates is type-checked in stage 1 and never judged.
+
+  # --- stage 2c: telemetry and audio status ----------------------------------
+  # The core writes one session line on unload and one window line per 300
+  # guest frames. The report must carry exactly the session line and the window
+  # count implied by the run count. A null underrun or occupancy means the
+  # consumer refused the callback; it is never a measured zero.
+  string(JSON window_lines GET "${report_json}" telemetry window_lines)
+  string(JSON session_lines GET "${report_json}" telemetry session_lines)
+  string(JSON session_frames GET "${report_json}" telemetry session_frames)
+  string(JSON session_wall_ns GET "${report_json}" telemetry session_wall_ns)
+  if(NOT session_lines EQUAL 1)
+    set(${out} "FAIL telemetry-session-count" PARENT_SCOPE)
+    return()
+  endif()
+  # The session line covers exactly the completed retro_run calls, so on the
+  # passing path session_frames equals the run count. A short line means the
+  # core stopped counting before the schedule ended.
+  if(NOT session_frames EQUAL runs)
+    set(${out} "FAIL telemetry-session-frames" PARENT_SCOPE)
+    return()
+  endif()
+  if(session_wall_ns LESS 1)
+    set(${out} "FAIL telemetry-session-wall" PARENT_SCOPE)
+    return()
+  endif()
+  math(EXPR expected_window_lines "${runs} / 300")
+  if(NOT window_lines EQUAL expected_window_lines)
+    set(${out} "FAIL telemetry-window-count" PARENT_SCOPE)
+    return()
+  endif()
+  string(JSON schedule_audio GET "${report_json}" schedule audio_status)
+  string(JSON telemetry_audio GET "${report_json}" telemetry audio_status)
+  # Reject an unknown enum before the consistency rules, so a value outside the
+  # schema cannot skip every audio-status rule.
+  if(NOT schedule_audio STREQUAL "accept" AND NOT schedule_audio STREQUAL "refuse")
+    set(${out} "FAIL report-malformed:schedule.audio_status" PARENT_SCOPE)
+    return()
+  endif()
+  if(NOT telemetry_audio STREQUAL "available" AND
+     NOT telemetry_audio STREQUAL "inactive" AND
+     NOT telemetry_audio STREQUAL "unavailable")
+    set(${out} "FAIL report-malformed:telemetry.audio_status" PARENT_SCOPE)
+    return()
+  endif()
+  string(JSON underrun_type TYPE "${report_json}" telemetry audio_underrun_likely)
+  string(JSON occupancy_type TYPE "${report_json}" telemetry audio_occupancy_min)
+  if(telemetry_audio STREQUAL "unavailable" OR telemetry_audio STREQUAL "inactive")
+    if(NOT underrun_type STREQUAL "NULL" OR NOT occupancy_type STREQUAL "NULL")
+      set(${out} "FAIL audio-status-inconsistent" PARENT_SCOPE)
+      return()
+    endif()
+  endif()
+  if(schedule_audio STREQUAL "refuse")
+    if(NOT telemetry_audio STREQUAL "unavailable" OR
+       NOT underrun_type STREQUAL "NULL" OR NOT occupancy_type STREQUAL "NULL")
+      set(${out} "FAIL audio-status-inconsistent" PARENT_SCOPE)
+      return()
+    endif()
+  elseif(schedule_audio STREQUAL "accept")
+    if(NOT telemetry_audio STREQUAL "available" OR
+       underrun_type STREQUAL "NULL" OR occupancy_type STREQUAL "NULL")
+      set(${out} "FAIL audio-status-inconsistent" PARENT_SCOPE)
+      return()
+    endif()
+  endif()
 
   # --- stage 3: transition (run-index judge) ----------------------------------
   if(runs LESS SESSION_MIN_RUNS)

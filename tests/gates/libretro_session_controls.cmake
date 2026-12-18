@@ -65,6 +65,7 @@ function(ctl_report out states press_run)
   string(LENGTH "${states}" runs)
   string(SHA256 image_sha "synthetic-image")
   ctl_audio(cycles produced "${runs}")
+  math(EXPR window_lines "${runs} / 300")
   set(samples "")
   math(EXPR last "${runs} - 1")
   foreach(index RANGE ${last})
@@ -98,7 +99,7 @@ function(ctl_report out states press_run)
     "\"build\":{\"core_version\":\"synthetic\",\"module\":\"synthetic\"},"
     "\"fixture\":{\"image_sha256\":\"${image_sha}\",\"bytes\":1},"
     "\"profile\":{\"machine\":\"agb\",\"boot\":\"direct-start\",\"bios\":\"none\"},"
-    "\"schedule\":{\"runs\":${runs},\"press_run\":${press_run},\"hold_runs\":3,\"mask\":8,\"sink_accept\":\"all\",\"throttle_k\":0},"
+    "\"schedule\":{\"runs\":${runs},\"press_run\":${press_run},\"hold_runs\":3,\"mask\":8,\"sink_accept\":\"all\",\"throttle_k\":0,\"a_run\":8,\"right_run\":10,\"action_hold_runs\":2,\"audio_status\":\"accept\"},"
     "\"deterministic\":{\"frames_delivered\":${runs},\"video_null_callbacks\":0,"
     "\"video_hash_duplicates\":0,\"guest_cycles_derived\":${cycles},"
     "\"memory\":{\"system_ram_before_load\":0,\"system_ram_size\":1,\"save_ram_size\":1},"
@@ -106,6 +107,9 @@ function(ctl_report out states press_run)
     "\"produced_derived\":${produced},\"produced_is_derived\":true,\"overrun_runs\":0,"
     "\"underrun_runs\":0,\"overrun_warning_seen\":false,\"single_sample_calls\":0},"
     "\"samples\":[${samples}]},"
+    "\"telemetry\":{\"window_lines\":${window_lines},\"session_lines\":1,"
+    "\"session_frames\":${runs},\"session_wall_ns\":1000,\"audio_status\":\"available\","
+    "\"audio_underrun_likely\":1,\"audio_occupancy_min\":10},"
     "\"observation\":{\"wall_ns\":1000,\"core_run_ns\":1000,\"core_duty_permille\":1000,\"ratio_ppm\":100000}}")
   set(${out} "${report}" PARENT_SCOPE)
 endfunction()
@@ -203,6 +207,67 @@ expect_fail(profile-mismatch "${r}" "profile-mismatch")
 ctl_set(rep "${base}" 4 schedule mask)
 ctl_judge(r "${rep}")
 expect_fail(schedule-mismatch "${r}" "schedule-mismatch")
+
+# --- play schedule cases -----------------------------------------------------
+ctl_set(rep "${base}" 3 schedule a_run)
+ctl_judge(r "${rep}")
+expect_fail(play-a-run-before-window "${r}" "play-input-outside-judged-window:3")
+
+ctl_set(rep "${base}" 12 schedule right_run)
+ctl_judge(r "${rep}")
+expect_fail(play-right-run-after-window "${r}" "play-input-outside-judged-window:12")
+
+ctl_set(rep "${base}" 0 schedule a_run)
+ctl_judge(r "${rep}")
+expect_pass(play-a-run-absent "${r}")
+
+# --- telemetry and audio-status cases ---------------------------------------
+ctl_set(rep "${base}" 0 telemetry session_lines)
+ctl_judge(r "${rep}")
+expect_fail(telemetry-session-count "${r}" "telemetry-session-count")
+
+ctl_set(rep "${base}" 12 telemetry session_frames)
+ctl_judge(r "${rep}")
+expect_fail(telemetry-session-frames "${r}" "telemetry-session-frames")
+
+# The passing path covers every completed retro_run call; a zero-frame (or any
+# short) session line must be refused, not merely upper-bounded.
+ctl_set(rep "${base}" 0 telemetry session_frames)
+ctl_judge(r "${rep}")
+expect_fail(telemetry-session-frames-zero "${r}" "telemetry-session-frames")
+
+ctl_set(rep "${base}" 0 telemetry session_wall_ns)
+ctl_judge(r "${rep}")
+expect_fail(telemetry-session-wall "${r}" "telemetry-session-wall")
+
+ctl_set(rep "${base}" 1 telemetry window_lines)
+ctl_judge(r "${rep}")
+expect_fail(telemetry-window-count "${r}" "telemetry-window-count")
+
+ctl_set(rep "${base}" "\"unavailable\"" telemetry audio_status)
+ctl_judge(r "${rep}")
+expect_fail(audio-status-unavailable-with-numbers "${r}" "audio-status-inconsistent")
+
+ctl_set(rep "${base}" null telemetry audio_underrun_likely)
+ctl_judge(r "${rep}")
+expect_fail(audio-status-accept-null-underrun "${r}" "audio-status-inconsistent")
+
+ctl_set(rep "${base}" "\"refuse\"" schedule audio_status)
+ctl_set(rep "${rep}" "\"unavailable\"" telemetry audio_status)
+ctl_judge(r "${rep}")
+expect_fail(audio-status-refuse-with-numbers "${r}" "audio-status-inconsistent")
+
+# An unknown enum must be refused before any consistency rule, so a bogus value
+# cannot skip every audio-status check.
+ctl_set(rep "${base}" "\"bogus\"" schedule audio_status)
+ctl_judge(r "${rep}")
+expect_fail(audio-status-unknown-schedule "${r}"
+  "report-malformed:schedule.audio_status")
+
+ctl_set(rep "${base}" "\"bogus\"" telemetry audio_status)
+ctl_judge(r "${rep}")
+expect_fail(audio-status-unknown-telemetry "${r}"
+  "report-malformed:telemetry.audio_status")
 
 # --- duty cases --------------------------------------------------------------
 ctl_set(rep "${base}" 499 observation core_duty_permille)

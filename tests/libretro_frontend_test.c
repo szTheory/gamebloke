@@ -111,6 +111,25 @@ typedef struct frontend_state {
     unsigned message_notices;
     char captured_message[128];
     unsigned captured_message_frames;
+    unsigned telemetry_window_lines;
+    unsigned telemetry_session_lines;
+    uint64_t telemetry_window_frames;
+    uint64_t telemetry_session_frames;
+    uint64_t telemetry_window_wall_ns;
+    uint64_t telemetry_session_wall_ns;
+    uint64_t telemetry_run_mean_ns;
+    uint64_t telemetry_fps_milli;
+    char telemetry_audio_sink[16];
+    char telemetry_audio_status[16];
+    uint64_t telemetry_audio_offered;
+    uint64_t telemetry_audio_accepted;
+    uint64_t telemetry_audio_shortfall;
+    uint64_t telemetry_audio_dropped;
+    bool telemetry_underrun_null;
+    uint64_t telemetry_audio_underrun;
+    bool telemetry_occupancy_null;
+    uint64_t telemetry_audio_occupancy_min;
+    bool telemetry_truncated;
 } frontend_state;
 
 typedef enum can_dupe_reply {
@@ -149,7 +168,104 @@ static char captured_stop_line[512];
 static bool captured_stop_line_valid;
 static char captured_time_operation_line[512];
 static unsigned audio_load_notices;
+typedef enum audio_status_reply {
+    AUDIO_STATUS_REFUSE,
+    AUDIO_STATUS_ACCEPT
+} audio_status_reply;
+
 static can_dupe_reply can_dupe_answer = CAN_DUPE_UNAVAILABLE;
+static audio_status_reply audio_status_answer = AUDIO_STATUS_REFUSE;
+static retro_audio_buffer_status_callback_t frontend_audio_status_callback;
+
+static bool telemetry_value(const char *line, const char *key, uint64_t *out)
+{
+    char needle[48];
+    const char *found;
+    char *end = NULL;
+    unsigned long long value;
+
+    (void)snprintf(needle, sizeof(needle), " %s=", key);
+    found = strstr(line, needle);
+    if (found == NULL) return false;
+    found += strlen(needle);
+    errno = 0;
+    value = strtoull(found, &end, 10);
+    if (end == found || errno != 0) return false;
+    *out = (uint64_t)value;
+    return true;
+}
+
+static bool telemetry_word(const char *line, const char *key, char *out,
+                           size_t capacity)
+{
+    char needle[48];
+    const char *found;
+    size_t length = 0u;
+
+    if (capacity == 0u) return false;
+    (void)snprintf(needle, sizeof(needle), " %s=", key);
+    found = strstr(line, needle);
+    if (found == NULL) return false;
+    found += strlen(needle);
+    while (found[length] != '\0' && found[length] != '\n' &&
+           found[length] != ' ' && length + 1u < capacity) {
+        out[length] = found[length];
+        ++length;
+    }
+    out[length] = '\0';
+    return length != 0u;
+}
+
+/* The line must end with the named key's value (decimal digits or the literal
+ * null) before the newline, so a truncated record that lost its tail fails. */
+static bool telemetry_ends_with_value(const char *line, const char *key)
+{
+    char needle[48];
+    const char *found;
+    size_t index;
+
+    (void)snprintf(needle, sizeof(needle), " %s=", key);
+    found = strstr(line, needle);
+    if (found == NULL) return false;
+    found += strlen(needle);
+    if (strncmp(found, "null\n", 5u) == 0) return true;
+    for (index = 0u; found[index] != '\0'; ++index) {
+        if (found[index] == '\n') return index != 0u;
+        if (found[index] < '0' || found[index] > '9') return false;
+    }
+    return false;
+}
+
+static void telemetry_parse_audio(const char *message)
+{
+    char text[24];
+
+    frontend.telemetry_audio_sink[0] = '\0';
+    frontend.telemetry_audio_status[0] = '\0';
+    (void)telemetry_word(message, "audio_sink", frontend.telemetry_audio_sink,
+                         sizeof(frontend.telemetry_audio_sink));
+    (void)telemetry_word(message, "audio_status",
+                         frontend.telemetry_audio_status,
+                         sizeof(frontend.telemetry_audio_status));
+    (void)telemetry_value(message, "audio_offered",
+                          &frontend.telemetry_audio_offered);
+    (void)telemetry_value(message, "audio_accepted",
+                          &frontend.telemetry_audio_accepted);
+    (void)telemetry_value(message, "audio_shortfall",
+                          &frontend.telemetry_audio_shortfall);
+    (void)telemetry_value(message, "audio_dropped",
+                          &frontend.telemetry_audio_dropped);
+    if (telemetry_word(message, "audio_underrun_likely", text, sizeof(text))) {
+        frontend.telemetry_underrun_null = strcmp(text, "null") == 0;
+        frontend.telemetry_audio_underrun =
+            frontend.telemetry_underrun_null ? 0u : strtoull(text, NULL, 10);
+    }
+    if (telemetry_word(message, "audio_occupancy_min", text, sizeof(text))) {
+        frontend.telemetry_occupancy_null = strcmp(text, "null") == 0;
+        frontend.telemetry_audio_occupancy_min =
+            frontend.telemetry_occupancy_null ? 0u : strtoull(text, NULL, 10);
+    }
+}
 
 static void test_log(enum retro_log_level level, const char *format, ...)
 {
@@ -158,6 +274,37 @@ static void test_log(enum retro_log_level level, const char *format, ...)
     va_start(arguments, format);
     (void)vsnprintf(message, sizeof(message), format, arguments);
     va_end(arguments);
+    if (strncmp(message, "Gamebloke telemetry", 19) == 0) {
+        if (strlen(message) >= 511u) frontend.telemetry_truncated = true;
+        telemetry_parse_audio(message);
+        if (strstr(message, "kind=window") != NULL) {
+            ++frontend.telemetry_window_lines;
+            if (!telemetry_value(message, "window_frames",
+                                 &frontend.telemetry_window_frames) ||
+                !telemetry_value(message, "window_wall_ns",
+                                 &frontend.telemetry_window_wall_ns) ||
+                !telemetry_value(message, "run_mean_ns",
+                                 &frontend.telemetry_run_mean_ns) ||
+                !telemetry_value(message, "fps_milli",
+                                 &frontend.telemetry_fps_milli) ||
+                !telemetry_ends_with_value(message, "audio_occupancy_min")) {
+                frontend.telemetry_truncated = true;
+            }
+        } else if (strstr(message, "kind=session") != NULL) {
+            ++frontend.telemetry_session_lines;
+            if (!telemetry_value(message, "session_frames",
+                                 &frontend.telemetry_session_frames) ||
+                !telemetry_value(message, "session_wall_ns",
+                                 &frontend.telemetry_session_wall_ns) ||
+                !telemetry_value(message, "run_mean_ns",
+                                 &frontend.telemetry_run_mean_ns) ||
+                !telemetry_value(message, "fps_milli",
+                                 &frontend.telemetry_fps_milli) ||
+                !telemetry_ends_with_value(message, "audio_occupancy_min")) {
+                frontend.telemetry_truncated = true;
+            }
+        }
+    }
     if (strncmp(message, "Gamebloke progress:", 19) == 0) {
         ++frontend.progress_lines;
         if (strstr(message, "class=null reason=no-start scope=within-bound"
@@ -397,6 +544,13 @@ static bool test_environment(unsigned command, void *data)
                        sizeof(frontend.captured_message), "%s", message->msg);
         frontend.captured_message_frames = message->frames;
         ++frontend.message_notices;
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK) {
+        struct retro_audio_buffer_status_callback *status = data;
+        if (status == NULL || audio_status_answer == AUDIO_STATUS_REFUSE)
+            return false;
+        frontend_audio_status_callback = status->callback;
         return true;
     }
     if (command == RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME) return true;
@@ -2097,6 +2251,204 @@ done:
     return okay;
 }
 
+static bool telemetry_fail(const char *reason)
+{
+    fprintf(stderr, "libretro-test: telemetry mode failed: %s\n", reason);
+    return false;
+}
+
+static void telemetry_status_reset(void)
+{
+    frontend.telemetry_window_lines = 0u;
+    frontend.telemetry_session_lines = 0u;
+    frontend.telemetry_truncated = false;
+    frontend.telemetry_audio_sink[0] = '\0';
+    frontend.telemetry_audio_status[0] = '\0';
+    frontend.telemetry_audio_offered = 0u;
+    frontend.telemetry_audio_accepted = 0u;
+    frontend.telemetry_audio_shortfall = 0u;
+    frontend.telemetry_audio_dropped = 0u;
+    frontend.telemetry_underrun_null = true;
+    frontend.telemetry_audio_underrun = 0u;
+    frontend.telemetry_occupancy_null = true;
+    frontend.telemetry_audio_occupancy_min = 0u;
+}
+
+static void telemetry_status_invoke(bool active, unsigned occupancy,
+                                    bool underrun_likely)
+{
+    if (frontend_audio_status_callback != NULL) {
+        frontend_audio_status_callback(active, occupancy, underrun_likely);
+    }
+}
+
+/* A frontend may keep calling retro_run after a named stop. The core must stop
+ * counting and must not emit a window line for those duplicate-frame runs: the
+ * session line already closed the session. The undefined-space encoding stops
+ * the no-BIOS guest on its first run. */
+static bool run_post_stop_telemetry(core_api *api,
+                                    const struct retro_game_info *game)
+{
+    uint8_t *stopped_content;
+    struct retro_game_info stopped_game;
+    unsigned frame;
+
+    if (game == NULL || game->data == NULL || game->size < 4u) {
+        return telemetry_fail("post-stop control has no source content");
+    }
+    stopped_content = malloc(game->size);
+    if (stopped_content == NULL) {
+        return telemetry_fail("post-stop control allocation failed");
+    }
+    memcpy(stopped_content, game->data, game->size);
+    stopped_content[0] = UINT8_C(0xF0);
+    stopped_content[1] = UINT8_C(0x00);
+    stopped_content[2] = UINT8_C(0xF0);
+    stopped_content[3] = UINT8_C(0xE7);
+    stopped_game = *game;
+    stopped_game.data = stopped_content;
+    telemetry_status_reset();
+    frontend.telemetry_session_frames = 0u;
+    if (!api->load_game(&stopped_game)) {
+        memset(stopped_content, 0, game->size);
+        free(stopped_content);
+        return telemetry_fail("post-stop load refused");
+    }
+    /* Run far past the 300-run window so an unfixed counter would emit one. */
+    for (frame = 0u; frame < 400u; ++frame) api->run();
+    api->unload_game();
+    memset(stopped_content, 0, game->size);
+    free(stopped_content);
+    if (frontend.telemetry_window_lines != 0u) {
+        return telemetry_fail("window line after a terminal stop");
+    }
+    if (frontend.telemetry_session_lines != 1u) {
+        return telemetry_fail("session line count after a terminal stop");
+    }
+    if (frontend.telemetry_session_frames != 1u) {
+        return telemetry_fail("session frames counted after a terminal stop");
+    }
+    printf("PASS libretro.telemetry.post-stop window_lines=0 session_frames=1\n");
+    return true;
+}
+
+static bool run_telemetry_mode(core_api *api,
+                               const struct retro_game_info *game,
+                               const char *mode)
+{
+    const bool cadence = strcmp(mode, "telemetry") == 0;
+    const bool available = strcmp(mode, "audio-status-available") == 0;
+    const bool inactive = strcmp(mode, "audio-status-inactive") == 0;
+    const bool unavailable = strcmp(mode, "audio-status-unavailable") == 0;
+    const bool registration = strcmp(mode, "audio-status-registration") == 0;
+    unsigned frame;
+    unsigned notices_before;
+
+    audio_test_reset();
+    audio_batch_mode = AUDIO_BATCH_FULL;
+    frontend_audio_status_callback = NULL;
+    api->set_audio_sample(NULL);
+    api->set_audio_sample_batch(test_audio_batch);
+    telemetry_status_reset();
+    notices_before = frontend.message_notices;
+    audio_status_answer =
+        (available || inactive || registration) ? AUDIO_STATUS_ACCEPT
+                                                : AUDIO_STATUS_REFUSE;
+    api->set_environment(test_environment);
+    if (registration) {
+        /* A second, refusing environment must not erase the registration. */
+        audio_status_answer = AUDIO_STATUS_REFUSE;
+        api->set_environment(test_environment);
+    }
+    if (!api->load_game(game)) return telemetry_fail("load refused");
+
+    for (frame = 1u; frame <= 300u; ++frame) {
+        if (available || registration) {
+            const bool low = frame == 7u;
+            telemetry_status_invoke(true, low ? 10u : 100u, low);
+        } else if (inactive) {
+            telemetry_status_invoke(false, 0u, false);
+        }
+        api->run();
+        if (cadence && frame < 300u && frontend.telemetry_window_lines != 0u) {
+            api->unload_game();
+            return telemetry_fail("window line before 300 runs");
+        }
+    }
+    if (cadence) {
+        if (frontend.telemetry_window_lines != 1u) {
+            api->unload_game();
+            return telemetry_fail("window line missing after 300 runs");
+        }
+        if (frontend.telemetry_window_frames != 300u ||
+            frontend.telemetry_window_wall_ns == 0u ||
+            frontend.telemetry_fps_milli == 0u ||
+            frontend.telemetry_run_mean_ns !=
+                frontend.telemetry_window_wall_ns / 300u) {
+            api->unload_game();
+            return telemetry_fail("window values disagree");
+        }
+    }
+    if (frontend.message_notices != notices_before) {
+        api->unload_game();
+        return telemetry_fail("telemetry painted a SET_MESSAGE notice");
+    }
+    api->unload_game();
+    if (frontend.telemetry_session_lines != 1u) {
+        return telemetry_fail("session line missing or repeated");
+    }
+    if (cadence) {
+        if (frontend.telemetry_session_frames != 300u ||
+            frontend.telemetry_session_wall_ns <
+                frontend.telemetry_window_wall_ns ||
+            frontend.telemetry_fps_milli == 0u ||
+            frontend.telemetry_run_mean_ns !=
+                frontend.telemetry_session_wall_ns / 300u) {
+            return telemetry_fail("session values disagree");
+        }
+    } else if (available || registration) {
+        if (strcmp(frontend.telemetry_audio_status, "available") != 0 ||
+            frontend.telemetry_underrun_null ||
+            frontend.telemetry_audio_underrun != 1u ||
+            frontend.telemetry_occupancy_null ||
+            frontend.telemetry_audio_occupancy_min != 10u) {
+            return telemetry_fail("available audio status disagrees");
+        }
+    } else if (inactive) {
+        if (strcmp(frontend.telemetry_audio_status, "inactive") != 0 ||
+            !frontend.telemetry_underrun_null ||
+            !frontend.telemetry_occupancy_null) {
+            return telemetry_fail("inactive audio status disagrees");
+        }
+    } else if (unavailable) {
+        if (strcmp(frontend.telemetry_audio_status, "unavailable") != 0 ||
+            !frontend.telemetry_underrun_null ||
+            !frontend.telemetry_occupancy_null) {
+            return telemetry_fail("unavailable audio status disagrees");
+        }
+    }
+    if (frontend.telemetry_truncated) {
+        return telemetry_fail("telemetry line truncated");
+    }
+    if (cadence) {
+        printf("PASS libretro.telemetry.cadence window_frames=%" PRIu64
+               " window_wall_ns=%" PRIu64 " session_wall_ns=%" PRIu64 "\n",
+               frontend.telemetry_window_frames,
+               frontend.telemetry_window_wall_ns,
+               frontend.telemetry_session_wall_ns);
+        if (!run_post_stop_telemetry(api, game)) return false;
+    } else {
+        printf("PASS %s audio_status=%s underrun_likely=%s occupancy_min=%s"
+               " sink=%s\n", mode, frontend.telemetry_audio_status,
+               frontend.telemetry_underrun_null
+                   ? "null" : "measured",
+               frontend.telemetry_occupancy_null
+                   ? "null" : "measured",
+               frontend.telemetry_audio_sink);
+    }
+    return true;
+}
+
 static int run_tracer(const char *module_path, const char *content_path,
                       const char *mode)
 {
@@ -2183,6 +2535,14 @@ static int run_tracer(const char *module_path, const char *content_path,
     game.data = content;
     game.size = content_size;
     api.init();
+    if (strcmp(mode, "telemetry") == 0 ||
+        strncmp(mode, "audio-status-", 13u) == 0) {
+        const bool okay = run_telemetry_mode(&api, &game, mode);
+        api.deinit();
+        free(content);
+        (void)dlclose(library);
+        return okay ? 0 : 1;
+    }
     if (strncmp(mode, "checkpoint-", 11u) == 0) {
         const bool refusals = strcmp(mode, "checkpoint-refusals") == 0;
         const bool okay = exercise_checkpoint_callbacks(&api, &game, refusals) &&
@@ -2669,10 +3029,15 @@ int main(int argc, char **argv)
          strcmp(argv[1], "negative-input") == 0 ||
          strcmp(argv[1], "negative-color") == 0 ||
          strcmp(argv[1], "checkpoint-contract") == 0 ||
-         strcmp(argv[1], "checkpoint-refusals") == 0)) {
+         strcmp(argv[1], "checkpoint-refusals") == 0 ||
+         strcmp(argv[1], "telemetry") == 0 ||
+         strcmp(argv[1], "audio-status-available") == 0 ||
+         strcmp(argv[1], "audio-status-inactive") == 0 ||
+         strcmp(argv[1], "audio-status-unavailable") == 0 ||
+         strcmp(argv[1], "audio-status-registration") == 0)) {
         return run_tracer(argv[2], argv[3], argv[1]);
     }
-    fprintf(stderr, "usage: %s identity MODULE EXPECTED_VERSION | checkpoint-build {accept|refuse} SOURCE_MODULE RECEIVING_MODULE CONTENT.gba | {tracer|live|audio|duplicate|stop-record|stop-message|negative-input|negative-color|checkpoint-contract|checkpoint-refusals} MODULE CONTENT.gba\n",
+    fprintf(stderr, "usage: %s identity MODULE EXPECTED_VERSION | checkpoint-build {accept|refuse} SOURCE_MODULE RECEIVING_MODULE CONTENT.gba | {tracer|live|audio|duplicate|stop-record|stop-message|negative-input|negative-color|checkpoint-contract|checkpoint-refusals|telemetry|audio-status-available|audio-status-inactive|audio-status-unavailable|audio-status-registration} MODULE CONTENT.gba\n",
             argv[0]);
     return 2;
 }

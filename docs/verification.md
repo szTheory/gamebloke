@@ -856,6 +856,83 @@ These leaves are a characterization of this window, not a promotion decision and
 not a speed threshold. The profile claim ceiling above still applies; raw
 captures stay in ignored `private/`.
 
+## x86_64 profile capture (Phase 69)
+
+### x86_64 profile method
+
+The x86_64 profile is produced by `tests/gates/phase69_profile.py` on a
+GitHub-hosted ubuntu-26.04 x86_64 runner. It is a dated characterization of the
+Phase 69 scripted-play workload beside the arm64 record; arm64 and x86_64
+numbers are never pooled.
+
+- Host: the ubuntu-26.04 x86_64 GitHub-hosted runner. The receipt records the
+  runner image, the CPU model and the kernel.
+- Tool: `perf record -g` when the runner permits sampling; otherwise
+  `valgrind --tool=callgrind` with `callgrind_annotate --inclusive=no`. The
+  receipt names the tool that actually ran and, for a fallback, the reason
+  (`perf-failed`, `perf-empty` or `perf-unavailable`). `perf` is best effort
+  because hosted runners set `perf_event_paranoid=4`; the runner's capabilities
+  are never widened.
+- Build: Release with `-O3 -DNDEBUG -g` (the `profile` preset). The receipt
+  records the build type, the release flags and the compiler version line, never
+  the compiler path.
+- Workload: the scripted-play run of the bundled MIT `rkanoid-fast-smoke`
+  fixture: 40 runs, Start at run 5 for three runs, A at run 8 and Right at run
+  10 for two runs each. The receipt records the fixture SHA-256, the frame
+  count, the schedule and the label.
+- Cost unit: a leaf's `self` is a perf row percentage in parts per million
+  (`total_self = 1,000,000`) or a callgrind instruction count (`total_self` is
+  the sum). `share_ppm = self * 1000000 // total_self` in both cases.
+- Bar: a leaf is dominant when it clears 20 percent of `total_self`. The
+  verdict is `dominant` with the first such leaf, otherwise `no-dominant-cost`.
+  `no-dominant-cost` is a passing verdict that forces a revision of the Phase 70
+  speed-step list before step 3; it is never an error.
+- The receipt is sanitized: it carries no path, home directory, private tree
+  token, ROM name or credential. Raw perf and callgrind output stays in the
+  ephemeral work directory and is never uploaded.
+
+Before merge, push a `gsd/phase-69-*` branch to trigger the workflow. After
+merge, dispatch it by hand:
+
+```sh
+gh workflow run profile.yml
+```
+
+Download the artifact and validate the receipt:
+
+```sh
+python3 -B tests/gates/phase69_profile.py validate --receipt 69-PROFILE-x86_64.json
+```
+
+The record makes no real-time, frontend, audio, hardware, Deck or speed verdict
+claim.
+
+### Dated capture (Phase 69)
+
+Dated 2026-12-18, `ubuntu-26.04` GitHub-hosted runner, x86_64, Release build
+(`-O3 -DNDEBUG -g`, `cc (Ubuntu 15.2.0-16ubuntu1) 15.2.0`), one callgrind
+capture (`valgrind-3.26.0`; `perf record` failed on the hosted runner, so the
+receipt records `fallback_reason: perf-failed`). Workload: the bundled
+`rkanoid-fast-smoke` fixture (sha256
+`b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48`), 40 runs,
+schedule `runs=40,start=5:3,a=8:2,right=10:2`, label `profile`. The sanitized
+receipt is `69-PROFILE-x86_64.json` in the Phase 69 directory and validates with
+`tests/gates/phase69_profile.py validate`.
+
+Top three self leaves (instruction counts and share of `total_self`):
+
+| leaf | self (instructions) | share |
+| --- | --- | --- |
+| `gbl_ppu_project_composed_row` | 1,612,482,911 | 19.09% |
+| `gbl_cpu_run_audio_path` | 1,365,508,968 | 16.17% |
+| `gbl_bus_quote_waitcnt` | 588,364,840 | 6.97% |
+
+Verdict: `no-dominant-cost` (no leaf clears the 20 percent bar). This is a
+passing verdict that forces a Phase 70 revision of the speed-step list; it is
+not an error. The x86_64 record is a dated characterization beside the arm64
+records, and arm64 and x86_64 numbers are never pooled. It carries no
+real-time, frontend, audio, hardware, Deck or speed verdict claim.
+
 ## Libretro session report
 
 Subject: the built `gamebloke_libretro` module, driven by the headless consumer
@@ -910,6 +987,34 @@ report (time spent inside `retro_run` over wall time), so it does not depend on
 host speed. It detects a consumer that starved the core; it says nothing about
 whether the core is fast enough. `ratio_ppm` (guest time over wall time, in
 parts per million) is recorded and never thresholded: no rule reads it.
+
+### Scripted play
+
+The primary scenario is a scripted play run of the fixture, not a Start-only
+press. The consumer holds Start at run 5 for three runs (the consumer default),
+then A at run 8 and Right at run 10 for two runs each. Every press lands inside
+the judged runs 4-11. The run reaches IN_GAME at run 5 and stays there through
+run 11, and a fresh process replays it byte-identically.
+
+Two controls tell the play run apart from other runs:
+
+- Silent control: no input at all. The guest stays in MENU and the oracle fails
+  `no-transition-observed`.
+- Movement control: Start and A but no Right. It reaches IN_GAME, and the
+  SHA-256 of its judged frame hashes (runs 4-11) differs from the play run's,
+  so the check distinguishes movement with Right from movement without it.
+
+The consumer also captures the core's `Gamebloke telemetry` lines. The report
+carries the window count, the session count, the session frame count, the
+session wall span and the audio status. When the consumer accepts the
+audio-buffer-status callback, the session line says `available` with a measured
+underrun count and occupancy minimum; a refused callback says `unavailable`
+with `null` values, never a zero underrun. The gate runs the play schedule once
+more with the callback refused and requires that honest `unavailable` report.
+
+This script exercises the menu-to-game transition, one action press and one
+directional press. It does not exercise level completion, scoring, audio
+content, long play, any other title, or a frontend's pacing or presentation.
 
 ### Controls
 
@@ -1174,6 +1279,37 @@ The session report is evidence at the Libretro consumer callback boundary. It is
 not evidence of how RetroArch paces, presents or plays audio. RetroArch
 qualification remains the separate `blocking-human` gate described in the
 RetroArch first-use guide.
+
+## Core telemetry
+
+This section is read from `adapters/libretro/gamebloke_libretro.c`.
+
+The core writes one `Gamebloke telemetry` line every 300 completed `retro_run`
+calls and one session line at Close Content or a named stop. The claim ceiling
+is the Libretro callback boundary on one host: the counts are guest frames and
+host wall spans measured at that boundary, and the line makes no presentation,
+real-time, audio-quality, frontend or hardware claim. It does not prove audible
+output, frontend pacing, or a frame rate on any other host.
+
+The method reads `CLOCK_MONOTONIC` once per window boundary, once at a restart
+(load, reset, unserialize) and once at the session close. No ordinary
+`retro_run` reads the clock; it only increments counters. The window span
+therefore includes any frontend time between calls and is not a pure
+`retro_run` timer. `run_mean_ns` and `fps_milli` are recomputed from the span
+and the frame count, and a zero span or zero frames reports zero.
+
+The audio status is one of three states. `available` means the frontend
+offered `RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK` and called it with
+an active buffer; `inactive` means it was registered but never active;
+`unavailable` means it was never offered. Only `available` reports a measured
+underrun count and occupancy minimum; the other two print `null`, because an
+unavailable callback is not a zero underrun count. Batch shortfall and
+core-side queue drops are separate counters and are never reported as
+underruns.
+
+The line does not show audible output, frontend pacing, presentation, or a
+frame rate on another host. It counts guest frames and host spans at the
+Libretro callback boundary.
 
 ## Golden Sun stop attribution
 
