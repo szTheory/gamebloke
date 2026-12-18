@@ -410,10 +410,8 @@ def choose_tool(perf_exit: Optional[int], perf_output: Any,
     if perf_exit != 0:
         return "callgrind", "perf-failed"
     try:
-        leaves = parse_perf_report(perf_report_text)
+        parse_perf_report(perf_report_text)
     except Phase69Error:
-        return "callgrind", "perf-empty"
-    if not leaves:
         return "callgrind", "perf-empty"
     return "perf", None
 
