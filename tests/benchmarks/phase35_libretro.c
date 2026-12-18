@@ -1,3 +1,8 @@
+/* The included adapter uses clock_gettime; the POSIX feature-test macro
+ * must be defined before any system header, and this wrapper includes
+ * gamebloke.h first. */
+#define _POSIX_C_SOURCE 200809L
+
 #include "gamebloke/gamebloke.h"
 #include "libretro.h"
 
