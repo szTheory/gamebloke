@@ -146,14 +146,14 @@ def parse_callgrind_annotate(text: str) -> List[Dict[str, Any]]:
         match = CALLGRIND_ROW.match(line)
         if match is None:
             continue
-        token = OBJECT_SUFFIX.sub("", match.group(3).strip())
-        if token.startswith("PROGRAM TOTALS"):
+        entry = OBJECT_SUFFIX.sub("", match.group(3).strip())
+        if entry.startswith("PROGRAM TOTALS"):
             continue
-        if ":" in token:
-            _file, _sep, function = token.partition(":")
-            symbol = function.strip() or token
+        if ":" in entry:
+            _file, _sep, function = entry.partition(":")
+            symbol = function.strip() or entry
         else:
-            symbol = token
+            symbol = entry
         count = int(match.group(1).replace(",", ""))
         if not symbol or count <= 0:
             continue
