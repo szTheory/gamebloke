@@ -364,10 +364,13 @@ def validate_receipt(receipt: Any) -> Dict[str, Any]:
     if not leaves:
         refuse("profile-empty-capture", "the receipt has no leaves")
     # The run path merges duplicate symbols before the verdict, so a validated
-    # receipt must carry one leaf per symbol. Without this, a receipt could
-    # split a dominant symbol across duplicate rows and hide the dominance.
-    symbols = [leaf["symbol"] for leaf in leaves]
-    if len(set(symbols)) != len(symbols):
+    # receipt must carry one leaf per symbol. Symbol identity is defined by
+    # normalize_symbol, so compare normalized values: formatting variants such
+    # as " gbl_cpu_run", "[.] gbl_cpu_run" and "gbl_cpu_run (in libfoo)" name
+    # the same function. Comparing raw strings would let a receipt split one
+    # dominant symbol across variant rows and hide the dominance.
+    normalized = [normalize_symbol(leaf["symbol"]) for leaf in leaves]
+    if len(set(normalized)) != len(normalized):
         refuse("receipt-dominance-mismatch", "duplicate leaf symbols")
     if len(leaves) > LEAVES_MAX:
         refuse("profile-too-many-leaves",

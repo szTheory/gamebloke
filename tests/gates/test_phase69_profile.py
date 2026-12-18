@@ -250,6 +250,34 @@ class ValidateReceiptTest(unittest.TestCase):
             receipt["dominance"]["dominant_leaf"] = None
         self.assert_refused(mutate, "receipt-dominance-mismatch")
 
+    def test_duplicate_leaf_symbol_variant_refused(self) -> None:
+        # Formatting variants name the same symbol under normalize_symbol, so a
+        # receipt cannot split one dominant function across whitespace and
+        # marker variants to hide the dominance.
+        def mutate(receipt: Dict[str, Any]) -> None:
+            receipt["dominance"]["leaves"] = [
+                {"symbol": " gbl_cpu_run", "self": 150000, "share_ppm": 150000},
+                {"symbol": "[.] gbl_cpu_run", "self": 150000, "share_ppm": 150000},
+                {"symbol": "gbl_cpu_run", "self": 150000, "share_ppm": 150000},
+                {"symbol": "memcpy", "self": 150000, "share_ppm": 150000},
+            ]
+            receipt["dominance"]["verdict"] = "no-dominant-cost"
+            receipt["dominance"]["dominant_leaf"] = None
+        self.assert_refused(mutate, "receipt-dominance-mismatch")
+
+    def test_duplicate_leaf_inline_suffix_variant_refused(self) -> None:
+        # The "(in ...)" inline suffix is also stripped by normalize_symbol.
+        def mutate(receipt: Dict[str, Any]) -> None:
+            receipt["dominance"]["leaves"] = [
+                {"symbol": "gbl_cpu_run", "self": 150000, "share_ppm": 150000},
+                {"symbol": "gbl_cpu_run (in libfoo)", "self": 150000,
+                 "share_ppm": 150000},
+                {"symbol": "memcpy", "self": 150000, "share_ppm": 150000},
+            ]
+            receipt["dominance"]["verdict"] = "no-dominant-cost"
+            receipt["dominance"]["dominant_leaf"] = None
+        self.assert_refused(mutate, "receipt-dominance-mismatch")
+
     def test_no_dominant_cost_accepted(self) -> None:
         receipt = valid_receipt()
         receipt["dominance"]["verdict"] = "no-dominant-cost"
