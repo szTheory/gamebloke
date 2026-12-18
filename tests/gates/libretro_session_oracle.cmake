@@ -82,6 +82,7 @@ function(session_evaluate_report out report_json expected_image_sha expected_blo
     STRING:profile.machine STRING:profile.boot STRING:profile.bios
     NUMBER:schedule.runs NUMBER:schedule.press_run NUMBER:schedule.hold_runs
     NUMBER:schedule.mask STRING:schedule.sink_accept NUMBER:schedule.throttle_k
+    NUMBER:schedule.a_run NUMBER:schedule.right_run NUMBER:schedule.action_hold_runs
     NUMBER:deterministic.frames_delivered NUMBER:deterministic.video_null_callbacks
     NUMBER:deterministic.video_hash_duplicates NUMBER:deterministic.guest_cycles_derived
     NUMBER:deterministic.memory.system_ram_before_load
@@ -156,6 +157,26 @@ function(session_evaluate_report out report_json expected_image_sha expected_blo
   string(JSON mask GET "${report_json}" schedule mask)
   if(NOT mask EQUAL WITNESS_START_MASK)
     set(${out} "FAIL schedule-mismatch" PARENT_SCOPE)
+    return()
+  endif()
+  # A play input must fall inside the judged run window; otherwise the oracle
+  # never observes it. A zero run index means the input is not scheduled.
+  string(JSON a_run GET "${report_json}" schedule a_run)
+  string(JSON right_run GET "${report_json}" schedule right_run)
+  math(EXPR last_judged_run "${SESSION_FIRST_RUN} + ${SESSION_JUDGED_RUNS} - 1")
+  set(bad_play_run "")
+  if(NOT a_run EQUAL 0 AND
+     (a_run LESS SESSION_FIRST_RUN OR a_run GREATER last_judged_run))
+    set(bad_play_run "${a_run}")
+  endif()
+  if(NOT right_run EQUAL 0 AND
+     (right_run LESS SESSION_FIRST_RUN OR right_run GREATER last_judged_run))
+    if(bad_play_run STREQUAL "" OR right_run LESS bad_play_run)
+      set(bad_play_run "${right_run}")
+    endif()
+  endif()
+  if(NOT bad_play_run STREQUAL "")
+    set(${out} "FAIL play-input-outside-judged-window:${bad_play_run}" PARENT_SCOPE)
     return()
   endif()
 

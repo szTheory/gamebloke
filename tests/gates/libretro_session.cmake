@@ -484,13 +484,16 @@ function(session_run out label runs)
   set(${out} "${run_text}" PARENT_SCOPE)
 endfunction()
 
-session_run(pass_report pass 11)
-session_evaluate_report(pass_verdict "${pass_report}" "${expected_rom_sha}" "${blocks_total_expected}")
-if(NOT pass_verdict STREQUAL "PASS")
-  session_fail("${pass_verdict}")
+# Scripted play: Start at run 5 (the consumer's three-run default hold), A at
+# run 8 and Right at run 10, each held two runs. Every press lands inside the
+# oracle's judged runs 4-11.
+session_run(play_report play 11 --press-run 5 --a-run 8 --right-run 10)
+session_evaluate_report(play_verdict "${play_report}" "${expected_rom_sha}" "${blocks_total_expected}")
+if(NOT play_verdict STREQUAL "PASS")
+  session_fail("${play_verdict}")
 endif()
-set(first_in_game_run "${pass_verdict_FIRST_RUN}")
-set(stable_runs "${pass_verdict_STABLE}")
+set(first_in_game_run "${play_verdict_FIRST_RUN}")
+set(stable_runs "${play_verdict_STABLE}")
 
 # Characterization output only: nothing below compares a measurement to a limit.
 function(session_read out json)
@@ -500,19 +503,19 @@ function(session_read out json)
   endif()
   set(${out} "${value}" PARENT_SCOPE)
 endfunction()
-session_read(report_profile_machine "${pass_report}" profile machine)
-session_read(report_profile_boot "${pass_report}" profile boot)
-session_read(report_profile_bios "${pass_report}" profile bios)
-session_read(frames_delivered "${pass_report}" deterministic frames_delivered)
-session_read(video_null "${pass_report}" deterministic video_null_callbacks)
-session_read(video_duplicates "${pass_report}" deterministic video_hash_duplicates)
-session_read(guest_cycles "${pass_report}" deterministic guest_cycles_derived)
+session_read(report_profile_machine "${play_report}" profile machine)
+session_read(report_profile_boot "${play_report}" profile boot)
+session_read(report_profile_bios "${play_report}" profile bios)
+session_read(frames_delivered "${play_report}" deterministic frames_delivered)
+session_read(video_null "${play_report}" deterministic video_null_callbacks)
+session_read(video_duplicates "${play_report}" deterministic video_hash_duplicates)
+session_read(guest_cycles "${play_report}" deterministic guest_cycles_derived)
 foreach(audio_field IN ITEMS offered_total consumed queued_end produced_derived
     overrun_runs underrun_runs)
-  session_read(audio_${audio_field} "${pass_report}" deterministic audio ${audio_field})
+  session_read(audio_${audio_field} "${play_report}" deterministic audio ${audio_field})
 endforeach()
-session_read(ratio_ppm "${pass_report}" observation ratio_ppm)
-session_read(core_duty_permille "${pass_report}" observation core_duty_permille)
+session_read(ratio_ppm "${play_report}" observation ratio_ppm)
+session_read(core_duty_permille "${play_report}" observation core_duty_permille)
 set(report_profile "${report_profile_machine}/${report_profile_boot}/${report_profile_bios}")
 message(STATUS "libretro-session: image_sha256=${expected_rom_sha} profile=${report_profile}")
 message(STATUS "libretro-session: frames_delivered=${frames_delivered} video_null_callbacks=${video_null} video_hash_duplicates=${video_duplicates} guest_cycles_derived=${guest_cycles}")
@@ -524,9 +527,10 @@ set(stage replay)
 
 # --- replay in a fresh process ---------------------------------------------
 # The deterministic object must not depend on the host clock; the wall-clock
-# observation section is expected to differ and is not compared.
-session_read(first_deterministic "${pass_report}" deterministic)
-session_run(replay_report pass 11)
+# observation section is expected to differ and is not compared. The replay
+# uses the same scripted-play schedule as the first run.
+session_read(first_deterministic "${play_report}" deterministic)
+session_run(replay_report play 11 --press-run 5 --a-run 8 --right-run 10)
 session_read(replay_deterministic "${replay_report}" deterministic)
 if(NOT "${replay_deterministic}" STREQUAL "${first_deterministic}")
   session_fail("replay-deterministic-differs")

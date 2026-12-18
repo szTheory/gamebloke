@@ -54,6 +54,9 @@
 #define SESSION_BLOCKS_MAX UINT32_C(0x2000)
 #define SESSION_STACK_MAX UINT32_C(1024)
 #define SESSION_START_MASK 8u
+#define SESSION_A_MASK 1u
+#define SESSION_RIGHT_MASK 16u
+#define SESSION_ACTION_HOLD_RUNS 2u
 #define SESSION_FACTS_MAX 16384u
 
 typedef void (*retro_set_environment_fn)(retro_environment_t);
@@ -100,6 +103,8 @@ typedef struct session_args {
     unsigned runs;
     unsigned press_run;
     unsigned hold_runs;
+    unsigned a_run;
+    unsigned right_run;
     bool probe;
     bool sink_none;      /* control: the sink never consumes audio */
     unsigned throttle_k; /* control: sleep K x the measured retro_run time */
@@ -135,7 +140,7 @@ typedef struct session_sample {
  */
 typedef struct session_state {
     unsigned current_run;
-    bool start_pressed;
+    uint16_t active_mask;
     /* Video. frames_delivered counts every callback, NULL included. */
     uint64_t frames_delivered;
     uint64_t video_null_callbacks;
@@ -235,11 +240,12 @@ static bool session_label_valid(const char *text)
 /* Returns NULL when valid, otherwise the offending argument name. */
 static const char *session_parse(int argc, char **argv, session_args *args)
 {
-    static const char *const names[10] = {
+    static const char *const names[12] = {
         "--module", "--rom", "--facts", "--label", "--runs", "--press-run",
-        "--hold-runs", "--probe", "--sink-accept", "--throttle-k"
+        "--hold-runs", "--probe", "--sink-accept", "--throttle-k", "--a-run",
+        "--right-run"
     };
-    bool seen[10] = { false };
+    bool seen[12] = { false };
     int index = 1;
     unsigned n;
     uint64_t number = 0u;
@@ -247,12 +253,12 @@ static const char *session_parse(int argc, char **argv, session_args *args)
     args->press_run = 5u;
     args->hold_runs = 3u;
     while (index < argc) {
-        unsigned which = 10u;
+        unsigned which = 12u;
         const char *value;
-        for (n = 0u; n < 10u; ++n) {
+        for (n = 0u; n < 12u; ++n) {
             if (strcmp(argv[index], names[n]) == 0) which = n;
         }
-        if (which == 10u) return "unknown";
+        if (which == 12u) return "unknown";
         if (seen[which]) return names[which];
         seen[which] = true;
         if (which == 7u) {
@@ -294,10 +300,20 @@ static const char *session_parse(int argc, char **argv, session_args *args)
                 return names[which];
             }
             break;
-        default:
+        case 9:
             if (!session_decimal(value, 16u, &number)) return names[which];
             args->throttle_k = (unsigned)number;
             break;
+        case 10:
+            if (!session_decimal(value, SESSION_RUNS_MAX, &number)) return names[which];
+            args->a_run = (unsigned)number;
+            break;
+        case 11:
+            if (!session_decimal(value, SESSION_RUNS_MAX, &number)) return names[which];
+            args->right_run = (unsigned)number;
+            break;
+        default:
+            return names[which];
         }
     }
     if (!seen[0]) return names[0];
@@ -307,6 +323,8 @@ static const char *session_parse(int argc, char **argv, session_args *args)
     if (!args->probe && !seen[4]) return names[4];
     if (args->probe && !seen[4]) args->runs = 0u;
     if (args->press_run > args->runs && args->runs != 0u) return names[5];
+    if (args->a_run > args->runs && args->runs != 0u) return names[10];
+    if (args->right_run > args->runs && args->runs != 0u) return names[11];
     return NULL;
 }
 
@@ -579,11 +597,22 @@ static void RETRO_CALLCONV session_input_poll(void) {}
 static int16_t RETRO_CALLCONV session_input_state(unsigned port, unsigned device,
                                                   unsigned index, unsigned id)
 {
-    if (port == 0u && device == RETRO_DEVICE_JOYPAD && index == 0u &&
-        id == RETRO_DEVICE_ID_JOYPAD_START && g_state.start_pressed) {
-        return 1;
+    uint16_t bit;
+    if (port != 0u || device != RETRO_DEVICE_JOYPAD || index != 0u) return 0;
+    switch (id) {
+    case RETRO_DEVICE_ID_JOYPAD_A: bit = SESSION_A_MASK; break;
+    case RETRO_DEVICE_ID_JOYPAD_B: bit = 2u; break;
+    case RETRO_DEVICE_ID_JOYPAD_SELECT: bit = 4u; break;
+    case RETRO_DEVICE_ID_JOYPAD_START: bit = SESSION_START_MASK; break;
+    case RETRO_DEVICE_ID_JOYPAD_RIGHT: bit = SESSION_RIGHT_MASK; break;
+    case RETRO_DEVICE_ID_JOYPAD_LEFT: bit = 32u; break;
+    case RETRO_DEVICE_ID_JOYPAD_UP: bit = 64u; break;
+    case RETRO_DEVICE_ID_JOYPAD_DOWN: bit = 128u; break;
+    case RETRO_DEVICE_ID_JOYPAD_R: bit = 256u; break;
+    case RETRO_DEVICE_ID_JOYPAD_L: bit = 512u; break;
+    default: return 0;
     }
-    return 0;
+    return (g_state.active_mask & bit) != 0u ? 1 : 0;
 }
 
 static void RETRO_CALLCONV session_log(enum retro_log_level level,
@@ -759,11 +788,23 @@ static const char *session_run_schedule(const core_api *api,
     g_state.run_frame_shape_ok = true;
     for (run = 1u; run <= args->runs; ++run) {
         session_sample *sample = &report->samples[run - 1u];
+        uint16_t mask = 0u;
         uint64_t before;
         uint64_t after;
         g_state.current_run = run;
-        g_state.start_pressed = args->press_run != 0u && run >= args->press_run &&
-                                run < args->press_run + args->hold_runs;
+        if (args->press_run != 0u && run >= args->press_run &&
+            run < args->press_run + args->hold_runs) {
+            mask |= SESSION_START_MASK;
+        }
+        if (args->a_run != 0u && run >= args->a_run &&
+            run < args->a_run + SESSION_ACTION_HOLD_RUNS) {
+            mask |= SESSION_A_MASK;
+        }
+        if (args->right_run != 0u && run >= args->right_run &&
+            run < args->right_run + SESSION_ACTION_HOLD_RUNS) {
+            mask |= SESSION_RIGHT_MASK;
+        }
+        g_state.active_mask = mask;
         g_state.run_offered = 0u;
         g_state.run_accepted = 0u;
         g_state.run_frame_seen = false;
@@ -863,9 +904,11 @@ static void session_print_report(const session_args *args,
     printf(",\"profile\":{\"machine\":\"agb\",\"boot\":\"direct-start\","
            "\"bios\":\"none\"}");
     printf(",\"schedule\":{\"runs\":%u,\"press_run\":%u,\"hold_runs\":%u,"
-           "\"mask\":%u,\"sink_accept\":\"%s\",\"throttle_k\":%u}",
+           "\"mask\":%u,\"sink_accept\":\"%s\",\"throttle_k\":%u,"
+           "\"a_run\":%u,\"right_run\":%u,\"action_hold_runs\":%u}",
            args->runs, args->press_run, args->hold_runs, SESSION_START_MASK,
-           args->sink_none ? "none" : "all", args->throttle_k);
+           args->sink_none ? "none" : "all", args->throttle_k,
+           args->a_run, args->right_run, SESSION_ACTION_HOLD_RUNS);
     printf(",\"deterministic\":{\"frames_delivered\":%" PRIu64
            ",\"video_null_callbacks\":%" PRIu64
            ",\"video_hash_duplicates\":%" PRIu64

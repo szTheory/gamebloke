@@ -98,7 +98,7 @@ function(ctl_report out states press_run)
     "\"build\":{\"core_version\":\"synthetic\",\"module\":\"synthetic\"},"
     "\"fixture\":{\"image_sha256\":\"${image_sha}\",\"bytes\":1},"
     "\"profile\":{\"machine\":\"agb\",\"boot\":\"direct-start\",\"bios\":\"none\"},"
-    "\"schedule\":{\"runs\":${runs},\"press_run\":${press_run},\"hold_runs\":3,\"mask\":8,\"sink_accept\":\"all\",\"throttle_k\":0},"
+    "\"schedule\":{\"runs\":${runs},\"press_run\":${press_run},\"hold_runs\":3,\"mask\":8,\"sink_accept\":\"all\",\"throttle_k\":0,\"a_run\":8,\"right_run\":10,\"action_hold_runs\":2},"
     "\"deterministic\":{\"frames_delivered\":${runs},\"video_null_callbacks\":0,"
     "\"video_hash_duplicates\":0,\"guest_cycles_derived\":${cycles},"
     "\"memory\":{\"system_ram_before_load\":0,\"system_ram_size\":1,\"save_ram_size\":1},"
@@ -203,6 +203,19 @@ expect_fail(profile-mismatch "${r}" "profile-mismatch")
 ctl_set(rep "${base}" 4 schedule mask)
 ctl_judge(r "${rep}")
 expect_fail(schedule-mismatch "${r}" "schedule-mismatch")
+
+# --- play schedule cases -----------------------------------------------------
+ctl_set(rep "${base}" 3 schedule a_run)
+ctl_judge(r "${rep}")
+expect_fail(play-a-run-before-window "${r}" "play-input-outside-judged-window:3")
+
+ctl_set(rep "${base}" 12 schedule right_run)
+ctl_judge(r "${rep}")
+expect_fail(play-right-run-after-window "${r}" "play-input-outside-judged-window:12")
+
+ctl_set(rep "${base}" 0 schedule a_run)
+ctl_judge(r "${rep}")
+expect_pass(play-a-run-absent "${r}")
 
 # --- duty cases --------------------------------------------------------------
 ctl_set(rep "${base}" 499 observation core_duty_permille)
