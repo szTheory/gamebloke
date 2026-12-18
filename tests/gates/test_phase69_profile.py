@@ -34,6 +34,11 @@ FLAT_REPORT = """\
 
 CALLGRIND_REPORT = """\
 --------------------------------------------------------------------------------
+Profile data file 'callgrind.out' (creator: callgrind-3.22.0)
+--------------------------------------------------------------------------------
+Events shown:     Ir
+Include (Ir):    no
+--------------------------------------------------------------------------------
 Ir                file:function
 --------------------------------------------------------------------------------
  5,000,000 ( 50.00%)  /build/foo.c:gbl_cpu_run [/build/libretro_session]
@@ -202,6 +207,50 @@ class ValidateReceiptTest(unittest.TestCase):
             self.assertEqual(status, 0)
             self.assertTrue(output.is_file())
             self.assertEqual(profile.main(["validate", "--receipt", str(output)]), 0)
+
+
+class RunHelpersTest(unittest.TestCase):
+    def test_choose_perf_with_samples(self) -> None:
+        self.assertEqual(profile.choose_tool(0, b"", PERF_REPORT),
+                         ("perf", None))
+
+    def test_choose_callgrind_when_perf_empty(self) -> None:
+        self.assertEqual(profile.choose_tool(0, b"", "# no rows\n"),
+                         ("callgrind", "perf-empty"))
+
+    def test_choose_callgrind_when_perf_eperm(self) -> None:
+        self.assertEqual(
+            profile.choose_tool(1, b"perf_event_open: EPERM", ""),
+            ("callgrind", "perf-failed"))
+
+    def test_choose_callgrind_when_perf_missing(self) -> None:
+        self.assertEqual(profile.choose_tool(None, b"", ""),
+                         ("callgrind", "perf-unavailable"))
+
+    def test_callgrind_inclusive_header_is_skipped(self) -> None:
+        leaves = profile.parse_callgrind_annotate(CALLGRIND_REPORT)
+        symbols = [leaf["symbol"] for leaf in leaves]
+        self.assertEqual(symbols, ["gbl_cpu_run", "memcpy", "helper"])
+
+    def test_debug_cache_refused(self) -> None:
+        cache = {
+            "CMAKE_BUILD_TYPE": "Debug",
+            "CMAKE_C_FLAGS": "",
+            "CMAKE_C_FLAGS_RELEASE": "-O3 -DNDEBUG -g",
+            "CMAKE_C_COMPILER": "/usr/bin/cc",
+        }
+        with self.assertRaises(profile.Phase69Error) as raised:
+            profile.verify_cache_identity(cache)
+        self.assertEqual(raised.exception.code, "wrong-build-identity")
+
+    def test_release_cache_accepted(self) -> None:
+        cache = {
+            "CMAKE_BUILD_TYPE": "Release",
+            "CMAKE_C_FLAGS": "",
+            "CMAKE_C_FLAGS_RELEASE": "-O3 -DNDEBUG -g",
+            "CMAKE_C_COMPILER": "/usr/bin/cc",
+        }
+        self.assertEqual(profile.verify_cache_identity(cache), "/usr/bin/cc")
 
 
 if __name__ == "__main__":

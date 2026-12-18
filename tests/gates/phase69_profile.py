@@ -382,6 +382,237 @@ def validate_receipt(receipt: Any) -> Dict[str, Any]:
     return doc
 
 
+# ---- run: probe perf, fall back to callgrind ----------------------------------
+
+
+def choose_tool(perf_exit: Optional[int], perf_output: Any,
+                perf_report_text: str) -> Tuple[str, Optional[str]]:
+    """Choose the tool that actually ran and its fallback reason."""
+    if perf_exit is None:
+        return "callgrind", "perf-unavailable"
+    if perf_exit != 0:
+        return "callgrind", "perf-failed"
+    try:
+        leaves = parse_perf_report(perf_report_text)
+    except Phase69Error:
+        return "callgrind", "perf-empty"
+    if not leaves:
+        return "callgrind", "perf-empty"
+    return "perf", None
+
+
+def read_cmake_cache(build_dir: Path) -> Dict[str, str]:
+    cache_path = build_dir / "CMakeCache.txt"
+    try:
+        text = read_regular(cache_path, 8_000_000, "CMakeCache.txt").decode(
+            "utf-8", "replace")
+    except BenchError as exc:
+        refuse("wrong-build-identity",
+               "build directory has no readable CMakeCache.txt (%s)" % exc.code)
+    values: Dict[str, str] = {}
+    for line in text.splitlines():
+        match = re.match(r"^([A-Za-z0-9_]+):[A-Z]+=(.*)$", line)
+        if match:
+            values[match.group(1)] = match.group(2)
+    return values
+
+
+def verify_cache_identity(cache: Dict[str, str]) -> str:
+    """Check the stored build fields and return the compiler path.
+
+    Kept pure so the hermetic unit test can prove the refusal without running a
+    compiler.
+    """
+    if cache.get("CMAKE_BUILD_TYPE") != "Release":
+        refuse("wrong-build-identity", "CMAKE_BUILD_TYPE is not Release")
+    if cache.get("CMAKE_C_FLAGS", "") != "":
+        refuse("wrong-build-identity", "CMAKE_C_FLAGS is not empty")
+    flags = cache.get("CMAKE_C_FLAGS_RELEASE", "")
+    missing = sorted({"-O3", "-DNDEBUG", "-g"} - set(flags.split()))
+    if missing:
+        refuse("wrong-build-identity",
+               "CMAKE_C_FLAGS_RELEASE is missing %s" % ",".join(missing))
+    compiler = cache.get("CMAKE_C_COMPILER", "")
+    if not compiler:
+        refuse("wrong-build-identity", "CMAKE_C_COMPILER is not set")
+    return compiler
+
+
+def check_build_identity(build_dir: Path) -> Dict[str, str]:
+    cache = read_cmake_cache(build_dir)
+    compiler = verify_cache_identity(cache)
+    rc, out, _err, _elapsed = run_bounded(
+        [compiler, "--version"], timeout=10, output_limit=100_000, check=False)
+    if rc != 0:
+        refuse("wrong-build-identity", "the build compiler cannot report its version")
+    lines = out.decode("utf-8", "replace").splitlines()
+    if not lines or not lines[0].strip():
+        refuse("wrong-build-identity", "the build compiler has no version line")
+    return {
+        "build_type": "Release",
+        "c_flags_release": cache.get("CMAKE_C_FLAGS_RELEASE", ""),
+        "compiler": lines[0].strip(),
+    }
+
+
+def host_identity(runner_image: str) -> Dict[str, str]:
+    arch = platform.machine()
+    if arch not in ("x86_64", "AMD64"):
+        refuse("wrong-build-identity",
+               "the profile host must be x86_64, got %s" % arch)
+    try:
+        cpuinfo = Path("/proc/cpuinfo").read_text(
+            encoding="utf-8", errors="replace")
+    except OSError as exc:
+        refuse("wrong-build-identity",
+               "cannot read the CPU model (%s)" % exc.__class__.__name__)
+    cpu_model = ""
+    for line in cpuinfo.splitlines():
+        if line.startswith("model name"):
+            _key, _sep, value = line.partition(":")
+            cpu_model = value.strip()
+            break
+    if not cpu_model:
+        refuse("wrong-build-identity", "the host has no CPU model name")
+    return {
+        "runner_image": runner_image,
+        "arch": "x86_64",
+        "cpu_model": cpu_model,
+        "kernel": platform.release(),
+    }
+
+
+def consumer_command(args: argparse.Namespace) -> List[str]:
+    return [
+        args.consumer,
+        "--module", args.module,
+        "--rom", args.rom,
+        "--facts", args.facts,
+        "--runs", str(args.runs),
+        "--label", "profile",
+        "--press-run", str(args.press_run),
+        "--a-run", str(args.a_run),
+        "--right-run", str(args.right_run),
+    ]
+
+
+def tool_version(argv: List[str]) -> str:
+    rc, out, _err, _elapsed = run_bounded(
+        argv, timeout=10, output_limit=100_000, check=False)
+    if rc != 0:
+        refuse("profile-tool-failed", "%s did not report its version" % argv[0])
+    lines = out.decode("utf-8", "replace").splitlines()
+    if not lines or not lines[0].strip():
+        refuse("profile-tool-failed", "%s has no version line" % argv[0])
+    return lines[0].strip()
+
+
+def perf_capture(work: Path, consumer: List[str], data_name: str) -> List[Dict[str, Any]]:
+    data = work / data_name
+    rc, _out, _err, _elapsed = run_bounded(
+        ["perf", "record", "-g", "--call-graph", "dwarf", "-o", str(data), "--"]
+        + consumer, timeout=PERF_TIMEOUT, check=False)
+    if rc != 0:
+        refuse("profile-tool-failed", "perf record failed on a working capture")
+    report_rc, report, _rerr, _relapsed = run_bounded(
+        ["perf", "report", "--stdio", "--no-children", "--sort", "dso,symbol",
+         "-i", str(data)], timeout=PERF_TIMEOUT, check=False)
+    if report_rc != 0:
+        refuse("profile-tool-failed", "perf report failed on a working capture")
+    return parse_perf_report(report.decode("utf-8", "replace"))
+
+
+def capture(work: Path, consumer: List[str]
+            ) -> Tuple[str, Optional[str], List[Dict[str, Any]], int, str, int]:
+    """Run the workload under perf, or callgrind when perf cannot sample."""
+    data = work / "perf.data"
+    try:
+        rc, _out, err, _elapsed = run_bounded(
+            ["perf", "record", "-g", "--call-graph", "dwarf", "-o", str(data),
+             "--"] + consumer, timeout=PERF_TIMEOUT, check=False)
+    except BenchError as exc:
+        if exc.code == "process-start-failed":
+            return callgrind_capture(work, consumer, "perf-unavailable")
+        raise
+    report_text = ""
+    if rc == 0:
+        report_rc, report, _rerr, _relapsed = run_bounded(
+            ["perf", "report", "--stdio", "--no-children", "--sort",
+             "dso,symbol", "-i", str(data)],
+            timeout=PERF_TIMEOUT, check=False)
+        if report_rc == 0:
+            report_text = report.decode("utf-8", "replace")
+    tool, reason = choose_tool(rc, err, report_text)
+    if tool == "perf":
+        first = parse_perf_report(report_text)
+        second = perf_capture(work, consumer, "perf-2.data")
+        merged = merge_perf_leaves(first, second)
+        return ("perf", None, merged, PERF_TOTAL_SELF,
+                tool_version(["perf", "--version"]), PERF_CAPTURES)
+    return callgrind_capture(work, consumer, reason)
+
+
+def callgrind_capture(work: Path, consumer: List[str], reason: str
+                      ) -> Tuple[str, Optional[str], List[Dict[str, Any]], int, str, int]:
+    output = work / "callgrind.out"
+    rc, _out, _err, _elapsed = run_bounded(
+        ["valgrind", "--tool=callgrind", "--callgrind-out-file=" + str(output),
+         "--"] + consumer, timeout=CALLGRIND_TIMEOUT, check=False)
+    if rc != 0:
+        refuse("profile-tool-failed", "valgrind callgrind failed")
+    annotate_rc, annotate, _aerr, _aelapsed = run_bounded(
+        ["callgrind_annotate", "--inclusive=no", "--threshold=99.9",
+         str(output)], timeout=ANNOTATE_TIMEOUT, check=False)
+    if annotate_rc != 0:
+        refuse("profile-tool-failed", "callgrind_annotate failed")
+    leaves = parse_callgrind_annotate(annotate.decode("utf-8", "replace"))
+    total = sum(leaf["self"] for leaf in leaves)
+    return ("callgrind", reason, leaves, total,
+            tool_version(["valgrind", "--version"]), CALLGRIND_CAPTURES)
+
+
+def run_profile(args: argparse.Namespace) -> None:
+    consumer = consumer_command(args)
+    if args.dry_run:
+        work = Path(args.work_dir) if args.work_dir else Path(args.build_dir) / \
+            "phase69-profile-work"
+        perf = ["perf", "record", "-g", "--call-graph", "dwarf",
+                "-o", str(work / "perf.data"), "--"] + consumer
+        print("consumer: " + " ".join(consumer))
+        print("perf: " + " ".join(perf))
+        return
+    if not args.output:
+        refuse("arguments-invalid", "--output is required unless --dry-run")
+    host = host_identity(args.runner_image)
+    build = check_build_identity(Path(args.build_dir))
+    fixture_sha = sha_file(Path(args.rom))
+    work = Path(args.work_dir) if args.work_dir else Path(args.build_dir) / \
+        ("phase69-profile-work-%d" % os.getpid())
+    work.mkdir(parents=True, exist_ok=True)
+    preflight_rc, _pout, _perr, _pelapsed = run_bounded(
+        consumer, timeout=PERF_TIMEOUT, check=False)
+    if preflight_rc != 0:
+        refuse("profile-tool-failed", "the consumer did not exit 0")
+    tool, reason, leaves, total, version, captures = capture(work, consumer)
+    workload = {
+        "fixture_sha256": fixture_sha,
+        "frames": args.runs,
+        "schedule": "runs=%d,start=%d:3,a=%d:2,right=%d:2"
+                    % (args.runs, args.press_run, args.a_run, args.right_run),
+        "label": "profile",
+    }
+    receipt = build_receipt(
+        tool=tool, tool_version=version, fallback_reason=reason,
+        captures=captures, host=host, build=build, workload=workload,
+        leaves=leaves, total_self=total)
+    payload = (json.dumps(receipt, indent=2, allow_nan=False)
+               + "\n").encode("utf-8")
+    atomic_write_private_file(Path(args.output), payload, 0o600)
+    print("phase69-profile: %s captures=%d verdict=%s leaves=%d"
+          % (tool, captures, receipt["dominance"]["verdict"], len(leaves)))
+
+
+
 # ---- CLI ---------------------------------------------------------------------
 
 
@@ -463,6 +694,22 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("--receipt", required=True)
     validate.set_defaults(func=command_validate)
 
+    run = commands.add_parser(
+        "run", help="probe perf, fall back to callgrind, write the receipt")
+    run.add_argument("--consumer", required=True)
+    run.add_argument("--module", required=True)
+    run.add_argument("--rom", required=True)
+    run.add_argument("--facts", required=True)
+    run.add_argument("--build-dir", required=True)
+    run.add_argument("--runs", type=int, default=40)
+    run.add_argument("--press-run", type=int, default=5)
+    run.add_argument("--a-run", type=int, default=8)
+    run.add_argument("--right-run", type=int, default=10)
+    run.add_argument("--runner-image", required=True)
+    run.add_argument("--output", default=None)
+    run.add_argument("--work-dir", default=None)
+    run.add_argument("--dry-run", action="store_true")
+    run.set_defaults(func=run_profile)
     return parser
 
 
