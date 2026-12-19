@@ -235,6 +235,18 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates"
     SKIPPABLE)
   set_tests_properties(gates.phase66.retest.unit PROPERTIES TIMEOUT 60)
+
+  # The Phase 70 SPD-03/SPD-04 deferred closure gate reads the tracked
+  # REQUIREMENTS.md and 69-PROFILE.md records and needs no build tree. It
+  # shares this ci+hygiene block; without the private planning submodule it
+  # prints SKIPPED and reports a skip.
+  gbl_add_test(
+    NAME gates.phase70.deferral.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase70_deferral
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates"
+    SKIPPABLE)
+  set_tests_properties(gates.phase70.deferral.unit PROPERTIES TIMEOUT 60)
 endif()
 
 # hygiene-safe: the Phase 46 HLE registry parity gate compares the hand-maintained
