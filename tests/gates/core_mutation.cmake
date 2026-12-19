@@ -273,9 +273,11 @@ function(gbl__mutate_cpu cpu_source mutation)
             run_result.termination =]=])
   elseif(mutation STREQUAL "post_effect_request")
     gbl_text_mutate("${cpu_source}" [=[                        machine, slot->address, slot->width,
-                        slot->access_class, slot->write_value);]=]
+                        slot->access_class, slot->write_value,
+                        unit.data_access_cycles[data_index]);]=]
       [=[                        machine, slot->address, data_index == 1u ? 3u : slot->width,
-                        slot->access_class, slot->write_value);]=])
+                        slot->access_class, slot->write_value,
+                        unit.data_access_cycles[data_index]);]=])
   else()
     message(FATAL_ERROR "mutation: unknown CPU case '${mutation}'")
   endif()
