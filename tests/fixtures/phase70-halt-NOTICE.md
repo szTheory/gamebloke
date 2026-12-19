@@ -9,9 +9,9 @@ copied ROM, BIOS, firmware, Nintendo logo, save, or third-party fixture data,
 and it requires no BIOS.
 
 The generator source is bound to Gamebloke commit
-`faa862d076371b6fa9946d4ae52ba810580eb4a1` and its exact
+`6c533c9d46b8cc55d6bf3f0bfc8d99a3e80f0f26` and its exact
 `tests/fixtures/instruction_image.c` SHA-256 is
-`afaba93f5b3e241950d676d077c3c5fed87bc244f3017609d4f564bf2c59e80c`.
+`2b6376ed16d795a033362f42e120fb72b62cec08acb8effb533a87b9f0ecf9cf`.
 Generation used CMake 4.4.3 and Apple Clang 21.0.0
 (`clang-2100.1.1.101`) as the configured C17 host compiler. The image is
 build-local: the `ci` preset writes it under the ignored
@@ -24,20 +24,26 @@ same bytes.
 
 | Build artifact | SHA-256 |
 | --- | --- |
-| `owned-halt-loop.gba` | `ba14d3849a9ed9d0e70b4b137391d3f066f067052ccc28cca238c5cb6657079a` |
+| `owned-halt-loop.gba` | `fe9e44216a4cb4ec84adcd8987451cb31025b6cd8ed3b3d1592650ac503cacbe` |
 
 ## Guest behavior
 
 This BIOS-free direct-start ARM guest sets DISPCNT to mode 3 with BG2, enables
 the DISPSTAT VBlank IRQ (`0x0008`), writes a non-black BGR555 pattern to VRAM,
 enables the VBlank interrupt (IE bit 0) and the interrupt master enable, and
-then repeats `swi Halt` and an IF acknowledgement. It draws a frame, uses no
-save or physical controller, and is silent by design.
+then repeats `swi Halt` and an IF acknowledgement. The acknowledgement is a
+halfword `STRH` to `0x04000202`, so the write-1-to-clear VBlank bit is actually
+set and the guest halts again on every VBlank instead of busy-spinning. It
+draws a frame, uses no save or physical controller, and is silent by design.
 
 ## Bounded runner evidence
 
-A 6-frame run with `--profile profiles/agb-hle.json --audio-cycles 1684992`
-reports `phase10.frame.state = "valid"` and emits both artifacts:
+A six-frame cycle budget ending two cycles before the frame boundary
+(`--cycles 1685374 --profile profiles/agb-hle.json --audio-cycles 1684992`)
+reports `phase10.frame.state = "valid"` with `frame_epoch = 5` and emits both
+artifacts. A budget that landed exactly on the boundary would leave the next
+frame incomplete, so the proof and speed specs end two cycles early; the window
+is still the documented six frames.
 
 | Observation | Value |
 | --- | --- |
@@ -47,8 +53,9 @@ reports `phase10.frame.state = "valid"` and emits both artifacts:
 The video digest is not the known all-black digest, so the frame clause is
 meaningful. The PCM capture is entirely zero, so its digest proves only that
 silence is unchanged; the phase proof keeps a non-silent audio control. The
-bounded run ends `status=TIMEOUT reason=cycle-budget` at the 6-frame budget, as
-expected.
+bounded run ends `status=TIMEOUT reason=cycle-budget` at the cycle budget, as
+expected; it executed 42 instructions and 1,684,906 wait cycles, so the guest
+really halts.
 
 ## Differential scope
 
