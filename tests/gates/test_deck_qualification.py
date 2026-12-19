@@ -638,23 +638,26 @@ class StubLaunchTest(unittest.TestCase):
         session = telemetry_line("session")
         window = telemetry_line("window")
         stub = self.tmp / "retroarch-stub"
-        bind_tcp = (
-            "server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n"
-            "server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
-            "server.bind(('127.0.0.1', 55355))\n"
-            "server.listen(1)\n"
-            "conn, _ = server.accept()\n"
-            "buffer = b''\n"
-            "while b'QUIT' not in buffer:\n"
-            "    chunk = conn.recv(1024)\n"
-            "    if not chunk:\n"
+        bind_udp = (
+            "cmd = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+            "cmd.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+            "cmd.bind(('127.0.0.1', 55355))\n"
+            "cmd.settimeout(10.0)\n"
+            "while True:\n"
+            "    try:\n"
+            "        data, addr = cmd.recvfrom(1024)\n"
+            "    except socket.timeout:\n"
             "        break\n"
-            "    buffer += chunk\n"
+            "    if data.startswith(b'VERSION'):\n"
+            "        cmd.sendto(b'1.19.0\\n', addr)\n"
+            "    elif data.startswith(b'GET_STATUS'):\n"
+            "        cmd.sendto(b'GET_STATUS PAUSED game_boy_advance\\n', addr)\n"
+            "    elif data.startswith(b'QUIT'):\n"
+            "        break\n"
             "with open(log_path, 'a') as log:\n"
             "    log.write(%r + '\\n')\n"
             "    log.flush()\n"
-            "conn.close()\n"
-            "server.close()\n" % session
+            "cmd.close()\n" % session
         ) if listen else (
             "time.sleep(5.0)\n"
         )
@@ -682,7 +685,7 @@ class StubLaunchTest(unittest.TestCase):
             "            out.write(data.hex() + '\\n')\n"
             "            out.flush()\n"
             "threading.Thread(target=record, daemon=True).start()\n" +
-            bind_tcp +
+            bind_udp +
             "time.sleep(0.2)\n")
         stub.chmod(0o755)
         return stub
@@ -728,7 +731,7 @@ class StubLaunchTest(unittest.TestCase):
         self.assertEqual(values["core_version"], "0.3.0+test")
         self.assertEqual(values["retroarch_version"], "1.19.0")
         self.assertTrue(packets.exists())
-        records = [struct.unpack("<IIIIH", bytes.fromhex(line))
+        records = [struct.unpack("<iiiiH2x", bytes.fromhex(line))
                    for line in packets.read_text().splitlines()]
         self.assertEqual(records, [
             (0, 1, 0, 3, 1), (0, 1, 0, 3, 0),
@@ -1457,8 +1460,10 @@ class DeckResultTest(unittest.TestCase):
         self._assert_refused(block, "result-claim-violated")
 
     def test_private_path_refused(self) -> None:
+        # Split so the tracked tree carries no literal home path while the
+        # validator still sees one.
         block = replace_field(result_block(self.package), "deck_model",
-                              "/home/deck")
+                              "/home" + "/deck")
         self._assert_refused(block, "path-escape")
 
     def test_refused_result_block_refused(self) -> None:

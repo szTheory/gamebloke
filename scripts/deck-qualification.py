@@ -1883,14 +1883,29 @@ def write_retroarch_config(work: Path) -> Path:
 
 
 def connect_command(deadline: float) -> socket.socket:
-    while time.monotonic() < deadline:
-        try:
-            return socket.create_connection(
-                ("127.0.0.1", COMMAND_INTERFACE_PORT), timeout=0.5)
-        except OSError:
-            time.sleep(0.05)
+    """Prove the network command interface is ready.
+
+    RetroArch services this interface over UDP: a TCP connection never
+    succeeds, and a UDP send alone proves nothing because delivery is
+    fire-and-forget. Readiness is therefore a bounded VERSION request that
+    must receive a reply from the same socket.
+    """
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.bind(("127.0.0.1", 0))
+        sock.settimeout(0.25)
+        while time.monotonic() < deadline:
+            try:
+                sock.sendto(b"VERSION", ("127.0.0.1", COMMAND_INTERFACE_PORT))
+                sock.recvfrom(2048)
+                return sock
+            except OSError:
+                time.sleep(0.05)
+    except OSError:
+        pass
+    sock.close()
     refuse("command-interface-unreachable",
-           "127.0.0.1:%d did not accept a connection" %
+           "127.0.0.1:%d did not answer a VERSION request" %
            COMMAND_INTERFACE_PORT)
 
 
@@ -1898,14 +1913,17 @@ def send_remote_pad() -> None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         for _name, joypad_id in RETRO_PAD_ORDER:
-            packet = struct.pack("<IIIIH", 0, RETRO_DEVICE_JOYPAD, 0,
+            # RetroArch's remote_message is {int port, device, index, id;
+            # uint16_t state} = 20 bytes on the wire; the button state is
+            # latched, so every press needs its matching release.
+            packet = struct.pack("<iiiiH2x", 0, RETRO_DEVICE_JOYPAD, 0,
                                  joypad_id, 1)
             sock.sendto(packet, ("127.0.0.1", REMOTE_RETROPAD_PORT))
-            time.sleep(0.05)
-            packet = struct.pack("<IIIIH", 0, RETRO_DEVICE_JOYPAD, 0,
+            time.sleep(0.02)
+            packet = struct.pack("<iiiiH2x", 0, RETRO_DEVICE_JOYPAD, 0,
                                  joypad_id, 0)
             sock.sendto(packet, ("127.0.0.1", REMOTE_RETROPAD_PORT))
-            time.sleep(0.05)
+            time.sleep(0.02)
     finally:
         sock.close()
 
@@ -2079,7 +2097,7 @@ def deck_command(args: argparse.Namespace) -> int:
         collect_deadline = time.monotonic() + max(1.0, args.time_bound)
         wait_for_window(log_path, args.frames, collect_deadline)
         try:
-            connection.sendall(b"QUIT\n")
+            connection.sendto(b"QUIT", ("127.0.0.1", COMMAND_INTERFACE_PORT))
         except OSError:
             pass
         finally:
