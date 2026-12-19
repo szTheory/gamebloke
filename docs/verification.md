@@ -955,6 +955,8 @@ is `70-PROOF.json` in the Phase 70 directory:
 python3 -B tests/gates/phase70_proof.py compare \
   --before-runner <before>/gamebloke-run \
   --after-runner <after>/gamebloke-run \
+  --before-build-dir <before-build> \
+  --after-build-dir <after-build> \
   --before-revision 795dc49e384433b774790615e76f4b83ca034c14 \
   --after-revision <current> \
   --fixture id=rkanoid-fast-smoke,path=<rkanoid>,frames=20,audio-cycles=5616640 \

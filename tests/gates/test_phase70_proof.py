@@ -35,19 +35,46 @@ def sample_for(fixture_id: str, **overrides: Any) -> Dict[str, Any]:
     return row
 
 
+HLE_SERVICES = [
+    "cpuset", "cpufastset", "halt", "intrwait", "vblankintrwait", "irq",
+    "div", "sqrt", "lz77uncompvram", "registerramreset", "haltcnt",
+    "rluncompvram", "rluncompwram", "lz77uncompwram", "huffuncomp",
+]
+HLE_PROVIDER = "hle:" + ",".join(HLE_SERVICES)
+BUILD = {
+    "type": "Release",
+    "compiler_id": "clang",
+    "compiler_version": "21.0.0",
+    "c_flags": "",
+    "c_flags_release": "-O3 -DNDEBUG",
+}
+
+
 def fixture_row(fixture_id: str) -> Dict[str, Any]:
-    frames = 6 if fixture_id == "owned-halt-loop" else 20
+    halt = fixture_id == "owned-halt-loop"
+    frames = 6 if halt else 20
+    profile_binding: Dict[str, Any] = {
+        "profile": "profiles/agb-hle.json" if halt else None,
+        "id": "agb",
+        "profile_version": 8 if halt else 16,
+        "bios_provider": HLE_PROVIDER if halt else "none",
+    }
+    if halt:
+        profile_binding["contract_version"] = 16
     return {
         "id": fixture_id,
         "sha256": proof.PINNED_FIXTURE_SHA256[fixture_id],
-        "bytes": 576 if fixture_id == "owned-halt-loop" else 32768,
+        "bytes": 576 if halt else 32768,
         "frames": frames,
-        "budget_cycles": (1_685_374 if fixture_id == "owned-halt-loop"
+        "budget_cycles": (1_685_374 if halt
                           else frames * proof.FRAME_CYCLES),
-        "audio_cycles": 1_684_992 if fixture_id == "owned-halt-loop"
-        else 5_616_640,
-        "profile": "profiles/agb-hle.json"
-        if fixture_id == "owned-halt-loop" else None,
+        "audio_cycles": 1_684_992 if halt else 5_616_640,
+        "profile": "profiles/agb-hle.json" if halt else None,
+        "profile_binding": profile_binding,
+        "fast_path": {
+            "cpu_path": "direct",
+            "hle_services": list(HLE_SERVICES) if halt else [],
+        },
         "before": sample_for(fixture_id),
         "after": sample_for(fixture_id),
         "identical": True,
@@ -66,6 +93,8 @@ def valid_receipt() -> Dict[str, Any]:
             "after_runner_sha256": "e" * 64,
             "before_revision": proof.PHASE70_START_REVISION,
             "after_revision": "f" * 40,
+            "before_build": copy.deepcopy(BUILD),
+            "after_build": copy.deepcopy(BUILD),
             "task_driver_sha256": proof.script_sha256(),
         },
         "fixtures": rows,
