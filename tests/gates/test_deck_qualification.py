@@ -739,6 +739,31 @@ class StubLaunchTest(unittest.TestCase):
             (0, 1, 0, 7, 1), (0, 1, 0, 7, 0),
         ])
 
+    def test_early_exit_reported_separately(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        stub = self.tmp / "retroarch-stub-early-exit"
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "print('[ERROR] [Wayland] Failed to connect to Wayland server.')\n"
+            "print('[ERROR] [Video] Cannot open video driver. Exiting...')\n"
+            "sys.exit(1)\n")
+        stub.chmod(0o755)
+        work = self.tmp / "work-early-exit"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--retroarch", str(stub), "--frames", "600",
+                "--time-bound", "5"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, _err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: retroarch-exited-early", out)
+        self.assertNotIn("reason: command-interface-unreachable", out)
+        startup = work / "retroarch.stdout.log"
+        self.assertTrue(startup.exists())
+        self.assertIn("Cannot open video driver", startup.read_text())
+
     def test_unreachable_command_interface_refuses(self) -> None:
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
         stub = self._stub_retroarch(listen=False)

@@ -1882,25 +1882,50 @@ def write_retroarch_config(work: Path) -> Path:
     return config
 
 
-def connect_command(deadline: float) -> socket.socket:
+def startup_log_tail(path: Path, limit: int = 8) -> str:
+    """The last few non-empty startup lines, joined for a refusal detail."""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return "no startup output"
+    tail = [line.strip() for line in lines if line.strip()][-limit:]
+    return " | ".join(tail)[:800] if tail else "no startup output"
+
+
+def connect_command(deadline: float,
+                    process: Optional[subprocess.Popen] = None,
+                    startup_log: Optional[Path] = None) -> socket.socket:
     """Prove the network command interface is ready.
 
     RetroArch services this interface over UDP: a TCP connection never
     succeeds, and a UDP send alone proves nothing because delivery is
     fire-and-forget. Readiness is therefore a bounded VERSION request that
-    must receive a reply from the same socket.
+    must receive a reply from the same socket. A process that exits before
+    answering is reported separately: an early exit is a frontend failure,
+    not a network timeout.
     """
+    def exited() -> None:
+        code = process.poll() if process is not None else None
+        if code is None:
+            return
+        detail = "retroarch exited with status %s" % code
+        if startup_log is not None:
+            detail += "; startup output: " + startup_log_tail(startup_log)
+        refuse("retroarch-exited-early", detail)
+
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.bind(("127.0.0.1", 0))
         sock.settimeout(0.25)
         while time.monotonic() < deadline:
+            exited()
             try:
                 sock.sendto(b"VERSION", ("127.0.0.1", COMMAND_INTERFACE_PORT))
                 sock.recvfrom(2048)
                 return sock
             except OSError:
                 time.sleep(0.05)
+        exited()
     except OSError:
         pass
     sock.close()
@@ -2075,18 +2100,21 @@ def deck_command(args: argparse.Namespace) -> int:
         retroarch = Path(args.retroarch)
         lstat_regular(retroarch, "retroarch")
         check_private(retroarch, "retroarch")
+        startup_log = work / "retroarch.stdout.log"
+        state["startup_log"] = str(startup_log)
         try:
-            _ACTIVE_PROCESS = subprocess.Popen(
-                [str(retroarch), "--config", str(config), "-L", str(core),
-                 str(fixture)],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            with open(startup_log, "ab") as output:
+                _ACTIVE_PROCESS = subprocess.Popen(
+                    [str(retroarch), "--config", str(config), "-L",
+                     str(core), str(fixture)],
+                    stdout=output, stderr=subprocess.STDOUT)
         except OSError as exc:
             refuse("retroarch-launch-failed", exc.__class__.__name__)
         write_partial("launch-retroarch")
 
         progress(7, total, "connect command interface")
         deadline = time.monotonic() + min(5.0, max(1.0, args.time_bound))
-        connection = connect_command(deadline)
+        connection = connect_command(deadline, _ACTIVE_PROCESS, startup_log)
         write_partial("connect-command-interface")
 
         progress(8, total, "send input")
