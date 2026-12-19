@@ -44,10 +44,25 @@ set(expected_sample_cycle 5898816)
 set(expected_completion_cycle 6095936)
 set(all_black_sha
   "e2cc2a1fa6131cf4d86faa3baf78851f35a36853e2467c257b3df9d89e85cce5")
+# Phase 70 identical-hash proof: the before runner is built from the Phase 70
+# start revision 795dc49e384433b774790615e76f4b83ca034c14 (Release) and run on
+# the admitted rkanoid image with frames=20 and audio-cycles=5616640. These are
+# its raw_video.sha256 and audio.artifact.sha256; the diagnostics stage checks
+# the after build against them.
+set(phase70_video_sha
+  "d019495a08497d0bd61e6b510b09a9b7558bb4e80641e8bcc740717df8cf78ac")
+set(phase70_pcm_sha
+  "9bb2b6bbcd4f1973592a2dc602fa9da25af47645f2f8370df8ed160cb3ec8852")
+set(phase70_frames 20)
+set(phase70_audio_cycles 5616640)
 
 set(stage admission)
-set(checks_remaining admission toolchain source patch build right right-repeat no-right
-  replay-comparison changed-input-comparison phase35-benchmark)
+if(DEFINED STAGE AND STAGE STREQUAL "phase70-proof")
+  set(checks_remaining admission toolchain source patch build phase70-proof)
+else()
+  set(checks_remaining admission toolchain source patch build right right-repeat no-right
+    replay-comparison changed-input-comparison phase35-benchmark)
+endif()
 function(homebrew_fail reason)
   # The check that failed was attempted. Only later checks were not run.
   list(REMOVE_ITEM checks_remaining "${stage}")
@@ -177,6 +192,9 @@ if(NOT DEFINED _GBL_RKANOID_WORKER_DIR)
       list(APPEND worker_tools "-D${tool}=${${tool}}")
     endif()
   endforeach()
+  if(DEFINED STAGE AND NOT "${STAGE}" STREQUAL "")
+    list(APPEND worker_tools "-DSTAGE=${STAGE}")
+  endif()
   execute_process(
     COMMAND "${PYTHON_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/rkanoid_supervise.py"
       "${BIN}" "${worker_timeout}" "${CMAKE_COMMAND}"
@@ -317,6 +335,58 @@ if(NOT "${result}" STREQUAL "0")
 endif()
 message(STATUS "homebrew-rkanoid: image_sha256=${actual_rom_sha} artifact=${artifact_path} header=raw-no-standard-cartridge-header logo=unverified")
 list(REMOVE_ITEM checks_remaining build)
+
+if(DEFINED STAGE AND STAGE STREQUAL "phase70-proof")
+  set(stage phase70-proof)
+  set(proof_video "${scratch}/phase70-proof.raw")
+  set(proof_pcm "${scratch}/phase70-proof.pcm")
+  execute_process(
+    COMMAND "${runner}" --rom "${rom}" --frames "${phase70_frames}"
+      --video-output "${proof_video}" --audio-output "${proof_pcm}"
+      --audio-cycles "${phase70_audio_cycles}"
+    RESULT_VARIABLE proof_result
+    OUTPUT_VARIABLE proof_output
+    ERROR_VARIABLE proof_error
+    TIMEOUT 120)
+  # The bounded run may exit 1 with status=TIMEOUT; the fields decide.
+  string(JSON proof_status ERROR_VARIABLE proof_status_error
+    GET "${proof_output}" status)
+  string(JSON proof_frame ERROR_VARIABLE proof_frame_error
+    GET "${proof_output}" phase10 frame state)
+  string(JSON proof_video_emitted ERROR_VARIABLE proof_video_emitted_error
+    GET "${proof_output}" raw_video emitted)
+  string(JSON proof_video_sha ERROR_VARIABLE proof_video_sha_error
+    GET "${proof_output}" raw_video sha256)
+  string(JSON proof_audio_state ERROR_VARIABLE proof_audio_state_error
+    GET "${proof_output}" audio artifact state)
+  string(JSON proof_pcm_sha ERROR_VARIABLE proof_pcm_sha_error
+    GET "${proof_output}" audio artifact sha256)
+  foreach(error_name IN ITEMS proof_status_error proof_frame_error
+      proof_video_emitted_error proof_video_sha_error proof_audio_state_error
+      proof_pcm_sha_error)
+    if(NOT "${${error_name}}" STREQUAL "NOTFOUND")
+      homebrew_fail(
+        "phase70-proof malformed-run-result: ${${error_name}}; ${proof_error}${proof_output}")
+    endif()
+  endforeach()
+  if(NOT proof_status STREQUAL "TIMEOUT" OR NOT proof_frame STREQUAL "valid" OR
+     NOT proof_video_emitted OR NOT proof_audio_state STREQUAL "emitted")
+    homebrew_fail(
+      "phase70-proof expectation-failed (status=${proof_status}; frame=${proof_frame}; video=${proof_video_emitted}; audio=${proof_audio_state})")
+  endif()
+  if(NOT proof_video_sha STREQUAL phase70_video_sha)
+    homebrew_fail(
+      "phase70-proof video hash mismatch: ${proof_video_sha} != ${phase70_video_sha}")
+  endif()
+  if(NOT proof_pcm_sha STREQUAL phase70_pcm_sha)
+    homebrew_fail(
+      "phase70-proof PCM hash mismatch: ${proof_pcm_sha} != ${phase70_pcm_sha}")
+  endif()
+  list(REMOVE_ITEM checks_remaining phase70-proof)
+  message(STATUS "homebrew-rkanoid: phase70-proof frames=${phase70_frames} audio_cycles=${phase70_audio_cycles} video_sha256=${proof_video_sha} pcm_sha256=${proof_pcm_sha}")
+  message(STATUS "homebrew-rkanoid: route_passes=1 stage=complete ceiling=phase70-identical-hashes checks_not_run=")
+  return()
+endif()
 
 function(homebrew_run case_name input_text expected_events output_sha)
   set(stage "${case_name}")

@@ -235,6 +235,18 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates"
     SKIPPABLE)
   set_tests_properties(gates.phase66.retest.unit PROPERTIES TIMEOUT 60)
+
+  # The Phase 70 SPD-03/SPD-04 deferred closure gate reads the tracked
+  # REQUIREMENTS.md and 69-PROFILE.md records and needs no build tree. It
+  # shares this ci+hygiene block; without the private planning submodule it
+  # prints SKIPPED and reports a skip.
+  gbl_add_test(
+    NAME gates.phase70.deferral.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase70_deferral
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates"
+    SKIPPABLE)
+  set_tests_properties(gates.phase70.deferral.unit PROPERTIES TIMEOUT 60)
 endif()
 
 # hygiene-safe: the Phase 46 HLE registry parity gate compares the hand-maintained
@@ -492,6 +504,24 @@ if(GBL_LANE STREQUAL "ci")
     COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase69_profile
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase69.profile.unit PROPERTIES TIMEOUT 60)
+
+  # Phase 70 ABBA speed receipt: hermetic schema, guest-work, revision-pin,
+  # ceiling, path, and recomputed-statistic controls.
+  gbl_add_test(
+    NAME gates.phase70.measure.unit
+    LABELS gate perf unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase70_measure
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase70.measure.unit PROPERTIES TIMEOUT 60)
+
+  # Phase 70 identical-hash proof: hermetic schema, mismatch, ceiling, path,
+  # revision-pin, and source-guard controls.
+  gbl_add_test(
+    NAME gates.phase70.proof.unit
+    LABELS gate unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase70_proof
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase70.proof.unit PROPERTIES TIMEOUT 60)
 
   # Phase 44 trace record and options unit tests: hermetic, no private evidence, no Docker, no speed check.
   gbl_add_test(

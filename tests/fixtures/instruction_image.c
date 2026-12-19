@@ -11,7 +11,7 @@ enum {
     ARM_CODE_OFFSET = 0xC0u,
     THUMB_CODE_OFFSET = 0x1A0u,
     TIMER0_MAILBOX_OFFSET = 0x80u,
-    ARM_LABEL_COUNT = 14u,
+    ARM_LABEL_COUNT = 15u,
     ARM_BRANCH_CAPACITY = 48u,
     ARM_LITERAL_CAPACITY = 40u
 };
@@ -35,7 +35,8 @@ enum {
     ARM_LABEL_DONE,
     ARM_LABEL_DRAW_RECT,
     ARM_LABEL_DRAW_ROW,
-    ARM_LABEL_DRAW_PIXEL
+    ARM_LABEL_DRAW_PIXEL,
+    ARM_LABEL_HALT_LOOP
 };
 
 typedef struct arm_branch_fixup {
@@ -721,6 +722,54 @@ static void make_loop_image(uint8_t image[IMAGE_SIZE])
     put_u32(image, ARM_CODE_OFFSET, UINT32_C(0xEAFFFFFE)); /* B . */
 }
 
+/* Project-authored, generated screen-on HALT loop for the identical-hash
+ * proof. It writes a mode-3 VRAM pattern, enables the VBlank IRQ and IME,
+ * then repeats `swi Halt` and an IF acknowledgement. No third-party or
+ * private bytes are used and no BIOS is required. The loop is silent by
+ * design, so its PCM hash proves only that silence is unchanged. */
+static bool make_halt_loop_image(uint8_t image[IMAGE_SIZE])
+{
+    arm_image_builder builder = { 0 };
+
+    memset(image, 0, IMAGE_SIZE);
+    put_direct_start_branch(image);
+    builder.image = image;
+    builder.cursor = ARM_CODE_OFFSET;
+    builder.capacity = IMAGE_SIZE;
+    builder.okay = true;
+
+    /* DISPCNT: mode 3 plus BG2. The following halfword write leaves the
+     * DISPSTAT VBlank-IRQ enable set; a word store there would clear it. */
+    arm_load_literal(&builder, 0u, UINT32_C(0x04000000), ARM_CONDITION_AL);
+    arm_load_literal(&builder, 1u, UINT32_C(0x0403), ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xE5801000)); /* STR r1, [r0] */
+    arm_load_literal(&builder, 1u, UINT32_C(0x0008), ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xE1C010B4)); /* STRH r1, [r0, #4] */
+
+    /* A non-black VRAM pattern: four words of 0x001F001F at the frame start. */
+    arm_load_literal(&builder, 3u, UINT32_C(0x06000000), ARM_CONDITION_AL);
+    arm_load_literal(&builder, 2u, UINT32_C(0x001F001F), ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xE5832000)); /* STR r2, [r3] */
+    arm_emit(&builder, UINT32_C(0xE5832004)); /* STR r2, [r3, #4] */
+    arm_emit(&builder, UINT32_C(0xE5832008)); /* STR r2, [r3, #8] */
+    arm_emit(&builder, UINT32_C(0xE583200C)); /* STR r2, [r3, #12] */
+
+    /* Enable the VBlank IRQ (IE bit 0) and the interrupt master enable. */
+    arm_load_literal(&builder, 2u, UINT32_C(0x04000200), ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xE3A04001)); /* MOV r4, #1 */
+    arm_emit(&builder, UINT32_C(0xE5824000)); /* STR r4, [r2] */
+    arm_load_literal(&builder, 2u, UINT32_C(0x04000208), ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xE5824000)); /* STR r4, [r2] */
+
+    arm_set_label(&builder, ARM_LABEL_HALT_LOOP);
+    arm_emit(&builder, UINT32_C(0xEF020000)); /* SWI #0x02 (Halt) */
+    arm_load_literal(&builder, 2u, UINT32_C(0x04000202), ARM_CONDITION_AL);
+    arm_emit(&builder, UINT32_C(0xE1C240B0)); /* STRH r4, [r2]: ack VBlank */
+    arm_branch(&builder, ARM_CONDITION_AL, ARM_LABEL_HALT_LOOP, false);
+
+    return arm_finish(&builder);
+}
+
 static void make_exception_image(uint8_t image[IMAGE_SIZE], uint32_t opcode)
 {
     memset(image, 0, IMAGE_SIZE);
@@ -1295,6 +1344,13 @@ static bool generate_all(const char *directory, bool include_local_timer0,
 
     make_loop_image(image);
     okay = write_image(directory, "owned-arm-loop.gba", image) && okay;
+
+    if (!make_halt_loop_image(image)) {
+        fputs("instruction-image: could not assemble HALT loop guest\n",
+              stderr);
+        return false;
+    }
+    okay = write_image(directory, "owned-halt-loop.gba", image) && okay;
 
     make_exception_image(image, UINT32_C(0xEF000042)); /* SWI #0x42 */
     okay = write_image(directory, "owned-arm-swi.gba", image) && okay;

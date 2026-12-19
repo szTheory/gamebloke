@@ -243,6 +243,9 @@ typedef struct gbl_cpu_unit {
     bool fetch_address_from_result;
     bool fetch_target_projected;
     bool timing_prepared;
+    /* Set when this unit's per-access quotes were stored below by the single
+     * machine-WAITCNT quote in gbl_cpu_refresh_cycle_cost_for_machine. */
+    bool machine_quoted;
     bool multiple_transfer;
     bool restore_cpsr_from_spsr;
     uint8_t fetch_result_index;
@@ -262,6 +265,11 @@ typedef struct gbl_cpu_unit {
     uint32_t results[GBL_CPU_RESULT_SLOT_MAX];
     gbl_cpu_register_effect register_effects[GBL_CPU_REGISTER_EFFECT_MAX];
     gbl_cpu_status_effect status_effects[GBL_CPU_STATUS_EFFECT_MAX];
+    /* The eligibility quote's per-slot cycles, so preflight and execution do
+     * not re-quote. Fetch slots and data slots are stored separately, by slot,
+     * because execution consumes data before fetches. */
+    uint64_t fetch_access_cycles[GBL_CPU_FETCH_SLOT_MAX];
+    uint64_t data_access_cycles[GBL_CPU_DATA_SLOT_MAX];
     uint64_t cycle_cost;
     uint64_t bus_cycle_cost;
     uint64_t internal_cycle_cost;
@@ -282,6 +290,7 @@ _Static_assert(GBL_TIME_OPERATION_MAX ==
                "time operation capacity covers all fetch, data, and internal slots");
 
 static bool gbl_cpu_add_bus_quote(uint64_t *total,
+                                  uint64_t *access_cycles,
                                   const gbl_machine *machine,
                                   gbl_bus_direction direction,
                                   uint32_t address, uint8_t width,
@@ -308,11 +317,14 @@ static bool gbl_cpu_add_bus_quote(uint64_t *total,
         return false;
     }
     *total += quote.cycles;
+    if (access_cycles != NULL) {
+        *access_cycles = quote.cycles;
+    }
     return true;
 }
 
 static bool gbl_cpu_unit_cost(const gbl_machine *machine,
-                              const gbl_cpu_unit *unit, uint64_t *cost,
+                              gbl_cpu_unit *unit, uint64_t *cost,
                               uint64_t *bus_cycles,
                               uint64_t *internal_cycles,
                               uint64_t *pipeline_bus_cycles)
@@ -341,11 +353,12 @@ static bool gbl_cpu_unit_cost(const gbl_machine *machine,
         if (unresolved) {
             continue;
         }
-        if (!gbl_cpu_add_bus_quote(&bus_total, machine,
-                                   GBL_BUS_DIRECTION_READ, address,
-                                   unit->fetch_width,
-                                   unit->fetch_class[index],
-                                   GBL_BUS_ROLE_FETCH, false)) {
+        if (!gbl_cpu_add_bus_quote(
+                &bus_total,
+                machine != NULL ? &unit->fetch_access_cycles[index] : NULL,
+                machine, GBL_BUS_DIRECTION_READ, address,
+                unit->fetch_width, unit->fetch_class[index],
+                GBL_BUS_ROLE_FETCH, false)) {
             return false;
         }
     }
@@ -357,7 +370,9 @@ static bool gbl_cpu_unit_cost(const gbl_machine *machine,
                 : GBL_BUS_DIRECTION_READ;
 
         if (!gbl_cpu_add_bus_quote(
-                &bus_total, machine, direction, slot->address, slot->width,
+                &bus_total,
+                machine != NULL ? &unit->data_access_cycles[index] : NULL,
+                machine, direction, slot->address, slot->width,
                 slot->access_class, GBL_BUS_ROLE_DATA, false)) {
             return false;
         }
@@ -367,7 +382,7 @@ static bool gbl_cpu_unit_cost(const gbl_machine *machine,
      * in the cost key instead of folding it into an ARM I-cycle interval. */
     pipeline_start = bus_total;
     for (index = 0u; index < unit->post_data_pipeline_cycles; ++index) {
-        if (!gbl_cpu_add_bus_quote(&bus_total, machine,
+        if (!gbl_cpu_add_bus_quote(&bus_total, NULL, machine,
                                    GBL_BUS_DIRECTION_READ, 0u,
                                    unit->fetch_width,
                                    GBL_BUS_CLASS_SEQUENTIAL,
@@ -430,6 +445,7 @@ static bool gbl_cpu_refresh_cycle_cost_for_machine(
     unit->bus_cycle_cost = bus_cycles;
     unit->internal_cycle_cost = internal_cycles;
     unit->post_data_pipeline_cost = pipeline_bus_cycles;
+    unit->machine_quoted = true;
     return true;
 }
 
@@ -4774,6 +4790,15 @@ static bool gbl_cpu_decode_arm_block_transfer(
     return true;
 }
 
+/* The pre-decode planners start from a zeroed unit because they increment the
+ * slot counts and read the flags gbl_cpu_decode would otherwise zero. The
+ * decode path zeroes the unit itself, so only those planners need this. Every
+ * caller passes the address of a stack unit, so the pointer is non-null. */
+static void gbl_cpu_unit_reset(gbl_cpu_unit *unit)
+{
+    *unit = (gbl_cpu_unit){ 0 };
+}
+
 static bool gbl_cpu_decode(gbl_machine *machine, gbl_cpu_unit *unit)
 {
     const gbl_cpu_state *cpu = &machine->cpu;
@@ -4976,7 +5001,7 @@ static bool gbl_cpu_decode(gbl_machine *machine, gbl_cpu_unit *unit)
 }
 
 static bool gbl_cpu_preflight(const gbl_machine *machine,
-                              const gbl_cpu_unit *unit,
+                              gbl_cpu_unit *unit,
                               uint64_t remaining_budget,
                               const gbl_time_operation operations[
                                   GBL_TIME_OPERATION_MAX],
@@ -5046,8 +5071,51 @@ static bool gbl_cpu_preflight(const gbl_machine *machine,
             return false;
         }
         expected_cost = expected_bus_cycles + expected_internal_cycles;
-    } else if (operation_count != 0u ||
-               !gbl_cpu_unit_cost(machine, unit, &expected_cost,
+    } else if (operation_count != 0u) {
+        *reason = GBL_RUN_REASON_INVALID_CPU_STATE;
+        return false;
+    } else if (unit->machine_quoted) {
+        /* The direct path carried its eligibility quote in per-slot cycles.
+         * Sum that quote instead of quoting the accesses again. Refuse an
+         * over-capacity count before indexing the arrays. A symbolic loaded
+         * refill has no stored quote (the direct path rejects it; a test-only
+         * admit flag can relax that), so skip its unset slots exactly as
+         * gbl_cpu_unit_cost did, rather than reading them. */
+        const bool unresolved = unit->fetch_address_from_result &&
+                                !unit->fetch_target_projected;
+
+        if (unit->fetch_count > GBL_CPU_FETCH_SLOT_MAX ||
+            unit->data_slot_count > GBL_CPU_DATA_SLOT_MAX) {
+            *reason = GBL_RUN_REASON_INVALID_CPU_STATE;
+            return false;
+        }
+        expected_bus_cycles = unit->post_data_pipeline_cost;
+        if (!unresolved) {
+            for (index = 0u; index < unit->fetch_count; ++index) {
+                if (unit->fetch_access_cycles[index] >
+                    UINT64_MAX - expected_bus_cycles) {
+                    *reason = GBL_RUN_REASON_INVALID_CPU_STATE;
+                    return false;
+                }
+                expected_bus_cycles += unit->fetch_access_cycles[index];
+            }
+        }
+        for (index = 0u; index < unit->data_slot_count; ++index) {
+            if (unit->data_access_cycles[index] >
+                UINT64_MAX - expected_bus_cycles) {
+                *reason = GBL_RUN_REASON_INVALID_CPU_STATE;
+                return false;
+            }
+            expected_bus_cycles += unit->data_access_cycles[index];
+        }
+        expected_internal_cycles = unit->internal_cycle_cost;
+        expected_pipeline_bus_cycles = unit->post_data_pipeline_cost;
+        if (expected_internal_cycles > UINT64_MAX - expected_bus_cycles) {
+            *reason = GBL_RUN_REASON_INVALID_CPU_STATE;
+            return false;
+        }
+        expected_cost = expected_bus_cycles + expected_internal_cycles;
+    } else if (!gbl_cpu_unit_cost(machine, unit, &expected_cost,
                                   &expected_bus_cycles,
                                   &expected_internal_cycles,
                                   &expected_pipeline_bus_cycles)) {
@@ -5073,7 +5141,12 @@ static bool gbl_cpu_preflight(const gbl_machine *machine,
         *reason = GBL_RUN_REASON_COUNTER_OVERFLOW;
         return false;
     }
-    if (unit->cycle_cost != expected_cost ||
+    /* On the direct branch expected_cost is the eligibility quote itself, so
+     * re-comparing unit->cycle_cost proves nothing. The overflow-checked sum
+     * above and the per-field checks below are that branch's integrity check;
+     * the timing-prepared and non-direct branches keep the strong equality. */
+    if (((unit->timing_prepared || !unit->machine_quoted) &&
+         unit->cycle_cost != expected_cost) ||
         unit->bus_cycle_cost != expected_bus_cycles ||
         unit->internal_cycle_cost != expected_internal_cycles ||
         unit->post_data_pipeline_cost != expected_pipeline_bus_cycles ||
@@ -5281,10 +5354,11 @@ static bool gbl_cpu_fetch_unit(gbl_machine *machine,
         }
         const gbl_bus_result result =
             direct != NULL
-                ? gbl_bus_direct_access(
+                ? gbl_bus_direct_access_quoted(
                       machine, GBL_BUS_DIRECTION_READ, GBL_BUS_ROLE_FETCH,
                       fetch_address, unit->fetch_width,
-                      unit->fetch_class[index], 0u, direct)
+                      unit->fetch_class[index], 0u,
+                      unit->fetch_access_cycles[index], direct)
                 : gbl_bus_read_fetch(machine, fetch_address,
                                      unit->fetch_width,
                                      unit->fetch_class[index]);
@@ -7003,14 +7077,15 @@ static gbl_bus_result gbl_cpu_internal(gbl_machine *machine,
 
 static gbl_bus_result gbl_cpu_data_write(
     gbl_audio_stage *direct, gbl_machine *machine, uint32_t address,
-    uint8_t width, gbl_bus_access_class access_class, uint32_t value)
+    uint8_t width, gbl_bus_access_class access_class, uint32_t value,
+    uint64_t cycles)
 {
     if (direct == NULL) {
         return gbl_bus_write(machine, address, width, access_class, value);
     }
-    return gbl_bus_direct_access(machine, GBL_BUS_DIRECTION_WRITE,
-                                 GBL_BUS_ROLE_DATA, address, width,
-                                 access_class, value, direct);
+    return gbl_bus_direct_access_quoted(machine, GBL_BUS_DIRECTION_WRITE,
+                                        GBL_BUS_ROLE_DATA, address, width,
+                                        access_class, value, cycles, direct);
 }
 
 static bool gbl_cpu_direct_ram_span(uint32_t address, uint8_t width)
@@ -7067,8 +7142,23 @@ static bool gbl_cpu_direct_eligible(
     if (machine->event_count > GBL_EVENT_CAPACITY ||
         machine->input_event_count > GBL_INPUT_EVENT_CAPACITY ||
         machine->input_event_cursor > machine->input_event_count ||
-        !gbl_cpu_refresh_cycle_cost_for_machine(machine, unit) ||
-        !gbl_cpu_preflight(machine, unit,
+        !gbl_cpu_refresh_cycle_cost_for_machine(machine, unit)) {
+        return false;
+    }
+    if ((admit & GBL_CPU_PATH_STALE_QUOTE) != 0u) {
+        /* Tests only: make one carried access cycle stale while moving the
+         * matching aggregate with it, so the unit stays eligible. Execution
+         * must consume the carried quote, so the differential catches this;
+         * re-quoting at execution would hide it. */
+        uint64_t *carried = unit->data_slot_count > 0u
+                                ? &unit->data_access_cycles[0]
+                                : &unit->fetch_access_cycles[0];
+
+        *carried += UINT64_C(1);
+        unit->bus_cycle_cost += UINT64_C(1);
+        unit->cycle_cost += UINT64_C(1);
+    }
+    if (!gbl_cpu_preflight(machine, unit,
                            (admit & GBL_CPU_PATH_ADMIT_BUDGET) != 0u
                                ? UINT64_MAX
                                : remaining_budget,
@@ -7173,14 +7263,12 @@ gbl_run_status gbl_cpu_run_audio_path(
     run_options = *options;
 
     for (;;) {
-        gbl_cpu_unit unit = { 0 };
+        gbl_cpu_unit unit;
         gbl_run_reason preflight_reason;
         gbl_cpu_pipeline_entry fetched[2] = { { 0u, 0u, 0u, false },
                                               { 0u, 0u, 0u, false } };
-        gbl_trace_record trace_records[GBL_CPU_TRACE_UNIT_RECORD_MAX] = {
-            { 0 }
-        };
-        gbl_time_operation time_operations[GBL_TIME_OPERATION_MAX] = { { 0 } };
+        gbl_trace_record trace_records[GBL_CPU_TRACE_UNIT_RECORD_MAX];
+        gbl_time_operation time_operations[GBL_TIME_OPERATION_MAX];
         gbl_machine_time_preview prepared_time;
         gbl_machine_time_preview hle_time_preview;
         size_t time_operation_count = 0u;
@@ -7243,6 +7331,7 @@ gbl_run_status gbl_cpu_run_audio_path(
             (machine->cpu.execution_address == GBL_HLE_IRQ_RETURN_SENTINEL ||
              machine->cpu.execution_address ==
                  GBL_HLE_IRQ_RETURN_SENTINEL - UINT32_C(4))) {
+            gbl_cpu_unit_reset(&unit);
             if (!gbl_cpu_plan_hle_irq_return(machine, &unit)) {
                 run_result.termination = GBL_RUN_STOPPED;
                 run_result.reason = GBL_RUN_REASON_INVALID_CPU_STATE;
@@ -7488,6 +7577,7 @@ gbl_run_status gbl_cpu_run_audio_path(
                                     !boundary_irq.cpu_masked;
             if (boundary_irq.accepted) {
                 if ((machine->hle_service_mask & GBL_HLE_SERVICE_IRQ) != 0u) {
+                    gbl_cpu_unit_reset(&unit);
                     if (!gbl_cpu_plan_hle_irq_entry(
                             machine, &unit,
                             boundary_irq.next_instruction_address)) {
@@ -7496,6 +7586,7 @@ gbl_run_status gbl_cpu_run_audio_path(
                         break;
                     }
                 } else {
+                    gbl_cpu_unit_reset(&unit);
                     if (!gbl_cpu_schedule_exception(&unit, GBL_EXCEPTION_IRQ)) {
                         run_result.termination = GBL_RUN_STOPPED;
                         run_result.reason = GBL_RUN_REASON_INVALID_CPU_STATE;
@@ -7528,6 +7619,13 @@ gbl_run_status gbl_cpu_run_audio_path(
             run_result.termination = GBL_RUN_STOPPED;
             run_result.reason = GBL_RUN_REASON_INVALID_CPU_STATE;
             break;
+        }
+        if ((path_flags & GBL_CPU_PATH_SEED_DIFFERENCE) != 0u &&
+            unit.internal_cycles < UINT8_MAX) {
+            /* Tests only: perturb one used per-unit record before eligibility
+             * quotes the unit, so the identical-hash proof must fail on a
+             * seeded difference. Never a user option. */
+            ++unit.internal_cycles;
         }
         if (machine->cpu.force_nonsequential_fetch &&
             unit.fetch_count != 0u) {
@@ -7790,11 +7888,11 @@ gbl_run_status gbl_cpu_run_audio_path(
                     uint32_t value;
 
                     data_result =
-                        fast ? gbl_bus_direct_access(
+                        fast ? gbl_bus_direct_access_quoted(
                                    machine, GBL_BUS_DIRECTION_READ,
                                    GBL_BUS_ROLE_DATA, slot->address,
                                    slot->width, slot->access_class, 0u,
-                                   direct)
+                                   unit.data_access_cycles[data_index], direct)
                              : gbl_bus_read(machine, slot->address,
                                             slot->width, slot->access_class);
                     if (data_result.status != GBL_BUS_STATUS_OK) {
@@ -7811,7 +7909,8 @@ gbl_run_status gbl_cpu_run_audio_path(
                     data_result = gbl_cpu_data_write(
                         direct,
                         machine, slot->address, slot->width,
-                        slot->access_class, slot->write_value);
+                        slot->access_class, slot->write_value,
+                        unit.data_access_cycles[data_index]);
                     if (data_result.status != GBL_BUS_STATUS_OK) {
                         run_result.termination = GBL_RUN_STOPPED;
                         run_result.reason = GBL_RUN_REASON_BUS_ERROR;
