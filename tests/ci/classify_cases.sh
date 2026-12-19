@@ -25,6 +25,17 @@ true 2 .planning/a.md|src/version.c
 true 1 .planning/old.md>src/new.c
 true 1 src/old.c>.planning/new.md
 false 1 .planning
+false 1 README.md
+false 1 docs/releasing.md
+false 2 README.md|docs/releasing.md
+false 2 README.md|.planning/STATE.md
+false 2 docs/releasing.md|.planning/a.md
+false 1 README.md>docs/releasing.md
+true 2 README.md|docs/verification.md
+true 2 docs/releasing.md|docs/verify.md
+true 1 docs/old.md>docs/releasing.md
+true 1 docs/releasing.md>docs/releasing-old.md
+true 1 src/old.c>README.md
 true 1 .planningx/a.md
 true 1 .planning-evil/x
 true 1 .planning/

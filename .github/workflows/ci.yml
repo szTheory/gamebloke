@@ -29,10 +29,11 @@ concurrency:
 
 jobs:
   # heavy=false only for a pull request whose every changed path, old and new
-  # name, is under .planning/ or is the .planning submodule gitlink; then the
-  # heavy jobs are skipped. The listing is one `F <path>` line per changed file
-  # plus `R <old path>` for a rename, so the classifier can count files rather
-  # than names.
+  # name, is under .planning/, is the .planning submodule gitlink, or is exactly
+  # README.md or docs/releasing.md; then the heavy jobs are skipped. docs/** is
+  # not notes-only because tests read most of docs/. The listing is one
+  # `F <path>` line per changed file plus `R <old path>` for a rename, so the
+  # classifier can count files rather than names.
   changes:
     runs-on: ubuntu-26.04
     timeout-minutes: 3  # 2 x slowest of runs 42737527955#1,42737527955#2 (5s)
