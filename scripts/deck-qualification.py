@@ -1724,9 +1724,43 @@ def finish_line_decision(status: str, underrun: Optional[int],
     return "no"
 
 
+LIBRETRO_LOG_PREFIX = "[libretro INFO] "
+
+
+def strip_retroarch_prefix(line: str) -> str:
+    """Drop the frontend's log prefix so the core's line is recognisable."""
+    if line.startswith(LIBRETRO_LOG_PREFIX):
+        return line[len(LIBRETRO_LOG_PREFIX):]
+    return line
+
+
 def find_telemetry_lines(text: str) -> List[str]:
-    return [line for line in text.splitlines()
-            if line.startswith(TELEMETRY_PREFIX)]
+    lines = []
+    for line in text.splitlines():
+        stripped = strip_retroarch_prefix(line)
+        if stripped.startswith(TELEMETRY_PREFIX):
+            lines.append(stripped)
+    return lines
+
+
+def telemetry_stream(startup_log: Optional[Path],
+                     file_log: Optional[Path]) -> Tuple[str, str]:
+    """Pick the stream that carries telemetry, never merging both.
+
+    The configured file log is preferred; the captured stdout is the fallback
+    (RetroArch may log to stdout and leave the file empty). Reading only one
+    stream means a line written to both is never counted twice.
+    """
+    for path in (file_log, startup_log):
+        if path is None:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if find_telemetry_lines(text):
+            return text, str(path)
+    return "", ""
 
 
 def single_session_line(text: str) -> Dict[str, Any]:
@@ -1970,14 +2004,11 @@ def send_remote_pad() -> None:
         sock.close()
 
 
-def wait_for_window(log_path: Path, frames: int, deadline: float) -> None:
+def wait_for_window(startup_log: Optional[Path], file_log: Optional[Path],
+                    frames: int, deadline: float) -> None:
     total = 0
     while time.monotonic() < deadline:
-        try:
-            text = log_path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            time.sleep(0.05)
-            continue
+        text, _source = telemetry_stream(startup_log, file_log)
         total = 0
         for line in find_telemetry_lines(text):
             try:
@@ -1991,7 +2022,8 @@ def wait_for_window(log_path: Path, frames: int, deadline: float) -> None:
         time.sleep(0.05)
 
 
-def synthesize_session(log_path: Path) -> str:
+def synthesize_session(startup_log: Optional[Path],
+                       file_log: Optional[Path]) -> str:
     """Build a session line from window telemetry when the core never unloads.
 
     Control runs only. An offscreen frontend may never process QUIT, so the
@@ -2001,10 +2033,7 @@ def synthesize_session(log_path: Path) -> str:
     """
     frames = wall_ns = offered = accepted = shortfall = dropped = 0
     last_tokens: Optional[Dict[str, str]] = None
-    try:
-        text = log_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        text = ""
+    text, _source = telemetry_stream(startup_log, file_log)
     for line in find_telemetry_lines(text):
         try:
             parsed = parse_telemetry_line(line)
@@ -2047,13 +2076,10 @@ def synthesize_session(log_path: Path) -> str:
         "%s=%s" % (key, values[key]) for key in SESSION_KEYS)
 
 
-def wait_for_session(log_path: Path, deadline: float) -> str:
+def wait_for_session(startup_log: Optional[Path],
+                     file_log: Optional[Path], deadline: float) -> str:
     while time.monotonic() < deadline:
-        try:
-            text = log_path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            time.sleep(0.05)
-            continue
+        text, _source = telemetry_stream(startup_log, file_log)
         sessions = [line for line in find_telemetry_lines(text)
                     if "kind=session" in line.split()]
         if len(sessions) > 1:
@@ -2228,7 +2254,7 @@ def deck_command(args: argparse.Namespace) -> int:
 
         progress(9, total, "collect telemetry")
         collect_deadline = time.monotonic() + max(1.0, args.time_bound)
-        wait_for_window(log_path, args.frames, collect_deadline)
+        wait_for_window(startup_log, file_log, args.frames, collect_deadline)
         try:
             connection.sendto(b"QUIT", ("127.0.0.1", COMMAND_INTERFACE_PORT))
         except OSError:
@@ -2242,16 +2268,14 @@ def deck_command(args: argparse.Namespace) -> int:
                                                   max(1.0, args.time_bound))
         session_source = "core"
         try:
-            text = wait_for_session(log_path, session_deadline)
+            text = wait_for_session(startup_log, file_log, session_deadline)
         except KitError as exc:
             if not (control and exc.code == "session-line-missing"):
                 raise
-            try:
-                log_text = log_path.read_text(encoding="utf-8",
-                                              errors="replace")
-            except OSError:
-                log_text = ""
-            text = log_text + "\n" + synthesize_session(log_path) + "\n"
+            stream_text, _stream_source = telemetry_stream(startup_log,
+                                                           file_log)
+            text = (stream_text + "\n" + synthesize_session(startup_log,
+                                                             file_log) + "\n")
             session_source = "windows"
         session = single_session_line(text)
         core_version = log_core_version(text)

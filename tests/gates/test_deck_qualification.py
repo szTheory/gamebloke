@@ -768,6 +768,89 @@ class StubLaunchTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("result-mode-mismatch", verr)
 
+    def test_prefixed_telemetry_lines_are_ingested(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        session = telemetry_line("session", frames=600,
+                                 wall_ns=10_000_000_000)
+        stub = self.tmp / "retroarch-stub-prefixed"
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import socket, sys, time\n"
+            "config = sys.argv[sys.argv.index('--config') + 1]\n"
+            "print('[INFO] [Core] Version: \"0.3.0+test\"')\n"
+            "print('[INFO] Version: 1.19.0')\n"
+            "print('[libretro INFO] ' + %r)\n" % session +
+            "sys.stdout.flush()\n"
+            "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+            "udp.bind(('127.0.0.1', 55355))\n"
+            "udp.settimeout(0.2)\n"
+            "end = time.time() + 8.0\n"
+            "while time.time() < end:\n"
+            "    try:\n"
+            "        data, addr = udp.recvfrom(1024)\n"
+            "    except socket.timeout:\n"
+            "        continue\n"
+            "    if data.startswith(b'VERSION'):\n"
+            "        udp.sendto(b'1.19.0\\n', addr)\n")
+        stub.chmod(0o755)
+        work = self.tmp / "work-prefixed"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--retroarch", str(stub), "--frames", "600",
+                "--time-bound", "5"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 0, err)
+        self.assertIn("mode: deck", out)
+        self.assertIn("frames: 600", out)
+
+    def test_streams_are_not_double_counted(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        window = telemetry_line("window", frames=300,
+                                wall_ns=5_000_000_000)
+        stub = self.tmp / "retroarch-stub-both-streams"
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import socket, sys, time\n"
+            "config = sys.argv[sys.argv.index('--config') + 1]\n"
+            "values = {}\n"
+            "for line in open(config):\n"
+            "    if '=' in line:\n"
+            "        key, value = line.split('=', 1)\n"
+            "        values[key.strip()] = value.strip().strip('\"')\n"
+            "with open(values['log_path'], 'a') as log:\n"
+            "    log.write('[INFO] [Core] Version: \"0.3.0+test\"\\n')\n"
+            "    log.write(%r + '\\n')\n" % window +
+            "print('[INFO] [Core] Version: \"0.3.0+test\"')\n"
+            "print('[libretro INFO] ' + %r)\n" % window +
+            "sys.stdout.flush()\n"
+            "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+            "udp.bind(('127.0.0.1', 55355))\n"
+            "udp.settimeout(0.2)\n"
+            "end = time.time() + 8.0\n"
+            "while time.time() < end:\n"
+            "    try:\n"
+            "        data, addr = udp.recvfrom(1024)\n"
+            "    except socket.timeout:\n"
+            "        continue\n"
+            "    if data.startswith(b'VERSION'):\n"
+            "        udp.sendto(b'1.19.0\\n', addr)\n")
+        stub.chmod(0o755)
+        work = self.tmp / "work-both-streams"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--retroarch", str(stub), "--frames", "600",
+                "--time-bound", "4", "--control", "--video-driver", "null"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 0, err)
+        # One 300-frame window appears in both streams; consuming both would
+        # reach 600 and falsely satisfy the target.
+        self.assertIn("frames: 300", out)
+        self.assertIn("session_source: windows", out)
+
     def test_control_synthesizes_session_from_windows(self) -> None:
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
         window = telemetry_line("window", frames=600,
