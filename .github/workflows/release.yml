@@ -123,17 +123,34 @@ jobs:
           - No cartridge saves.
           - Save states work only for an \`agb-hle\` session with the exact same
             core build and cartridge; states from another build are refused.
-          - Save states are verified by a generated-fixture round trip and are
-            not yet qualified on Steam Deck.
+          - Save states are qualified on Steam Deck only by the Phase 68
+            checkpoint rehearsal: one scene, one setup, and one build. Its
+            results were recovered from retained evidence after an outer
+            watchdog cut the run short, so the installed-checksum match and
+            state isolation are inferred, not observed.
           - \`agb-hle\` is experimental: a bounded specification-based service
             batch (CpuSet, CpuFastSet, Halt, IntrWait, VBlankIntrWait, IRQ
             trampoline, Div, Sqrt), not BIOS-equivalent.
-          - Speed on Steam Deck is unmeasured; no speed claim, target or
-            regression bar.
+          - The v19.0 speed target is at least 59.73 guest frames per second on
+            the scripted-play bundled fixture with no reported audio underrun,
+            checked on a Steam Deck in Phase 72. Deterministic guest-instruction
+            counts gate regressions; wall time is reported and never gates.
           - No compatibility, accuracy, playability, real-time, or presentation
-            claim. Steam Deck and ES-DE are not yet qualified.
+            claim. Steam Deck qualification is scoped to the Phase 68
+            checkpoint rehearsal for one scene, one setup, and one build, with
+            results recovered from retained evidence; installed-checksum match
+            and state isolation are inferred, not observed. The v19.0 finish
+            line is not yet met, commercial titles remain unqualified, and
+            subjective playability stays a human judgment.
           - Use only content you are legally entitled to use. No ROMs, BIOS
             bytes, saves, or commercial content are included.
+
+          ## Re-running a release
+
+          Re-running the workflow for an existing tag replaces the release
+          assets. A rebuilt core is a different checkpoint identity and refuses
+          states made by the earlier asset under the same version. Use a new
+          alpha tag for a fix; do not reuse a published tag.
 
           ## License
 

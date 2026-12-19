@@ -36,16 +36,25 @@ BIOS-free `.gba` content, but it is not yet a compatibility or accuracy claim.
 
 - No Nintendo BIOS is included or required; the core runs BIOS-free content.
 - Libretro checkpoints for `agb-hle` at frame boundaries with the same core
-  build and exact cartridge. The frontend owns checkpoint files.
+  build and exact cartridge. The frontend owns checkpoint files. The Phase 68
+  Deck rehearsal restored one checkpoint for one scene, one setup, and one
+  build; its results were recovered from retained evidence after an outer
+  watchdog cut the run short, so the installed-checksum match and state
+  isolation are inferred, not observed.
 - Cartridge save and backup media are unsupported.
 - The `agb-hle` path implements a bounded, specification-based service batch
   (`CpuSet`, `CpuFastSet`, `Halt`, `IntrWait`, `VBlankIntrWait`, an IRQ
   trampoline, `Div`, and `Sqrt`). It is experimental and not BIOS-equivalent.
-- Speed on Steam Deck is unmeasured; there is no speed claim, target or
-  regression bar.
+- The v19.0 speed target is at least 59.73 guest frames per second on the
+  scripted-play bundled fixture with no reported audio underrun, checked on a
+  Steam Deck in Phase 72. Deterministic guest-instruction counts gate
+  regressions; wall time is reported and never gates.
 - No compatibility, accuracy, playability, real-time, or presentation claim is
-  made. Steam Deck and ES-DE are not yet qualified; the automated evidence is a
-  headless Libretro session plus owned synthetic fixtures.
+  made. Steam Deck qualification is scoped to the Phase 68 checkpoint rehearsal
+  for one scene, one setup, and one build, with results recovered from retained
+  evidence; installed-checksum match and state isolation are inferred, not
+  observed. The v19.0 finish line is not yet met, commercial titles remain
+  unqualified, and subjective playability stays a human judgment.
 - Use only content you are legally entitled to use. No ROMs, BIOS bytes, saves,
   or commercial content are included in this repository or its releases.
 

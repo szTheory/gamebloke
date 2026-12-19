@@ -532,6 +532,16 @@ if(GBL_LANE STREQUAL "ci")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase71.instructions.unit PROPERTIES TIMEOUT 60)
 
+  # Phase 71 wording gate: hermetic over the tracked README, release notes,
+  # releasing guide, first-use guide, and verification record. It refuses every
+  # removed sentence and requires every corrected one, with a mutated control.
+  gbl_add_test(
+    NAME gates.phase71.wording.unit
+    LABELS gate unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase71_wording
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase71.wording.unit PROPERTIES TIMEOUT 60)
+
   # Phase 44 trace record and options unit tests: hermetic, no private evidence, no Docker, no speed check.
   gbl_add_test(
     NAME gates.phase44.trace.unit
