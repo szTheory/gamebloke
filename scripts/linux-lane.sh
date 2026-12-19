@@ -5,13 +5,22 @@
 # CMake workflow; `compile` configures and builds the `ci` preset without tests.
 #
 #   sh scripts/linux-lane.sh <workflow-preset|compile|runner-audio> [gcc|clang]
+#   sh scripts/linux-lane.sh retain-module <out-dir> [gcc|clang]
 #
 # The default compiler is clang for the asan preset, gcc otherwise. The working
 # Git-selected snapshot is mounted read-only at /src and copied to /work, so
 # a run never writes into the source tree or into the macOS build directories.
-# The container runs on the host's native architecture (no --platform): an
-# emulated sanitizer run is slow and unrepresentative. The x86_64 Linux proof is
-# the ubuntu-26.04 CI runner.
+# The container runs on the host's native architecture (no --platform) in every
+# mode except retain-module: that mode passes --platform linux/amd64 and the
+# pinned index's linux/amd64 child manifest so an arm64 host builds the Deck's
+# x86-64 module under Docker's QEMU/binfmt support. An emulated sanitizer run
+# would be slow and unrepresentative, so every other mode stays native. The
+# x86_64 Linux proof is the ubuntu-26.04 CI runner.
+#
+# retain-module <out-dir> configures and builds the ci preset's
+# gamebloke_libretro target and copies build/ci/gamebloke_libretro.so to the
+# caller's new empty output directory, which is mounted read-write at /out. It
+# never mounts the checkout or a private path.
 # Heavy local work retains the producer-proof bound: four CPUs and eight GiB.
 # GNU Arm's verified host build needs ordinary make in addition to Ninja.
 #
@@ -25,20 +34,33 @@ GBL_LINUX_IMAGE=${GBL_LINUX_IMAGE:-ubuntu:26.04@sha256:6a06111c3b0a8600feadb270a
 
 usage() {
     echo "linux-lane: usage: linux-lane.sh <workflow-preset|compile|runner-audio> [gcc|clang]" >&2
+    echo "linux-lane:        linux-lane.sh retain-module <out-dir> [gcc|clang]" >&2
     exit 2
 }
 
-[ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage
+[ "$#" -ge 1 ] || usage
 preset=$1
 case "$preset" in
     '' | *[!a-z0-9_-]*) usage ;;
 esac
-if [ "$#" -eq 2 ]; then
-    compiler=$2
-elif [ "$preset" = asan ]; then
-    compiler=clang
+out_dir=
+if [ "$preset" = retain-module ]; then
+    [ "$#" -ge 2 ] && [ "$#" -le 3 ] || usage
+    out_dir=$2
+    if [ "$#" -eq 3 ]; then
+        compiler=$3
+    else
+        compiler=gcc
+    fi
 else
-    compiler=gcc
+    [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage
+    if [ "$#" -eq 2 ]; then
+        compiler=$2
+    elif [ "$preset" = asan ]; then
+        compiler=clang
+    else
+        compiler=gcc
+    fi
 fi
 case "$compiler" in
     gcc) packages="gcc"; cc_name=gcc; cc_id=GNU ;;
@@ -46,10 +68,57 @@ case "$compiler" in
     *) usage ;;
 esac
 case "$preset" in
-    ci | compile | runner-audio) packages="$packages python3" ;;
+    ci | compile | runner-audio | retain-module) packages="$packages python3" ;;
 esac
 
 root=$(cd "$(dirname "$0")/.." && pwd) || exit 1
+
+# retain-module mounts only the caller's new empty output directory at /out.
+platform_args=
+image_ref=$GBL_LINUX_IMAGE
+if [ "$preset" = retain-module ]; then
+    case "$out_dir" in
+        /*) ;;
+        *) echo "linux-lane: retain-module output directory must be absolute" >&2; exit 2 ;;
+    esac
+    case "$out_dir" in
+        *[!A-Za-z0-9._/-]*) echo "linux-lane: retain-module output directory has an unsupported character" >&2; exit 2 ;;
+    esac
+    [ -d "$out_dir" ] || {
+        echo "linux-lane: retain-module output directory is missing" >&2
+        exit 2
+    }
+    if [ -n "$(ls -A "$out_dir" 2>/dev/null)" ]; then
+        echo "linux-lane: retain-module output directory must be empty" >&2
+        exit 2
+    fi
+    case "$out_dir" in
+        "$root"|"$root"/*|*"/private/"*|*/private)
+            echo "linux-lane: retain-module output directory is not allowed" >&2
+            exit 2
+            ;;
+    esac
+    command -v python3 >/dev/null 2>&1 || {
+        echo "linux-lane: retain-module needs python3 to resolve the image" >&2
+        exit 1
+    }
+    amd64_digest=$(docker buildx imagetools inspect "$GBL_LINUX_IMAGE" \
+        --format '{{json .}}' 2>/dev/null | python3 -c '
+import json, sys
+document = json.load(sys.stdin)
+for entry in document["manifest"]["manifests"]:
+    platform = entry.get("platform") or {}
+    if platform.get("os") == "linux" and platform.get("architecture") == "amd64":
+        print(entry["digest"])
+        break
+')
+    [ -n "$amd64_digest" ] || {
+        echo "linux-lane: cannot resolve the pinned image for linux/amd64" >&2
+        exit 1
+    }
+    image_ref="${GBL_LINUX_IMAGE%%@*}@$amd64_digest"
+    platform_args="--platform linux/amd64"
+fi
 
 # Never mount the checkout: it may contain ignored owner content. Clone full
 # history, overlay tracked edits/deletions, then add only unignored new files.
@@ -77,10 +146,14 @@ git -C "$root" ls-files --others --exclude-standard -z > "$snapshot/untracked.li
 tar -C "$root" -cf "$snapshot/untracked.tar" --null -T "$snapshot/untracked.list"
 tar -C "$snapshot/source" -xf "$snapshot/untracked.tar"
 
-if ! docker image inspect "$GBL_LINUX_IMAGE" >/dev/null 2>&1; then
-    docker pull "$GBL_LINUX_IMAGE"
+out_mount=
+if [ "$preset" = retain-module ]; then
+    out_mount="-v $out_dir:/out"
 fi
-container_id=$(docker create --name "$container_name" \
+if ! docker image inspect "$image_ref" >/dev/null 2>&1; then
+    docker pull $platform_args "$image_ref"
+fi
+container_id=$(docker create $platform_args --name "$container_name" \
     --label gamebloke.project=gamebloke \
     --label "gamebloke.task=linux-lane-$preset" \
     --cpus 4 --memory 8g \
@@ -88,8 +161,8 @@ container_id=$(docker create --name "$container_name" \
     -e "GBL_PACKAGES=$packages" \
     -e "CC=$cc_name" \
     -e "GBL_EXPECT_C_ID=$cc_id" \
-    -v "$snapshot/source":/src:ro -w /work \
-    "$GBL_LINUX_IMAGE" \
+    -v "$snapshot/source":/src:ro $out_mount -w /work \
+    "$image_ref" \
     sh -c '
 set -eu
 export DEBIAN_FRONTEND=noninteractive
@@ -98,7 +171,9 @@ setup_started=$(date +%s)
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends ca-certificates cmake curl ninja-build make git libc6-dev $GBL_PACKAGES >/dev/null
 mkdir -p /work
-tar -C /src -cf - . | tar -C /work -xf -
+# cp -a preserves symlinks and permissions and works on the Docker Desktop
+# amd64 bind mount, where GNU tar cannot read nested bind-mounted files.
+cp -a /src/. /work/
 git config --global --add safe.directory /work
 cmake --version | head -n 1
 "$CC" --version | head -n 1
@@ -120,6 +195,15 @@ elif [ "$GBL_PRESET" = runner-audio ]; then
         -P tests/gates/runner_case.cmake
     ctest --test-dir build/ci --output-on-failure --no-tests=error \
         -R "^(runner[.]audio[.](controls|output)|result[.]nc[.]audio_policy)$"
+elif [ "$GBL_PRESET" = retain-module ]; then
+    echo "linux-lane: configure and build the Deck x86_64 module"
+    [ "$(uname -m)" = x86_64 ] || {
+        echo "linux-lane: retain-module requires x86_64" >&2
+        exit 1
+    }
+    cmake --preset ci
+    cmake --build --preset ci --target gamebloke_libretro --parallel 2
+    cp build/ci/gamebloke_libretro.so /out/
 else
     cmake --workflow --preset "$GBL_PRESET"
 fi
