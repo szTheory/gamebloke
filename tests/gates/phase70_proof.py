@@ -412,8 +412,6 @@ def compare_command(args: argparse.Namespace) -> int:
             not args.after_revision.strip():
         refuse("binding-missing", "after revision is empty")
     specs = [parse_fixture_spec(text) for text in args.fixture]
-    if not specs:
-        refuse("fixture-spec-invalid", "no fixture spec was given")
     ids = [spec["id"] for spec in specs]
     if len(set(ids)) != len(ids):
         refuse("fixture-spec-invalid", "fixture ids are not unique")
@@ -769,8 +767,6 @@ def check_command(args: argparse.Namespace) -> int:
     runner = Path(args.runner)
     require_regular(runner, "runner")
     specs = [parse_fixture_spec(text) for text in args.fixture]
-    if not specs:
-        refuse("fixture-spec-invalid", "no fixture spec was given")
     ids = [spec["id"] for spec in specs]
     if len(set(ids)) != len(ids):
         refuse("fixture-spec-invalid", "fixture ids are not unique")
