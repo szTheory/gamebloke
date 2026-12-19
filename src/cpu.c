@@ -4792,12 +4792,10 @@ static bool gbl_cpu_decode_arm_block_transfer(
 
 /* The pre-decode planners start from a zeroed unit because they increment the
  * slot counts and read the flags gbl_cpu_decode would otherwise zero. The
- * decode path zeroes the unit itself, so only those planners need this. */
+ * decode path zeroes the unit itself, so only those planners need this. Every
+ * caller passes the address of a stack unit, so the pointer is non-null. */
 static void gbl_cpu_unit_reset(gbl_cpu_unit *unit)
 {
-    if (unit == NULL) {
-        return;
-    }
     *unit = (gbl_cpu_unit){ 0 };
 }
 
