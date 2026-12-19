@@ -549,6 +549,16 @@ if(GBL_LANE STREQUAL "ci")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase71.instructions.unit PROPERTIES TIMEOUT 60)
 
+  # Phase 72 Deck kit: hermetic self-check, package, lane-script, package-alone
+  # stub-launch, refusal, and rehearsal controls. No build tree, runner,
+  # fixture, Docker, or network; the one stub launch binds loopback only.
+  gbl_add_test(
+    NAME gates.phase72.deck-kit.unit
+    LABELS gate unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_deck_qualification
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase72.deck-kit.unit PROPERTIES TIMEOUT 60)
+
   # Phase 44 trace record and options unit tests: hermetic, no private evidence, no Docker, no speed check.
   gbl_add_test(
     NAME gates.phase44.trace.unit
