@@ -238,6 +238,48 @@ class ValidateReceiptTest(unittest.TestCase):
                 "cycles", 1),
             "receipt-guest-work-mismatch")
 
+    def test_missing_before_build_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["binding"].pop("before_build"),
+            "receipt-malformed")
+
+    def test_missing_after_build_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["binding"].pop("after_build"),
+            "receipt-malformed")
+
+    def test_missing_profile_binding_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"][0].pop("profile_binding"),
+            "receipt-malformed")
+
+    def test_missing_fast_path_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"][0].pop("fast_path"),
+            "receipt-malformed")
+
+    def test_changed_compiler_version_is_refused(self) -> None:
+        def mutate(receipt: Dict[str, Any]) -> None:
+            receipt["binding"]["after_build"]["compiler_version"] = "20.0.0"
+        self.assert_refused(mutate, "binding-mismatch")
+
+    def test_changed_profile_version_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"][1]["profile_binding"].__setitem__(
+                "profile_version", 9),
+            "receipt-fixture-mismatch")
+
+    def test_changed_hle_services_are_refused(self) -> None:
+        def mutate(receipt: Dict[str, Any]) -> None:
+            receipt["fixtures"][1]["fast_path"]["hle_services"].pop()
+        self.assert_refused(mutate, "receipt-fixture-mismatch")
+
+    def test_v2_schema_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r.__setitem__(
+                "schema", "gamebloke.phase70-proof/2"),
+            "receipt-schema-mismatch")
+
 
 class ExtractSampleTest(unittest.TestCase):
     def test_malformed_runner_json_is_refused(self) -> None:
