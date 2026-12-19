@@ -456,6 +456,7 @@ config_module_linker_flags=${CMAKE_MODULE_LINKER_FLAGS_${config_upper}}
       owned-arm-fail.gba
       owned-arm-partial.gba
       owned-arm-loop.gba
+      owned-halt-loop.gba
       owned-arm-swi.gba
       owned-hle-unrecorded-swi.gba
       owned-hle-cpuset.gba

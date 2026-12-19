@@ -520,7 +520,8 @@ gbl_add_test(
     "${GBL_FIXTURE_DIR}/owned-arm-pass.gba"
     "${GBL_FIXTURE_DIR}/owned-arm-thumb-bx-pass.gba"
     "${GBL_FIXTURE_DIR}/owned-arm-swi.gba"
-    "${GBL_FIXTURE_DIR}/owned-hle-checkpoint.gba")
+    "${GBL_FIXTURE_DIR}/owned-hle-checkpoint.gba"
+    "${GBL_FIXTURE_DIR}/owned-halt-loop.gba")
 gbl_add_test(
   NAME cpu.tracer
   LABELS cpu core unit
