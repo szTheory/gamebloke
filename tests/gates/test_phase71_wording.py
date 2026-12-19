@@ -23,6 +23,14 @@ FILES = (
     "docs/verification.md",
 )
 
+# CR-01 regression inputs: the classifier's notes-only allowlist and the
+# always-on hygiene inventory. A notes-only pull request skips the heavy lanes,
+# so every allowlisted note document must be read by this gate and this gate
+# must be registered in the hygiene lane.
+CLASSIFIER = ROOT / "scripts" / "classify-changes.sh"
+HYGIENE_INVENTORY = ROOT / "tests" / "inventory" / "hygiene.txt"
+ALWAYS_ON_TEST = "gates.phase71.wording.unit"
+
 # Sentences the phase removes. Whitespace is normalized before matching, so a
 # wrapped sentence is still refused.
 STALE = {
@@ -124,6 +132,25 @@ def read_texts(root: Path = ROOT) -> dict[str, str]:
     return {name: (root / name).read_text(encoding="utf-8") for name in FILES}
 
 
+def allowlisted_note_docs() -> set[str]:
+    """Return the note documents the classifier treats as notes-only.
+
+    The classifier's allowlist is one `case` arm whose non-.planning entries
+    are the note files. Parsing the arm keeps the regression tied to the real
+    script rather than to a copied list.
+    """
+    for line in CLASSIFIER.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped.startswith(".planning"):
+            continue
+        if "README.md" not in stripped:
+            continue
+        arms = [arm.strip().rstrip("); ").strip()
+                for arm in stripped.split("|")]
+        return {arm for arm in arms if arm.endswith(".md")}
+    raise AssertionError("classifier notes-only allowlist line not found")
+
+
 class Phase71WordingTests(unittest.TestCase):
     def test_tracked_documents_pass(self) -> None:
         self.assertEqual(check_texts(read_texts()), [])
@@ -172,6 +199,24 @@ class Phase71WordingTests(unittest.TestCase):
         texts = read_texts()
         del texts["docs/releasing.md"]
         self.assertIn("docs/releasing.md: missing document", check_texts(texts))
+
+    def test_notes_only_allowlist_docs_are_guarded_by_the_always_on_gate(
+            self) -> None:
+        """CR-01: the notes-only allowlist may not hide the gate that reads it."""
+        docs = allowlisted_note_docs()
+        self.assertEqual(docs, {"README.md", "docs/releasing.md"})
+        # Every note-only document must be read by this gate; otherwise a
+        # notes-only pull request skips the only check that reads it.
+        self.assertTrue(
+            docs <= set(FILES),
+            "notes-only docs not read by the wording gate: %s" %
+            sorted(docs - set(FILES)))
+        # The gate must also run in the always-on hygiene lane, not only in the
+        # heavy ci lane the notes-only class skips.
+        inventory = {line.strip()
+                     for line in HYGIENE_INVENTORY.read_text(
+                         encoding="utf-8").splitlines()}
+        self.assertIn(ALWAYS_ON_TEST + " gate,records,unit", inventory)
 
 
 if __name__ == "__main__":

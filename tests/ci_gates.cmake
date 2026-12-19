@@ -249,6 +249,23 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
   set_tests_properties(gates.phase70.deferral.unit PROPERTIES TIMEOUT 60)
 endif()
 
+# hygiene-safe: the Phase 71 wording gate reads only tracked public documents
+# (README, release workflow, releasing guide, first-use guide, verification
+# record) and needs no build tree. The notes-only classifier allowlists
+# README.md and docs/releasing.md, so a pull request that edits exactly those
+# files skips the heavy lanes; this always-on hygiene registration is the only
+# place the gate that reads them runs (CR-01). The `records` label keeps the
+# hygiene test preset selecting it.
+if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
+  find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+  gbl_add_test(
+    NAME gates.phase71.wording.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase71_wording
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase71.wording.unit PROPERTIES TIMEOUT 60)
+endif()
+
 # hygiene-safe: the Phase 46 HLE registry parity gate compares the hand-maintained
 # C table in src/hle_services.h to contracts/hle-services.json (the authority) and
 # needs no build tree, so it runs in both lanes. The `records` label keeps the
@@ -531,16 +548,6 @@ if(GBL_LANE STREQUAL "ci")
     COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase71_instructions
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase71.instructions.unit PROPERTIES TIMEOUT 60)
-
-  # Phase 71 wording gate: hermetic over the tracked README, release notes,
-  # releasing guide, first-use guide, and verification record. It refuses every
-  # removed sentence and requires every corrected one, with a mutated control.
-  gbl_add_test(
-    NAME gates.phase71.wording.unit
-    LABELS gate unit
-    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase71_wording
-    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
-  set_tests_properties(gates.phase71.wording.unit PROPERTIES TIMEOUT 60)
 
   # Phase 44 trace record and options unit tests: hermetic, no private evidence, no Docker, no speed check.
   gbl_add_test(
