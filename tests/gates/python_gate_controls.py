@@ -24,6 +24,8 @@ COPY_GLOBS = (
     "tests/gates/phase37_compare.py",
     "tests/gates/test_phase37_*.py",
     "scripts/verify-phase37-fast.sh",
+    # The diagnostics-retention test reads the tracked lane inventories.
+    "tests/inventory/*.txt",
 )
 
 # Unittest targets for the unmutated copy; later plans extend this tuple.

@@ -10,17 +10,21 @@
 # marker is not a path and counts as a non-planning path. Prints exactly one
 # line, `heavy=false` or `heavy=true`, and a one-line reason on standard error.
 #
-# Fault prevented: a code change skipping CI as "planning only". `heavy=false`
-# is printed only when ALL of these hold; every other input fails closed:
+# Fault prevented: a code change skipping CI as "notes-only". A path is
+# notes-only only when it is under `.planning/` or is exactly one of the two
+# allowlisted note files, `README.md` and `docs/releasing.md`. `docs/**` is not
+# notes-only because tests read most of `docs/`. `heavy=false` is printed only
+# when ALL of these hold; every other input fails closed:
 #   - at least one path is listed;
 #   - the number of `F` entries is at least the changed-file count (the
 #     paginated API can cut a listing short without an error). Names are NOT
 #     counted: each rename carries an extra `R` name, so counting names would let
 #     renames pad a truncated listing up to the count;
-#   - every `F` and `R` path is under `.planning/` (a literal prefix followed by
-#     at least one character; `.planningx/a` and `.planning-evil/x` are not) or
-#     is exactly `.planning`, the submodule gitlink that records a planning
-#     revision bump;
+#   - every `F` and `R` path is notes-only: under `.planning/` (a literal prefix
+#     followed by at least one character; `.planningx/a` and
+#     `.planning-evil/x` are not), exactly `.planning` (the submodule gitlink
+#     that records a planning revision bump), exactly `README.md`, or exactly
+#     `docs/releasing.md`;
 #   - no `(listing failed)` line appears (the workflow adds it when the API
 #     call fails; it has no marker, so it counts as heavy);
 #   - the count is at most 3000 (the files API lists at most 3000).
@@ -59,7 +63,7 @@ while IFS= read -r line || [ -n "$line" ]; do
     *) path='' ;;
   esac
   case "$path" in
-    .planning | .planning/?*) ;;
+    .planning | .planning/?* | README.md | docs/releasing.md) ;;
     *) other=$((other + 1)) ;;
   esac
 done
@@ -87,4 +91,4 @@ fi
 if [ "$entries" -lt "$count" ]; then
   verdict true "short listing ($entries entries for $count files)"
 fi
-verdict false "planning-only ($entries entries)"
+verdict false "notes-only (.planning/, README.md, docs/releasing.md; $entries entries)"

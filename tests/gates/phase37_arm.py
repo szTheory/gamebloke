@@ -456,6 +456,25 @@ def verify_junit(raw: bytes, *, exact: bool) -> dict[str, Any]:
             "total_rows": len(cases), "exact": exact}
 
 
+def junit_testcase_seconds(raw: bytes, name: str) -> float:
+    """Return one testcase's numeric `time`; refuse a missing or malformed value."""
+    if len(raw) > 1_000_000:
+        fail("junit", "report-too-large", str(len(raw)))
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as exc:
+        fail("junit", "report-malformed", str(exc))
+    rows = [case for case in root.iter("testcase") if case.attrib.get("name") == name]
+    if len(rows) != 1:
+        fail("junit", "testcase-cardinality", f"expected one {name}, got {len(rows)}")
+    raw_time = rows[0].attrib.get("time")
+    if raw_time is None:
+        fail("junit", "testcase-time-missing", name)
+    if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", raw_time) is None:
+        fail("junit", "testcase-time-malformed", f"{name}: {raw_time!r}")
+    return float(raw_time)
+
+
 def verify_witness(output: str) -> dict[str, bool]:
     required = {
         "profile": "profile=agb/direct-start/none/rom-only profile_version=16",
@@ -857,6 +876,22 @@ def setup_seconds(record: dict[str, Any]) -> float:
     return total
 
 
+def timing_line(stages: dict[str, Any], receipt: dict[str, Any]) -> str:
+    return (
+        f"phase37-arm timing: setup={setup_seconds(stages['setup']):.3f}s; "
+        f"configure={stages['configure']['elapsed_seconds']:.3f}s; "
+        f"fixture_prepare={stages['fixture_prepare']['elapsed_seconds']:.3f}s; "
+        f"build={stages['build']['elapsed_seconds']:.3f}s; "
+        f"ctest={stages['ctest']['elapsed_seconds']:.3f}s; "
+        f"post={stages['post']['elapsed_seconds']:.3f}s; "
+        f"postprocessing={stages['postprocess']['elapsed_seconds']:.3f}s; "
+        f"selection={stages['selection']['elapsed_seconds']:.3f}s; "
+        f"diagnostics_execute={stages['diagnostics_execute']['elapsed_seconds']:.3f}s; "
+        f"total={receipt['total_elapsed_seconds']:.3f}s; "
+        f"guest_fps={receipt['collection'].get('guest_fps')}"
+    )
+
+
 def verify_workflow_definition(root: Path) -> None:
     data = read_json(root / "CMakePresets.json", "CMakePresets.json")
     workflows = data.get("workflowPresets", [])
@@ -898,9 +933,17 @@ def run_lane(args: argparse.Namespace) -> dict[str, Any]:
     error_text = ""
     try:
         stages["setup"] = run_setup(root, deadline)
-        for name, argv in workflow_steps()[:2]:
-            record = run(argv, cwd=root, deadline=deadline)
-            record_required_stage(stages, name, record, name)
+        configure_record = run(workflow_steps()[0][1], cwd=root, deadline=deadline)
+        record_required_stage(stages, "configure", configure_record, "configure")
+        # The ARM fixture preparation is a direct build-target invocation, not a
+        # workflow step, so the four-preset workflow definition stays unchanged.
+        fixture_record = run(["cmake", "--build", "--preset", PRESET,
+                              "--target", "gbl_fixture_indexes"],
+                             cwd=root, deadline=deadline)
+        record_required_stage(stages, "fixture_prepare", fixture_record,
+                              "fixture_prepare")
+        build_record = run(workflow_steps()[1][1], cwd=root, deadline=deadline)
+        record_required_stage(stages, "build", build_record, "build")
         selection_started = time.monotonic()
         selection, list_raw = run_ctest_list(build, root, deadline)
         selected = selection
@@ -917,7 +960,13 @@ def run_lane(args: argparse.Namespace) -> dict[str, Any]:
         post_record = run(workflow_steps()[3][1], cwd=root, deadline=deadline)
         record_required_stage(stages, "post", post_record, "post")
         evidence_started = time.monotonic()
-        junit_check = verify_junit(junit.read_bytes(), exact=False)
+        junit_raw = junit.read_bytes()
+        junit_check = verify_junit(junit_raw, exact=False)
+        stages["diagnostics_execute"] = {
+            "elapsed_seconds": round(
+                junit_testcase_seconds(junit_raw, "diagnostics.execute"), 6),
+            "status": "passed",
+        }
         collection_check = verify_collection(collection_path, build, source)
         log_text, log_meta = read_test_log(build, CTEST_LOG_ASIDE)
         witnesses = verify_witness(log_text)
@@ -971,15 +1020,7 @@ def run_lane(args: argparse.Namespace) -> dict[str, Any]:
     if status != "passed" or error_text:
         fail("receipt", "refused", f"{error_text}; receipt={receipt_path} sha256={digest}")
     print("phase37-arm: characterization passed; no throughput threshold enabled")
-    print(f"phase37-arm timing: setup={setup_seconds(stages['setup']):.3f}s; "
-          f"configure={stages['configure']['elapsed_seconds']:.3f}s; "
-          f"build={stages['build']['elapsed_seconds']:.3f}s; "
-          f"ctest={stages['ctest']['elapsed_seconds']:.3f}s; "
-          f"post={stages['post']['elapsed_seconds']:.3f}s; "
-          f"postprocessing={stages['postprocess']['elapsed_seconds']:.3f}s; "
-          f"selection={stages['selection']['elapsed_seconds']:.3f}s; "
-          f"total={receipt['total_elapsed_seconds']:.3f}s; "
-          f"guest_fps={collection_check.get('guest_fps')}")
+    print(timing_line(stages, receipt))
     print(f"phase37-arm: receipt={receipt_path} sha256={digest}")
     return receipt
 

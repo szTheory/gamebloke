@@ -227,5 +227,76 @@ class GuardTests(unittest.TestCase):
         self.assertIn("local-only", ctx.exception.detail)
 
 
+class DiagnosticsStageTests(unittest.TestCase):
+    def test_junit_extracts_diagnostics_execute_seconds(self):
+        raw = (b'<testsuite><testcase name="homebrew.rkanoid.gameplay" time="1.0"/>'
+               b'<testcase name="diagnostics.execute" time="12.5"/></testsuite>')
+        self.assertEqual(arm.junit_testcase_seconds(raw, "diagnostics.execute"), 12.5)
+
+    def test_missing_diagnostics_execute_time_is_refused(self):
+        raw = b'<testsuite><testcase name="diagnostics.execute"/></testsuite>'
+        with self.assertRaises(arm.ArmError) as caught:
+            arm.junit_testcase_seconds(raw, "diagnostics.execute")
+        self.assertEqual(caught.exception.code, "testcase-time-missing")
+
+    def test_non_numeric_diagnostics_execute_time_is_refused(self):
+        raw = b'<testsuite><testcase name="diagnostics.execute" time="soon"/></testsuite>'
+        with self.assertRaises(arm.ArmError) as caught:
+            arm.junit_testcase_seconds(raw, "diagnostics.execute")
+        self.assertEqual(caught.exception.code, "testcase-time-malformed")
+
+    def test_timing_line_reports_fixture_prepare_and_diagnostics_execute(self):
+        stages = {
+            "setup": {"setup": {"elapsed_seconds": 1.0},
+                      "check": {"elapsed_seconds": 2.0}},
+            "configure": {"elapsed_seconds": 3.0},
+            "fixture_prepare": {"elapsed_seconds": 4.0},
+            "build": {"elapsed_seconds": 5.0},
+            "ctest": {"elapsed_seconds": 6.0},
+            "post": {"elapsed_seconds": 7.0},
+            "postprocess": {"elapsed_seconds": 8.0},
+            "selection": {"elapsed_seconds": 9.0},
+            "diagnostics_execute": {"elapsed_seconds": 10.0, "status": "passed"},
+        }
+        receipt = {"total_elapsed_seconds": 11.0, "collection": {"guest_fps": 30.0}}
+        line = arm.timing_line(stages, receipt)
+        self.assertIn("fixture_prepare=4.000s", line)
+        self.assertIn("diagnostics_execute=10.000s", line)
+        self.assertIn("total=11.000s", line)
+
+
+def diagnostics_retention_gaps(ci_text, arm_text, thumb_text):
+    def names(text):
+        return {line.split()[0] for line in text.splitlines()
+                if line.strip() and not line.lstrip().startswith("#")}
+
+    covered = names(arm_text) | names(thumb_text)
+    gaps = []
+    for line in ci_text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        if "diagnostics" in parts[1] and "skip-ok" in parts[2:] and parts[0] not in covered:
+            gaps.append(parts[0])
+    return gaps
+
+
+class DiagnosticsRetentionTests(unittest.TestCase):
+    def test_every_ci_skipped_diagnostics_test_stays_in_a_diagnostics_inventory(self):
+        inventory = arm.ROOT / "tests/inventory"
+        gaps = diagnostics_retention_gaps(
+            (inventory / "ci.txt").read_text(),
+            (inventory / "diagnostics-arm.txt").read_text(),
+            (inventory / "diagnostics-thumb.txt").read_text())
+        self.assertEqual(gaps, [])
+
+    def test_a_removed_diagnostics_test_is_reported(self):
+        ci_text = "diagnostics.execute diagnostics,integration skip-ok\n"
+        self.assertEqual(
+            diagnostics_retention_gaps(ci_text, "", ""), ["diagnostics.execute"])
+
+
 if __name__ == "__main__":
     unittest.main()

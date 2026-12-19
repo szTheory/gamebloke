@@ -5,7 +5,8 @@ Subcommand ``compare`` runs a before and an after ``gamebloke-run`` binary on
 one or more owned fixtures in ABBA pairs, requires identical guest work across
 every sample of each fixture, and records paired elapsed-time deltas. Subcommand
 ``validate`` checks a receipt against the pinned schema, key allowlist, claim
-ceiling, fixture set, guest-work equality, and recomputed statistics.
+ceiling, fixture set, build/profile/fast-path bindings, guest-work equality,
+and recomputed statistics.
 
 The receipt is a characterization of one workload per fixture on one host. It
 carries no speed verdict, threshold, real-time, audio-quality, presentation, or
@@ -33,10 +34,15 @@ from phase35_benchmark import (  # noqa: E402
     BenchError, read_regular, sha_file, strict_json_bytes,
 )
 from phase60_measure import (  # noqa: E402
-    Phase60Error, abba_order, atomic_write, regular_file, scan_paths, stats,
+    Phase60Error, abba_order, atomic_write, compiler_identity, read_cache,
+    regular_file, scan_paths, stats,
 )
 
-SCHEMA = "gamebloke.phase70-speed/2"
+SCHEMA = "gamebloke.phase70-speed/3"
+ROOT = Path(__file__).resolve().parents[2]
+# The documented profile for a fixture that runs without an explicit --profile.
+# The runner's built-in default is the BIOS-none profile documented by this file.
+DEFAULT_PROFILE = "profiles/agb.json"
 PHASE70_START_REVISION = "795dc49e384433b774790615e76f4b83ca034c14"
 FRAME_CYCLES = 280896
 REALTIME_CYCLES_PER_SECOND = 16777216
@@ -68,7 +74,8 @@ PINNED_FIXTURE_PROFILE = {
 GUEST_WORK_FIELDS = (
     "cycles", "instructions", "frame_epoch", "semantic_state", "termination")
 SAMPLE_KEYS = frozenset(
-    ("id", "pair", "role", "elapsed_ns") + GUEST_WORK_FIELDS)
+    ("id", "pair", "role", "elapsed_ns", "reported_bios_provider",
+     "reported_contract_version") + GUEST_WORK_FIELDS)
 ROLES = ("before", "after")
 
 CEILING = {
@@ -109,10 +116,18 @@ RECEIPT_KEYS = frozenset((
     "not_measured", "error"))
 BINDING_KEYS = frozenset((
     "before_runner_sha256", "after_runner_sha256", "before_revision",
-    "after_revision", "task_driver_sha256"))
+    "after_revision", "before_build", "after_build", "task_driver_sha256"))
+BUILD_KEYS = frozenset((
+    "type", "compiler_id", "compiler_version", "c_flags", "c_flags_release"))
+PROFILE_BINDING_KEYS = frozenset((
+    "profile", "id", "profile_version", "bios_provider"))
+PROFILE_BINDING_CONTRACT_KEYS = PROFILE_BINDING_KEYS | frozenset(
+    ("contract_version",))
+FAST_PATH_KEYS = frozenset(("cpu_path", "hle_services"))
 FIXTURE_ROW_KEYS = frozenset((
-    "id", "sha256", "bytes", "frames", "budget_cycles", "profile", "samples",
-    "guest_work", "paired_deltas", "observation"))
+    "id", "sha256", "bytes", "frames", "budget_cycles", "profile",
+    "profile_binding", "fast_path", "samples", "guest_work", "paired_deltas",
+    "observation"))
 PAIRED_DELTA_KEYS = frozenset((
     "pairs", "median", "min", "max", "spread", "negative", "zero", "positive"))
 PAIR_KEYS = frozenset(("pair", "before_ns", "after_ns", "delta_ns", "sign"))
@@ -272,6 +287,89 @@ def parse_fixture_spec(text: str) -> Dict[str, Any]:
     }
 
 
+def load_profile(path: Path) -> Dict[str, Any]:
+    """Read one documented profile file and return its binding facts."""
+    raw = read_bounded(path, RECEIPT_LIMIT, "profile")
+    try:
+        value = strict_json_bytes(raw, RECEIPT_LIMIT, "profile")
+    except BenchError as exc:
+        _convert(exc)
+    if not isinstance(value, dict):
+        refuse("profile-malformed", "profile is not one JSON object")
+    if value.get("schema") != "gamebloke.profile/1":
+        refuse("profile-malformed", "profile schema is not gamebloke.profile/1")
+    profile_id = value.get("id")
+    if not isinstance(profile_id, str) or not profile_id:
+        refuse("profile-malformed", "profile id is not a non-empty string")
+    version = value.get("profile_version")
+    if isinstance(version, bool) or not isinstance(version, int):
+        refuse("profile-malformed", "profile_version is not an integer")
+    contract = value.get("contract_version")
+    if contract is not None and (isinstance(contract, bool) or
+                                 not isinstance(contract, int)):
+        refuse("profile-malformed", "contract_version is not an integer")
+    provider = value.get("bios_provider")
+    if not isinstance(provider, str) or not provider:
+        refuse("profile-malformed", "bios_provider is not a non-empty string")
+    hle = value.get("hle")
+    if hle is None:
+        hle = {}
+    if not isinstance(hle, dict):
+        refuse("profile-malformed", "hle is not an object")
+    services = hle.get("services")
+    if services is None:
+        services = []
+    if not isinstance(services, list):
+        refuse("profile-malformed", "hle.services is not a list")
+    for service in services:
+        if not isinstance(service, str) or not service:
+            refuse("profile-malformed",
+                   "hle.services contains a non-string entry")
+    return {"id": profile_id, "profile_version": version,
+            "contract_version": contract, "bios_provider": provider,
+            "hle_services": list(services)}
+
+
+def expected_bindings(
+        profile: Optional[str]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Derive the documented profile and fast-path binding for one profile."""
+    data = load_profile(ROOT / (profile or DEFAULT_PROFILE))
+    binding = {
+        "profile": profile,
+        "id": data["id"],
+        "profile_version": data["profile_version"],
+        "bios_provider": data["bios_provider"],
+    }
+    if data["contract_version"] is not None:
+        binding["contract_version"] = data["contract_version"]
+    fast_path = {"cpu_path": "direct",
+                 "hle_services": list(data["hle_services"])}
+    return binding, fast_path
+
+
+def build_binding(build_dir: Path, label: str) -> Dict[str, str]:
+    """Read one build tree's cache and return the pinned build fields."""
+    if not build_dir.is_dir():
+        refuse("build-missing", "%s directory is missing" % label)
+    try:
+        cache = read_cache(build_dir)
+        compiler_id, compiler_version = compiler_identity(
+            cache.get("CMAKE_C_COMPILER", ""))
+    except Phase60Error as exc:
+        _convert(exc)
+    for key in ("CMAKE_C_FLAGS", "CMAKE_C_FLAGS_RELEASE"):
+        if key not in cache:
+            refuse("build-missing", "%s: %s is not set in the build cache" %
+                   (label, key))
+    return {
+        "type": cache.get("CMAKE_BUILD_TYPE", ""),
+        "compiler_id": compiler_id,
+        "compiler_version": compiler_version,
+        "c_flags": cache.get("CMAKE_C_FLAGS", ""),
+        "c_flags_release": cache.get("CMAKE_C_FLAGS_RELEASE", ""),
+    }
+
+
 def extract_sample(document: Dict[str, Any], label: str,
                    fixture_sha256: str) -> Dict[str, Any]:
     """Validate one bounded no-capture runner result and return its row."""
@@ -301,6 +399,22 @@ def extract_sample(document: Dict[str, Any], label: str,
                  label + ".phase10.frame.epoch"),
         label + ".phase10.frame.epoch")
     time = require_object(document.get("time"), label + ".time")
+    claim = require_object(document.get("claim"), label + ".claim")
+    reported_bios_provider = claim.get("bios_provider")
+    if not isinstance(reported_bios_provider, str) or \
+            not reported_bios_provider:
+        refuse("sample-malformed",
+               "%s: claim.bios_provider is not a non-empty string" % label)
+    # phase10.profile_version is the runner contract version
+    # (GBL_RUNNER_PROFILE_VERSION), not the profile file's profile_version, so
+    # it is bound to the profile's declared contract version.
+    reported_contract_version = get_path(
+        document, ("phase10", "profile_version"),
+        label + ".phase10.profile_version")
+    if isinstance(reported_contract_version, bool) or \
+            not isinstance(reported_contract_version, int):
+        refuse("sample-malformed",
+               "%s: phase10.profile_version is not an integer" % label)
     return {
         "cycles": parse_decimal(time.get("cycles"), label + ".time.cycles"),
         "instructions": parse_decimal(
@@ -308,6 +422,8 @@ def extract_sample(document: Dict[str, Any], label: str,
         "frame_epoch": frame_epoch,
         "semantic_state": semantic_state,
         "termination": document["termination"],
+        "reported_bios_provider": reported_bios_provider,
+        "reported_contract_version": reported_contract_version,
     }
 
 
@@ -365,7 +481,9 @@ def build_compare_receipt(rows: List[Dict[str, Any]],
                           before_runner_sha256: str,
                           after_runner_sha256: str,
                           before_revision: str,
-                          after_revision: str) -> Dict[str, Any]:
+                          after_revision: str,
+                          before_build: Dict[str, str],
+                          after_build: Dict[str, str]) -> Dict[str, Any]:
     fixtures: List[Dict[str, Any]] = []
     for row in rows:
         samples = row["samples"]
@@ -400,6 +518,11 @@ def build_compare_receipt(rows: List[Dict[str, Any]],
             "frames": row["frames"],
             "budget_cycles": row["budget_cycles"],
             "profile": row["profile"],
+            "profile_binding": dict(row["profile_binding"]),
+            "fast_path": {
+                "cpu_path": row["fast_path"]["cpu_path"],
+                "hle_services": list(row["fast_path"]["hle_services"]),
+            },
             "samples": [dict(sample) for sample in samples],
             "guest_work": dict(first),
             "paired_deltas": {
@@ -425,6 +548,8 @@ def build_compare_receipt(rows: List[Dict[str, Any]],
             "after_runner_sha256": after_runner_sha256,
             "before_revision": before_revision,
             "after_revision": after_revision,
+            "before_build": dict(before_build),
+            "after_build": dict(after_build),
             "task_driver_sha256": script_sha256(),
         },
         "fixtures": fixtures,
@@ -449,6 +574,8 @@ def compare_command(args: argparse.Namespace) -> int:
     after_runner = Path(args.after_runner)
     require_regular(before_runner, "before runner")
     require_regular(after_runner, "after runner")
+    before_build = build_binding(Path(args.before_build_dir), "before build")
+    after_build = build_binding(Path(args.after_build_dir), "after build")
     output = Path(args.output)
     before_runner_sha256 = sha_bounded(before_runner, "before runner")
     after_runner_sha256 = sha_bounded(after_runner, "after runner")
@@ -485,6 +612,20 @@ def compare_command(args: argparse.Namespace) -> int:
                     "elapsed_ns": result["elapsed_ns"],
                     **result["sample"],
                 })
+        profile_binding, fast_path = expected_bindings(spec["profile"])
+        for sample in samples:
+            if sample["reported_bios_provider"] != \
+                    profile_binding["bios_provider"]:
+                refuse("binding-mismatch",
+                       "%s: %s reported bios_provider differs from the "
+                       "documented profile" %
+                       (spec["id"], sample["id"]))
+            contract = profile_binding.get(
+                "contract_version", profile_binding["profile_version"])
+            if sample["reported_contract_version"] != contract:
+                refuse("binding-mismatch",
+                       "%s: %s reported contract version differs from the "
+                       "documented profile" % (spec["id"], sample["id"]))
         rows.append({
             "id": spec["id"],
             "sha256": fixture_sha256,
@@ -492,12 +633,14 @@ def compare_command(args: argparse.Namespace) -> int:
             "frames": spec["frames"],
             "budget_cycles": spec["budget_cycles"],
             "profile": spec["profile"],
+            "profile_binding": profile_binding,
+            "fast_path": fast_path,
             "pair_count": args.pairs,
             "samples": samples,
         })
     receipt = build_compare_receipt(
         rows, before_runner_sha256, after_runner_sha256,
-        args.before_revision, args.after_revision)
+        args.before_revision, args.after_revision, before_build, after_build)
     # A receipt that would fail validation is never written.
     validate_receipt(receipt)
     payload = (json.dumps(receipt, indent=2, allow_nan=False) + "\n").encode(
@@ -610,9 +753,15 @@ def check_sample(sample: Any, where: str) -> Dict[str, Any]:
         "frame_epoch": need(sample, "frame_epoch", int, where),
         "semantic_state": need(sample, "semantic_state", str, where),
         "termination": need(sample, "termination", str, where),
+        "reported_bios_provider": need(
+            sample, "reported_bios_provider", str, where),
+        "reported_contract_version": need(
+            sample, "reported_contract_version", int, where),
     }
     if not result["id"]:
         refuse("receipt-malformed", "%sid is empty" % where)
+    if not result["reported_bios_provider"]:
+        refuse("receipt-malformed", "%sreported_bios_provider is empty" % where)
     if result["pair"] < 0:
         refuse("receipt-malformed", "%spair is negative" % where)
     if result["role"] not in ROLES:
@@ -627,6 +776,62 @@ def check_sample(sample: Any, where: str) -> Dict[str, Any]:
     if not result["termination"]:
         refuse("receipt-malformed", "%stermination is empty" % where)
     return result
+
+
+def check_build(value: Any, where: str) -> Dict[str, str]:
+    check_keys(value, BUILD_KEYS, where)
+    result = {key: need(value, key, str, where) for key in sorted(BUILD_KEYS)}
+    for key in ("type", "compiler_id", "compiler_version"):
+        if not result[key]:
+            refuse("binding-mismatch", "%s%s is empty" % (where, key))
+    return result
+
+
+def check_profile_binding(row: Any, fixture_id: str,
+                          where: str) -> Dict[str, Any]:
+    expected, expected_fast = expected_bindings(
+        PINNED_FIXTURE_PROFILE[fixture_id])
+    keys = (PROFILE_BINDING_CONTRACT_KEYS if "contract_version" in expected
+            else PROFILE_BINDING_KEYS)
+    binding = need(row, "profile_binding", dict, where)
+    check_keys(binding, keys, where + "profile_binding.")
+    for key in sorted(expected):
+        actual = need(binding, key, _ANY, where + "profile_binding.")
+        if type(actual) is not type(expected[key]) or actual != expected[key]:
+            refuse("receipt-fixture-mismatch",
+                   "%sprofile_binding.%s differs from the documented profile" %
+                   (where, key))
+
+    fast_path = need(row, "fast_path", dict, where)
+    check_keys(fast_path, FAST_PATH_KEYS, where + "fast_path.")
+    if need(fast_path, "cpu_path", str, where + "fast_path.") != "direct":
+        refuse("receipt-fixture-mismatch",
+               "%sfast_path.cpu_path is not direct" % where)
+    services = need(fast_path, "hle_services", list, where + "fast_path.")
+    for index, service in enumerate(services):
+        if not isinstance(service, str) or not service:
+            refuse("receipt-malformed",
+                   "%sfast_path.hle_services[%d] is not a non-empty string" %
+                   (where, index))
+    if services != expected_fast["hle_services"]:
+        refuse("receipt-fixture-mismatch",
+               "%sfast_path.hle_services differs from the documented profile" %
+               where)
+    return expected
+
+
+def check_reported_binding(sample: Dict[str, Any], expected: Dict[str, Any],
+                           where: str) -> None:
+    """WR-02: the observed run must report the bound profile, not just declare it."""
+    if sample["reported_bios_provider"] != expected["bios_provider"]:
+        refuse("receipt-fixture-mismatch",
+               "%sreported_bios_provider differs from the documented profile" %
+               where)
+    contract = expected.get("contract_version", expected["profile_version"])
+    if sample["reported_contract_version"] != contract:
+        refuse("receipt-fixture-mismatch",
+               "%sreported_contract_version differs from the documented "
+               "profile" % where)
 
 
 def validate_fixture_row(row: Any, where: str) -> Dict[str, Any]:
@@ -657,6 +862,7 @@ def validate_fixture_row(row: Any, where: str) -> Dict[str, Any]:
     if profile != PINNED_FIXTURE_PROFILE[fixture_id]:
         refuse("receipt-fixture-mismatch",
                "%sprofile differs from the documented workload" % where)
+    expected_binding = check_profile_binding(row, fixture_id, where)
 
     samples = need(row, "samples", list, where + "samples.")
     if not samples:
@@ -669,6 +875,7 @@ def validate_fixture_row(row: Any, where: str) -> Dict[str, Any]:
         if result["id"] in seen_ids:
             refuse("receipt-malformed", "%sid is duplicated" % sample_where)
         seen_ids.add(result["id"])
+        check_reported_binding(result, expected_binding, sample_where)
         checked.append(result)
     counters = [{field: sample[field] for field in GUEST_WORK_FIELDS}
                 for sample in checked]
@@ -802,6 +1009,21 @@ def validate_receipt(receipt: Any) -> Dict[str, Any]:
     if binding["before_runner_sha256"] == binding["after_runner_sha256"]:
         refuse("binding-mismatch",
                "binding before and after runner digests are identical")
+    # Both runners are built from the same configuration; the delta isolates
+    # source changes. A build that differs in compiler, type, or flags would
+    # make the comparison confounded, so it is refused.
+    before_build = check_build(
+        need(binding, "before_build", dict, "binding."),
+        "binding.before_build.")
+    after_build = check_build(
+        need(binding, "after_build", dict, "binding."),
+        "binding.after_build.")
+    if before_build != after_build:
+        differ = [key for key in sorted(BUILD_KEYS)
+                  if before_build[key] != after_build[key]]
+        refuse("binding-mismatch",
+               "binding before and after builds differ on %s" %
+               ",".join(differ))
     if binding["task_driver_sha256"] != script_sha256():
         refuse("stale-driver",
                "binding.task_driver_sha256 differs from this gate script")
@@ -897,6 +1119,10 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument("--after-runner", required=True)
     compare.add_argument("--before-revision", required=True)
     compare.add_argument("--after-revision", required=True)
+    compare.add_argument("--before-build-dir", required=True,
+                         help="before runner's CMake build directory")
+    compare.add_argument("--after-build-dir", required=True,
+                         help="after runner's CMake build directory")
     compare.add_argument("--fixture", action="append", required=True,
                          help="id=path,frames=N[,profile=PATH]")
     compare.add_argument("--pairs", type=bounded_int(MIN_PAIRS, MAX_PAIRS),

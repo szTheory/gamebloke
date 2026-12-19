@@ -7,6 +7,8 @@ The test reads no private content, no build tree, no fixture, and no network.
 from __future__ import annotations
 
 import copy
+import json
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, Dict
@@ -25,6 +27,9 @@ def sample_for(fixture_id: str, **overrides: Any) -> Dict[str, Any]:
         "pcm_sha256": "b" * 64,
         "semantic_state": "absent",
         "semantic_case_id": 0,
+        "reported_bios_provider": (
+            HLE_PROVIDER if fixture_id == "owned-halt-loop" else "none"),
+        "reported_contract_version": 16,
         "cycles": base,
         "instructions": 633_535,
         "bus_cycles": 4_000_000,
@@ -35,19 +40,46 @@ def sample_for(fixture_id: str, **overrides: Any) -> Dict[str, Any]:
     return row
 
 
+HLE_SERVICES = [
+    "cpuset", "cpufastset", "halt", "intrwait", "vblankintrwait", "irq",
+    "div", "sqrt", "lz77uncompvram", "registerramreset", "haltcnt",
+    "rluncompvram", "rluncompwram", "lz77uncompwram", "huffuncomp",
+]
+HLE_PROVIDER = "hle:" + ",".join(HLE_SERVICES)
+BUILD = {
+    "type": "Release",
+    "compiler_id": "clang",
+    "compiler_version": "21.0.0",
+    "c_flags": "",
+    "c_flags_release": "-O3 -DNDEBUG",
+}
+
+
 def fixture_row(fixture_id: str) -> Dict[str, Any]:
-    frames = 6 if fixture_id == "owned-halt-loop" else 20
+    halt = fixture_id == "owned-halt-loop"
+    frames = 6 if halt else 20
+    profile_binding: Dict[str, Any] = {
+        "profile": "profiles/agb-hle.json" if halt else None,
+        "id": "agb",
+        "profile_version": 8 if halt else 16,
+        "bios_provider": HLE_PROVIDER if halt else "none",
+    }
+    if halt:
+        profile_binding["contract_version"] = 16
     return {
         "id": fixture_id,
         "sha256": proof.PINNED_FIXTURE_SHA256[fixture_id],
-        "bytes": 576 if fixture_id == "owned-halt-loop" else 32768,
+        "bytes": 576 if halt else 32768,
         "frames": frames,
-        "budget_cycles": (1_685_374 if fixture_id == "owned-halt-loop"
+        "budget_cycles": (1_685_374 if halt
                           else frames * proof.FRAME_CYCLES),
-        "audio_cycles": 1_684_992 if fixture_id == "owned-halt-loop"
-        else 5_616_640,
-        "profile": "profiles/agb-hle.json"
-        if fixture_id == "owned-halt-loop" else None,
+        "audio_cycles": 1_684_992 if halt else 5_616_640,
+        "profile": "profiles/agb-hle.json" if halt else None,
+        "profile_binding": profile_binding,
+        "fast_path": {
+            "cpu_path": "direct",
+            "hle_services": list(HLE_SERVICES) if halt else [],
+        },
         "before": sample_for(fixture_id),
         "after": sample_for(fixture_id),
         "identical": True,
@@ -66,6 +98,8 @@ def valid_receipt() -> Dict[str, Any]:
             "after_runner_sha256": "e" * 64,
             "before_revision": proof.PHASE70_START_REVISION,
             "after_revision": "f" * 40,
+            "before_build": copy.deepcopy(BUILD),
+            "after_build": copy.deepcopy(BUILD),
             "task_driver_sha256": proof.script_sha256(),
         },
         "fixtures": rows,
@@ -209,6 +243,66 @@ class ValidateReceiptTest(unittest.TestCase):
                 "cycles", 1),
             "receipt-guest-work-mismatch")
 
+    def test_missing_before_build_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["binding"].pop("before_build"),
+            "receipt-malformed")
+
+    def test_missing_after_build_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["binding"].pop("after_build"),
+            "receipt-malformed")
+
+    def test_missing_profile_binding_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"][0].pop("profile_binding"),
+            "receipt-malformed")
+
+    def test_missing_fast_path_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"][0].pop("fast_path"),
+            "receipt-malformed")
+
+    def test_changed_compiler_version_is_refused(self) -> None:
+        def mutate(receipt: Dict[str, Any]) -> None:
+            receipt["binding"]["after_build"]["compiler_version"] = "20.0.0"
+        self.assert_refused(mutate, "binding-mismatch")
+
+    def test_changed_profile_version_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"][1]["profile_binding"].__setitem__(
+                "profile_version", 9),
+            "receipt-fixture-mismatch")
+
+    def test_changed_hle_services_are_refused(self) -> None:
+        def mutate(receipt: Dict[str, Any]) -> None:
+            receipt["fixtures"][1]["fast_path"]["hle_services"].pop()
+        self.assert_refused(mutate, "receipt-fixture-mismatch")
+
+    def test_reported_provider_mismatch_is_refused(self) -> None:
+        def mutate(receipt: Dict[str, Any]) -> None:
+            for side in ("before", "after"):
+                receipt["fixtures"][0][side]["reported_bios_provider"] = \
+                    HLE_PROVIDER
+        self.assert_refused(mutate, "receipt-fixture-mismatch")
+
+    def test_reported_contract_version_mismatch_is_refused(self) -> None:
+        def mutate(receipt: Dict[str, Any]) -> None:
+            for side in ("before", "after"):
+                receipt["fixtures"][1][side]["reported_contract_version"] = 99
+        self.assert_refused(mutate, "receipt-fixture-mismatch")
+
+    def test_missing_reported_provider_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"][0]["before"].pop("reported_bios_provider"),
+            "receipt-malformed")
+
+    def test_v2_schema_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r.__setitem__(
+                "schema", "gamebloke.phase70-proof/2"),
+            "receipt-schema-mismatch")
+
 
 class ExtractSampleTest(unittest.TestCase):
     def test_malformed_runner_json_is_refused(self) -> None:
@@ -310,6 +404,41 @@ class SourceGuardTest(unittest.TestCase):
         with self.assertRaises(proof.Phase70Error) as raised:
             proof.guard_sources(mutated, self.bus_text)
         self.assertEqual(raised.exception.code, "source-guard-missing-reset")
+
+
+class LoadProfileTest(unittest.TestCase):
+    """WR-03: a falsey malformed `hle` or `hle.services` is refused, not coerced."""
+
+    def write_profile(self, value: Dict[str, Any]) -> Path:
+        handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        with handle:
+            json.dump(value, handle)
+        path = Path(handle.name)
+        self.addCleanup(path.unlink, missing_ok=True)
+        return path
+
+    def base_profile(self) -> Dict[str, Any]:
+        return {"schema": "gamebloke.profile/1", "id": "agb",
+                "profile_version": 16, "bios_provider": "none"}
+
+    def assert_malformed(self, value: Dict[str, Any]) -> None:
+        with self.assertRaises(proof.Phase70Error) as raised:
+            proof.load_profile(self.write_profile(value))
+        self.assertEqual(raised.exception.code, "profile-malformed")
+
+    def test_falsey_hle_is_refused(self) -> None:
+        for bad in ([], 0, False, ""):
+            with self.subTest(hle=bad):
+                value = self.base_profile()
+                value["hle"] = bad
+                self.assert_malformed(value)
+
+    def test_falsey_services_is_refused(self) -> None:
+        for bad in ({}, 0, False, ""):
+            with self.subTest(services=bad):
+                value = self.base_profile()
+                value["hle"] = {"services": bad}
+                self.assert_malformed(value)
 
 
 if __name__ == "__main__":

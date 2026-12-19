@@ -124,6 +124,10 @@ elseif(CASE STREQUAL "skipped_allowed")
   write_junit(3 "${RUN_ALPHA}${RUN_BETA}${SKIP_GAMMA}")
   gbl_expect_pass(COMMAND ${check_cmd}
     REGEX "SKIPPED syn.gamma: SKIP_REGULAR_EXPRESSION_MATCHED \\| owner file not set")
+  # The stable breakdown line follows the unchanged summary and counts the
+  # allowed skip by its collected reason.
+  gbl_expect_pass(COMMAND ${check_cmd}
+    REGEX "inventory skips: allowed 1 of 3 expected; reasons: owner file not set; skipping x1;")
 
 elseif(CASE STREQUAL "missing")
   write_junit(2 "${RUN_ALPHA}${RUN_GAMMA}")

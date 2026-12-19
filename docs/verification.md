@@ -955,6 +955,8 @@ is `70-PROOF.json` in the Phase 70 directory:
 python3 -B tests/gates/phase70_proof.py compare \
   --before-runner <before>/gamebloke-run \
   --after-runner <after>/gamebloke-run \
+  --before-build-dir <before-build> \
+  --after-build-dir <after-build> \
   --before-revision 795dc49e384433b774790615e76f4b83ca034c14 \
   --after-revision <current> \
   --fixture id=rkanoid-fast-smoke,path=<rkanoid>,frames=20,audio-cycles=5616640 \
@@ -1019,8 +1021,20 @@ HALT-loop spec carries `cycles=505612798`, two cycles before the 1800-frame
 boundary, so the true HALT wait leaves the final frame complete and the receipt
 records an observable `frame_epoch`. The gate requires identical guest work
 across every sample, enforces the ABBA order and the pinned fixture digests, and
-writes the validated `gamebloke.phase70-speed/2` receipt `70-SPEED.json`. The
+writes the validated `gamebloke.phase70-speed/3` receipt `70-SPEED.json`. The
 record is `70-SPEED.md`.
+
+Both Phase 70 receipts are schema `/3`. Each records `binding.before_build` and
+`binding.after_build` (build type, compiler id and version, C flags, release
+flags), a per-fixture `profile_binding` (profile path, the profile file's id and
+version, its contract version when the file declares one, and the BIOS
+provider), and a per-fixture `fast_path` (`cpu_path` and the profile's HLE
+services). A receipt missing any of those bindings or a `/2` receipt is refused;
+the before and after build bindings must agree with each other and be non-empty,
+and the profile and fast-path bindings are checked against the tracked profile.
+Both `compare` subcommands require `--before-build-dir` and
+`--after-build-dir` so the build identity is read from each build tree's
+`CMakeCache.txt`.
 
 Wall time is reported and never gates. The receipt carries no threshold and no
 speed verdict, and it makes no real-time, audio-quality, presentation, or
@@ -1031,6 +1045,71 @@ are never pooled. A favorable delta is not the behavior proof; `70-PROOF.md` is.
 python3 -B tests/gates/phase70_measure.py validate \
   --receipt 70-SPEED.json
 ```
+
+## Instruction gate and CI feedback (Phase 71)
+
+Phase 71 makes speed regressions deterministic: a fixed-window guest-instruction
+ceiling replaces wall time as the verdict, benchmark receipts carry the build,
+profile, and fast-path settings that produced them, and CI surfaces its stage
+times and skip reasons. Wall time is reported and never gates.
+
+### Instruction gate (GATE-01)
+
+`tests/gates/phase71_instructions.py check` runs the bundled
+`rkanoid-fast-smoke` fixture (sha256
+`b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48`) for
+exactly 20 frames and compares `time.instructions` with an absolute ceiling. The
+window is pinned because the per-frame average is window-dependent: boot and
+init work amortize differently at 10, 20, 30, and 40 frames. The gate is
+anchored to the Phase 70 completion revision `75e3d756`, where the measured
+value is 625,567 instructions. The documented 2 percent margin yields the
+638,078 ceiling (`625,567 * 102 // 100`).
+
+The gate runs as `homebrew.rkanoid.phase71-instructions` in the
+`diagnostics-arm` lane that already builds the ARM fixture. A clean run reports
+625,567 instructions and a report-only `wall_ms`. A test-only
+100,000-instruction seed is refused with `instruction-ceiling-exceeded`, so the
+failure path is proven on a known input while the clean run stays under the
+ceiling. The verdict helper takes only the effective instruction total, so wall
+time is structurally incapable of changing the result.
+
+### Receipt bindings (GATE-02)
+
+Both Phase 70 receipts are schema `/3`. `binding.before_build` and
+`binding.after_build` record the build type, compiler id and version, C flags,
+and release flags read from each build tree's `CMakeCache.txt`. Each fixture row
+records a `profile_binding` (profile path, the profile file's id, version,
+contract version when declared, and BIOS provider) and a `fast_path` (`cpu_path`
+and the profile's HLE services). The validators refuse a `/2` receipt and a
+missing binding; the before and after build bindings must agree with each other
+and be non-empty, and the profile and fast-path bindings are checked against the
+tracked profile, so a receipt names one build configuration and one documented
+profile.
+
+### CI feedback (CI-01)
+
+The changed-path classifier treats exactly `.planning/`, `README.md`, and
+`docs/releasing.md` as notes-only and skips the heavy lanes only for that set;
+every other docs path stays heavy because tests read most of `docs/`. The
+`diagnostics-arm` lane records `fixture_prepare` from the `gbl_fixture_indexes`
+target and `diagnostics_execute` from the JUnit testcase time, and prints both
+in its timing line; a missing or non-numeric time is refused rather than
+recorded as zero. The `ci` and `asan` post steps keep the existing
+`inventory: expected N, ran M, skipped K (allowed J)` summary and add an
+allowed-skip reason breakdown. A retention guard proves every `ci`-skipped
+diagnostics test still appears in a diagnostics inventory.
+
+### Wording corrections (DOC-01)
+
+The tracked wording is corrected in `docs/retroarch-first-use.md`, `README.md`,
+`.github/workflows/release.yml`, and `docs/releasing.md`: the managed-Mac launch
+denial is scoped, the Phase 68 Deck checkpoint exercise is stated for one scene,
+one setup, and one build with its recovered-results limit, the v19.0 speed
+target and instruction gate replace the old no-target wording, and the release
+re-run behavior is documented as replacing assets with a different checkpoint
+identity. `tests/gates/test_phase71_wording.py` refuses every removed sentence
+and requires every corrected one. The next release carries the corrections; no
+release was cut in this phase.
 
 ## Libretro session report
 

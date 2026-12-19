@@ -55,10 +55,16 @@ set(phase70_pcm_sha
   "9bb2b6bbcd4f1973592a2dc602fa9da25af47645f2f8370df8ed160cb3ec8852")
 set(phase70_frames 20)
 set(phase70_audio_cycles 5616640)
+# Phase 71 deterministic instruction gate: the documented 20-frame window and
+# the test-only seed that must push the total above the pinned ceiling.
+set(phase71_frames 20)
+set(phase71_seed 100000)
 
 set(stage admission)
 if(DEFINED STAGE AND STAGE STREQUAL "phase70-proof")
   set(checks_remaining admission toolchain source patch build phase70-proof)
+elseif(DEFINED STAGE AND STAGE STREQUAL "phase71-instructions")
+  set(checks_remaining admission toolchain source patch build phase71-instructions)
 else()
   set(checks_remaining admission toolchain source patch build right right-repeat no-right
     replay-comparison changed-input-comparison phase35-benchmark)
@@ -385,6 +391,52 @@ if(DEFINED STAGE AND STAGE STREQUAL "phase70-proof")
   list(REMOVE_ITEM checks_remaining phase70-proof)
   message(STATUS "homebrew-rkanoid: phase70-proof frames=${phase70_frames} audio_cycles=${phase70_audio_cycles} video_sha256=${proof_video_sha} pcm_sha256=${proof_pcm_sha}")
   message(STATUS "homebrew-rkanoid: route_passes=1 stage=complete ceiling=phase70-identical-hashes checks_not_run=")
+  return()
+endif()
+
+if(DEFINED STAGE AND STAGE STREQUAL "phase71-instructions")
+  set(stage phase71-instructions)
+  set(gate "${CMAKE_CURRENT_LIST_DIR}/phase71_instructions.py")
+  if(NOT EXISTS "${gate}" OR IS_DIRECTORY "${gate}")
+    homebrew_fail("phase71-gate-missing")
+  endif()
+  execute_process(
+    COMMAND "${PYTHON_EXECUTABLE}" -I "${gate}" check
+      --runner "${runner}" --fixture "${rom}" --frames "${phase71_frames}"
+    RESULT_VARIABLE clean_result
+    OUTPUT_VARIABLE clean_output
+    ERROR_VARIABLE clean_error
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    TIMEOUT 120)
+  if(NOT "${clean_result}" STREQUAL "0")
+    homebrew_fail("phase71-clean-check-failed: ${clean_error}${clean_output}")
+  endif()
+  if(NOT clean_output MATCHES
+     "instructions=([0-9]+) seed=0 ceiling=([0-9]+) margin_percent=([0-9]+) wall_ms=([0-9]+) result=PASS")
+    homebrew_fail("phase71-clean-line-malformed: ${clean_error}${clean_output}")
+  endif()
+  set(measured_instructions "${CMAKE_MATCH_1}")
+  set(measured_ceiling "${CMAKE_MATCH_2}")
+  set(measured_margin "${CMAKE_MATCH_3}")
+  set(measured_wall_ms "${CMAKE_MATCH_4}")
+  execute_process(
+    COMMAND "${PYTHON_EXECUTABLE}" -I "${gate}" check
+      --runner "${runner}" --fixture "${rom}" --frames "${phase71_frames}"
+      --seed-instructions "${phase71_seed}"
+    RESULT_VARIABLE seeded_result
+    OUTPUT_VARIABLE seeded_output
+    ERROR_VARIABLE seeded_error
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    TIMEOUT 120)
+  if("${seeded_result}" STREQUAL "0")
+    homebrew_fail("phase71-seeded-check-passed: ${seeded_output}")
+  endif()
+  if(NOT seeded_output MATCHES "instruction-ceiling-exceeded")
+    homebrew_fail("phase71-seeded-reason-missing: ${seeded_error}${seeded_output}")
+  endif()
+  list(REMOVE_ITEM checks_remaining phase71-instructions)
+  message(STATUS "homebrew-rkanoid: phase71-instructions frames=${phase71_frames} instructions=${measured_instructions} ceiling=${measured_ceiling} margin_percent=${measured_margin} wall_ms=${measured_wall_ms} seeded=refused")
+  message(STATUS "homebrew-rkanoid: route_passes=1 stage=complete ceiling=instruction-total checks_not_run=")
   return()
 endif()
 
