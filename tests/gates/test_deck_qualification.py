@@ -165,13 +165,45 @@ def self_check_argv(tmp: Path, runner: Path, build: Path, fixture: Path,
             "--work", str(work), "--time-bound", str(time_bound)]
 
 
+STUB_CORE_SOURCE = """
+#include <stdbool.h>
+struct retro_system_info {
+  const char *library_name;
+  const char *library_version;
+  const char *valid_extensions;
+  bool need_fullpath;
+  bool block_extract;
+};
+void retro_get_system_info(struct retro_system_info *info) {
+  info->library_name = "Gamebloke";
+  info->library_version = "%s";
+  info->valid_extensions = "gba";
+  info->need_fullpath = true;
+  info->block_extract = false;
+}
+"""
+
+
+def build_stub_core(path: Path, version: str = "0.3.0+test") -> Path:
+    """Compile a minimal libretro module so the version path is real."""
+    source = path.with_suffix(".c")
+    source.write_text(STUB_CORE_SOURCE % version)
+    cc = os.environ.get("CC", "cc")
+    flags = ["-shared", "-fPIC"]
+    if sys.platform == "darwin":
+        flags = ["-dynamiclib", "-fPIC"]
+    subprocess.run([cc] + flags + ["-o", str(path), str(source)], check=True)
+    source.unlink()
+    return path
+
+
 def make_package(tmp: Path) -> Tuple[Path, Path, Path, str, str]:
     """Create a package-like directory and return its paths and digests."""
     package = tmp / "package"
     package.mkdir()
     shutil.copyfile(SCRIPT, package / "deck-qualification.py")
     core = package / "gamebloke_libretro.so"
-    core.write_bytes(b"stub core bytes")
+    build_stub_core(core)
     fixture = package / "rkanoid-fast-smoke.gba"
     fixture.write_bytes(b"stub fixture bytes")
     shutil.copyfile(ROOT / "tests" / "fixtures" / "rkanoid-homebrew-NOTICE.md",
@@ -195,6 +227,15 @@ def make_package(tmp: Path) -> Tuple[Path, Path, Path, str, str]:
 
 def sha256_file(path: Path) -> str:
     return sha256_bytes(path.read_bytes())
+
+
+DECK_SESSION_LINE = (
+    "[libretro INFO] Gamebloke telemetry schema=1 kind=session "
+    "session_frames=1186 session_wall_ns=20717033641 run_mean_ns=17467987 "
+    "fps_milli=57247 audio_sink=batch audio_offered=650505 "
+    "audio_accepted=650505 audio_shortfall=0 audio_dropped=0 "
+    "audio_status=inactive audio_underrun_likely=null "
+    "audio_occupancy_min=null")
 
 
 def telemetry_line(kind: str, frames: int = 600,
@@ -770,8 +811,9 @@ class StubLaunchTest(unittest.TestCase):
 
     def test_prefixed_telemetry_lines_are_ingested(self) -> None:
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
-        session = telemetry_line("session", frames=600,
-                                 wall_ns=10_000_000_000)
+        # The exact shape RetroArch 1.22.2 emitted on the Deck: prefixed, with
+        # no '[Core] Version:' line anywhere in the log.
+        session = DECK_SESSION_LINE
         stub = self.tmp / "retroarch-stub-prefixed"
         stub.write_text(
             "#!/usr/bin/env python3\n"
@@ -779,7 +821,7 @@ class StubLaunchTest(unittest.TestCase):
             "config = sys.argv[sys.argv.index('--config') + 1]\n"
             "print('[INFO] [Core] Version: \"0.3.0+test\"')\n"
             "print('[INFO] Version: 1.19.0')\n"
-            "print('[libretro INFO] ' + %r)\n" % session +
+            "print(%r)\n" % session +
             "sys.stdout.flush()\n"
             "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
             "udp.bind(('127.0.0.1', 55355))\n"
@@ -803,7 +845,7 @@ class StubLaunchTest(unittest.TestCase):
             code, out, err = run_gate(argv, cwd=package)
         self.assertEqual(code, 0, err)
         self.assertIn("mode: deck", out)
-        self.assertIn("frames: 600", out)
+        self.assertIn("frames: 1186", out)
 
     def test_streams_are_not_double_counted(self) -> None:
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
@@ -1761,3 +1803,38 @@ class DeckResultTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CoreVersionTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-core-version-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def test_version_read_from_the_exact_module(self) -> None:
+        core = build_stub_core(self.tmp / "gamebloke_libretro.so")
+        self.assertEqual(gate.core_library_version(core), "0.3.0+test")
+
+    def test_version_mismatch_refused(self) -> None:
+        core = build_stub_core(self.tmp / "gamebloke_libretro.so", "9.9.9")
+        with self.assertRaises(gate.KitError) as caught:
+            gate.core_library_version(core)
+        self.assertEqual(caught.exception.code, "core-version-mismatch")
+
+    def test_unreadable_module_refused(self) -> None:
+        core = self.tmp / "not-a-library.so"
+        core.write_bytes(b"not a shared object")
+        with self.assertRaises(gate.KitError) as caught:
+            gate.core_library_version(core)
+        self.assertEqual(caught.exception.code, "core-version-unreadable")
+
+
+class ConfigIsolationTest(unittest.TestCase):
+    def test_core_options_and_config_writes_stay_in_work(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "work"
+            work.mkdir()
+            config = gate.write_retroarch_config(work)
+            text = config.read_text()
+        self.assertIn('config_save_on_exit = "false"', text)
+        self.assertIn('core_options_path = "%s"' % (work / "core-options.cfg"),
+                      text)

@@ -31,6 +31,7 @@ accuracy, or presentation claim beyond the one measured Deck session.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import hashlib
 import json
 import math
@@ -1784,6 +1785,44 @@ def read_log_text(path: Path) -> str:
         return handle.read()
 
 
+class _RetroSystemInfo(ctypes.Structure):
+    _fields_ = [
+        ("library_name", ctypes.c_char_p),
+        ("library_version", ctypes.c_char_p),
+        ("valid_extensions", ctypes.c_char_p),
+        ("need_fullpath", ctypes.c_bool),
+        ("block_extract", ctypes.c_bool),
+    ]
+
+
+def core_library_version(core: Path) -> str:
+    """Read library_version from the exact module the digest covers.
+
+    The frontend does not log a '[Core] Version:' line on every build, so the
+    version is taken from the module itself: load it and ask libretro. The
+    digest check has already bound these exact bytes before this runs.
+    """
+    try:
+        library = ctypes.CDLL(str(core))
+        info = _RetroSystemInfo()
+        entry = library.retro_get_system_info
+        entry.argtypes = [ctypes.POINTER(_RetroSystemInfo)]
+        entry.restype = None
+        entry(ctypes.byref(info))
+    except (OSError, AttributeError):
+        refuse("core-version-unreadable",
+               "the core module does not expose retro_get_system_info")
+    raw = info.library_version
+    if not raw:
+        refuse("core-version-unreadable",
+               "the core reports no library version")
+    value = raw.decode("utf-8", "replace").strip()
+    if not value.startswith(EXPECTED_CORE_VERSION):
+        refuse("core-version-mismatch",
+               "core version does not start with %s" % EXPECTED_CORE_VERSION)
+    return value
+
+
 def log_core_version(text: str) -> str:
     match = re.search(r'\[Core\] Version: "([^"]+)"', text)
     if match is None:
@@ -1914,6 +1953,8 @@ def write_retroarch_config(work: Path, video_driver: Optional[str] = None,
         'network_cmd_port = "%d"' % COMMAND_INTERFACE_PORT,
         'network_remote_enable = "true"',
         'network_remote_base_port = "%d"' % REMOTE_RETROPAD_PORT,
+        'config_save_on_exit = "false"',
+        'core_options_path = "%s"' % (work / "core-options.cfg"),
         'audio_mute = "false"',
         'gamebloke_hle = "%s"' % EXPECTED_PROFILE,
     ]
@@ -2186,6 +2227,8 @@ def deck_command(args: argparse.Namespace) -> int:
             refuse("core-digest-mismatch",
                    "core SHA-256 differs from SHA256SUMS")
         state["core_sha256"] = core_sha256
+        core_version = core_library_version(core)
+        state["core_version"] = core_version
         write_partial("validate-core")
 
         progress(3, total, "validate fixture")
@@ -2278,7 +2321,6 @@ def deck_command(args: argparse.Namespace) -> int:
                                                              file_log) + "\n")
             session_source = "windows"
         session = single_session_line(text)
-        core_version = log_core_version(text)
         retroarch_version = log_retroarch_version(text)
         fields = session_fields(
             session, kit_sha256, core_sha256, core_version, fixture_sha256,
