@@ -74,7 +74,8 @@ PINNED_FIXTURE_PROFILE = {
 GUEST_WORK_FIELDS = (
     "cycles", "instructions", "frame_epoch", "semantic_state", "termination")
 SAMPLE_KEYS = frozenset(
-    ("id", "pair", "role", "elapsed_ns") + GUEST_WORK_FIELDS)
+    ("id", "pair", "role", "elapsed_ns", "reported_bios_provider",
+     "reported_contract_version") + GUEST_WORK_FIELDS)
 ROLES = ("before", "after")
 
 CEILING = {
@@ -310,10 +311,14 @@ def load_profile(path: Path) -> Dict[str, Any]:
     provider = value.get("bios_provider")
     if not isinstance(provider, str) or not provider:
         refuse("profile-malformed", "bios_provider is not a non-empty string")
-    hle = value.get("hle") or {}
+    hle = value.get("hle")
+    if hle is None:
+        hle = {}
     if not isinstance(hle, dict):
         refuse("profile-malformed", "hle is not an object")
-    services = hle.get("services") or []
+    services = hle.get("services")
+    if services is None:
+        services = []
     if not isinstance(services, list):
         refuse("profile-malformed", "hle.services is not a list")
     for service in services:
@@ -394,6 +399,22 @@ def extract_sample(document: Dict[str, Any], label: str,
                  label + ".phase10.frame.epoch"),
         label + ".phase10.frame.epoch")
     time = require_object(document.get("time"), label + ".time")
+    claim = require_object(document.get("claim"), label + ".claim")
+    reported_bios_provider = claim.get("bios_provider")
+    if not isinstance(reported_bios_provider, str) or \
+            not reported_bios_provider:
+        refuse("sample-malformed",
+               "%s: claim.bios_provider is not a non-empty string" % label)
+    # phase10.profile_version is the runner contract version
+    # (GBL_RUNNER_PROFILE_VERSION), not the profile file's profile_version, so
+    # it is bound to the profile's declared contract version.
+    reported_contract_version = get_path(
+        document, ("phase10", "profile_version"),
+        label + ".phase10.profile_version")
+    if isinstance(reported_contract_version, bool) or \
+            not isinstance(reported_contract_version, int):
+        refuse("sample-malformed",
+               "%s: phase10.profile_version is not an integer" % label)
     return {
         "cycles": parse_decimal(time.get("cycles"), label + ".time.cycles"),
         "instructions": parse_decimal(
@@ -401,6 +422,8 @@ def extract_sample(document: Dict[str, Any], label: str,
         "frame_epoch": frame_epoch,
         "semantic_state": semantic_state,
         "termination": document["termination"],
+        "reported_bios_provider": reported_bios_provider,
+        "reported_contract_version": reported_contract_version,
     }
 
 
@@ -590,6 +613,19 @@ def compare_command(args: argparse.Namespace) -> int:
                     **result["sample"],
                 })
         profile_binding, fast_path = expected_bindings(spec["profile"])
+        for sample in samples:
+            if sample["reported_bios_provider"] != \
+                    profile_binding["bios_provider"]:
+                refuse("binding-mismatch",
+                       "%s: %s reported bios_provider differs from the "
+                       "documented profile" %
+                       (spec["id"], sample["id"]))
+            contract = profile_binding.get(
+                "contract_version", profile_binding["profile_version"])
+            if sample["reported_contract_version"] != contract:
+                refuse("binding-mismatch",
+                       "%s: %s reported contract version differs from the "
+                       "documented profile" % (spec["id"], sample["id"]))
         rows.append({
             "id": spec["id"],
             "sha256": fixture_sha256,
@@ -717,9 +753,15 @@ def check_sample(sample: Any, where: str) -> Dict[str, Any]:
         "frame_epoch": need(sample, "frame_epoch", int, where),
         "semantic_state": need(sample, "semantic_state", str, where),
         "termination": need(sample, "termination", str, where),
+        "reported_bios_provider": need(
+            sample, "reported_bios_provider", str, where),
+        "reported_contract_version": need(
+            sample, "reported_contract_version", int, where),
     }
     if not result["id"]:
         refuse("receipt-malformed", "%sid is empty" % where)
+    if not result["reported_bios_provider"]:
+        refuse("receipt-malformed", "%sreported_bios_provider is empty" % where)
     if result["pair"] < 0:
         refuse("receipt-malformed", "%spair is negative" % where)
     if result["role"] not in ROLES:
@@ -745,7 +787,8 @@ def check_build(value: Any, where: str) -> Dict[str, str]:
     return result
 
 
-def check_profile_binding(row: Any, fixture_id: str, where: str) -> None:
+def check_profile_binding(row: Any, fixture_id: str,
+                          where: str) -> Dict[str, Any]:
     expected, expected_fast = expected_bindings(
         PINNED_FIXTURE_PROFILE[fixture_id])
     keys = (PROFILE_BINDING_CONTRACT_KEYS if "contract_version" in expected
@@ -774,6 +817,21 @@ def check_profile_binding(row: Any, fixture_id: str, where: str) -> None:
         refuse("receipt-fixture-mismatch",
                "%sfast_path.hle_services differs from the documented profile" %
                where)
+    return expected
+
+
+def check_reported_binding(sample: Dict[str, Any], expected: Dict[str, Any],
+                           where: str) -> None:
+    """WR-02: the observed run must report the bound profile, not just declare it."""
+    if sample["reported_bios_provider"] != expected["bios_provider"]:
+        refuse("receipt-fixture-mismatch",
+               "%sreported_bios_provider differs from the documented profile" %
+               where)
+    contract = expected.get("contract_version", expected["profile_version"])
+    if sample["reported_contract_version"] != contract:
+        refuse("receipt-fixture-mismatch",
+               "%sreported_contract_version differs from the documented "
+               "profile" % where)
 
 
 def validate_fixture_row(row: Any, where: str) -> Dict[str, Any]:
@@ -804,7 +862,7 @@ def validate_fixture_row(row: Any, where: str) -> Dict[str, Any]:
     if profile != PINNED_FIXTURE_PROFILE[fixture_id]:
         refuse("receipt-fixture-mismatch",
                "%sprofile differs from the documented workload" % where)
-    check_profile_binding(row, fixture_id, where)
+    expected_binding = check_profile_binding(row, fixture_id, where)
 
     samples = need(row, "samples", list, where + "samples.")
     if not samples:
@@ -817,6 +875,7 @@ def validate_fixture_row(row: Any, where: str) -> Dict[str, Any]:
         if result["id"] in seen_ids:
             refuse("receipt-malformed", "%sid is duplicated" % sample_where)
         seen_ids.add(result["id"])
+        check_reported_binding(result, expected_binding, sample_where)
         checked.append(result)
     counters = [{field: sample[field] for field in GUEST_WORK_FIELDS}
                 for sample in checked]

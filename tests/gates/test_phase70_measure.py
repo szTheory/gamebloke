@@ -8,7 +8,10 @@ statistic refusals directly.
 from __future__ import annotations
 
 import copy
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from typing import Any, Dict, List
 
 import phase70_measure as measure
@@ -44,6 +47,9 @@ def sample_for(fixture_id: str, pair: int, role: str,
         "frame_epoch": 5,
         "semantic_state": "absent",
         "termination": "timeout",
+        "reported_bios_provider": (
+            HLE_PROVIDER if fixture_id == "owned-halt-loop" else "none"),
+        "reported_contract_version": 16,
     }
 
 
@@ -288,6 +294,24 @@ class ValidateReceiptTest(unittest.TestCase):
             receipt["fixtures"][1]["fast_path"]["hle_services"].pop()
         self.assert_refused(mutate, "receipt-fixture-mismatch")
 
+    def test_reported_provider_mismatch_is_refused(self) -> None:
+        def mutate(receipt: Dict[str, Any]) -> None:
+            for sample in receipt["fixtures"][0]["samples"]:
+                sample["reported_bios_provider"] = HLE_PROVIDER
+        self.assert_refused(mutate, "receipt-fixture-mismatch")
+
+    def test_reported_contract_version_mismatch_is_refused(self) -> None:
+        def mutate(receipt: Dict[str, Any]) -> None:
+            for sample in receipt["fixtures"][1]["samples"]:
+                sample["reported_contract_version"] = 99
+        self.assert_refused(mutate, "receipt-fixture-mismatch")
+
+    def test_missing_reported_provider_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"][0]["samples"][0].pop(
+                "reported_bios_provider"),
+            "receipt-malformed")
+
     def test_v2_schema_is_refused(self) -> None:
         self.assert_refused(
             lambda r: r.__setitem__(
@@ -365,14 +389,50 @@ class ExtractSampleTest(unittest.TestCase):
             "reason": "cycle-budget",
             "termination": "timeout",
             "semantic": {"state": "absent", "case_id": "0"},
-            "phase10": {"frame": {"epoch": "5"}},
+            "phase10": {"frame": {"epoch": "5"}, "profile_version": 16},
             "time": {"cycles": "1685374", "instructions": "625567"},
+            "claim": {"bios_provider": "none"},
             "raw_video": {"requested": False, "emitted": False},
         }
         row = measure.extract_sample(document, "case", "c" * 64)
         self.assertEqual(row["cycles"], 1_685_374)
         self.assertEqual(row["frame_epoch"], 5)
         self.assertNotIn("frame_sha256", row)
+
+
+class LoadProfileTest(unittest.TestCase):
+    """WR-03: a falsey malformed `hle` or `hle.services` is refused, not coerced."""
+
+    def write_profile(self, value: Dict[str, Any]) -> Path:
+        handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        with handle:
+            json.dump(value, handle)
+        path = Path(handle.name)
+        self.addCleanup(path.unlink, missing_ok=True)
+        return path
+
+    def base_profile(self) -> Dict[str, Any]:
+        return {"schema": "gamebloke.profile/1", "id": "agb",
+                "profile_version": 16, "bios_provider": "none"}
+
+    def assert_malformed(self, value: Dict[str, Any]) -> None:
+        with self.assertRaises(measure.Phase70Error) as raised:
+            measure.load_profile(self.write_profile(value))
+        self.assertEqual(raised.exception.code, "profile-malformed")
+
+    def test_falsey_hle_is_refused(self) -> None:
+        for bad in ([], 0, False, ""):
+            with self.subTest(hle=bad):
+                value = self.base_profile()
+                value["hle"] = bad
+                self.assert_malformed(value)
+
+    def test_falsey_services_is_refused(self) -> None:
+        for bad in ({}, 0, False, ""):
+            with self.subTest(services=bad):
+                value = self.base_profile()
+                value["hle"] = {"services": bad}
+                self.assert_malformed(value)
 
 
 if __name__ == "__main__":

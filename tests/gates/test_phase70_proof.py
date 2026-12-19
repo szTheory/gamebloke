@@ -7,6 +7,8 @@ The test reads no private content, no build tree, no fixture, and no network.
 from __future__ import annotations
 
 import copy
+import json
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, Dict
@@ -25,6 +27,9 @@ def sample_for(fixture_id: str, **overrides: Any) -> Dict[str, Any]:
         "pcm_sha256": "b" * 64,
         "semantic_state": "absent",
         "semantic_case_id": 0,
+        "reported_bios_provider": (
+            HLE_PROVIDER if fixture_id == "owned-halt-loop" else "none"),
+        "reported_contract_version": 16,
         "cycles": base,
         "instructions": 633_535,
         "bus_cycles": 4_000_000,
@@ -274,6 +279,24 @@ class ValidateReceiptTest(unittest.TestCase):
             receipt["fixtures"][1]["fast_path"]["hle_services"].pop()
         self.assert_refused(mutate, "receipt-fixture-mismatch")
 
+    def test_reported_provider_mismatch_is_refused(self) -> None:
+        def mutate(receipt: Dict[str, Any]) -> None:
+            for side in ("before", "after"):
+                receipt["fixtures"][0][side]["reported_bios_provider"] = \
+                    HLE_PROVIDER
+        self.assert_refused(mutate, "receipt-fixture-mismatch")
+
+    def test_reported_contract_version_mismatch_is_refused(self) -> None:
+        def mutate(receipt: Dict[str, Any]) -> None:
+            for side in ("before", "after"):
+                receipt["fixtures"][1][side]["reported_contract_version"] = 99
+        self.assert_refused(mutate, "receipt-fixture-mismatch")
+
+    def test_missing_reported_provider_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"][0]["before"].pop("reported_bios_provider"),
+            "receipt-malformed")
+
     def test_v2_schema_is_refused(self) -> None:
         self.assert_refused(
             lambda r: r.__setitem__(
@@ -381,6 +404,41 @@ class SourceGuardTest(unittest.TestCase):
         with self.assertRaises(proof.Phase70Error) as raised:
             proof.guard_sources(mutated, self.bus_text)
         self.assertEqual(raised.exception.code, "source-guard-missing-reset")
+
+
+class LoadProfileTest(unittest.TestCase):
+    """WR-03: a falsey malformed `hle` or `hle.services` is refused, not coerced."""
+
+    def write_profile(self, value: Dict[str, Any]) -> Path:
+        handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        with handle:
+            json.dump(value, handle)
+        path = Path(handle.name)
+        self.addCleanup(path.unlink, missing_ok=True)
+        return path
+
+    def base_profile(self) -> Dict[str, Any]:
+        return {"schema": "gamebloke.profile/1", "id": "agb",
+                "profile_version": 16, "bios_provider": "none"}
+
+    def assert_malformed(self, value: Dict[str, Any]) -> None:
+        with self.assertRaises(proof.Phase70Error) as raised:
+            proof.load_profile(self.write_profile(value))
+        self.assertEqual(raised.exception.code, "profile-malformed")
+
+    def test_falsey_hle_is_refused(self) -> None:
+        for bad in ([], 0, False, ""):
+            with self.subTest(hle=bad):
+                value = self.base_profile()
+                value["hle"] = bad
+                self.assert_malformed(value)
+
+    def test_falsey_services_is_refused(self) -> None:
+        for bad in ({}, 0, False, ""):
+            with self.subTest(services=bad):
+                value = self.base_profile()
+                value["hle"] = {"services": bad}
+                self.assert_malformed(value)
 
 
 if __name__ == "__main__":
