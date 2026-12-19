@@ -1900,7 +1900,8 @@ def startup_log_tail(path: Path, limit: int = 8) -> str:
 
 def connect_command(deadline: float,
                     process: Optional[subprocess.Popen] = None,
-                    startup_log: Optional[Path] = None) -> socket.socket:
+                    startup_log: Optional[Path] = None,
+                    file_log: Optional[Path] = None) -> socket.socket:
     """Prove the network command interface is ready.
 
     RetroArch services this interface over UDP: a TCP connection never
@@ -1916,7 +1917,9 @@ def connect_command(deadline: float,
             return
         detail = "retroarch exited with status %s" % code
         if startup_log is not None:
-            detail += "; startup output: " + startup_log_tail(startup_log)
+            detail += "; stdout: " + startup_log_tail(startup_log)
+        if file_log is not None:
+            detail += "; log %s: %s" % (file_log, startup_log_tail(file_log))
         refuse("retroarch-exited-early", detail)
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -2118,7 +2121,9 @@ def deck_command(args: argparse.Namespace) -> int:
         lstat_regular(retroarch, "retroarch")
         check_private(retroarch, "retroarch")
         startup_log = work / "retroarch.stdout.log"
+        file_log = log_path
         state["startup_log"] = str(startup_log)
+        state["retroarch_log"] = str(file_log)
         try:
             with open(startup_log, "ab") as output:
                 _ACTIVE_PROCESS = subprocess.Popen(
@@ -2131,7 +2136,8 @@ def deck_command(args: argparse.Namespace) -> int:
 
         progress(7, total, "connect command interface")
         deadline = time.monotonic() + min(5.0, max(1.0, args.time_bound))
-        connection = connect_command(deadline, _ACTIVE_PROCESS, startup_log)
+        connection = connect_command(deadline, _ACTIVE_PROCESS, startup_log,
+                                     file_log)
         write_partial("connect-command-interface")
 
         progress(8, total, "send input")

@@ -797,8 +797,14 @@ class StubLaunchTest(unittest.TestCase):
         stub.write_text(
             "#!/usr/bin/env python3\n"
             "import sys\n"
-            "print('[ERROR] [Wayland] Failed to connect to Wayland server.')\n"
-            "print('[ERROR] [Video] Cannot open video driver. Exiting...')\n"
+            "config = sys.argv[sys.argv.index('--config') + 1]\n"
+            "values = {}\n"
+            "for line in open(config):\n"
+            "    if '=' in line:\n"
+            "        key, value = line.split('=', 1)\n"
+            "        values[key.strip()] = value.strip().strip('\"')\n"
+            "with open(values['log_path'], 'a') as log:\n"
+            "    log.write('[ERROR] [Video] Cannot open video driver. Exiting...\\n')\n"
             "sys.exit(1)\n")
         stub.chmod(0o755)
         work = self.tmp / "work-early-exit"
@@ -814,7 +820,10 @@ class StubLaunchTest(unittest.TestCase):
         self.assertNotIn("reason: command-interface-unreachable", out)
         startup = work / "retroarch.stdout.log"
         self.assertTrue(startup.exists())
-        self.assertIn("Cannot open video driver", startup.read_text())
+        self.assertIn("Cannot open video driver", (work / "retroarch.log").read_text())
+        # The refusal detail on stderr carries the configured file log tail,
+        # which is where RetroArch writes when its stdout is empty.
+        self.assertIn("Cannot open video driver", _err)
 
     def test_unreachable_command_interface_refuses(self) -> None:
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
