@@ -833,7 +833,9 @@ class StubLaunchTest(unittest.TestCase):
             "    except socket.timeout:\n"
             "        continue\n"
             "    if data.startswith(b'VERSION'):\n"
-            "        udp.sendto(b'1.19.0\\n', addr)\n")
+            "        udp.sendto(b'1.19.0\\n', addr)\n"
+            "    elif data.startswith(b'QUIT'):\n"
+            "        break\n")
         stub.chmod(0o755)
         work = self.tmp / "work-prefixed"
         argv = ["deck", "--core", str(core), "--expect-core-sha256",
@@ -877,7 +879,9 @@ class StubLaunchTest(unittest.TestCase):
             "    except socket.timeout:\n"
             "        continue\n"
             "    if data.startswith(b'VERSION'):\n"
-            "        udp.sendto(b'1.19.0\\n', addr)\n")
+            "        udp.sendto(b'1.19.0\\n', addr)\n"
+            "    elif data.startswith(b'QUIT'):\n"
+            "        break\n")
         stub.chmod(0o755)
         work = self.tmp / "work-both-streams"
         argv = ["deck", "--core", str(core), "--expect-core-sha256",
@@ -922,7 +926,9 @@ class StubLaunchTest(unittest.TestCase):
             "    except socket.timeout:\n"
             "        continue\n"
             "    if data.startswith(b'VERSION'):\n"
-            "        udp.sendto(b'1.19.0\\n', addr)\n" % window)
+            "        udp.sendto(b'1.19.0\\n', addr)\n"
+            "    elif data.startswith(b'QUIT'):\n"
+            "        break\n" % window)
         stub.chmod(0o755)
         work = self.tmp / "work-windows"
         argv = ["deck", "--core", str(core), "--expect-core-sha256",
@@ -1838,3 +1844,7 @@ class ConfigIsolationTest(unittest.TestCase):
         self.assertIn('config_save_on_exit = "false"', text)
         self.assertIn('core_options_path = "%s"' % (work / "core-options.cfg"),
                       text)
+        self.assertIn('rgui_config_directory = "%s"' % (work / "config"), text)
+        self.assertIn('playlist_directory = "%s"' % (work / "playlists"), text)
+        self.assertIn('content_history_path = "%s"' %
+                      (work / "playlists" / "content_history.lpl"), text)

@@ -1955,6 +1955,18 @@ def write_retroarch_config(work: Path, video_driver: Optional[str] = None,
         'network_remote_base_port = "%d"' % REMOTE_RETROPAD_PORT,
         'config_save_on_exit = "false"',
         'core_options_path = "%s"' % (work / "core-options.cfg"),
+        'rgui_config_directory = "%s"' % (work / "config"),
+        'playlist_directory = "%s"' % (work / "playlists"),
+        'content_history_path = "%s"' % (work / "playlists" /
+                                          "content_history.lpl"),
+        'content_favorites_path = "%s"' % (work / "playlists" /
+                                            "content_favorites.lpl"),
+        'content_image_history_path = "%s"' % (work / "playlists" /
+                                                "content_image_history.lpl"),
+        'content_music_history_path = "%s"' % (work / "playlists" /
+                                                "content_music_history.lpl"),
+        'content_video_history_path = "%s"' % (work / "playlists" /
+                                                "content_video_history.lpl"),
         'audio_mute = "false"',
         'gamebloke_hle = "%s"' % EXPECTED_PROFILE,
     ]
@@ -2024,6 +2036,28 @@ def connect_command(deadline: float,
     refuse("command-interface-unreachable",
            "127.0.0.1:%d did not answer a VERSION request" %
            COMMAND_INTERFACE_PORT)
+
+
+def stop_active_process(grace: float = 10.0) -> None:
+    """Stop the frontend the kit launched, waiting for its graceful unload.
+
+    A frontend that ignores QUIT still unloads the core on SIGTERM and writes
+    the session line; the kit owns this process, so stopping it is safe.
+    """
+    global _ACTIVE_PROCESS
+    process = _ACTIVE_PROCESS
+    if process is None:
+        return
+    try:
+        process.terminate()
+        process.wait(timeout=grace)
+    except (OSError, subprocess.TimeoutExpired):
+        try:
+            process.kill()
+            process.wait(timeout=5.0)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    _ACTIVE_PROCESS = None
 
 
 def send_remote_pad() -> None:
@@ -2299,7 +2333,11 @@ def deck_command(args: argparse.Namespace) -> int:
         collect_deadline = time.monotonic() + max(1.0, args.time_bound)
         wait_for_window(startup_log, file_log, args.frames, collect_deadline)
         try:
-            connection.sendto(b"QUIT", ("127.0.0.1", COMMAND_INTERFACE_PORT))
+            # UDP is fire-and-forget; send QUIT more than once.
+            for _attempt in range(3):
+                connection.sendto(b"QUIT",
+                                  ("127.0.0.1", COMMAND_INTERFACE_PORT))
+                time.sleep(0.2)
         except OSError:
             pass
         finally:
@@ -2307,19 +2345,39 @@ def deck_command(args: argparse.Namespace) -> int:
                 connection.close()
             except OSError:
                 pass
+        # The core writes its session line while unloading. Wait for the
+        # frontend to exit (bounded) before reading, so a slow unload is not
+        # mistaken for a missing session.
+        if _ACTIVE_PROCESS is not None:
+            try:
+                _ACTIVE_PROCESS.wait(
+                    timeout=min(30.0, max(5.0, float(args.time_bound))))
+            except subprocess.TimeoutExpired:
+                pass
         session_deadline = time.monotonic() + min(10.0,
                                                   max(1.0, args.time_bound))
         session_source = "core"
         try:
             text = wait_for_session(startup_log, file_log, session_deadline)
         except KitError as exc:
-            if not (control and exc.code == "session-line-missing"):
+            if exc.code != "session-line-missing":
                 raise
-            stream_text, _stream_source = telemetry_stream(startup_log,
-                                                           file_log)
-            text = (stream_text + "\n" + synthesize_session(startup_log,
-                                                             file_log) + "\n")
-            session_source = "windows"
+            # The frontend may ignore QUIT. Stop the process the kit launched;
+            # it unloads the core and writes the session line on the way out.
+            stop_active_process()
+            try:
+                text = wait_for_session(startup_log, file_log,
+                                        time.monotonic() + 10.0)
+            except KitError as second:
+                if second.code != "session-line-missing":
+                    raise
+                if not control:
+                    raise
+                stream_text, _stream_source = telemetry_stream(startup_log,
+                                                               file_log)
+                text = (stream_text + "\n" +
+                        synthesize_session(startup_log, file_log) + "\n")
+                session_source = "windows"
         session = single_session_line(text)
         retroarch_version = log_retroarch_version(text)
         fields = session_fields(

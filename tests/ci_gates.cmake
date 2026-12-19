@@ -557,7 +557,9 @@ if(GBL_LANE STREQUAL "ci")
     LABELS gate unit
     COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_deck_qualification
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
-  set_tests_properties(gates.phase72.deck-kit.unit PROPERTIES TIMEOUT 60)
+  # 54 s observed locally on 2026-12-19 (stub launches and bounded waits);
+  # 1.5x observed is 81 s, so 120 s bounds a hang with headroom for load.
+  set_tests_properties(gates.phase72.deck-kit.unit PROPERTIES TIMEOUT 120)
 
   # Phase 44 trace record and options unit tests: hermetic, no private evidence, no Docker, no speed check.
   # 44.2 s observed locally on 2026-12-19; the previous 45 s cap timed out under
