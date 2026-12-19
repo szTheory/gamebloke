@@ -914,6 +914,16 @@ elseif(GBL_LANE STREQUAL "diagnostics")
         "-DTOOLCHAIN_ROOT=${GBL_TOOLCHAIN_ROOT_ABSOLUTE}/arm-none-eabi/${GBL_DIAGNOSTIC_HOST}-15.2.1-1.1"
         -P "${CMAKE_SOURCE_DIR}/tests/gates/homebrew_rkanoid.cmake")
     set_tests_properties(homebrew.rkanoid.gameplay PROPERTIES TIMEOUT 180)
+    gbl_add_test(
+      NAME homebrew.rkanoid.phase70-proof
+      LABELS core game guest homebrew integration
+      COMMAND "${CMAKE_COMMAND}"
+        "-DBIN=${CMAKE_BINARY_DIR}"
+        "-DMANIFEST=${CMAKE_SOURCE_DIR}/tests/fixtures/manifest.json"
+        "-DTOOLCHAIN_ROOT=${GBL_TOOLCHAIN_ROOT_ABSOLUTE}/arm-none-eabi/${GBL_DIAGNOSTIC_HOST}-15.2.1-1.1"
+        "-DSTAGE=phase70-proof"
+        -P "${CMAKE_SOURCE_DIR}/tests/gates/homebrew_rkanoid.cmake")
+    set_tests_properties(homebrew.rkanoid.phase70-proof PROPERTIES TIMEOUT 180)
   endif()
 elseif(GBL_LANE STREQUAL "local-timer0")
   include(tests/determinism.cmake)
