@@ -1081,5 +1081,122 @@ class HeadlessTest(unittest.TestCase):
                                "no-speed-verdict"})
 
 
+class HeadroomValidateTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-headroom-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        fixture = self.tmp / "fixture.bin"
+        fixture.write_bytes(b"fixture bytes")
+        self.fixture_sha = sha256_file(fixture)
+        runner = write_headless_runner(self.tmp, self.fixture_sha)
+        build = write_build_dir(self.tmp / "build")
+        profile = ROOT / "profiles" / "agb.json"
+        self.work = self.tmp / "work"
+        self.output = self.tmp / "receipt.json"
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, _out, err = run_gate(headless_argv(
+                self.tmp, runner, build, fixture, profile, self.work,
+                self.output, runs=3))
+        self.assertEqual(code, 0, err)
+        self.receipt = json.loads(self.output.read_text())
+
+    def _validate(self, receipt: Dict[str, Any]) -> Tuple[int, str, str]:
+        path = self.tmp / "mutated.json"
+        path.write_text(json.dumps(receipt))
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            return run_gate(["validate-headroom", "--receipt", str(path)])
+
+    def _mutated(self) -> Dict[str, Any]:
+        return json.loads(json.dumps(self.receipt))
+
+    def test_valid_receipt_accepted(self) -> None:
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, out, err = run_gate(
+                ["validate-headroom", "--receipt", str(self.output)])
+        self.assertEqual(code, 0, err)
+        self.assertIn("headroom: valid", out)
+
+    def test_missing_build_binding_refused(self) -> None:
+        receipt = self._mutated()
+        del receipt["binding"]["build"]
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("receipt-malformed", err)
+
+    def test_changed_fixture_digest_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["binding"]["fixture"]["sha256"] = "0" * 64
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("fixture-digest-mismatch", err)
+
+    def test_changed_profile_version_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["binding"]["profile"]["profile_version"] += 1
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("profile-binding-mismatch", err)
+
+    def test_changed_input_script_digest_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["binding"]["input_script"]["sha256"] = "0" * 64
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("input-script-mismatch", err)
+
+    def test_run_disagreement_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["runs"][1]["semantic_state"] = "different"
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("run-disagreement", err)
+
+    def test_recomputed_stat_mismatch_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["stats"]["guest_fps"]["max"] += 1.0
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("stat-mismatch", err)
+
+    def test_inconsistent_meets_finish_line_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["headroom"]["meets_finish_line"] = \
+            not receipt["headroom"]["meets_finish_line"]
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("headroom-mismatch", err)
+
+    def test_claim_key_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["speed_verdict"] = "fast"
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("receipt-claim-violated", err)
+
+    def test_private_path_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["binding"]["host"]["system"] = "private/host"
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("receipt-path-escape", err)
+
+    def test_non_v1_schema_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["schema"] = "gamebloke.phase72-headroom/2"
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("receipt-schema-mismatch", err)
+
+
 if __name__ == "__main__":
     unittest.main()
