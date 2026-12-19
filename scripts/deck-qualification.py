@@ -33,7 +33,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
+import platform
 import re
 import shutil
 import signal
@@ -130,6 +132,89 @@ DECK_MIN_FRAMES = 600
 DECK_DEFAULT_FRAMES = 600
 DECK_DEFAULT_TIME_BOUND = 600
 SELF_CHECK_DEFAULT_TIME_BOUND = 180
+
+# --- Headless headroom constants -------------------------------------------
+#
+# The headless replay is the same scripted-play workload the Deck session uses,
+# measured on this development Mac. It records a characterization receipt; it
+# never turns the finish line into a threshold or a speed verdict.
+HEADROOM_SCHEMA = "gamebloke.phase72-headroom/1"
+HEADLESS_DEFAULT_FRAMES = 600
+HEADLESS_DEFAULT_RUNS = 3
+HEADLESS_MIN_RUNS = 1
+HEADLESS_MAX_RUNS = 12
+HEADLESS_DEFAULT_TIME_BOUND = 300
+HEADROOM_FINISH_LINE_RATIO = 1.2
+HEADROOM_SCHEDULE_LABEL = "start=5:3,a=8:2,right=10:2"
+# The Phase 69 Start/A/Right schedule as cycle-based input events: a neutral
+# start, Start at run 5, A at run 8, Right at run 10, and a release at run 12.
+HEADROOM_EVENTS = (
+    "0 0",
+    "1404480 8",
+    "2247168 1",
+    "2808960 16",
+    "3360672 0",
+)
+HEADLESS_LOAD_CONDITION = (
+    "otherwise-idle development Mac; one measurement session; "
+    "no concurrent build or test process")
+HEADROOM_CEILING = {
+    "kind": "characterization",
+    "speed_verdict": None,
+    "threshold": None,
+    "real_time_claim": False,
+    "audio_quality_claim": False,
+    "presentation_claim": False,
+    "compatibility_claim": False,
+}
+HEADROOM_NOT_MEASURED = (
+    {"id": "deck",
+     "reason": "the owner Deck is a different host; this receipt is not a "
+               "Deck measurement"},
+    {"id": "other-hosts",
+     "reason": "one development Mac arm64 host; arm64 and x86_64 numbers are "
+               "never pooled"},
+    {"id": "commercial-titles",
+     "reason": "only the bundled MIT-licensed rkanoid fixture is measured"},
+    {"id": "audio-content",
+     "reason": "audio content and audio quality are not measured"},
+    {"id": "subjective-playability",
+     "reason": "the input is scripted; no human play session or feel is "
+               "claimed"},
+    {"id": "no-speed-verdict",
+     "reason": "no threshold or speed verdict; the finish line is a recorded "
+               "observation"},
+)
+HEADROOM_RECEIPT_LIMIT = 4 * 1024 * 1024
+CREATED_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+# Receipt key sets. The validator refuses any key outside these sets.
+HEADROOM_TOP_KEYS = frozenset((
+    "schema", "status", "created_utc", "binding", "runs", "stats",
+    "headroom", "ceiling", "not_measured", "error"))
+HEADROOM_BINDING_KEYS = frozenset((
+    "host", "build", "fixture", "profile", "fast_path", "schedule",
+    "input_script", "load_condition", "runner_sha256"))
+HEADROOM_HOST_KEYS = frozenset(("system", "release", "machine", "cpu_model"))
+HEADROOM_BUILD_KEYS = frozenset((
+    "type", "compiler_id", "compiler_version", "c_flags", "c_flags_release"))
+HEADROOM_FIXTURE_KEYS = frozenset((
+    "id", "sha256", "bytes", "frames", "budget_cycles"))
+HEADROOM_PROFILE_KEYS = frozenset((
+    "profile", "id", "profile_version", "bios_provider"))
+HEADROOM_FAST_PATH_KEYS = frozenset(("cpu_path", "hle_services"))
+HEADROOM_SCHEDULE_KEYS = frozenset(("label", "events", "digest"))
+HEADROOM_INPUT_SCRIPT_KEYS = frozenset(("sha256", "lines"))
+HEADROOM_RUN_KEYS = frozenset((
+    "elapsed_ns", "cycles", "instructions", "frame_epoch", "semantic_state",
+    "termination", "guest_fps", "realtime_ratio"))
+HEADROOM_STATS_KEYS = frozenset(("guest_fps", "realtime_ratio"))
+HEADROOM_STAT_KEYS = frozenset(("min", "median", "max", "spread"))
+HEADROOM_HEADROOM_KEYS = frozenset((
+    "median_realtime_ratio", "finish_line_ratio", "meets_finish_line"))
+HEADROOM_CEILING_KEYS = frozenset(HEADROOM_CEILING)
+HEADROOM_NOT_MEASURED_KEYS = frozenset(("id", "reason"))
+
 
 # Remote RetroPad is the libretro joypad protocol, not the GBA key mask.
 RETRO_DEVICE_JOYPAD = 1
@@ -352,7 +437,12 @@ def emit_summary(mode: str, fields: Dict[str, Any]) -> None:
     _SUMMARY_EMITTED = True
     print(SUMMARY_HEADER)
     print("mode: %s" % mode)
-    order = DECK_SUMMARY_FIELDS if mode == "deck" else SELF_CHECK_FIELDS
+    if mode == "deck":
+        order = DECK_SUMMARY_FIELDS
+    elif mode == "headless":
+        order = HEADLESS_SUMMARY_FIELDS
+    else:
+        order = SELF_CHECK_FIELDS
     for key in order:
         value = fields.get(key, "")
         if key == "result":
@@ -377,6 +467,31 @@ SELF_CHECK_FIELDS = (
     "compiler_id",
     "compiler_version",
     "expected_output_matched",
+    "time_bound_s",
+)
+
+HEADLESS_SUMMARY_FIELDS = (
+    "result",
+    "runs",
+    "guest_fps_min",
+    "guest_fps_median",
+    "guest_fps_max",
+    "realtime_ratio_min",
+    "realtime_ratio_median",
+    "realtime_ratio_max",
+    "meets_finish_line",
+    "host_system",
+    "host_machine",
+    "host_cpu_model",
+    "build_type",
+    "compiler_id",
+    "compiler_version",
+    "fixture_id",
+    "fixture_sha256",
+    "profile",
+    "profile_version",
+    "schedule",
+    "input_script_sha256",
     "time_bound_s",
 )
 
@@ -470,6 +585,474 @@ def strict_json_bytes(raw: bytes, limit: int, label: str) -> Any:
         return strict(raw, limit, label)
     except BenchError as exc:
         convert_gate_error(exc)
+
+
+# --- Headless helpers (lazy repository imports) -----------------------------
+
+
+def load_measure_module() -> Any:
+    _add_repo_gates_path()
+    try:
+        import phase70_measure
+    except Exception as exc:  # pragma: no cover - import failure is fatal
+        refuse("gate-import-failed", "phase70_measure: %s" %
+               exc.__class__.__name__)
+    return phase70_measure
+
+
+def headless_extract_sample(document: Dict[str, Any], label: str,
+                            fixture_sha256: str) -> Dict[str, Any]:
+    module = load_measure_module()
+    try:
+        return module.extract_sample(document, label, fixture_sha256)
+    except Exception as exc:
+        convert_gate_error(exc)
+
+
+def observation_stats(cycles: int,
+                      samples: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    module = load_measure_module()
+    try:
+        return module.observation_stats(cycles, samples)
+    except Exception as exc:
+        convert_gate_error(exc)
+
+
+def headroom_stats(values: Sequence[float]) -> Dict[str, float]:
+    module = load_measure_module()
+    try:
+        return module.stats(values)
+    except Exception as exc:
+        convert_gate_error(exc)
+
+
+def check_claim_keys(receipt: Dict[str, Any]) -> None:
+    module = load_measure_module()
+    try:
+        module.check_claims(receipt)
+    except Exception as exc:
+        convert_gate_error(exc)
+
+
+def scan_receipt_paths(value: Any) -> None:
+    module = load_measure_module()
+    try:
+        module.scan_receipt_paths(value)
+    except Exception as exc:
+        convert_gate_error(exc)
+
+
+def resolve_cli_path(value: str) -> Path:
+    """Resolve a CLI path against the repository root when it is relative."""
+    path = Path(value)
+    if not path.is_absolute():
+        path = ROOT / path
+    return path
+
+
+def headroom_events_text() -> str:
+    return "\n".join(HEADROOM_EVENTS) + "\n"
+
+
+def headroom_events_sha256() -> str:
+    return hashlib.sha256(headroom_events_text().encode("utf-8")).hexdigest()
+
+
+def now_utc() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def read_cpu_model() -> str:
+    """Read only the CPU model; never the host name, user, or a home path."""
+    system = platform.system()
+    if system == "Darwin":
+        try:
+            completed = subprocess.run(
+                ["sysctl", "-n", "machdep.cpu.brand_string"],
+                capture_output=True, text=True, timeout=10.0, check=False)
+            if completed.returncode == 0 and completed.stdout.strip():
+                return completed.stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return "unknown"
+    if system == "Linux":
+        try:
+            with open("/proc/cpuinfo", "r", encoding="utf-8",
+                      errors="replace") as handle:
+                for line in handle:
+                    if line.startswith("model name"):
+                        value = line.split(":", 1)[1].strip()
+                        if value:
+                            return value
+        except OSError:
+            pass
+    return "unknown"
+
+
+def headroom_host() -> Dict[str, str]:
+    return {
+        "system": platform.system() or "unknown",
+        "release": platform.release() or "unknown",
+        "machine": platform.machine() or "unknown",
+        "cpu_model": read_cpu_model(),
+    }
+
+
+def run_headless_replay(runner: Path, fixture: Path, frames: int,
+                        script: Path, label: str, fixture_sha256: str,
+                        time_bound: int) -> Dict[str, Any]:
+    """Run one fresh-process bounded replay and return its measured sample."""
+    global _ACTIVE_PROCESS
+    argv = [str(runner), "--rom", str(fixture), "--frames", str(frames),
+            "--input-script", str(script)]
+    began = time.monotonic_ns()
+    completed: Optional[subprocess.Popen] = None
+    try:
+        _ACTIVE_PROCESS = subprocess.Popen(
+            argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        completed = _ACTIVE_PROCESS
+        stdout, _stderr = _ACTIVE_PROCESS.communicate(timeout=time_bound)
+    except subprocess.TimeoutExpired:
+        if _ACTIVE_PROCESS is not None:
+            _ACTIVE_PROCESS.kill()
+        refuse("headless-timeout",
+               "%s: the runner exceeded %ds" % (label, time_bound))
+    except OSError as exc:
+        refuse("headless-launch-failed",
+               "%s: %s" % (label, exc.__class__.__name__))
+    finally:
+        _ACTIVE_PROCESS = None
+    ended = time.monotonic_ns()
+    if completed is None:
+        refuse("headless-launch-failed", "%s: runner did not start" % label)
+    if completed.returncode not in (0, 1):
+        refuse("headless-exit", "%s: runner exit %d" %
+               (label, completed.returncode))
+    if ended <= began:
+        refuse("headless-malformed",
+               "%s: elapsed time is not positive" % label)
+    try:
+        document = strict_json_bytes(stdout, RESULT_LIMIT, label)
+    except KitError:
+        raise
+    if not isinstance(document, dict):
+        refuse("headless-malformed",
+               "%s: output is not one JSON object" % label)
+    sample = headless_extract_sample(document, label, fixture_sha256)
+    frame = document.get("phase10", {})
+    if not isinstance(frame, dict):
+        frame = {}
+    frame = frame.get("frame", {})
+    if not isinstance(frame, dict) or frame.get("state") != "valid":
+        refuse("headless-refused",
+               "%s: phase10.frame.state is not valid" % label)
+    claim = document.get("claim")
+    timeline = claim.get("input_timeline") if isinstance(claim, dict) else None
+    if isinstance(timeline, dict) and timeline.get("kind") == "script":
+        if timeline.get("sha256") != headroom_events_sha256():
+            refuse("input-script-mismatch",
+                   "%s: the runner reports a different input-script digest" %
+                   label)
+    elapsed_ns = ended - began
+    cycles = sample["cycles"]
+    return {
+        "elapsed_ns": elapsed_ns,
+        "cycles": cycles,
+        "instructions": sample["instructions"],
+        "frame_epoch": sample["frame_epoch"],
+        "semantic_state": sample["semantic_state"],
+        "termination": sample["termination"],
+        "guest_fps": cycles / FRAME_CYCLES / (elapsed_ns / 1e9),
+        "realtime_ratio": (
+            cycles / REALTIME_CYCLES_PER_SECOND / (elapsed_ns / 1e9)),
+    }
+
+
+def headroom_statistics(
+        runs: Sequence[Dict[str, Any]]) -> Tuple[Dict[str, Any],
+                                                 Dict[str, Any]]:
+    if not runs:
+        refuse("observation-empty", "no runs to summarize")
+    stats = {
+        "guest_fps": headroom_stats([run["guest_fps"] for run in runs]),
+        "realtime_ratio": headroom_stats(
+            [run["realtime_ratio"] for run in runs]),
+    }
+    median = stats["realtime_ratio"]["median"]
+    headroom = {
+        "median_realtime_ratio": median,
+        "finish_line_ratio": HEADROOM_FINISH_LINE_RATIO,
+        "meets_finish_line": median >= HEADROOM_FINISH_LINE_RATIO,
+    }
+    return stats, headroom
+
+
+def build_headroom_receipt(runner_sha256: str, host: Dict[str, str],
+                           build: Dict[str, str],
+                           fixture: Dict[str, Any],
+                           profile: Dict[str, Any],
+                           fast_path: Dict[str, Any], script_sha: str,
+                           runs: Sequence[Dict[str, Any]],
+                           stats: Dict[str, Any],
+                           headroom: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "schema": HEADROOM_SCHEMA,
+        "status": "measured",
+        "created_utc": now_utc(),
+        "binding": {
+            "host": host,
+            "build": build,
+            "fixture": fixture,
+            "profile": profile,
+            "fast_path": fast_path,
+            "schedule": {
+                "label": HEADROOM_SCHEDULE_LABEL,
+                "events": list(HEADROOM_EVENTS),
+                "digest": script_sha,
+            },
+            "input_script": {
+                "sha256": script_sha,
+                "lines": len(HEADROOM_EVENTS),
+            },
+            "load_condition": HEADLESS_LOAD_CONDITION,
+            "runner_sha256": runner_sha256,
+        },
+        "runs": list(runs),
+        "stats": stats,
+        "headroom": headroom,
+        "ceiling": dict(HEADROOM_CEILING),
+        "not_measured": [dict(item) for item in HEADROOM_NOT_MEASURED],
+        "error": None,
+    }
+
+
+# --- Headroom receipt validation --------------------------------------------
+
+
+def check_keys(node: Any, allowed: frozenset, where: str) -> None:
+    if not isinstance(node, dict):
+        refuse("receipt-malformed",
+               "%s is not an object" % (where or "receipt"))
+    for key in sorted(node):
+        if key not in allowed:
+            refuse("receipt-malformed", "unknown key %s%s" % (where, key))
+
+
+def need(parent: Any, key: str, kind: Any, where: str) -> Any:
+    name = where + key
+    if not isinstance(parent, dict) or key not in parent:
+        refuse("receipt-malformed", "missing key %s" % name)
+    value = parent[key]
+    if kind == "number":
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            refuse("receipt-malformed", "key %s has the wrong type" % name)
+    elif kind == "hex":
+        if not is_hex64(value):
+            refuse("receipt-malformed",
+                   "key %s is not a lowercase SHA-256 digest" % name)
+    elif kind == "str-or-null":
+        if value is not None and not isinstance(value, str):
+            refuse("receipt-malformed", "key %s has the wrong type" % name)
+    elif kind is bool:
+        if not isinstance(value, bool):
+            refuse("receipt-malformed", "key %s has the wrong type" % name)
+    elif kind is int:
+        if isinstance(value, bool) or not isinstance(value, int):
+            refuse("receipt-malformed", "key %s has the wrong type" % name)
+    elif not isinstance(value, kind):
+        refuse("receipt-malformed", "key %s has the wrong type" % name)
+    return value
+
+
+def check_stat_object(value: Any, where: str) -> None:
+    check_keys(value, HEADROOM_STAT_KEYS, where)
+    for key in sorted(HEADROOM_STAT_KEYS):
+        number = need(value, key, "number", where)
+        if not math.isfinite(float(number)) or number < 0:
+            refuse("receipt-malformed",
+                   "%s%s is not a finite nonnegative number" % (where, key))
+
+
+def validate_headroom_receipt(receipt: Any) -> Dict[str, Any]:
+    """Check one headless receipt; raise KitError on any refusal."""
+    if not isinstance(receipt, dict):
+        refuse("receipt-malformed", "receipt is not an object")
+    if receipt.get("schema") != HEADROOM_SCHEMA:
+        refuse("receipt-schema-mismatch",
+               "schema is not %s" % HEADROOM_SCHEMA)
+    scan_receipt_paths(receipt)
+    check_claim_keys(receipt)
+    check_keys(receipt, HEADROOM_TOP_KEYS, "")
+    if need(receipt, "status", str, "") != "measured":
+        refuse("receipt-not-measured", "status is not measured")
+    created = need(receipt, "created_utc", str, "")
+    if CREATED_UTC_RE.match(created) is None:
+        refuse("receipt-malformed", "created_utc is not a UTC timestamp")
+
+    binding = need(receipt, "binding", dict, "")
+    check_keys(binding, HEADROOM_BINDING_KEYS, "binding.")
+    host = need(binding, "host", dict, "binding.")
+    check_keys(host, HEADROOM_HOST_KEYS, "binding.host.")
+    for key in sorted(HEADROOM_HOST_KEYS):
+        if not need(host, key, str, "binding.host."):
+            refuse("receipt-malformed", "binding.host.%s is empty" % key)
+    build = need(binding, "build", dict, "binding.")
+    check_keys(build, HEADROOM_BUILD_KEYS, "binding.build.")
+    for key in sorted(HEADROOM_BUILD_KEYS):
+        need(build, key, str, "binding.build.")
+    need(binding, "runner_sha256", "hex", "binding.")
+    condition = need(binding, "load_condition", str, "binding.")
+    if condition != HEADLESS_LOAD_CONDITION:
+        refuse("receipt-malformed",
+               "binding.load_condition is not the recorded condition")
+
+    fixture = need(binding, "fixture", dict, "binding.")
+    check_keys(fixture, HEADROOM_FIXTURE_KEYS, "binding.fixture.")
+    if need(fixture, "id", str, "binding.fixture.") != PINNED_FIXTURE_ID:
+        refuse("fixture-binding-invalid", "fixture id is not the pinned id")
+    if need(fixture, "sha256", "hex", "binding.fixture.") != \
+            PINNED_FIXTURE_SHA256:
+        refuse("fixture-digest-mismatch",
+               "fixture SHA-256 differs from the pinned digest")
+    if need(fixture, "bytes", int, "binding.fixture.") <= 0:
+        refuse("fixture-binding-invalid", "fixture bytes is not positive")
+    frames = need(fixture, "frames", int, "binding.fixture.")
+    if frames != HEADLESS_DEFAULT_FRAMES:
+        refuse("fixture-binding-invalid",
+               "fixture frames is not %d" % HEADLESS_DEFAULT_FRAMES)
+    if need(fixture, "budget_cycles", int, "binding.fixture.") != \
+            frames * FRAME_CYCLES:
+        refuse("fixture-binding-invalid",
+               "fixture budget_cycles is not frames * %d" % FRAME_CYCLES)
+
+    profile = need(binding, "profile", dict, "binding.")
+    check_keys(profile, HEADROOM_PROFILE_KEYS | {"contract_version"},
+               "binding.profile.")
+    profile_path = need(profile, "profile", str, "binding.profile.")
+    if not profile_path:
+        refuse("receipt-malformed", "binding.profile.profile is empty")
+    if Path(profile_path).is_absolute():
+        refuse("receipt-malformed",
+               "binding.profile.profile is not repository-relative")
+    expected_binding, expected_fast = load_expected_bindings(profile_path)
+    if profile != expected_binding:
+        refuse("profile-binding-mismatch",
+               "binding.profile differs from the tracked profile")
+    fast_path = need(binding, "fast_path", dict, "binding.")
+    check_keys(fast_path, HEADROOM_FAST_PATH_KEYS, "binding.fast_path.")
+    if fast_path != expected_fast:
+        refuse("profile-binding-mismatch",
+               "binding.fast_path differs from the tracked profile")
+
+    schedule = need(binding, "schedule", dict, "binding.")
+    check_keys(schedule, HEADROOM_SCHEDULE_KEYS, "binding.schedule.")
+    if need(schedule, "label", str, "binding.schedule.") != \
+            HEADROOM_SCHEDULE_LABEL:
+        refuse("schedule-mismatch", "binding.schedule.label is not canonical")
+    events = need(schedule, "events", list, "binding.schedule.")
+    if events != list(HEADROOM_EVENTS):
+        refuse("schedule-mismatch",
+               "binding.schedule.events is not the canonical list")
+    if need(schedule, "digest", "hex", "binding.schedule.") != \
+            headroom_events_sha256():
+        refuse("schedule-mismatch",
+               "binding.schedule.digest does not match the canonical events")
+
+    script = need(binding, "input_script", dict, "binding.")
+    check_keys(script, HEADROOM_INPUT_SCRIPT_KEYS, "binding.input_script.")
+    if need(script, "sha256", "hex", "binding.input_script.") != \
+            headroom_events_sha256():
+        refuse("input-script-mismatch",
+               "binding.input_script.sha256 does not match the canonical "
+               "script")
+    if need(script, "lines", int, "binding.input_script.") != \
+            len(HEADROOM_EVENTS):
+        refuse("input-script-mismatch",
+               "binding.input_script.lines does not match the canonical "
+               "script")
+
+    runs = need(receipt, "runs", list, "")
+    if not HEADLESS_MIN_RUNS <= len(runs) <= HEADLESS_MAX_RUNS:
+        refuse("run-count-invalid",
+               "runs is outside %d..%d" %
+               (HEADLESS_MIN_RUNS, HEADLESS_MAX_RUNS))
+    guest_work = []
+    for index, run in enumerate(runs):
+        where = "runs[%d]." % index
+        check_keys(run, HEADROOM_RUN_KEYS, where)
+        elapsed = need(run, "elapsed_ns", int, where)
+        if elapsed <= 0:
+            refuse("run-malformed", "%selapsed_ns is not positive" % where)
+        cycles = need(run, "cycles", int, where)
+        instructions = need(run, "instructions", int, where)
+        frame_epoch = need(run, "frame_epoch", int, where)
+        semantic = need(run, "semantic_state", str, where)
+        if not semantic:
+            refuse("run-malformed", "%ssemantic_state is empty" % where)
+        termination = need(run, "termination", str, where)
+        if termination != "timeout":
+            refuse("run-malformed", "%stermination is not timeout" % where)
+        guest_fps = need(run, "guest_fps", "number", where)
+        ratio = need(run, "realtime_ratio", "number", where)
+        expected_fps = cycles / FRAME_CYCLES / (elapsed / 1e9)
+        expected_ratio = cycles / REALTIME_CYCLES_PER_SECOND / (elapsed / 1e9)
+        if guest_fps != expected_fps or ratio != expected_ratio:
+            refuse("sample-mismatch",
+                   "%sguest_fps or realtime_ratio does not match cycles and "
+                   "elapsed_ns" % where)
+        guest_work.append(
+            (cycles, instructions, frame_epoch, semantic, termination))
+    if len(set(guest_work)) != 1:
+        refuse("run-disagreement",
+               "runs do not agree on the guest-work counters")
+
+    stats = need(receipt, "stats", dict, "")
+    check_keys(stats, HEADROOM_STATS_KEYS, "stats.")
+    expected_stats = {
+        "guest_fps": headroom_stats([run["guest_fps"] for run in runs]),
+        "realtime_ratio": headroom_stats(
+            [run["realtime_ratio"] for run in runs]),
+    }
+    for name in sorted(HEADROOM_STATS_KEYS):
+        check_stat_object(stats[name], "stats.%s." % name)
+        if stats[name] != expected_stats[name]:
+            refuse("stat-mismatch",
+                   "stats.%s does not match the samples" % name)
+
+    headroom = need(receipt, "headroom", dict, "")
+    check_keys(headroom, HEADROOM_HEADROOM_KEYS, "headroom.")
+    median = need(headroom, "median_realtime_ratio", "number", "headroom.")
+    finish = need(headroom, "finish_line_ratio", "number", "headroom.")
+    meets = need(headroom, "meets_finish_line", bool, "headroom.")
+    if median != expected_stats["realtime_ratio"]["median"]:
+        refuse("headroom-mismatch",
+               "headroom.median_realtime_ratio is not the median sample ratio")
+    if finish != HEADROOM_FINISH_LINE_RATIO:
+        refuse("headroom-mismatch",
+               "headroom.finish_line_ratio is not %s" %
+               HEADROOM_FINISH_LINE_RATIO)
+    if meets != (median >= HEADROOM_FINISH_LINE_RATIO):
+        refuse("headroom-mismatch",
+               "headroom.meets_finish_line is inconsistent with the median "
+               "ratio")
+
+    ceiling = need(receipt, "ceiling", dict, "")
+    check_keys(ceiling, HEADROOM_CEILING_KEYS, "ceiling.")
+    if ceiling != HEADROOM_CEILING:
+        refuse("receipt-ceiling-violated",
+               "ceiling differs from the pinned ceiling")
+
+    not_measured = need(receipt, "not_measured", list, "")
+    if not_measured != [dict(item) for item in HEADROOM_NOT_MEASURED]:
+        refuse("receipt-not-measured-mismatch",
+               "not_measured does not match the recorded limits")
+    for index, item in enumerate(not_measured):
+        check_keys(item, HEADROOM_NOT_MEASURED_KEYS,
+                   "not_measured[%d]." % index)
+
+    if need(receipt, "error", "str-or-null", "") is not None:
+        refuse("receipt-malformed", "error is not null")
+    return receipt
 
 
 # --- Self-check -------------------------------------------------------------
@@ -643,6 +1226,205 @@ def self_check_command(args: argparse.Namespace) -> int:
                 signal.signal(signum, prior)
             except (ValueError, OSError):
                 pass
+
+
+# --- Headless headroom ------------------------------------------------------
+
+
+def headless_command(args: argparse.Namespace) -> int:
+    global _ACTIVE_PROCESS
+    work = resolve_cli_path(args.work)
+    output = resolve_cli_path(args.output)
+    ensure_work_dir(work)
+    check_private(output, "output")
+    state: Dict[str, Any] = {
+        "schema": "gamebloke.phase72-headless/1",
+        "mode": "headless",
+        "result": "incomplete",
+        "step": "start",
+        "time_bound_s": args.time_bound,
+    }
+    partial_path = work / "headless.json"
+    total = 8
+
+    def write_partial(step: str) -> None:
+        state["step"] = step
+        try:
+            atomic_write_json(partial_path, state)
+        except OSError as exc:
+            refuse("work-unwritable", exc.__class__.__name__)
+
+    def handler(signum: int, _frame: Any) -> None:
+        state["result"] = "incomplete"
+        state["reason"] = "interrupted"
+        try:
+            atomic_write_json(partial_path, state)
+        except OSError:
+            pass
+        if _ACTIVE_PROCESS is not None:
+            try:
+                _ACTIVE_PROCESS.kill()
+            except OSError:
+                pass
+        emit_summary("headless", state)
+        raise SystemExit(128 + signum)
+
+    previous = {}
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        try:
+            previous[signum] = signal.signal(signum, handler)
+        except (ValueError, OSError):
+            pass
+    try:
+        if args.runs < HEADLESS_MIN_RUNS or args.runs > HEADLESS_MAX_RUNS:
+            refuse("runs-invalid", "runs is outside %d..%d" %
+                   (HEADLESS_MIN_RUNS, HEADLESS_MAX_RUNS))
+        if args.frames < 1:
+            refuse("frames-invalid", "frames must be positive")
+        if args.time_bound < 1:
+            refuse("time-bound-invalid", "the time bound must be positive")
+
+        progress(1, total, "validate runner")
+        runner = resolve_cli_path(args.runner)
+        lstat_regular(runner, "runner")
+        check_private(runner, "runner")
+        runner_sha256 = sha256_file(runner)
+        state["runner_sha256"] = runner_sha256
+        write_partial("validate-runner")
+
+        progress(2, total, "validate fixture")
+        fixture = resolve_cli_path(args.fixture)
+        lstat_regular(fixture, "fixture")
+        check_private(fixture, "fixture")
+        fixture_sha256 = sha256_file(fixture)
+        if fixture_sha256 != PINNED_FIXTURE_SHA256:
+            refuse("fixture-digest-mismatch",
+                   "fixture SHA-256 differs from the pinned digest")
+        fixture_bytes = fixture.stat().st_size
+        write_partial("validate-fixture")
+
+        progress(3, total, "load profile")
+        profile = resolve_cli_path(args.profile)
+        lstat_regular(profile, "profile")
+        check_private(profile, "profile")
+        binding, fast_path = load_expected_bindings(str(profile))
+        try:
+            relative_profile = profile.resolve().relative_to(ROOT.resolve())
+        except ValueError:
+            refuse("profile-not-tracked",
+                   "the profile is outside the tracked repository")
+        binding["profile"] = relative_profile.as_posix()
+        state["profile"] = binding["profile"]
+        state["profile_version"] = binding["profile_version"]
+        write_partial("load-profile")
+
+        progress(4, total, "read build")
+        build_dir = resolve_cli_path(args.build_dir)
+        lstat_directory(build_dir, "build")
+        build = load_build_binding(build_dir)
+        state["build_type"] = build["type"]
+        state["compiler_id"] = build["compiler_id"]
+        state["compiler_version"] = build["compiler_version"]
+        write_partial("read-build")
+
+        progress(5, total, "write input script")
+        script_path = work / "input-script.txt"
+        script_bytes = headroom_events_text().encode("utf-8")
+        atomic_write_bytes(script_path, script_bytes)
+        script_sha = hashlib.sha256(script_bytes).hexdigest()
+        if script_sha != headroom_events_sha256():
+            refuse("input-script-mismatch",
+                   "the generated input script digest drifted")
+        state["schedule"] = HEADROOM_SCHEDULE_LABEL
+        state["input_script_sha256"] = script_sha
+        write_partial("write-input-script")
+
+        progress(6, total, "run headless replay")
+        runs = []
+        for index in range(args.runs):
+            runs.append(run_headless_replay(
+                runner, fixture, args.frames, script_path,
+                "run-%d" % (index + 1), fixture_sha256, args.time_bound))
+        stats, headroom = headroom_statistics(runs)
+        state["runs"] = len(runs)
+        state["guest_fps_min"] = "%.3f" % stats["guest_fps"]["min"]
+        state["guest_fps_median"] = "%.3f" % stats["guest_fps"]["median"]
+        state["guest_fps_max"] = "%.3f" % stats["guest_fps"]["max"]
+        state["realtime_ratio_min"] = "%.3f" % \
+            stats["realtime_ratio"]["min"]
+        state["realtime_ratio_median"] = "%.3f" % \
+            stats["realtime_ratio"]["median"]
+        state["realtime_ratio_max"] = "%.3f" % \
+            stats["realtime_ratio"]["max"]
+        state["meets_finish_line"] = headroom["meets_finish_line"]
+        write_partial("run-headless-replay")
+
+        host = headroom_host()
+        state["host_system"] = host["system"]
+        state["host_machine"] = host["machine"]
+        state["host_cpu_model"] = host["cpu_model"]
+
+        fixture_binding = {
+            "id": PINNED_FIXTURE_ID,
+            "sha256": fixture_sha256,
+            "bytes": fixture_bytes,
+            "frames": args.frames,
+            "budget_cycles": args.frames * FRAME_CYCLES,
+        }
+        receipt = build_headroom_receipt(
+            runner_sha256, host, build, fixture_binding, binding, fast_path,
+            script_sha, runs, stats, headroom)
+
+        progress(7, total, "validate receipt")
+        validate_headroom_receipt(receipt)
+        write_partial("validate-receipt")
+
+        progress(8, total, "write receipt")
+        if not output.parent.is_dir():
+            refuse("output-unwritable", "the output directory is missing")
+        try:
+            atomic_write_json(output, receipt)
+        except OSError as exc:
+            refuse("output-unwritable", exc.__class__.__name__)
+        state["result"] = "pass"
+        state["step"] = "write-receipt"
+        atomic_write_json(partial_path, state)
+        emit_summary("headless", state)
+        return 0
+    except KitError as exc:
+        state["result"] = "refused"
+        state["reason"] = exc.code
+        try:
+            atomic_write_json(partial_path, state)
+        except OSError:
+            pass
+        print_refusal(exc)
+        emit_summary("headless", state)
+        return 2
+    finally:
+        for signum, prior in previous.items():
+            try:
+                signal.signal(signum, prior)
+            except (ValueError, OSError):
+                pass
+
+
+def validate_headroom_command(args: argparse.Namespace) -> int:
+    receipt_path = resolve_cli_path(args.receipt)
+    lstat_regular(receipt_path, "receipt")
+    if receipt_path.stat().st_size > HEADROOM_RECEIPT_LIMIT:
+        refuse("receipt-too-large",
+               "the receipt exceeds %d bytes" % HEADROOM_RECEIPT_LIMIT)
+    with open(receipt_path, "rb") as handle:
+        raw = handle.read()
+    receipt = strict_json_bytes(raw, HEADROOM_RECEIPT_LIMIT, "receipt")
+    validate_headroom_receipt(receipt)
+    ratio = receipt["stats"]["realtime_ratio"]["median"]
+    meets = receipt["headroom"]["meets_finish_line"]
+    print("headroom: valid runs=%d realtime_ratio_median=%.3f "
+          "meets_finish_line=%s" %
+          (len(receipt["runs"]), ratio, "true" if meets else "false"))
+    return 0
 
 
 # --- Build core -------------------------------------------------------------
@@ -1429,6 +2211,25 @@ def build_parser() -> argparse.ArgumentParser:
         "build-core", help="build the Linux x86-64 libretro module")
     build_core.add_argument("--out", required=True)
 
+    headless = sub.add_parser(
+        "headless", help="measure headless real-time headroom")
+    headless.add_argument("--runner", required=True)
+    headless.add_argument("--build-dir", required=True)
+    headless.add_argument("--fixture", required=True)
+    headless.add_argument("--profile", required=True)
+    headless.add_argument("--frames", type=int,
+                          default=HEADLESS_DEFAULT_FRAMES)
+    headless.add_argument("--runs", type=int, default=HEADLESS_DEFAULT_RUNS)
+    headless.add_argument("--work", required=True)
+    headless.add_argument("--output", required=True)
+    headless.add_argument("--time-bound", type=int,
+                          default=HEADLESS_DEFAULT_TIME_BOUND)
+
+    validate = sub.add_parser(
+        "validate-headroom",
+        help="validate one headless headroom receipt")
+    validate.add_argument("--receipt", required=True)
+
     package = sub.add_parser(
         "package", help="copy the Deck package allowlist and SHA256SUMS")
     package.add_argument("--core", required=True)
@@ -1462,6 +2263,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         args = build_parser().parse_args(argv)
         if args.command == "self-check":
             return self_check_command(args)
+        if args.command == "headless":
+            return headless_command(args)
+        if args.command == "validate-headroom":
+            return validate_headroom_command(args)
         if args.command == "build-core":
             return build_core_command(args)
         if args.command == "package":
