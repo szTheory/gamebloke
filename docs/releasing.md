@@ -39,6 +39,16 @@ The script writes `gamebloke_libretro.so`, `gamebloke_libretro.info`,
 missing module or metadata file and never includes ROMs, BIOS, saves, or other
 private content.
 
+## Re-running an existing tag
+
+Re-running the release workflow for a tag that already has a published release
+replaces its assets: the publish step uploads with `gh release upload
+--clobber`. The rebuilt core is a different checkpoint identity from the
+published one, because the checkpoint identity hashes the build inputs with a
+fresh random per-build nonce; states made by the earlier asset are refused.
+Use a new alpha tag for a fix. The rule against reusing a published tag still
+stands.
+
 ## Versioning
 
 GSD milestone numbers (v15.0) are separate from software versions (0.2.0).
