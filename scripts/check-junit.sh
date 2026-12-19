@@ -22,6 +22,9 @@
 #   SKIPPED <name>: <mechanism> | <reason>
 # and one summary line is always printed, which later plans and CI grep:
 #   inventory: expected N, ran M, skipped K (allowed J)
+# When at least one skip is allowed, one stable breakdown line follows it (K is
+# the expected count; the line is omitted when there are no allowed skips):
+#   inventory skips: allowed J of K expected; reasons: <reason> x<count>; ...
 # Exit codes: 0 ok, 1 inventory failure, 2 usage error.
 set -eu
 LC_ALL=C
@@ -145,6 +148,8 @@ END {
         print "inventory: skipped-no-reason: " name; bad = 1; continue
       }
       allowed++
+      if (!(why[name] in reason_count)) reason_order[++nreasons] = why[name]
+      reason_count[why[name]]++
       print "SKIPPED " name ": " mech[name] " | " why[name]
       continue
     }
@@ -152,6 +157,14 @@ END {
     print "inventory: failed: " name; bad = 1
   }
   printf "inventory: expected %d, ran %d, skipped %d (allowed %d)\n", nexpected + 0, ran, nskipped, allowed
+  if (allowed > 0) {
+    line = "inventory skips: allowed " allowed " of " nexpected " expected; reasons:"
+    for (i = 1; i <= nreasons; i++) {
+      r = reason_order[i]
+      line = line " " r " x" reason_count[r] ";"
+    }
+    print line
+  }
   if (nojunit) bad = 1
   exit bad
 }
