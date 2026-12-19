@@ -889,5 +889,197 @@ class RehearseTest(unittest.TestCase):
         self.assertIn("finish-line-mismatch", err)
 
 
+CANONICAL_EVENTS = ("0 0", "1404480 8", "2247168 1", "2808960 16", "3360672 0")
+CANONICAL_SCRIPT = "\n".join(CANONICAL_EVENTS) + "\n"
+CANONICAL_SCRIPT_SHA = sha256_bytes(CANONICAL_SCRIPT.encode("utf-8"))
+
+
+def write_headless_runner(directory: Path, fixture_sha: str,
+                          cycles: int = 168537600,
+                          instructions: int = 19000000,
+                          frame_epoch: int = 599,
+                          semantic_state: str = "absent",
+                          termination: str = "timeout",
+                          sleep: float = 0.01,
+                          marker: Optional[Path] = None,
+                          status: str = "TIMEOUT",
+                          reason: str = "cycle-budget",
+                          payload: Optional[str] = None) -> Path:
+    marker_code = ""
+    if marker is not None:
+        marker_code = "open(%r, 'w').write('launched')\n" % str(marker)
+    document = {
+        "schema": "gamebloke.result/1",
+        "status": status,
+        "reason": reason,
+        "termination": termination,
+        "fixture": {"ran": True, "rom_sha256": fixture_sha},
+        "phase10": {"frame": {"state": "valid", "epoch": str(frame_epoch)},
+                    "profile_version": 16},
+        "semantic": {"state": semantic_state, "case_id": "0"},
+        "time": {"cycles": str(cycles), "instructions": str(instructions),
+                 "bus_cycles": "1", "internal_cycles": "1",
+                 "wait_cycles": "1"},
+        "claim": {"bios_provider": "none",
+                  "input_timeline": {"kind": "script",
+                                     "sha256": CANONICAL_SCRIPT_SHA}},
+    }
+    text = payload if payload is not None else json.dumps(document)
+    script = directory / "headless-runner.py"
+    script.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys, time\n"
+        "time.sleep(%r)\n" % sleep +
+        marker_code +
+        "sys.stdout.write(%r)\n" % text +
+        "sys.stdout.flush()\n")
+    script.chmod(0o755)
+    return script
+
+
+def headless_argv(tmp: Path, runner: Path, build: Path, fixture: Path,
+                  profile: Path, work: Path, output: Path,
+                  runs: int = 1, frames: int = 600,
+                  time_bound: int = 30) -> List[str]:
+    return ["headless", "--runner", str(runner), "--build-dir", str(build),
+            "--fixture", str(fixture), "--profile", str(profile),
+            "--frames", str(frames), "--runs", str(runs),
+            "--work", str(work), "--output", str(output),
+            "--time-bound", str(time_bound)]
+
+
+class HeadlessTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-headless-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def _inputs(self, **stub: Any) -> Dict[str, Any]:
+        fixture = self.tmp / "fixture.bin"
+        fixture.write_bytes(b"fixture bytes")
+        fixture_sha = sha256_file(fixture)
+        runner = write_headless_runner(self.tmp, fixture_sha, **stub)
+        build = write_build_dir(self.tmp / "build")
+        profile = ROOT / "profiles" / "agb.json"
+        work = self.tmp / "work"
+        output = self.tmp / "receipt.json"
+        return {"fixture": fixture, "fixture_sha": fixture_sha,
+                "runner": runner, "build": build, "profile": profile,
+                "work": work, "output": output}
+
+    def _run(self, inputs: Dict[str, Any], **kwargs: Any) -> Tuple[int, str, str]:
+        return run_gate(headless_argv(
+            self.tmp, inputs["runner"], inputs["build"], inputs["fixture"],
+            inputs["profile"], inputs["work"], inputs["output"], **kwargs))
+
+    def test_valid_receipt_and_summary(self) -> None:
+        inputs = self._inputs(marker=self.tmp / "launched")
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.count(gate.SUMMARY_HEADER), 1)
+        self.assertIn("mode: headless", out)
+        self.assertIn("result: PASS", out)
+        self.assertTrue((self.tmp / "launched").exists())
+        receipt = json.loads(inputs["output"].read_text())
+        self.assertEqual(receipt["schema"], "gamebloke.phase72-headroom/1")
+        self.assertEqual(receipt["status"], "measured")
+        self.assertEqual(len(receipt["runs"]), 1)
+        run = receipt["runs"][0]
+        for key in ("elapsed_ns", "cycles", "instructions", "frame_epoch",
+                    "semantic_state", "termination", "guest_fps",
+                    "realtime_ratio"):
+            self.assertIn(key, run)
+        self.assertGreater(run["elapsed_ns"], 0)
+        self.assertEqual(receipt["binding"]["fixture"]["sha256"],
+                         inputs["fixture_sha"])
+        self.assertEqual(receipt["binding"]["profile"]["profile"],
+                         "profiles/agb.json")
+        self.assertTrue(receipt["binding"]["host"]["machine"])
+        self.assertEqual(receipt["binding"]["schedule"]["label"],
+                         "start=5:3,a=8:2,right=10:2")
+        self.assertIn("input_script", receipt["binding"])
+        self.assertIsNone(receipt["error"])
+        partial = json.loads((inputs["work"] / "headless.json").read_text())
+        self.assertEqual(partial["result"], "pass")
+
+    def test_input_script_is_canonical(self) -> None:
+        inputs = self._inputs()
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, _out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 0, err)
+        script = inputs["work"] / "input-script.txt"
+        self.assertEqual(script.read_text(), CANONICAL_SCRIPT)
+        self.assertEqual(sha256_file(script), CANONICAL_SCRIPT_SHA)
+        receipt = json.loads(inputs["output"].read_text())
+        schedule = receipt["binding"]["schedule"]
+        self.assertEqual(schedule["events"], list(CANONICAL_EVENTS))
+        self.assertEqual(schedule["digest"], CANONICAL_SCRIPT_SHA)
+        self.assertEqual(receipt["binding"]["input_script"]["sha256"],
+                         CANONICAL_SCRIPT_SHA)
+
+    def test_stop_refused_writes_no_receipt(self) -> None:
+        inputs = self._inputs(status="STOP", reason="named-stop",
+                              marker=self.tmp / "launched")
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("result: REFUSED", out)
+        self.assertTrue((self.tmp / "launched").exists())
+        self.assertFalse(inputs["output"].exists())
+        self.assertIn("refused", err)
+
+    def test_malformed_result_refused(self) -> None:
+        inputs = self._inputs(payload="not json")
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, _err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("result: REFUSED", out)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_fixture_digest_mismatch_refuses_before_launch(self) -> None:
+        inputs = self._inputs(marker=self.tmp / "launched")
+        with Patched(PINNED_FIXTURE_SHA256="0" * 64):
+            code, out, _err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: fixture-digest-mismatch", out)
+        self.assertFalse((self.tmp / "launched").exists())
+        self.assertFalse(inputs["output"].exists())
+
+    def test_profile_load_failure_refuses_before_launch(self) -> None:
+        inputs = self._inputs(marker=self.tmp / "launched")
+        bad = write_profile(self.tmp, id="")
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, _err = run_gate(headless_argv(
+                self.tmp, inputs["runner"], inputs["build"],
+                inputs["fixture"], bad, inputs["work"], inputs["output"],
+                runs=1))
+        self.assertEqual(code, 2)
+        self.assertIn("reason: profile-malformed", out)
+        self.assertFalse((self.tmp / "launched").exists())
+        self.assertFalse(inputs["output"].exists())
+
+    def test_claim_ceiling_keys(self) -> None:
+        inputs = self._inputs()
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, _out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 0, err)
+        receipt = json.loads(inputs["output"].read_text())
+        ceiling = receipt["ceiling"]
+        self.assertIsNone(ceiling["threshold"])
+        self.assertIsNone(ceiling["speed_verdict"])
+        for key in ("real_time_claim", "audio_quality_claim",
+                    "presentation_claim", "compatibility_claim"):
+            self.assertIs(ceiling[key], False)
+        for key in ("threshold", "speed_verdict", "real_time",
+                    "real_time_claim", "audio_quality", "audio_quality_claim",
+                    "presentation", "presentation_claim", "compatibility",
+                    "compatibility_claim"):
+            self.assertNotIn(key, receipt)
+        ids = {item["id"] for item in receipt["not_measured"]}
+        self.assertEqual(ids, {"deck", "other-hosts", "commercial-titles",
+                               "audio-content", "subjective-playability",
+                               "no-speed-verdict"})
+
+
 if __name__ == "__main__":
     unittest.main()
