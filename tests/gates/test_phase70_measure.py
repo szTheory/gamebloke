@@ -17,6 +17,19 @@ BASE_CYCLES = {
     "rkanoid-fast-smoke": 5_617_914,
     "owned-halt-loop": 1_685_374,
 }
+HLE_SERVICES = [
+    "cpuset", "cpufastset", "halt", "intrwait", "vblankintrwait", "irq",
+    "div", "sqrt", "lz77uncompvram", "registerramreset", "haltcnt",
+    "rluncompvram", "rluncompwram", "lz77uncompwram", "huffuncomp",
+]
+HLE_PROVIDER = "hle:" + ",".join(HLE_SERVICES)
+BUILD = {
+    "type": "Release",
+    "compiler_id": "clang",
+    "compiler_version": "21.0.0",
+    "c_flags": "",
+    "c_flags_release": "-O3 -DNDEBUG",
+}
 
 
 def sample_for(fixture_id: str, pair: int, role: str,
@@ -46,6 +59,14 @@ def row_for(fixture_id: str, deltas: List[int]) -> Dict[str, Any]:
         for role in (first, second):
             elapsed = before_ns if role == "before" else after_ns
             samples.append(sample_for(fixture_id, pair, role, elapsed))
+    profile_binding: Dict[str, Any] = {
+        "profile": "profiles/agb-hle.json" if halt else None,
+        "id": "agb",
+        "profile_version": 8 if halt else 16,
+        "bios_provider": HLE_PROVIDER if halt else "none",
+    }
+    if halt:
+        profile_binding["contract_version"] = 16
     return {
         "id": fixture_id,
         "sha256": measure.PINNED_FIXTURE_SHA256[fixture_id],
@@ -53,6 +74,11 @@ def row_for(fixture_id: str, deltas: List[int]) -> Dict[str, Any]:
         "frames": frames,
         "budget_cycles": frames * measure.FRAME_CYCLES - (2 if halt else 0),
         "profile": "profiles/agb-hle.json" if halt else None,
+        "profile_binding": profile_binding,
+        "fast_path": {
+            "cpu_path": "direct",
+            "hle_services": list(HLE_SERVICES) if halt else [],
+        },
         "pair_count": len(deltas),
         "samples": samples,
     }
@@ -64,7 +90,8 @@ def valid_receipt() -> Dict[str, Any]:
         row_for("owned-halt-loop", [-2_000, 2_000, 0]),
     ]
     return measure.build_compare_receipt(
-        rows, "b" * 64, "c" * 64, measure.PHASE70_START_REVISION, "1" * 40)
+        rows, "b" * 64, "c" * 64, measure.PHASE70_START_REVISION, "1" * 40,
+        copy.deepcopy(BUILD), copy.deepcopy(BUILD))
 
 
 class ValidateReceiptTest(unittest.TestCase):
@@ -175,7 +202,7 @@ class ValidateReceiptTest(unittest.TestCase):
         ]
         receipt = measure.build_compare_receipt(
             rows, "b" * 64, "c" * 64, measure.PHASE70_START_REVISION,
-            "1" * 40)
+            "1" * 40, copy.deepcopy(BUILD), copy.deepcopy(BUILD))
         with self.assertRaises(measure.Phase70Error) as raised:
             measure.validate_receipt(receipt)
         self.assertEqual(raised.exception.code, "receipt-malformed")
