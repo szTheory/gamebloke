@@ -177,6 +177,17 @@ class ValidateReceiptTest(unittest.TestCase):
             lambda r: r["fixtures"][0].__setitem__("sha256", "0" * 64),
             "receipt-fixture-mismatch")
 
+    def test_unpinned_fixture_profile_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"][1].__setitem__("profile", None),
+            "receipt-fixture-mismatch")
+
+    def test_changed_fixture_profile_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"][0].__setitem__(
+                "profile", "profiles/agb-hle.json"),
+            "receipt-fixture-mismatch")
+
     def test_single_repeat_is_refused(self) -> None:
         self.assert_refused(
             lambda r: r.__setitem__("repeats", 1),

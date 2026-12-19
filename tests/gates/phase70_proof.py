@@ -61,6 +61,13 @@ PINNED_FIXTURE_SHA256 = {
     "owned-halt-loop":
         "fe9e44216a4cb4ec84adcd8987451cb31025b6cd8ed3b3d1592650ac503cacbe",
 }
+# The documented workload per fixture. The HALT loop must run with the HLE
+# profile; without it the runner stops no-bios-swi before the loop, so a receipt
+# that omits or changes the profile does not evidence the documented coverage.
+PINNED_FIXTURE_PROFILE = {
+    "rkanoid-fast-smoke": None,
+    "owned-halt-loop": "profiles/agb-hle.json",
+}
 COUNTER_FIELDS = (
     "cycles", "instructions", "bus_cycles", "internal_cycles", "wait_cycles")
 SAMPLE_FIELDS = (
@@ -649,6 +656,9 @@ def validate_receipt(receipt: Any) -> Dict[str, Any]:
                        "%sprofile is neither null nor a non-empty string" %
                        where)
             scan_receipt_paths(profile)
+        if profile != PINNED_FIXTURE_PROFILE[fixture_id]:
+            refuse("receipt-fixture-mismatch",
+                   "%sprofile differs from the documented workload" % where)
         before = check_sample(need(row, "before", dict, where),
                               where + "before.")
         after = check_sample(need(row, "after", dict, where),
