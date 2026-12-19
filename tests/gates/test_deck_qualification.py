@@ -1198,5 +1198,333 @@ class HeadroomValidateTest(unittest.TestCase):
         self.assertIn("receipt-schema-mismatch", err)
 
 
+def package_sums(package: Path) -> Dict[str, str]:
+    sums: Dict[str, str] = {}
+    for line in (package / "SHA256SUMS").read_text().splitlines():
+        digest, name = line.split("  ", 1)
+        sums[name] = digest
+    return sums
+
+
+def result_block(package: Path, frames: int = 600,
+                 wall_ns: int = 10_000_000_000,
+                 audio_status: str = "available",
+                 underrun: Optional[int] = 0,
+                 occupancy: Optional[int] = 87,
+                 finish_line_met: Optional[str] = None,
+                 result: str = "PASS",
+                 **overrides: Any) -> str:
+    sums = package_sums(package)
+    fps_milli, guest_fps, realtime_ratio = gate.derive_rates(frames, wall_ns)
+    if finish_line_met is None:
+        finish_line_met = gate.finish_line_decision(
+            audio_status, underrun, guest_fps)
+    values: Dict[str, Any] = {
+        "result": result,
+        "kit_sha256": sums["deck-qualification.py"],
+        "core_sha256": sums["gamebloke_libretro.so"],
+        "core_version": "0.3.0+test",
+        "fixture_id": gate.PINNED_FIXTURE_ID,
+        "fixture_sha256": sums["rkanoid-fast-smoke.gba"],
+        "profile": gate.EXPECTED_PROFILE,
+        "hle_services": ",".join(gate.EXPECTED_HLE_SERVICES),
+        "schedule": gate.EXPECTED_SCHEDULE,
+        "frames": frames,
+        "wall_ns": wall_ns,
+        "fps_milli": fps_milli,
+        "guest_fps": guest_fps,
+        "realtime_ratio": realtime_ratio,
+        "audio_status": audio_status,
+        "audio_underrun_likely": ("null" if underrun is None else underrun),
+        "audio_occupancy_min": ("null" if occupancy is None else occupancy),
+        "finish_line": gate.FINISH_LINE,
+        "finish_line_met": finish_line_met,
+        "retroarch_version": "1.19.0",
+        "deck_model": "Jupiter",
+        "steamos_version": "3.5.0",
+        "time_bound_s": 600,
+    }
+    values.update(overrides)
+    lines = [gate.SUMMARY_HEADER, "mode: deck"]
+    for key in gate.DECK_SUMMARY_FIELDS:
+        lines.append("%s: %s" % (key, values[key]))
+    lines.append(gate.SUMMARY_FOOTER)
+    return "\n".join(lines) + "\n"
+
+
+def replace_field(block: str, key: str, value: Any) -> str:
+    lines = block.splitlines()
+    out: List[str] = []
+    for line in lines:
+        if line.startswith(key + ": "):
+            if value is None:
+                continue
+            out.append("%s: %s" % (key, value))
+        else:
+            out.append(line)
+    return "\n".join(out) + "\n"
+
+
+def swap_fields(block: str, first: str, second: str) -> str:
+    lines = block.splitlines()
+    ia = next(i for i, line in enumerate(lines)
+              if line.startswith(first + ": "))
+    ib = next(i for i, line in enumerate(lines)
+              if line.startswith(second + ": "))
+    lines[ia], lines[ib] = lines[ib], lines[ia]
+    return "\n".join(lines) + "\n"
+
+
+class DeckResultTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-result-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        (self.package, self.core, self.fixture, self.fixture_sha,
+         self.core_sha) = make_package(self.tmp)
+        self.block_path = self.tmp / "block.txt"
+
+    def _write_block(self, text: str) -> Path:
+        self.block_path.write_text(text)
+        return self.block_path
+
+    def _validate(self, text: str) -> Tuple[int, str, str]:
+        path = self._write_block(text)
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            return run_gate(["validate-result", "--block", str(path),
+                             "--package", str(self.package)])
+
+    def _assert_refused(self, text: str, reason: str) -> None:
+        code, _out, err = self._validate(text)
+        self.assertEqual(code, 2, err)
+        self.assertEqual(err.count("refused"), 1, err)
+        self.assertIn(reason, err)
+
+    def test_complete_block_accepted(self) -> None:
+        code, out, err = self._validate(result_block(self.package))
+        self.assertEqual(code, 0, err)
+        self.assertIn("result: valid", out)
+
+    def test_missing_field_refused(self) -> None:
+        block = replace_field(result_block(self.package), "guest_fps", None)
+        self._assert_refused(block, "result-field-missing")
+
+    def test_extra_field_refused(self) -> None:
+        block = result_block(self.package).replace(
+            gate.SUMMARY_FOOTER, "extra: value\n" + gate.SUMMARY_FOOTER)
+        self._assert_refused(block, "result-field-unknown")
+
+    def test_out_of_order_field_refused(self) -> None:
+        block = swap_fields(result_block(self.package), "frames", "wall_ns")
+        self._assert_refused(block, "result-field-order")
+
+    def test_malformed_number_refused(self) -> None:
+        block = replace_field(result_block(self.package), "frames", "abc")
+        self._assert_refused(block, "result-malformed")
+
+    def test_missing_value_refused(self) -> None:
+        block = replace_field(result_block(self.package), "retroarch_version",
+                              "")
+        self._assert_refused(block, "result-source-missing")
+
+    def test_malformed_digest_refused(self) -> None:
+        block = replace_field(result_block(self.package), "kit_sha256", "xyz")
+        self._assert_refused(block, "result-malformed")
+
+    def test_digest_absent_from_manifest_refused(self) -> None:
+        block = replace_field(result_block(self.package), "kit_sha256",
+                              "a" * 64)
+        self._assert_refused(block, "result-digest-mismatch")
+
+    def test_extra_package_file_refused(self) -> None:
+        (self.package / "extra.txt").write_text("x")
+        self._assert_refused(result_block(self.package), "package-allowlist")
+
+    def test_missing_manifest_entry_refused(self) -> None:
+        block = result_block(self.package)
+        sums = self.package / "SHA256SUMS"
+        lines = [line for line in sums.read_text().splitlines()
+                 if not line.endswith("  gamebloke_libretro.so")]
+        sums.write_text("\n".join(lines) + "\n")
+        self._assert_refused(block, "package-allowlist")
+
+    def test_available_null_underrun_refused(self) -> None:
+        block = result_block(self.package, audio_status="available",
+                             underrun=None, occupancy=None)
+        self._assert_refused(block, "audio-status-inconsistent")
+
+    def test_inactive_numeric_underrun_refused(self) -> None:
+        block = result_block(self.package, audio_status="inactive",
+                             underrun=0, occupancy=87)
+        self._assert_refused(block, "audio-status-inconsistent")
+
+    def test_unavailable_numeric_occupancy_refused(self) -> None:
+        block = result_block(self.package, audio_status="unavailable",
+                             underrun=None, occupancy=87)
+        self._assert_refused(block, "audio-status-inconsistent")
+
+    def test_inactive_audio_is_unmeasured(self) -> None:
+        code, out, err = self._validate(result_block(
+            self.package, audio_status="inactive", underrun=None,
+            occupancy=None))
+        self.assertEqual(code, 0, err)
+        self.assertIn("finish_line_met=unmeasured", out)
+
+    def test_unavailable_audio_is_unmeasured(self) -> None:
+        code, out, err = self._validate(result_block(
+            self.package, audio_status="unavailable", underrun=None,
+            occupancy=None))
+        self.assertEqual(code, 0, err)
+        self.assertIn("finish_line_met=unmeasured", out)
+
+    def test_fps_milli_mismatch_refused(self) -> None:
+        block = replace_field(result_block(self.package), "fps_milli",
+                              "60001")
+        self._assert_refused(block, "result-rate-mismatch")
+
+    def test_guest_fps_mismatch_refused(self) -> None:
+        block = replace_field(result_block(self.package), "guest_fps",
+                              "60.001")
+        self._assert_refused(block, "result-rate-mismatch")
+
+    def test_realtime_ratio_mismatch_refused(self) -> None:
+        block = replace_field(result_block(self.package), "realtime_ratio",
+                              "1.004")
+        self._assert_refused(block, "result-rate-mismatch")
+
+    def test_available_zero_underrun_at_finish_line_is_yes(self) -> None:
+        code, out, err = self._validate(result_block(self.package))
+        self.assertEqual(code, 0, err)
+        self.assertIn("finish_line_met=yes", out)
+
+    def test_available_zero_underrun_below_finish_line_is_no(self) -> None:
+        code, out, err = self._validate(result_block(
+            self.package, wall_ns=11_000_000_000))
+        self.assertEqual(code, 0, err)
+        self.assertIn("finish_line_met=no", out)
+
+    def test_available_with_underruns_above_finish_line_is_no(self) -> None:
+        code, out, err = self._validate(result_block(
+            self.package, underrun=3))
+        self.assertEqual(code, 0, err)
+        self.assertIn("finish_line_met=no", out)
+
+    def test_recorded_finish_line_disagreement_refused(self) -> None:
+        block = replace_field(result_block(self.package), "finish_line_met",
+                              "no")
+        self._assert_refused(block, "finish-line-mismatch")
+
+    def test_underrun_above_finish_line_cannot_claim_yes(self) -> None:
+        block = result_block(self.package, underrun=3,
+                             finish_line_met="yes")
+        self._assert_refused(block, "finish-line-mismatch")
+
+    def test_core_version_mismatch_refused(self) -> None:
+        block = replace_field(result_block(self.package), "core_version",
+                              "0.2.9")
+        self._assert_refused(block, "core-version-mismatch")
+
+    def test_fixture_id_mismatch_refused(self) -> None:
+        block = replace_field(result_block(self.package), "fixture_id",
+                              "other")
+        self._assert_refused(block, "fixture-binding-invalid")
+
+    def test_profile_mismatch_refused(self) -> None:
+        block = replace_field(result_block(self.package), "profile", "agb")
+        self._assert_refused(block, "profile-binding-mismatch")
+
+    def test_schedule_mismatch_refused(self) -> None:
+        block = replace_field(result_block(self.package), "schedule",
+                              "start=5:3")
+        self._assert_refused(block, "schedule-mismatch")
+
+    def test_finish_line_constant_mismatch_refused(self) -> None:
+        block = replace_field(result_block(self.package), "finish_line",
+                              "60.00-fps-no-underrun")
+        self._assert_refused(block, "finish-line-mismatch")
+
+    def test_frames_below_minimum_refused(self) -> None:
+        block = replace_field(result_block(self.package), "frames", "599")
+        self._assert_refused(block, "result-malformed")
+
+    def test_time_bound_below_minimum_refused(self) -> None:
+        block = replace_field(result_block(self.package), "time_bound_s",
+                              "599")
+        self._assert_refused(block, "result-malformed")
+
+    def test_claim_key_refused(self) -> None:
+        block = result_block(self.package).replace(
+            gate.SUMMARY_FOOTER, "speed_verdict: fast\n" + gate.SUMMARY_FOOTER)
+        self._assert_refused(block, "result-claim-violated")
+
+    def test_private_path_refused(self) -> None:
+        block = replace_field(result_block(self.package), "deck_model",
+                              "/home/deck")
+        self._assert_refused(block, "path-escape")
+
+    def test_refused_result_block_refused(self) -> None:
+        block = result_block(self.package, result="REFUSED")
+        self._assert_refused(block, "result-not-pass")
+
+    def test_missing_header_refused(self) -> None:
+        block = result_block(self.package).replace(
+            gate.SUMMARY_HEADER + "\n", "")
+        self._assert_refused(block, "result-delimiter-mismatch")
+
+    def test_wrong_mode_refused(self) -> None:
+        block = result_block(self.package).replace(
+            "mode: deck", "mode: headless")
+        self._assert_refused(block, "result-mode-mismatch")
+
+    def _record(self, existing: Optional[str] = None) -> Path:
+        record = self.tmp / "record.md"
+        content = "## Deck result (verbatim)\n\n```text\n"
+        if existing is not None:
+            content += existing
+        content += "```\n\n## What it does not show\n\n- commercial titles\n"
+        record.write_text(content)
+        return record
+
+    def _record_run(self, block_text: str,
+                    record: Path) -> Tuple[int, str, str]:
+        path = self._write_block(block_text)
+        return run_gate(["record-result", "--block", str(path),
+                         "--record", str(record)])
+
+    def _recorded_block(self, record: Path) -> str:
+        lines = record.read_text().splitlines()
+        start = lines.index("```text") + 1
+        end = lines.index("```", start)
+        return "\n".join(lines[start:end]) + "\n"
+
+    def test_record_result_is_byte_verbatim(self) -> None:
+        block_text = result_block(self.package)
+        record = self._record()
+        code, _out, err = self._record_run(block_text, record)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self._recorded_block(record), block_text)
+        self.assertIn("### Parsed result", record.read_text())
+
+    def test_record_result_second_read_equals_block(self) -> None:
+        block_text = result_block(self.package)
+        record = self._record()
+        self._record_run(block_text, record)
+        self.assertEqual(self._recorded_block(record), block_text)
+
+    def test_record_result_refuses_different_existing_block(self) -> None:
+        first = result_block(self.package)
+        second = replace_field(first, "guest_fps", "59.999")
+        record = self._record(existing=first)
+        code, _out, err = self._record_run(second, record)
+        self.assertEqual(code, 2)
+        self.assertIn("record-conflict", err)
+
+    def test_record_result_refuses_missing_section(self) -> None:
+        record = self.tmp / "no-section.md"
+        record.write_text("# Record\n\nNo result section.\n")
+        code, _out, err = self._record_run(result_block(self.package), record)
+        self.assertEqual(code, 2)
+        self.assertIn("record-section-missing", err)
+
+
 if __name__ == "__main__":
     unittest.main()
