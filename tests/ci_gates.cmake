@@ -505,6 +505,15 @@ if(GBL_LANE STREQUAL "ci")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase69.profile.unit PROPERTIES TIMEOUT 60)
 
+  # Phase 70 ABBA speed receipt: hermetic schema, guest-work, revision-pin,
+  # ceiling, path, and recomputed-statistic controls.
+  gbl_add_test(
+    NAME gates.phase70.measure.unit
+    LABELS gate perf unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase70_measure
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase70.measure.unit PROPERTIES TIMEOUT 60)
+
   # Phase 70 identical-hash proof: hermetic schema, mismatch, ceiling, path,
   # revision-pin, and source-guard controls.
   gbl_add_test(
