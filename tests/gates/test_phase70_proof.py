@@ -1,0 +1,244 @@
+"""Hermetic tests for the Phase 70 identical-hash proof gate.
+
+Every case builds an in-memory receipt and mutates it. The source-guard cases
+read the tracked ``src/cpu.c`` and ``src/bus.c`` and mutate copies in memory.
+The test reads no private content, no build tree, no fixture, and no network.
+"""
+from __future__ import annotations
+
+import copy
+import unittest
+from pathlib import Path
+from typing import Any, Dict
+
+import phase70_proof as proof
+
+ROOT = Path(__file__).resolve().parents[2]
+COUNTERS = ("cycles", "instructions", "bus_cycles", "internal_cycles",
+            "wait_cycles")
+
+
+def sample_for(fixture_id: str, **overrides: Any) -> Dict[str, Any]:
+    base = 5_617_917 if fixture_id == "rkanoid-fast-smoke" else 1_685_374
+    row: Dict[str, Any] = {
+        "video_sha256": "a" * 64,
+        "pcm_sha256": "b" * 64,
+        "semantic_state": "absent",
+        "semantic_case_id": 0,
+        "cycles": base,
+        "instructions": 633_535,
+        "bus_cycles": 4_000_000,
+        "internal_cycles": 1_000_000,
+        "wait_cycles": 617_917,
+    }
+    row.update(overrides)
+    return row
+
+
+def fixture_row(fixture_id: str) -> Dict[str, Any]:
+    return {
+        "id": fixture_id,
+        "sha256": "c" * 64,
+        "bytes": 576 if fixture_id == "owned-halt-loop" else 32768,
+        "frames": 6 if fixture_id == "owned-halt-loop" else 20,
+        "audio_cycles": 1_684_992 if fixture_id == "owned-halt-loop"
+        else 5_616_640,
+        "profile": "profiles/agb-hle.json"
+        if fixture_id == "owned-halt-loop" else None,
+        "before": sample_for(fixture_id),
+        "after": sample_for(fixture_id),
+        "identical": True,
+    }
+
+
+def valid_receipt() -> Dict[str, Any]:
+    rows = [fixture_row("rkanoid-fast-smoke"), fixture_row("owned-halt-loop")]
+    return {
+        "schema": proof.SCHEMA,
+        "status": "measured",
+        "created_utc": "2026-12-19T00:00:00Z",
+        "ceiling": copy.deepcopy(proof.CEILING),
+        "binding": {
+            "before_runner_sha256": "d" * 64,
+            "after_runner_sha256": "e" * 64,
+            "before_revision": proof.PHASE70_START_REVISION,
+            "after_revision": "f" * 40,
+            "task_driver_sha256": "1" * 64,
+        },
+        "fixtures": rows,
+        "guest_work": {
+            row["id"]: {field: row["before"][field] for field in COUNTERS}
+            for row in rows
+        },
+        "not_measured": copy.deepcopy(list(proof.NOT_MEASURED)),
+        "error": None,
+    }
+
+
+class ValidateReceiptTest(unittest.TestCase):
+    def assert_refused(self, mutate, code: str) -> None:
+        receipt = valid_receipt()
+        mutate(receipt)
+        with self.assertRaises(proof.Phase70Error) as raised:
+            proof.validate_receipt(receipt)
+        self.assertEqual(raised.exception.code, code,
+                         "expected %s, got %s: %s" %
+                         (code, raised.exception.code, raised.exception.detail))
+
+    def test_valid_receipt_passes(self) -> None:
+        summary = proof.validate_receipt(valid_receipt())
+        self.assertEqual(summary["status"], "measured")
+        self.assertEqual(summary["fixtures"], 2)
+        self.assertIn("rkanoid-fast-smoke", summary["guest_work"])
+
+    def test_missing_pcm_hash_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"][0]["before"].pop("pcm_sha256"),
+            "receipt-malformed")
+
+    def test_before_after_mismatch_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"][0]["after"].__setitem__(
+                "video_sha256", "9" * 64),
+            "receipt-fixture-mismatch")
+
+    def test_missing_second_fixture_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"].pop(),
+            "receipt-fixture-missing")
+
+    def test_unknown_key_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r.__setitem__("verdict", "ok"),
+            "receipt-malformed")
+
+    def test_threshold_key_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r.__setitem__("threshold", 12.0),
+            "receipt-claim-violated")
+
+    def test_speed_verdict_key_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r.__setitem__("speed_verdict", "faster"),
+            "receipt-claim-violated")
+
+    def test_ceiling_claim_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["ceiling"].__setitem__("real_time_claim", True),
+            "receipt-ceiling-violated")
+
+    def test_absolute_path_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"][1].__setitem__(
+                "profile", "/usr/bin/profile.json"),
+            "receipt-path-escape")
+
+    def test_private_path_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"][0].__setitem__("id", "private/fixture.gba"),
+            "receipt-path-escape")
+
+    def test_traversal_path_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"][1].__setitem__(
+                "profile", "../profiles/agb-hle.json"),
+            "receipt-path-escape")
+
+    def test_wrong_before_revision_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["binding"].__setitem__(
+                "before_revision", "0" * 40),
+            "before-revision-mismatch")
+
+    def test_missing_not_measured_entry_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["not_measured"].pop(),
+            "receipt-malformed")
+
+    def test_guest_work_mismatch_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["guest_work"]["rkanoid-fast-smoke"].__setitem__(
+                "cycles", 1),
+            "receipt-guest-work-mismatch")
+
+
+class ExtractSampleTest(unittest.TestCase):
+    def test_malformed_runner_json_is_refused(self) -> None:
+        with self.assertRaises(proof.Phase70Error) as raised:
+            proof.extract_sample({"schema": "other"}, "case", "c" * 64)
+        self.assertEqual(raised.exception.code, "sample-malformed")
+
+    def test_missing_audio_artifact_is_refused(self) -> None:
+        document = {
+            "schema": "gamebloke.result/1",
+            "fixture": {"ran": True, "rom_sha256": "c" * 64},
+            "status": "TIMEOUT",
+            "phase10": {"frame": {"state": "valid"}},
+            "raw_video": {"emitted": True, "sha256": "a" * 64},
+            "audio": {"artifact": {"state": "not-written", "sha256": None}},
+            "semantic": {"state": "absent", "case_id": "0"},
+            "time": {"cycles": "1", "instructions": "1", "bus_cycles": "1",
+                     "internal_cycles": "0", "wait_cycles": "0"},
+        }
+        with self.assertRaises(proof.Phase70Error) as raised:
+            proof.extract_sample(document, "case", "c" * 64)
+        self.assertEqual(raised.exception.code, "sample-refused")
+
+
+class FixtureSpecTest(unittest.TestCase):
+    def test_valid_spec_parses(self) -> None:
+        spec = proof.parse_fixture_spec(
+            "id=rkanoid-fast-smoke,path=build/x.bin,frames=20,"
+            "audio-cycles=5616640")
+        self.assertEqual(spec["id"], "rkanoid-fast-smoke")
+        self.assertEqual(spec["frames"], 20)
+        self.assertEqual(spec["audio_cycles"], 5_616_640)
+        self.assertIsNone(spec["profile"])
+
+    def test_unknown_key_is_refused(self) -> None:
+        with self.assertRaises(proof.Phase70Error) as raised:
+            proof.parse_fixture_spec(
+                "id=x,path=y,frames=1,audio-cycles=1,extra=z")
+        self.assertEqual(raised.exception.code, "fixture-spec-invalid")
+
+    def test_missing_audio_cycles_is_refused(self) -> None:
+        with self.assertRaises(proof.Phase70Error) as raised:
+            proof.parse_fixture_spec("id=x,path=y,frames=1")
+        self.assertEqual(raised.exception.code, "fixture-spec-invalid")
+
+
+class SourceGuardTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.cpu_text = (ROOT / "src" / "cpu.c").read_text(encoding="utf-8")
+        self.bus_text = (ROOT / "src" / "bus.c").read_text(encoding="utf-8")
+
+    def test_current_tree_passes(self) -> None:
+        proof.guard_sources(self.cpu_text, self.bus_text)
+
+    def test_requote_is_refused(self) -> None:
+        mutated = self.bus_text.replace(
+            "(void)role;",
+            "(void)role;\n    gbl_bus_quote(machine, address, direction, "
+            "width, access_class, role, &cost);", 1)
+        with self.assertRaises(proof.Phase70Error) as raised:
+            proof.guard_sources(self.cpu_text, mutated)
+        self.assertEqual(raised.exception.code, "source-guard-requote")
+
+    def test_missing_capacity_check_is_refused(self) -> None:
+        mutated = self.cpu_text.replace(
+            "unit->fetch_count > GBL_CPU_FETCH_SLOT_MAX",
+            "unit->fetch_count >= 0u")
+        with self.assertRaises(proof.Phase70Error) as raised:
+            proof.guard_sources(mutated, self.bus_text)
+        self.assertEqual(raised.exception.code,
+                         "source-guard-missing-capacity-check")
+
+    def test_missing_reset_is_refused(self) -> None:
+        mutated = self.cpu_text.replace("gbl_cpu_unit_reset(&unit);", "")
+        with self.assertRaises(proof.Phase70Error) as raised:
+            proof.guard_sources(mutated, self.bus_text)
+        self.assertEqual(raised.exception.code, "source-guard-missing-reset")
+
+
+if __name__ == "__main__":
+    unittest.main()

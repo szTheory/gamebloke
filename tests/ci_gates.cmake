@@ -505,6 +505,15 @@ if(GBL_LANE STREQUAL "ci")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase69.profile.unit PROPERTIES TIMEOUT 60)
 
+  # Phase 70 identical-hash proof: hermetic schema, mismatch, ceiling, path,
+  # revision-pin, and source-guard controls.
+  gbl_add_test(
+    NAME gates.phase70.proof.unit
+    LABELS gate unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase70_proof
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase70.proof.unit PROPERTIES TIMEOUT 60)
+
   # Phase 44 trace record and options unit tests: hermetic, no private evidence, no Docker, no speed check.
   gbl_add_test(
     NAME gates.phase44.trace.unit
