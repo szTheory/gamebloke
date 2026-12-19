@@ -36,11 +36,14 @@ def sample_for(fixture_id: str, **overrides: Any) -> Dict[str, Any]:
 
 
 def fixture_row(fixture_id: str) -> Dict[str, Any]:
+    frames = 6 if fixture_id == "owned-halt-loop" else 20
     return {
         "id": fixture_id,
-        "sha256": "c" * 64,
+        "sha256": proof.PINNED_FIXTURE_SHA256[fixture_id],
         "bytes": 576 if fixture_id == "owned-halt-loop" else 32768,
-        "frames": 6 if fixture_id == "owned-halt-loop" else 20,
+        "frames": frames,
+        "budget_cycles": (1_685_374 if fixture_id == "owned-halt-loop"
+                          else frames * proof.FRAME_CYCLES),
         "audio_cycles": 1_684_992 if fixture_id == "owned-halt-loop"
         else 5_616_640,
         "profile": "profiles/agb-hle.json"
@@ -63,7 +66,7 @@ def valid_receipt() -> Dict[str, Any]:
             "after_runner_sha256": "e" * 64,
             "before_revision": proof.PHASE70_START_REVISION,
             "after_revision": "f" * 40,
-            "task_driver_sha256": "1" * 64,
+            "task_driver_sha256": proof.script_sha256(),
         },
         "fixtures": rows,
         "guest_work": {
@@ -72,6 +75,7 @@ def valid_receipt() -> Dict[str, Any]:
         },
         "not_measured": copy.deepcopy(list(proof.NOT_MEASURED)),
         "error": None,
+        "repeats": 2,
     }
 
 
@@ -150,6 +154,39 @@ class ValidateReceiptTest(unittest.TestCase):
                 "before_revision", "0" * 40),
             "before-revision-mismatch")
 
+    def test_identical_runner_digests_are_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["binding"].__setitem__(
+                "after_runner_sha256", r["binding"]["before_runner_sha256"]),
+            "binding-mismatch")
+
+    def test_after_revision_equal_to_before_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["binding"].__setitem__(
+                "after_revision", r["binding"]["before_revision"]),
+            "binding-mismatch")
+
+    def test_stale_driver_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["binding"].__setitem__(
+                "task_driver_sha256", "0" * 64),
+            "stale-driver")
+
+    def test_unpinned_fixture_digest_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"][0].__setitem__("sha256", "0" * 64),
+            "receipt-fixture-mismatch")
+
+    def test_single_repeat_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r.__setitem__("repeats", 1),
+            "receipt-malformed")
+
+    def test_missing_repeats_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r.pop("repeats"),
+            "receipt-malformed")
+
     def test_missing_not_measured_entry_is_refused(self) -> None:
         self.assert_refused(
             lambda r: r["not_measured"].pop(),
@@ -192,8 +229,32 @@ class FixtureSpecTest(unittest.TestCase):
             "audio-cycles=5616640")
         self.assertEqual(spec["id"], "rkanoid-fast-smoke")
         self.assertEqual(spec["frames"], 20)
+        self.assertEqual(spec["budget_cycles"], 20 * proof.FRAME_CYCLES)
         self.assertEqual(spec["audio_cycles"], 5_616_640)
         self.assertIsNone(spec["profile"])
+
+    def test_cycles_inside_the_frame_window_is_accepted(self) -> None:
+        spec = proof.parse_fixture_spec(
+            "id=owned-halt-loop,path=build/halt.gba,frames=6,"
+            "cycles=1685374,audio-cycles=1684992")
+        self.assertEqual(spec["frames"], 6)
+        self.assertEqual(spec["budget_cycles"], 1_685_374)
+
+    def test_cycles_outside_the_frame_window_is_refused(self) -> None:
+        with self.assertRaises(proof.Phase70Error) as raised:
+            proof.parse_fixture_spec(
+                "id=owned-halt-loop,path=build/halt.gba,frames=6,"
+                "cycles=1404480,audio-cycles=1")
+        self.assertEqual(raised.exception.code, "fixture-spec-invalid")
+
+    def test_unsafe_fixture_id_is_refused(self) -> None:
+        for fixture_id in ("../tmp/victim", "../../tmp/victim", "bad/id",
+                           ".hidden", "with space"):
+            with self.assertRaises(proof.Phase70Error) as raised:
+                proof.parse_fixture_spec(
+                    "id=%s,path=build/x.bin,frames=1,audio-cycles=1" %
+                    fixture_id)
+            self.assertEqual(raised.exception.code, "fixture-spec-invalid")
 
     def test_unknown_key_is_refused(self) -> None:
         with self.assertRaises(proof.Phase70Error) as raised:

@@ -35,19 +35,24 @@ def sample_for(fixture_id: str, pair: int, role: str,
 
 
 def row_for(fixture_id: str, deltas: List[int]) -> Dict[str, Any]:
+    halt = fixture_id == "owned-halt-loop"
+    frames = 1800 if halt else 600
     samples: List[Dict[str, Any]] = []
     for pair, delta in enumerate(deltas):
         before_ns = 1_000_000 + pair * 10_000
         after_ns = before_ns + delta
-        samples.append(sample_for(fixture_id, pair, "before", before_ns))
-        samples.append(sample_for(fixture_id, pair, "after", after_ns))
+        first, second = (("before", "after") if pair % 2 == 0
+                         else ("after", "before"))
+        for role in (first, second):
+            elapsed = before_ns if role == "before" else after_ns
+            samples.append(sample_for(fixture_id, pair, role, elapsed))
     return {
         "id": fixture_id,
-        "sha256": "a" * 64,
-        "bytes": 576 if fixture_id == "owned-halt-loop" else 182_816,
-        "frames": 1800 if fixture_id == "owned-halt-loop" else 600,
-        "profile": "profiles/agb-hle.json"
-        if fixture_id == "owned-halt-loop" else None,
+        "sha256": measure.PINNED_FIXTURE_SHA256[fixture_id],
+        "bytes": 576 if halt else 182_816,
+        "frames": frames,
+        "budget_cycles": frames * measure.FRAME_CYCLES - (2 if halt else 0),
+        "profile": "profiles/agb-hle.json" if halt else None,
         "pair_count": len(deltas),
         "samples": samples,
     }
@@ -123,6 +128,47 @@ class ValidateReceiptTest(unittest.TestCase):
             lambda r: r["binding"].__setitem__("before_revision", "0" * 40),
             "before-revision-mismatch")
 
+    def test_identical_runner_digests_are_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["binding"].__setitem__(
+                "after_runner_sha256", r["binding"]["before_runner_sha256"]),
+            "binding-mismatch")
+
+    def test_after_revision_equal_to_before_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["binding"].__setitem__(
+                "after_revision", r["binding"]["before_revision"]),
+            "binding-mismatch")
+
+    def test_stale_driver_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["binding"].__setitem__(
+                "task_driver_sha256", "0" * 64),
+            "stale-driver")
+
+    def test_unpinned_fixture_digest_is_refused(self) -> None:
+        self.assert_refused(
+            lambda r: r["fixtures"][0].__setitem__("sha256", "0" * 64),
+            "receipt-fixture-mismatch")
+
+    def test_non_abba_sample_order_is_refused(self) -> None:
+        def mutate(receipt: Dict[str, Any]) -> None:
+            samples = receipt["fixtures"][0]["samples"]
+            samples[0], samples[1] = samples[1], samples[0]
+        self.assert_refused(mutate, "receipt-malformed")
+
+    def test_single_pair_is_refused(self) -> None:
+        rows = [
+            row_for("rkanoid-fast-smoke", [-1_000]),
+            row_for("owned-halt-loop", [2_000]),
+        ]
+        receipt = measure.build_compare_receipt(
+            rows, "b" * 64, "c" * 64, measure.PHASE70_START_REVISION,
+            "1" * 40)
+        with self.assertRaises(measure.Phase70Error) as raised:
+            measure.validate_receipt(receipt)
+        self.assertEqual(raised.exception.code, "receipt-malformed")
+
     def test_absolute_path_is_refused(self) -> None:
         self.assert_refused(
             lambda r: r["fixtures"][1].__setitem__(
@@ -175,7 +221,23 @@ class FixtureSpecTest(unittest.TestCase):
             "id=owned-halt-loop,path=build/halt.gba,frames=1800,"
             "profile=profiles/agb-hle.json")
         self.assertEqual(spec["frames"], 1800)
+        self.assertEqual(spec["budget_cycles"],
+                         1800 * measure.FRAME_CYCLES)
         self.assertEqual(spec["profile"], "profiles/agb-hle.json")
+
+    def test_cycles_inside_the_frame_window_is_accepted(self) -> None:
+        spec = measure.parse_fixture_spec(
+            "id=owned-halt-loop,path=build/halt.gba,frames=1800,"
+            "cycles=505612798,profile=profiles/agb-hle.json")
+        self.assertEqual(spec["frames"], 1800)
+        self.assertEqual(spec["budget_cycles"], 505_612_798)
+
+    def test_cycles_outside_the_frame_window_is_refused(self) -> None:
+        with self.assertRaises(measure.Phase70Error) as raised:
+            measure.parse_fixture_spec(
+                "id=owned-halt-loop,path=build/halt.gba,frames=1800,"
+                "cycles=505331904")
+        self.assertEqual(raised.exception.code, "fixture-spec-invalid")
 
     def test_frames_1801_is_refused(self) -> None:
         with self.assertRaises(measure.Phase70Error) as raised:
@@ -193,6 +255,14 @@ class FixtureSpecTest(unittest.TestCase):
         with self.assertRaises(measure.Phase70Error) as raised:
             measure.parse_fixture_spec("id=x,path=y")
         self.assertEqual(raised.exception.code, "fixture-spec-invalid")
+
+    def test_unsafe_fixture_id_is_refused(self) -> None:
+        for fixture_id in ("../tmp/victim", "../../tmp/victim", "bad/id",
+                           ".hidden", "with space"):
+            with self.assertRaises(measure.Phase70Error) as raised:
+                measure.parse_fixture_spec(
+                    "id=%s,path=y,frames=1" % fixture_id)
+            self.assertEqual(raised.exception.code, "fixture-spec-invalid")
 
     def test_absolute_profile_is_refused(self) -> None:
         with self.assertRaises(measure.Phase70Error) as raised:

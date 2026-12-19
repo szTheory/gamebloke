@@ -764,7 +764,7 @@ static bool make_halt_loop_image(uint8_t image[IMAGE_SIZE])
     arm_set_label(&builder, ARM_LABEL_HALT_LOOP);
     arm_emit(&builder, UINT32_C(0xEF020000)); /* SWI #0x02 (Halt) */
     arm_load_literal(&builder, 2u, UINT32_C(0x04000202), ARM_CONDITION_AL);
-    arm_emit(&builder, UINT32_C(0xE5824000)); /* STR r4, [r2]: ack VBlank */
+    arm_emit(&builder, UINT32_C(0xE1C240B0)); /* STRH r4, [r2]: ack VBlank */
     arm_branch(&builder, ARM_CONDITION_AL, ARM_LABEL_HALT_LOOP, false);
 
     return arm_finish(&builder);

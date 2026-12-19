@@ -36,17 +36,28 @@ from phase60_measure import (  # noqa: E402
     Phase60Error, abba_order, atomic_write, regular_file, scan_paths, stats,
 )
 
-SCHEMA = "gamebloke.phase70-speed/1"
+SCHEMA = "gamebloke.phase70-speed/2"
 PHASE70_START_REVISION = "795dc49e384433b774790615e76f4b83ca034c14"
 FRAME_CYCLES = 280896
 REALTIME_CYCLES_PER_SECOND = 16777216
 DEFAULT_PAIRS = 6
+MIN_PAIRS = 2
+MAX_PAIRS = 12
 PROCESS_TIMEOUT = 180.0
 RECEIPT_LIMIT = 4 * 1024 * 1024
 DRIVER_OUTPUT_LIMIT = 4 * 1024 * 1024
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 CREATED_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 FIXTURE_IDS = ("rkanoid-fast-smoke", "owned-halt-loop")
+# The tracked fixture bytes the characterization must measure. The halt-loop
+# digest is the regenerated screen-on HALT loop after the STRH acknowledgement
+# fix.
+PINNED_FIXTURE_SHA256 = {
+    "rkanoid-fast-smoke":
+        "b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48",
+    "owned-halt-loop":
+        "fe9e44216a4cb4ec84adcd8987451cb31025b6cd8ed3b3d1592650ac503cacbe",
+}
 GUEST_WORK_FIELDS = (
     "cycles", "instructions", "frame_epoch", "semantic_state", "termination")
 SAMPLE_KEYS = frozenset(
@@ -93,8 +104,8 @@ BINDING_KEYS = frozenset((
     "before_runner_sha256", "after_runner_sha256", "before_revision",
     "after_revision", "task_driver_sha256"))
 FIXTURE_ROW_KEYS = frozenset((
-    "id", "sha256", "bytes", "frames", "profile", "samples", "guest_work",
-    "paired_deltas", "observation"))
+    "id", "sha256", "bytes", "frames", "budget_cycles", "profile", "samples",
+    "guest_work", "paired_deltas", "observation"))
 PAIRED_DELTA_KEYS = frozenset((
     "pairs", "median", "min", "max", "spread", "negative", "zero", "positive"))
 PAIR_KEYS = frozenset(("pair", "before_ns", "after_ns", "delta_ns", "sign"))
@@ -102,7 +113,7 @@ OBSERVATION_KEYS = frozenset(ROLES)
 OBSERVATION_ROLE_KEYS = frozenset(("guest_fps", "realtime_ratio"))
 STAT_KEYS = frozenset(("min", "median", "max", "spread"))
 NOT_MEASURED_KEYS = frozenset(("id", "reason"))
-SPEC_KEYS = frozenset(("id", "path", "frames", "profile"))
+SPEC_KEYS = frozenset(("id", "path", "frames", "cycles", "profile"))
 CEILING_KEYS = frozenset(CEILING)
 GUEST_WORK_KEYS = frozenset(GUEST_WORK_FIELDS)
 
@@ -208,7 +219,7 @@ def parse_bound(text: str, low: int, high: int, label: str) -> int:
 
 
 def parse_fixture_spec(text: str) -> Dict[str, Any]:
-    """Parse one id=path,frames=N[,profile=PATH] spec."""
+    """Parse one id=path,frames=N[,cycles=N][,profile=PATH] spec."""
     fields: Dict[str, str] = {}
     for part in text.split(","):
         part = part.strip()
@@ -228,16 +239,28 @@ def parse_fixture_spec(text: str) -> Dict[str, Any]:
         if not fields.get(key):
             refuse("fixture-spec-invalid",
                    "fixture %s is required" % key)
+    fixture_id = fields["id"]
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", fixture_id) is None:
+        refuse("fixture-spec-invalid", "fixture id is not a safe token")
     frames = parse_bound(fields["frames"], 1, 1800, "frames")
+    budget_cycles = frames * FRAME_CYCLES
+    if "cycles" in fields:
+        budget_cycles = parse_bound(fields["cycles"], 1, 1800 * FRAME_CYCLES,
+                                    "cycles")
+        if not (frames - 1) * FRAME_CYCLES < budget_cycles <= \
+                frames * FRAME_CYCLES:
+            refuse("fixture-spec-invalid",
+                   "cycles is outside the documented %d-frame window" % frames)
     profile = fields.get("profile") or None
     if profile is not None:
         scan_receipt_paths(profile)
         if profile.startswith("/") or profile.startswith("\\"):
             refuse("fixture-spec-invalid", "profile must be repo-relative")
     return {
-        "id": fields["id"],
+        "id": fixture_id,
         "path": fields["path"],
         "frames": frames,
+        "budget_cycles": budget_cycles,
         "profile": profile,
     }
 
@@ -281,10 +304,11 @@ def extract_sample(document: Dict[str, Any], label: str,
     }
 
 
-def run_sample(runner: Path, fixture: Path, frames: int,
+def run_sample(runner: Path, fixture: Path, budget_cycles: int,
                profile: Optional[str], sample_id: str,
                fixture_sha256: str) -> Dict[str, Any]:
-    argv = [str(runner), "--rom", str(fixture), "--frames", str(frames)]
+    argv = [str(runner), "--rom", str(fixture), "--cycles",
+            str(budget_cycles)]
     if profile is not None:
         argv.extend(["--profile", profile])
     began = time.monotonic_ns()
@@ -367,6 +391,7 @@ def build_compare_receipt(rows: List[Dict[str, Any]],
             "sha256": row["sha256"],
             "bytes": row["bytes"],
             "frames": row["frames"],
+            "budget_cycles": row["budget_cycles"],
             "profile": row["profile"],
             "samples": [dict(sample) for sample in samples],
             "guest_work": dict(first),
@@ -422,6 +447,12 @@ def compare_command(args: argparse.Namespace) -> int:
     output = Path(args.output)
     before_runner_sha256 = sha_bounded(before_runner, "before runner")
     after_runner_sha256 = sha_bounded(after_runner, "after runner")
+    if before_runner_sha256 == after_runner_sha256:
+        refuse("binding-mismatch",
+               "before and after runners are the same binary")
+    if args.after_revision == args.before_revision:
+        refuse("binding-mismatch",
+               "after revision is the pinned start revision")
     try:
         output.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -439,7 +470,7 @@ def compare_command(args: argparse.Namespace) -> int:
                 role = "before" if slot == "a" else "after"
                 runner = before_runner if role == "before" else after_runner
                 sample_id = "%s-pair%d-%s" % (spec["id"], pair_index, role)
-                result = run_sample(runner, fixture, spec["frames"],
+                result = run_sample(runner, fixture, spec["budget_cycles"],
                                     spec["profile"], sample_id,
                                     fixture_sha256)
                 samples.append({
@@ -454,6 +485,7 @@ def compare_command(args: argparse.Namespace) -> int:
             "sha256": fixture_sha256,
             "bytes": fixture_bytes,
             "frames": spec["frames"],
+            "budget_cycles": spec["budget_cycles"],
             "profile": spec["profile"],
             "pair_count": args.pairs,
             "samples": samples,
@@ -597,12 +629,21 @@ def validate_fixture_row(row: Any, where: str) -> Dict[str, Any]:
     fixture_id = need(row, "id", str, where)
     if fixture_id not in FIXTURE_IDS:
         refuse("receipt-malformed", "%sid is not a named fixture" % where)
-    need(row, "sha256", "hex", where)
+    row_sha256 = need(row, "sha256", "hex", where)
+    if row_sha256 != PINNED_FIXTURE_SHA256[fixture_id]:
+        refuse("receipt-fixture-mismatch",
+               "%ssha256 differs from the pinned fixture digest" % where)
     if need(row, "bytes", int, where) <= 0:
         refuse("receipt-malformed", "%sbytes is not positive" % where)
     frames = need(row, "frames", int, where)
     if not 1 <= frames <= 1800:
         refuse("receipt-malformed", "%sframes is outside 1..1800" % where)
+    budget_cycles = need(row, "budget_cycles", int, where)
+    if not (frames - 1) * FRAME_CYCLES < budget_cycles <= \
+            frames * FRAME_CYCLES:
+        refuse("receipt-malformed",
+               "%sbudget_cycles is outside the %d-frame window" %
+               (where, frames))
     profile = need(row, "profile", "str-or-null", where)
     if profile is not None:
         if not profile:
@@ -653,6 +694,16 @@ def validate_fixture_row(row: Any, where: str) -> Dict[str, Any]:
     if len(pairs) * 2 != len(samples):
         refuse("receipt-malformed",
                "%spaired_deltas do not pair every sample" % where)
+    if not MIN_PAIRS <= len(pairs) <= MAX_PAIRS:
+        refuse("receipt-malformed",
+               "%spaired_deltas.pairs is outside %d..%d" %
+               (where, MIN_PAIRS, MAX_PAIRS))
+    expected_roles = [
+        "before" if slot == "a" else "after"
+        for slots in abba_order(len(pairs)) for slot in slots]
+    if [sample["role"] for sample in checked] != expected_roles:
+        refuse("receipt-malformed",
+               "%ssamples are not in ABBA order" % where)
     deltas: List[int] = []
     signs = {"negative": 0, "zero": 0, "positive": 0}
     for index, pair in enumerate(pairs):
@@ -740,12 +791,22 @@ def validate_receipt(receipt: Any) -> Dict[str, Any]:
     for key in ("before_runner_sha256", "after_runner_sha256",
                 "task_driver_sha256"):
         need(binding, key, "hex", "binding.")
+    if binding["before_runner_sha256"] == binding["after_runner_sha256"]:
+        refuse("binding-mismatch",
+               "binding before and after runner digests are identical")
+    if binding["task_driver_sha256"] != script_sha256():
+        refuse("stale-driver",
+               "binding.task_driver_sha256 differs from this gate script")
     before_revision = need(binding, "before_revision", str, "binding.")
     if before_revision != PHASE70_START_REVISION:
         refuse("before-revision-mismatch",
                "binding.before_revision is not the Phase 70 start revision")
-    if not need(binding, "after_revision", str, "binding."):
+    after_revision = need(binding, "after_revision", str, "binding.")
+    if not after_revision:
         refuse("receipt-malformed", "binding.after_revision is empty")
+    if after_revision == before_revision:
+        refuse("binding-mismatch",
+               "binding.after_revision is the pinned start revision")
 
     fixtures = need(receipt, "fixtures", list, "")
     if not fixtures:
@@ -830,7 +891,7 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument("--after-revision", required=True)
     compare.add_argument("--fixture", action="append", required=True,
                          help="id=path,frames=N[,profile=PATH]")
-    compare.add_argument("--pairs", type=bounded_int(1, 12),
+    compare.add_argument("--pairs", type=bounded_int(MIN_PAIRS, MAX_PAIRS),
                          default=DEFAULT_PAIRS)
     compare.add_argument("--output", required=True)
     validate = sub.add_parser(

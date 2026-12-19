@@ -38,19 +38,29 @@ from phase60_measure import (  # noqa: E402
     Phase60Error, atomic_write, regular_file, scan_paths,
 )
 
-SCHEMA = "gamebloke.phase70-proof/1"
+SCHEMA = "gamebloke.phase70-proof/2"
 EXPECTED_SCHEMA = "gamebloke.phase70-expected/1"
 CHECK_SCHEMA = "gamebloke.phase70-check/1"
 PHASE70_START_REVISION = "795dc49e384433b774790615e76f4b83ca034c14"
 FRAME_CYCLES = 280896
 DEFAULT_FRAMES = 20
 DEFAULT_REPEATS = 2
+MIN_REPEATS = 2
+MAX_REPEATS = 6
 PROCESS_TIMEOUT = 120.0
 RECEIPT_LIMIT = 4 * 1024 * 1024
 DRIVER_OUTPUT_LIMIT = 4 * 1024 * 1024
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 CREATED_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 FIXTURE_IDS = ("rkanoid-fast-smoke", "owned-halt-loop")
+# The tracked fixture bytes the proof must measure. The halt-loop digest is the
+# regenerated screen-on HALT loop after the STRH acknowledgement fix.
+PINNED_FIXTURE_SHA256 = {
+    "rkanoid-fast-smoke":
+        "b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48",
+    "owned-halt-loop":
+        "fe9e44216a4cb4ec84adcd8987451cb31025b6cd8ed3b3d1592650ac503cacbe",
+}
 COUNTER_FIELDS = (
     "cycles", "instructions", "bus_cycles", "internal_cycles", "wait_cycles")
 SAMPLE_FIELDS = (
@@ -91,19 +101,20 @@ NOT_MEASURED_IDS = frozenset(item["id"] for item in NOT_MEASURED)
 
 RECEIPT_KEYS = frozenset((
     "schema", "status", "created_utc", "ceiling", "binding", "fixtures",
-    "guest_work", "not_measured", "error"))
+    "guest_work", "not_measured", "error", "repeats"))
 BINDING_KEYS = frozenset((
     "before_runner_sha256", "after_runner_sha256", "before_revision",
     "after_revision", "task_driver_sha256"))
 FIXTURE_ROW_KEYS = frozenset((
-    "id", "sha256", "bytes", "frames", "audio_cycles", "profile", "before",
-    "after", "identical"))
+    "id", "sha256", "bytes", "frames", "budget_cycles", "audio_cycles",
+    "profile", "before", "after", "identical"))
 SAMPLE_KEYS = frozenset(SAMPLE_FIELDS)
 CEILING_KEYS = frozenset(CEILING)
 NOT_MEASURED_KEYS = frozenset(("id", "reason"))
 CHECK_KEYS = frozenset(("schema", "status", "fixtures"))
 CHECK_ROW_KEYS = frozenset(("id", "video_sha256", "pcm_sha256", "matched"))
-SPEC_KEYS = frozenset(("id", "path", "frames", "audio-cycles", "profile"))
+SPEC_KEYS = frozenset((
+    "id", "path", "frames", "cycles", "audio-cycles", "profile"))
 
 # Keys that would turn the characterization into a claim. The pinned ceiling
 # carries the same names with None/False values, so only keys outside the
@@ -204,7 +215,7 @@ def parse_bound(text: str, low: int, high: int, label: str) -> int:
 
 
 def parse_fixture_spec(text: str) -> Dict[str, Any]:
-    """Parse one id=path,frames=N,audio-cycles=N[,profile=PATH] spec."""
+    """Parse one id=path,frames=N[,cycles=N],audio-cycles=N[,profile=PATH] spec."""
     fields: Dict[str, str] = {}
     for part in text.split(","):
         part = part.strip()
@@ -222,23 +233,37 @@ def parse_fixture_spec(text: str) -> Dict[str, Any]:
         fields[key] = value.strip()
     if not fields.get("id"):
         refuse("fixture-spec-invalid", "fixture id is required")
+    fixture_id = fields["id"]
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", fixture_id) is None:
+        refuse("fixture-spec-invalid", "fixture id is not a safe token")
     if not fields.get("path"):
         refuse("fixture-spec-invalid", "fixture path is required")
     if "audio-cycles" not in fields:
         refuse("fixture-spec-invalid", "audio-cycles is required")
     frames = parse_bound(fields.get("frames", str(DEFAULT_FRAMES)),
                          1, 1800, "frames")
+    budget_cycles = frames * FRAME_CYCLES
+    if "cycles" in fields:
+        budget_cycles = parse_bound(fields["cycles"], 1, 1800 * FRAME_CYCLES,
+                                    "cycles")
+        if not (frames - 1) * FRAME_CYCLES < budget_cycles <= \
+                frames * FRAME_CYCLES:
+            refuse("fixture-spec-invalid",
+                   "cycles is outside the documented %d-frame window" % frames)
     audio_cycles = parse_bound(fields["audio-cycles"], 1, 16_777_216,
                                "audio-cycles")
+    if audio_cycles > budget_cycles:
+        refuse("fixture-spec-invalid", "audio-cycles exceeds the cycle budget")
     profile = fields.get("profile") or None
     if profile is not None:
         scan_receipt_paths(profile)
         if profile.startswith("/") or profile.startswith("\\"):
             refuse("fixture-spec-invalid", "profile must be repo-relative")
     return {
-        "id": fields["id"],
+        "id": fixture_id,
         "path": fields["path"],
         "frames": frames,
+        "budget_cycles": budget_cycles,
         "audio_cycles": audio_cycles,
         "profile": profile,
     }
@@ -305,9 +330,9 @@ def extract_sample(document: Dict[str, Any], label: str,
     }
 
 
-def run_runner(runner: Path, fixture: Path, frames: int, audio_cycles: int,
-               profile: Optional[str], video_path: Path, pcm_path: Path,
-               label: str, fixture_sha256: str) -> Dict[str, Any]:
+def run_runner(runner: Path, fixture: Path, budget_cycles: int,
+               audio_cycles: int, profile: Optional[str], video_path: Path,
+               pcm_path: Path, label: str, fixture_sha256: str) -> Dict[str, Any]:
     for path in (video_path, pcm_path):
         try:
             path.unlink()
@@ -315,7 +340,7 @@ def run_runner(runner: Path, fixture: Path, frames: int, audio_cycles: int,
             pass
         except OSError as exc:
             refuse("scratch-unsafe", "%s: %s" % (label, exc.__class__.__name__))
-    argv = [str(runner), "--rom", str(fixture), "--frames", str(frames),
+    argv = [str(runner), "--rom", str(fixture), "--cycles", str(budget_cycles),
             "--video-output", str(video_path),
             "--audio-output", str(pcm_path),
             "--audio-cycles", str(audio_cycles)]
@@ -345,7 +370,8 @@ def run_runner(runner: Path, fixture: Path, frames: int, audio_cycles: int,
 
 def build_receipt(before_runner_sha256: str, after_runner_sha256: str,
                   before_revision: str, after_revision: str,
-                  rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+                  rows: List[Dict[str, Any]],
+                  repeats: int = DEFAULT_REPEATS) -> Dict[str, Any]:
     guest_work = {}
     for row in rows:
         guest_work[row["id"]] = {field: row["before"][field]
@@ -366,6 +392,7 @@ def build_receipt(before_runner_sha256: str, after_runner_sha256: str,
         "guest_work": guest_work,
         "not_measured": [dict(item) for item in NOT_MEASURED],
         "error": None,
+        "repeats": repeats,
     }
 
 
@@ -390,6 +417,12 @@ def compare_command(args: argparse.Namespace) -> int:
     output = Path(args.output)
     before_runner_sha256 = sha_bounded(before_runner, "before runner")
     after_runner_sha256 = sha_bounded(after_runner, "after runner")
+    if before_runner_sha256 == after_runner_sha256:
+        refuse("binding-mismatch",
+               "before and after runners are the same binary")
+    if args.after_revision == args.before_revision:
+        refuse("binding-mismatch",
+               "after revision is the pinned start revision")
     try:
         output.parent.mkdir(parents=True, exist_ok=True)
         scratch = output.parent / ("phase70-scratch-%d" % os.getpid())
@@ -412,9 +445,9 @@ def compare_command(args: argparse.Namespace) -> int:
                 video_path = scratch / (label + ".raw")
                 pcm_path = scratch / (label + ".pcm")
                 samples.append(run_runner(
-                    runner, fixture, spec["frames"], spec["audio_cycles"],
-                    spec["profile"], video_path, pcm_path, label,
-                    fixture_sha256))
+                    runner, fixture, spec["budget_cycles"],
+                    spec["audio_cycles"], spec["profile"], video_path,
+                    pcm_path, label, fixture_sha256))
             first = samples[0]
             for index, sample in enumerate(samples[1:], 1):
                 if sample != first:
@@ -435,6 +468,7 @@ def compare_command(args: argparse.Namespace) -> int:
             "sha256": fixture_sha256,
             "bytes": fixture_bytes,
             "frames": spec["frames"],
+            "budget_cycles": spec["budget_cycles"],
             "audio_cycles": spec["audio_cycles"],
             "profile": spec["profile"],
             "before": before,
@@ -443,7 +477,7 @@ def compare_command(args: argparse.Namespace) -> int:
         })
     receipt = build_receipt(
         before_runner_sha256, after_runner_sha256, args.before_revision,
-        args.after_revision, rows)
+        args.after_revision, rows, args.repeats)
     # A receipt that would fail validation is never written.
     validate_receipt(receipt)
     payload = (json.dumps(receipt, indent=2, allow_nan=False) + "\n").encode(
@@ -546,18 +580,32 @@ def validate_receipt(receipt: Any) -> Dict[str, Any]:
     if CREATED_UTC.match(created) is None:
         refuse("receipt-malformed", "created_utc is not a UTC timestamp")
     check_ceiling(need(receipt, "ceiling", dict, ""))
+    repeats = need(receipt, "repeats", int, "")
+    if not MIN_REPEATS <= repeats <= MAX_REPEATS:
+        refuse("receipt-malformed",
+               "repeats is outside %d..%d" % (MIN_REPEATS, MAX_REPEATS))
 
     binding = need(receipt, "binding", dict, "")
     check_keys(binding, BINDING_KEYS, "binding.")
     for key in ("before_runner_sha256", "after_runner_sha256",
                 "task_driver_sha256"):
         need(binding, key, "hex", "binding.")
+    if binding["before_runner_sha256"] == binding["after_runner_sha256"]:
+        refuse("binding-mismatch",
+               "binding before and after runner digests are identical")
+    if binding["task_driver_sha256"] != script_sha256():
+        refuse("stale-driver",
+               "binding.task_driver_sha256 differs from this gate script")
     before_revision = need(binding, "before_revision", str, "binding.")
     if before_revision != PHASE70_START_REVISION:
         refuse("before-revision-mismatch",
                "binding.before_revision is not the Phase 70 start revision")
-    if not need(binding, "after_revision", str, "binding."):
+    after_revision = need(binding, "after_revision", str, "binding.")
+    if not after_revision:
         refuse("receipt-malformed", "binding.after_revision is empty")
+    if after_revision == before_revision:
+        refuse("binding-mismatch",
+               "binding.after_revision is the pinned start revision")
 
     fixtures = need(receipt, "fixtures", list, "")
     if not fixtures:
@@ -571,12 +619,25 @@ def validate_receipt(receipt: Any) -> Dict[str, Any]:
         if fixture_id in seen:
             refuse("receipt-malformed", "%sid is duplicated" % where)
         seen.append(fixture_id)
-        need(row, "sha256", "hex", where)
+        pinned_sha256 = PINNED_FIXTURE_SHA256.get(fixture_id)
+        if pinned_sha256 is None:
+            refuse("receipt-fixture-missing",
+                   "%sid is not a named fixture" % where)
+        row_sha256 = need(row, "sha256", "hex", where)
+        if row_sha256 != pinned_sha256:
+            refuse("receipt-fixture-mismatch",
+                   "%ssha256 differs from the pinned fixture digest" % where)
         if need(row, "bytes", int, where) <= 0:
             refuse("receipt-malformed", "%sbytes is not positive" % where)
         frames = need(row, "frames", int, where)
         if not 1 <= frames <= 1800:
             refuse("receipt-malformed", "%sframes is outside 1..1800" % where)
+        budget_cycles = need(row, "budget_cycles", int, where)
+        if not (frames - 1) * FRAME_CYCLES < budget_cycles <= \
+                frames * FRAME_CYCLES:
+            refuse("receipt-malformed",
+                   "%sbudget_cycles is outside the %d-frame window" %
+                   (where, frames))
         audio_cycles = need(row, "audio_cycles", int, where)
         if not 1 <= audio_cycles <= 16_777_216:
             refuse("receipt-malformed",
@@ -720,7 +781,7 @@ def check_command(args: argparse.Namespace) -> int:
         fixture_sha256 = sha_bounded(fixture, "fixture %s" % spec["id"])
         label = "%s-check" % spec["id"]
         sample = run_runner(
-            runner, fixture, spec["frames"], spec["audio_cycles"],
+            runner, fixture, spec["budget_cycles"], spec["audio_cycles"],
             spec["profile"], scratch / (label + ".raw"),
             scratch / (label + ".pcm"), label, fixture_sha256)
         want_video, want_pcm = expected[spec["id"]]
@@ -901,8 +962,10 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument("--before-revision", required=True)
     compare.add_argument("--after-revision", required=True)
     compare.add_argument("--fixture", action="append", required=True,
-                         help="id=path,frames=N,audio-cycles=N[,profile=PATH]")
-    compare.add_argument("--repeats", type=bounded_int(1, 6),
+                         help="id=path,frames=N[,cycles=N],audio-cycles=N"
+                              "[,profile=PATH]")
+    compare.add_argument("--repeats", type=bounded_int(MIN_REPEATS,
+                                                       MAX_REPEATS),
                          default=DEFAULT_REPEATS)
     compare.add_argument("--output", required=True)
     validate = sub.add_parser(
@@ -914,7 +977,8 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--runner", required=True)
     check.add_argument("--expected", required=True)
     check.add_argument("--fixture", action="append", required=True,
-                       help="id=path,frames=N,audio-cycles=N[,profile=PATH]")
+                       help="id=path,frames=N[,cycles=N],audio-cycles=N"
+                            "[,profile=PATH]")
     check.add_argument("--output", required=True)
     guard = sub.add_parser(
         "guard", help="refuse a direct-path or zeroing regression")
