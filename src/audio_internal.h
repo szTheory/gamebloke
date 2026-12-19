@@ -122,6 +122,10 @@ gbl_bus_result gbl_bus_direct_access_quoted(
  * stays eligible. The differential must catch it, proving execution advances
  * from the carried quote rather than re-quoting. Tests only. */
 #define GBL_CPU_PATH_STALE_QUOTE UINT32_C(0x200)
+/* SEED_DIFFERENCE perturbs one used per-unit record before eligibility quotes
+ * the unit, so the identical-hash proof must fail on a seeded difference. It
+ * is never a user option and is consumed only through path_flags. Tests only. */
+#define GBL_CPU_PATH_SEED_DIFFERENCE UINT32_C(0x400)
 /* fast_units, when not NULL, counts the units that took the direct path. */
 gbl_run_status gbl_cpu_run_audio_path(
     gbl_machine *machine, const gbl_run_options *options,

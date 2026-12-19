@@ -7622,6 +7622,13 @@ gbl_run_status gbl_cpu_run_audio_path(
             run_result.reason = GBL_RUN_REASON_INVALID_CPU_STATE;
             break;
         }
+        if ((path_flags & GBL_CPU_PATH_SEED_DIFFERENCE) != 0u &&
+            unit.internal_cycles < UINT8_MAX) {
+            /* Tests only: perturb one used per-unit record before eligibility
+             * quotes the unit, so the identical-hash proof must fail on a
+             * seeded difference. Never a user option. */
+            ++unit.internal_cycles;
+        }
         if (machine->cpu.force_nonsequential_fetch &&
             unit.fetch_count != 0u) {
             unit.fetch_class[0] = GBL_BUS_CLASS_NONSEQUENTIAL;

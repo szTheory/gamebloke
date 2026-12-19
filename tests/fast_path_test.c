@@ -618,6 +618,16 @@ static void run_controls(void)
     make_loop(&p);
     plan = plain(&p, 1000u);
     expect_caught("carried quote", &plan, GBL_CPU_PATH_STALE_QUOTE);
+
+    /* A seeded per-unit record difference must fail the identical-hash proof,
+     * and the clean run on the same scenario must not differ. */
+    begin(&p);
+    emit(&p, UINT32_C(0xE2866001)); /* add r6,r6,#1 */
+    emit(&p, UINT32_C(0xE5816000)); /* str r6,[r1] */
+    emit(&p, UINT32_C(0xEAFFFFFE)); /* b . */
+    plan = plain(&p, 24u);
+    expect_caught("seeded per-unit record", &plan,
+                  GBL_CPU_PATH_SEED_DIFFERENCE);
 }
 
 int main(int argc, char **argv)
