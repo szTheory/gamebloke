@@ -4790,6 +4790,17 @@ static bool gbl_cpu_decode_arm_block_transfer(
     return true;
 }
 
+/* The pre-decode planners start from a zeroed unit because they increment the
+ * slot counts and read the flags gbl_cpu_decode would otherwise zero. The
+ * decode path zeroes the unit itself, so only those planners need this. */
+static void gbl_cpu_unit_reset(gbl_cpu_unit *unit)
+{
+    if (unit == NULL) {
+        return;
+    }
+    *unit = (gbl_cpu_unit){ 0 };
+}
+
 static bool gbl_cpu_decode(gbl_machine *machine, gbl_cpu_unit *unit)
 {
     const gbl_cpu_state *cpu = &machine->cpu;
@@ -7254,14 +7265,12 @@ gbl_run_status gbl_cpu_run_audio_path(
     run_options = *options;
 
     for (;;) {
-        gbl_cpu_unit unit = { 0 };
+        gbl_cpu_unit unit;
         gbl_run_reason preflight_reason;
         gbl_cpu_pipeline_entry fetched[2] = { { 0u, 0u, 0u, false },
                                               { 0u, 0u, 0u, false } };
-        gbl_trace_record trace_records[GBL_CPU_TRACE_UNIT_RECORD_MAX] = {
-            { 0 }
-        };
-        gbl_time_operation time_operations[GBL_TIME_OPERATION_MAX] = { { 0 } };
+        gbl_trace_record trace_records[GBL_CPU_TRACE_UNIT_RECORD_MAX];
+        gbl_time_operation time_operations[GBL_TIME_OPERATION_MAX];
         gbl_machine_time_preview prepared_time;
         gbl_machine_time_preview hle_time_preview;
         size_t time_operation_count = 0u;
@@ -7324,6 +7333,7 @@ gbl_run_status gbl_cpu_run_audio_path(
             (machine->cpu.execution_address == GBL_HLE_IRQ_RETURN_SENTINEL ||
              machine->cpu.execution_address ==
                  GBL_HLE_IRQ_RETURN_SENTINEL - UINT32_C(4))) {
+            gbl_cpu_unit_reset(&unit);
             if (!gbl_cpu_plan_hle_irq_return(machine, &unit)) {
                 run_result.termination = GBL_RUN_STOPPED;
                 run_result.reason = GBL_RUN_REASON_INVALID_CPU_STATE;
@@ -7569,6 +7579,7 @@ gbl_run_status gbl_cpu_run_audio_path(
                                     !boundary_irq.cpu_masked;
             if (boundary_irq.accepted) {
                 if ((machine->hle_service_mask & GBL_HLE_SERVICE_IRQ) != 0u) {
+                    gbl_cpu_unit_reset(&unit);
                     if (!gbl_cpu_plan_hle_irq_entry(
                             machine, &unit,
                             boundary_irq.next_instruction_address)) {
@@ -7577,6 +7588,7 @@ gbl_run_status gbl_cpu_run_audio_path(
                         break;
                     }
                 } else {
+                    gbl_cpu_unit_reset(&unit);
                     if (!gbl_cpu_schedule_exception(&unit, GBL_EXCEPTION_IRQ)) {
                         run_result.termination = GBL_RUN_STOPPED;
                         run_result.reason = GBL_RUN_REASON_INVALID_CPU_STATE;
