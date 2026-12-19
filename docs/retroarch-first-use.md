@@ -57,15 +57,22 @@ the example does not glob for an arbitrary `.gba` file. The component install
 contains the module and matching `.info` metadata at the relative paths in the
 table above.
 
-## Identify the loaded core build
+## Identify the loaded core build and its checkpoint identity
 
-Gamebloke reports the public API version `0.3.0` for this public prerelease, so that
-value alone cannot distinguish local builds. The Libretro core now reports a
-build identity in RetroArch's Core Information: `0.3.0+g<revision>.s<fingerprint>`.
-The revision identifies the checkout; the fingerprint changes when the core,
-adapter, Libretro declarations, selected GBA profile, or their build rules
-change. The CI identity check loads the built module and verifies the reported
-value, with a negative control that rejects a stale expected identity.
+Gamebloke reports the public API version `0.3.0` for this public prerelease, so
+that value alone cannot distinguish local builds. The Libretro core reports a
+build identity in RetroArch's Core Information:
+`0.3.0+g<revision>.s<fingerprint>`. The revision identifies the checkout; the
+fingerprint changes when the core, adapter, Libretro declarations, selected GBA
+profile, or their build rules change.
+
+That Core Information string is not the checkpoint identity. The checkpoint
+identity hashes the build inputs together with a random per-build nonce, so two
+builds of identical source have different checkpoint identities and refuse each
+other's states. Restoring a checkpoint requires the exact same core build, the
+exact same cartridge, and the same profile. The CI identity check loads the
+built module and verifies the reported Core Information value, with a negative
+control that rejects a stale expected identity.
 
 ## Prepare and inspect the command
 
@@ -88,9 +95,13 @@ test -x "$phase26_retroarch"
 ```
 
 The helper requires a real executable path and does not follow a symlinked
-executable path. On this managed Mac, RetroArch launch is denied by host policy;
-do not launch it or try to work around that policy. The preparation command
-below remains a headless check.
+executable path. The preparation helper never launches RetroArch; it only writes
+a task-local config and prints a command for inspection. On this managed Mac,
+host policy still denies a RetroArch launch, so the preparation command below
+remains a headless check. The separate Deck path later in this guide was
+exercised in the Phase 68 rehearsal for one scene, one setup, and one build,
+with the results recovered from retained evidence after an outer watchdog cut
+the run short; that is not broad Deck qualification.
 
 Create a fresh empty task directory, then invoke the helper with its supported
 options:
@@ -184,10 +195,10 @@ replace the owner Deck session.
 
 The core metadata declares `savestate = true`, `savestate_features = basic`
 and `libretro_saves = false`. RetroArch owns checkpoint files and slots. A
-checkpoint captures an `agb-hle` session at a frame boundary. To restore it,
-start the exact same core build with the exact same cartridge and profile.
-Checkpoint compatibility across builds and cartridge save files are outside
-this support.
+checkpoint captures an `agb-hle` session at a frame boundary. Restoring it
+requires the exact same core build, the exact same cartridge, and the same
+profile. Checkpoint compatibility across builds and cartridge save files are
+outside this support.
 
 Phase 24.1's scripted dynamic Libretro consumer captured the expected deterministic
 signed-16 stereo software PCM at 32,768 samples per second. That is evidence at
