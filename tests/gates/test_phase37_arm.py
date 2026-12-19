@@ -300,3 +300,34 @@ class DiagnosticsRetentionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StepSummaryTest(unittest.TestCase):
+    def test_timing_line_is_appended_when_hosted(self) -> None:
+        stages = {
+            "setup": {"setup": {"elapsed_seconds": 1.5},
+                      "check": {"elapsed_seconds": 0.5}},
+            "configure": {"elapsed_seconds": 2.0},
+            "fixture_prepare": {"elapsed_seconds": 3.0},
+            "build": {"elapsed_seconds": 4.0},
+            "ctest": {"elapsed_seconds": 5.0},
+            "post": {"elapsed_seconds": 0.1},
+            "postprocess": {"elapsed_seconds": 0.2},
+            "selection": {"elapsed_seconds": 0.3},
+            "diagnostics_execute": {"elapsed_seconds": 6.0},
+        }
+        receipt = {"total_elapsed_seconds": 21.6,
+                   "collection": {"guest_fps": 86.18}}
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = Path(tmp) / "summary.md"
+            with mock.patch.dict("os.environ",
+                                 {"GITHUB_STEP_SUMMARY": str(summary)}):
+                arm.write_step_summary(stages, receipt)
+            text = summary.read_text()
+        self.assertIn("### ARM lane timings", text)
+        self.assertIn("fixture_prepare=3.000s", text)
+        self.assertIn("total=21.600s", text)
+
+    def test_no_summary_when_not_hosted(self) -> None:
+        with mock.patch.dict("os.environ", {}, clear=True):
+            arm.write_step_summary({}, {})  # must not raise or write anywhere

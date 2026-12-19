@@ -892,6 +892,27 @@ def timing_line(stages: dict[str, Any], receipt: dict[str, Any]) -> str:
     )
 
 
+def write_step_summary(stages: dict[str, Any], receipt: dict[str, Any]) -> None:
+    """Mirror the timing line into the GitHub step summary when hosted.
+
+    The workflow may not add its own run line here (the policy allows heavy
+    jobs only the workflow preset or the lane command), so the lane writes the
+    summary itself. Local runs have no GITHUB_STEP_SUMMARY and skip this.
+    """
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    try:
+        line = timing_line(stages, receipt)
+    except (KeyError, TypeError):
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as out:
+            out.write("### ARM lane timings\n\n```\n%s\n```\n" % line)
+    except OSError:
+        return
+
+
 def verify_workflow_definition(root: Path) -> None:
     data = read_json(root / "CMakePresets.json", "CMakePresets.json")
     workflows = data.get("workflowPresets", [])
@@ -1021,6 +1042,7 @@ def run_lane(args: argparse.Namespace) -> dict[str, Any]:
         fail("receipt", "refused", f"{error_text}; receipt={receipt_path} sha256={digest}")
     print("phase37-arm: characterization passed; no throughput threshold enabled")
     print(timing_line(stages, receipt))
+    write_step_summary(stages, receipt)
     print(f"phase37-arm: receipt={receipt_path} sha256={digest}")
     return receipt
 
