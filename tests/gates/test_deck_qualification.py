@@ -739,6 +739,58 @@ class StubLaunchTest(unittest.TestCase):
             (0, 1, 0, 7, 1), (0, 1, 0, 7, 0),
         ])
 
+    def test_control_run_is_labeled_and_not_a_result(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        stub = self._stub_retroarch(listen=True)
+        work = self.tmp / "work-control"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--retroarch", str(stub), "--frames", "600",
+                "--time-bound", "10", "--control", "--video-driver", "null"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 0, err)
+        self.assertIn("mode: deck-control", out)
+        self.assertIn("finish_line: not-assessed", out)
+        self.assertIn("finish_line_met: unmeasured", out)
+        self.assertIn("video_driver: null", out)
+        lines = out.splitlines()
+        start = lines.index(gate.SUMMARY_HEADER)
+        end = lines.index(gate.SUMMARY_FOOTER)
+        block = self.tmp / "control-block.txt"
+        block.write_text("\n".join(lines[start:end + 1]) + "\n")
+        code, _vout, verr = run_gate(
+            ["validate-result", "--block", str(block), "--package",
+             str(package)], cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("result-mode-mismatch", verr)
+
+    def test_video_driver_requires_control(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        work = self.tmp / "work-driver"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--frames", "600", "--time-bound", "5",
+                "--video-driver", "null"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, _err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: control-flag-required", out)
+
+    def test_control_requires_video_driver(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        work = self.tmp / "work-control-missing"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--frames", "600", "--time-bound", "5", "--control"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, _err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: control-driver-missing", out)
+
     def test_early_exit_reported_separately(self) -> None:
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
         stub = self.tmp / "retroarch-stub-early-exit"

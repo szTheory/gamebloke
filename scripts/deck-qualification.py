@@ -121,6 +121,8 @@ DECK_SUMMARY_FIELDS = (
     "time_bound_s",
 )
 
+CONTROL_SUMMARY_FIELDS = DECK_SUMMARY_FIELDS + ("video_driver",)
+
 FINISH_LINE = "59.73-fps-no-underrun"
 FINISH_LINE_FPS = 59.73
 FRAME_CYCLES = 280896
@@ -440,6 +442,8 @@ def emit_summary(mode: str, fields: Dict[str, Any]) -> None:
     print("mode: %s" % mode)
     if mode == "deck":
         order = DECK_SUMMARY_FIELDS
+    elif mode == "deck-control":
+        order = CONTROL_SUMMARY_FIELDS
     elif mode == "headless":
         order = HEADLESS_SUMMARY_FIELDS
     else:
@@ -1849,7 +1853,7 @@ def require_binding_constants() -> None:
             refuse("binding-constant-empty", "%s is empty" % name)
 
 
-def write_retroarch_config(work: Path) -> Path:
+def write_retroarch_config(work: Path, video_driver: Optional[str] = None) -> Path:
     directories = {
         "savefile_directory": work / "saves",
         "savestate_directory": work / "states",
@@ -1875,6 +1879,8 @@ def write_retroarch_config(work: Path) -> Path:
         'audio_mute = "false"',
         'gamebloke_hle = "%s"' % EXPECTED_PROFILE,
     ]
+    if video_driver is not None:
+        lines.append('video_driver = "%s"' % video_driver)
     for key in sorted(directories):
         lines.append('%s = "%s"' % (key, directories[key]))
     config = work / "retroarch.cfg"
@@ -1995,13 +2001,18 @@ def deck_command(args: argparse.Namespace) -> int:
     global _ACTIVE_PROCESS
     work = Path(args.work)
     ensure_work_dir(work)
+    control = bool(getattr(args, "control", False))
+    video_driver = getattr(args, "video_driver", None)
+    mode = "deck-control" if control else "deck"
     state: Dict[str, Any] = {
         "schema": "gamebloke.deck-kit/1",
-        "mode": "deck",
+        "mode": mode,
         "result": "incomplete",
         "step": "start",
         "time_bound_s": args.time_bound,
     }
+    if control:
+        state["video_driver"] = video_driver
     partial_path = work / "deck.json"
     total = 10
 
@@ -2024,7 +2035,7 @@ def deck_command(args: argparse.Namespace) -> int:
                 _ACTIVE_PROCESS.kill()
             except OSError:
                 pass
-        emit_summary("deck", state)
+        emit_summary(mode, state)
         raise SystemExit(128 + signum)
 
     previous = {}
@@ -2034,6 +2045,12 @@ def deck_command(args: argparse.Namespace) -> int:
         except (ValueError, OSError):
             pass
     try:
+        if control and not video_driver:
+            refuse("control-driver-missing",
+                   "--control requires an explicit --video-driver")
+        if video_driver and not control:
+            refuse("control-flag-required",
+                   "--video-driver is only valid with --control")
         require_binding_constants()
 
         progress(1, total, "validate kit")
@@ -2092,7 +2109,7 @@ def deck_command(args: argparse.Namespace) -> int:
         progress(5, total, "write config")
         if not is_loopback_available():
             refuse("loopback-unavailable", "no loopback interface is present")
-        config = write_retroarch_config(work)
+        config = write_retroarch_config(work, video_driver)
         log_path = work / "retroarch.log"
         write_partial("write-config")
 
@@ -2143,6 +2160,10 @@ def deck_command(args: argparse.Namespace) -> int:
             session, kit_sha256, core_sha256, core_version, fixture_sha256,
             retroarch_version, deck_model(), steamos_version(),
             args.time_bound)
+        if control:
+            fields["finish_line"] = "not-assessed"
+            fields["finish_line_met"] = "unmeasured"
+            fields["video_driver"] = video_driver
         state.update(fields)
         write_partial("collect-telemetry")
 
@@ -2150,7 +2171,7 @@ def deck_command(args: argparse.Namespace) -> int:
         state["result"] = "pass"
         state["step"] = "write-result"
         atomic_write_json(partial_path, state)
-        emit_summary("deck", fields)
+        emit_summary(mode, fields)
         return 0
     except KitError as exc:
         state["result"] = "refused"
@@ -2160,7 +2181,7 @@ def deck_command(args: argparse.Namespace) -> int:
         except OSError:
             pass
         print_refusal(exc)
-        emit_summary("deck", state)
+        emit_summary(mode, state)
         return 2
     finally:
         if _ACTIVE_PROCESS is not None:
@@ -2638,6 +2659,10 @@ def build_parser() -> argparse.ArgumentParser:
     deck.add_argument("--frames", type=int, default=DECK_DEFAULT_FRAMES)
     deck.add_argument("--time-bound", type=int,
                       default=DECK_DEFAULT_TIME_BOUND)
+    deck.add_argument("--control", action="store_true",
+                      help="startup control run; never a finish-line result")
+    deck.add_argument("--video-driver", default=None,
+                      help="video driver for a --control run")
 
     rehearse = sub.add_parser(
         "rehearse", help="parse a canned telemetry log without launching")
