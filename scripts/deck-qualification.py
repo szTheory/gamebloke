@@ -2185,6 +2185,324 @@ def rehearse_command(args: argparse.Namespace) -> int:
     return 0
 
 
+# --- Result validation and verbatim record ----------------------------------
+
+RESULT_BLOCK_LIMIT = 1024 * 1024
+RECORD_LIMIT = 4 * 1024 * 1024
+DECK_RESULT_HEADING = "## Deck result (verbatim)"
+DECK_PARSED_HEADING = "### Parsed result"
+# Keys that would turn the recorded result into a claim. The block has a fixed
+# field set, so an extra key is already refused; these get a stable claim code.
+BANNED_CLAIM_KEYS = frozenset((
+    "threshold", "speed_verdict", "real_time", "real_time_claim",
+    "audio_quality", "audio_quality_claim", "presentation",
+    "presentation_claim", "compatibility", "compatibility_claim"))
+
+
+def read_bytes_bounded(path: Path, limit: int, label: str) -> bytes:
+    lstat_regular(path, label)
+    if path.stat().st_size > limit:
+        refuse(label + "-too-large", "%s exceeds %d bytes" % (label, limit))
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def decode_utf8(data: bytes, label: str) -> str:
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        refuse(label + "-malformed", "%s is not UTF-8 text" % label)
+
+
+def parse_result_int(value: str, label: str, low: int,
+                     high: int = MAX_INTEGER) -> int:
+    if re.fullmatch(r"[0-9]+", value) is None:
+        refuse("result-malformed", "%s is not a decimal integer" % label)
+    number = int(value, 10)
+    if not low <= number <= high:
+        refuse("result-malformed", "%s is outside %d..%d" %
+               (label, low, high))
+    return number
+
+
+def parse_result_nullable_int(value: str, label: str, low: int,
+                              high: int = MAX_INTEGER) -> Optional[int]:
+    if value == "null":
+        return None
+    return parse_result_int(value, label, low, high)
+
+
+def parse_block_fields(text: str) -> Dict[str, str]:
+    """Parse the summary block shape and field order, without semantics."""
+    lines = text.splitlines()
+    if len(lines) < 3:
+        refuse("result-block-malformed",
+               "the block is shorter than its delimiters and mode line")
+    if lines[0] != SUMMARY_HEADER:
+        refuse("result-delimiter-mismatch",
+               "the block does not start with the summary header")
+    if lines[-1] != SUMMARY_FOOTER:
+        refuse("result-delimiter-mismatch",
+               "the block does not end with the summary footer")
+    if lines[1] != "mode: deck":
+        refuse("result-mode-mismatch",
+               "the block does not declare mode: deck")
+    fields: Dict[str, str] = {}
+    order: List[str] = []
+    for line in lines[2:-1]:
+        if ": " not in line:
+            refuse("result-field-malformed",
+                   "a line is not in 'key: value' form")
+        key, value = line.split(": ", 1)
+        if key in BANNED_CLAIM_KEYS:
+            refuse("result-claim-violated",
+                   "%s is a claim the result record forbids" % key)
+        if key in fields:
+            refuse("result-field-duplicate", "%s appears twice" % key)
+        fields[key] = value
+        order.append(key)
+    expected = list(DECK_SUMMARY_FIELDS)
+    if order != expected:
+        missing = [key for key in expected if key not in fields]
+        extra = [key for key in order if key not in expected]
+        if missing:
+            refuse("result-field-missing", "missing field %s" % missing[0])
+        if extra:
+            refuse("result-field-unknown", "unknown field %s" % extra[0])
+        refuse("result-field-order",
+               "fields are not in DECK_SUMMARY_FIELDS order")
+    return fields
+
+
+def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
+    """Apply every field's named-source rule and recompute the rates."""
+    if fields["result"].upper() != "PASS":
+        refuse("result-not-pass",
+               "result is %r, not PASS" % fields["result"])
+    if fields["fixture_id"] != PINNED_FIXTURE_ID:
+        refuse("fixture-binding-invalid",
+               "fixture_id is not %s" % PINNED_FIXTURE_ID)
+    if fields["profile"] != EXPECTED_PROFILE:
+        refuse("profile-binding-mismatch",
+               "profile is not %s" % EXPECTED_PROFILE)
+    if fields["hle_services"] != ",".join(EXPECTED_HLE_SERVICES):
+        refuse("profile-binding-mismatch",
+               "hle_services is not the embedded agb-hle list")
+    if fields["schedule"] != EXPECTED_SCHEDULE:
+        refuse("schedule-mismatch",
+               "schedule is not %s" % EXPECTED_SCHEDULE)
+    if fields["finish_line"] != FINISH_LINE:
+        refuse("finish-line-mismatch",
+               "finish_line is not %s" % FINISH_LINE)
+    if not fields["core_version"].startswith(EXPECTED_CORE_VERSION):
+        refuse("core-version-mismatch",
+               "core_version does not start with %s" % EXPECTED_CORE_VERSION)
+    for key in ("kit_sha256", "core_sha256", "fixture_sha256"):
+        if not is_hex64(fields[key]):
+            refuse("result-malformed",
+                   "%s is not a lowercase SHA-256 digest" % key)
+    frames = parse_result_int(fields["frames"], "frames", DECK_MIN_FRAMES)
+    wall_ns = parse_result_int(fields["wall_ns"], "wall_ns", 1)
+    recorded_fps_milli = parse_result_int(
+        fields["fps_milli"], "fps_milli", 0)
+    fps_milli, guest_fps, realtime_ratio = derive_rates(frames, wall_ns)
+    if recorded_fps_milli != fps_milli:
+        refuse("result-rate-mismatch",
+               "fps_milli disagrees with frames and wall_ns")
+    if fields["guest_fps"] != guest_fps:
+        refuse("result-rate-mismatch",
+               "guest_fps disagrees with frames and wall_ns")
+    if fields["realtime_ratio"] != realtime_ratio:
+        refuse("result-rate-mismatch",
+               "realtime_ratio disagrees with frames and wall_ns")
+    status = fields["audio_status"]
+    if status not in AUDIO_STATUSES:
+        refuse("result-malformed",
+               "audio_status is not available, inactive, or unavailable")
+    underrun = parse_result_nullable_int(
+        fields["audio_underrun_likely"], "audio_underrun_likely", 0)
+    occupancy = parse_result_nullable_int(
+        fields["audio_occupancy_min"], "audio_occupancy_min", 0, 100)
+    if status == "available":
+        if underrun is None or occupancy is None:
+            refuse("audio-status-inconsistent",
+                   "available audio must carry numeric underrun and "
+                   "occupancy")
+    elif underrun is not None or occupancy is not None:
+        refuse("audio-status-inconsistent",
+               "%s audio must carry null underrun and occupancy" % status)
+    decision = finish_line_decision(status, underrun, guest_fps)
+    if fields["finish_line_met"] != decision:
+        refuse("finish-line-mismatch",
+               "finish_line_met is %r, not the recomputed %r" %
+               (fields["finish_line_met"], decision))
+    time_bound = parse_result_int(fields["time_bound_s"], "time_bound_s", 600)
+    for key in ("retroarch_version", "deck_model", "steamos_version"):
+        if not fields[key]:
+            refuse("result-source-missing", "%s is empty" % key)
+    return {
+        "result": "PASS",
+        "kit_sha256": fields["kit_sha256"],
+        "core_sha256": fields["core_sha256"],
+        "core_version": fields["core_version"],
+        "fixture_id": fields["fixture_id"],
+        "fixture_sha256": fields["fixture_sha256"],
+        "profile": fields["profile"],
+        "hle_services": fields["hle_services"],
+        "schedule": fields["schedule"],
+        "frames": frames,
+        "wall_ns": wall_ns,
+        "fps_milli": fps_milli,
+        "guest_fps": guest_fps,
+        "realtime_ratio": realtime_ratio,
+        "audio_status": status,
+        "audio_underrun_likely": underrun,
+        "audio_occupancy_min": occupancy,
+        "finish_line": FINISH_LINE,
+        "finish_line_met": decision,
+        "retroarch_version": fields["retroarch_version"],
+        "deck_model": fields["deck_model"],
+        "steamos_version": fields["steamos_version"],
+        "time_bound_s": time_bound,
+    }
+
+
+def validate_result_block(text: str, package: Path) -> Dict[str, Any]:
+    result = parse_result_values(parse_block_fields(text))
+    kit_sha, core_sha, fixture_sha = package_digests(package)
+    if result["kit_sha256"] != kit_sha:
+        refuse("result-digest-mismatch",
+               "kit_sha256 differs from the packaged script digest")
+    if result["core_sha256"] != core_sha:
+        refuse("result-digest-mismatch",
+               "core_sha256 differs from the packaged core digest")
+    if result["fixture_sha256"] != fixture_sha:
+        refuse("result-digest-mismatch",
+               "fixture_sha256 differs from the packaged fixture digest")
+    if fixture_sha != PINNED_FIXTURE_SHA256:
+        refuse("fixture-digest-mismatch",
+               "the packaged fixture SHA-256 differs from the pinned digest")
+    scan_receipt_paths(result)
+    return result
+
+
+def validate_result_command(args: argparse.Namespace) -> int:
+    block_path = resolve_cli_path(args.block)
+    block_text = decode_utf8(
+        read_bytes_bounded(block_path, RESULT_BLOCK_LIMIT, "block"), "block")
+    package = resolve_cli_path(args.package)
+    result = validate_result_block(block_text, package)
+    print("result: valid finish_line_met=%s guest_fps=%s "
+          "realtime_ratio=%s audio_status=%s" %
+          (result["finish_line_met"], result["guest_fps"],
+           result["realtime_ratio"], result["audio_status"]))
+    return 0
+
+
+def locate_deck_result(text: str) -> Tuple[List[str], int, int]:
+    lines = text.splitlines(keepends=True)
+    heading = None
+    for index, line in enumerate(lines):
+        if line.rstrip("\r\n") == DECK_RESULT_HEADING:
+            heading = index
+            break
+    if heading is None:
+        refuse("record-section-missing",
+               "the record has no %r section" % DECK_RESULT_HEADING)
+    open_index = heading + 1
+    while open_index < len(lines) and not lines[open_index].startswith("```"):
+        open_index += 1
+    if open_index >= len(lines):
+        refuse("record-fence-missing",
+               "the Deck result section has no fenced block")
+    if lines[open_index].rstrip("\r\n") not in ("```text", "```"):
+        refuse("record-fence-malformed",
+               "the Deck result fence is not a text block")
+    close_index = open_index + 1
+    while close_index < len(lines) and \
+            lines[close_index].rstrip("\r\n") != "```":
+        close_index += 1
+    if close_index >= len(lines):
+        refuse("record-fence-unclosed",
+               "the Deck result fence is not closed")
+    return lines, open_index, close_index
+
+
+def extract_deck_result(text: str) -> str:
+    lines, open_index, close_index = locate_deck_result(text)
+    return "".join(lines[open_index + 1:close_index])
+
+
+def render_parsed_result(parsed: Dict[str, Any]) -> List[str]:
+    payload = json.dumps(parsed, indent=2, sort_keys=True, allow_nan=False)
+    return ["### Parsed result\n", "\n", "```json\n", payload + "\n", "```\n"]
+
+
+def strip_parsed_result(lines: List[str], close_index: int) -> List[str]:
+    index = close_index + 1
+    while index < len(lines) and lines[index].strip() == "":
+        index += 1
+    if index >= len(lines) or \
+            lines[index].rstrip("\r\n") != DECK_PARSED_HEADING:
+        return lines
+    fence = index + 1
+    while fence < len(lines) and not lines[fence].startswith("```"):
+        fence += 1
+    if fence >= len(lines):
+        return lines
+    end = fence + 1
+    while end < len(lines) and lines[end].rstrip("\r\n") != "```":
+        end += 1
+    if end < len(lines):
+        end += 1
+    return lines[:index] + lines[end:]
+
+
+def replace_deck_result(text: str, block_text: str,
+                        parsed: Dict[str, Any]) -> str:
+    lines, open_index, close_index = locate_deck_result(text)
+    existing = "".join(lines[open_index + 1:close_index])
+    if existing and existing != block_text:
+        refuse("record-conflict",
+               "the record already holds a different Deck result block")
+    lines = strip_parsed_result(lines, close_index)
+    new_lines = lines[:open_index + 1] + [block_text] + lines[close_index:]
+    close_after = open_index + 2
+    new_lines = (new_lines[:close_after + 1] + ["\n"] +
+                 render_parsed_result(parsed) +
+                 new_lines[close_after + 1:])
+    return "".join(new_lines)
+
+
+def record_result_command(args: argparse.Namespace) -> int:
+    block_path = resolve_cli_path(args.block)
+    record_path = resolve_cli_path(args.record)
+    block_bytes = read_bytes_bounded(block_path, RESULT_BLOCK_LIMIT, "block")
+    block_text = decode_utf8(block_bytes, "block")
+    if not block_text.endswith("\n"):
+        refuse("result-block-malformed",
+               "the block must end with a newline so its fence stays intact")
+    try:
+        parsed: Dict[str, Any] = parse_result_values(
+            parse_block_fields(block_text))
+        parsed["status"] = "accepted"
+    except KitError as exc:
+        parsed = {"status": "refused", "reason": exc.code,
+                  "detail": exc.detail}
+    record_bytes = read_bytes_bounded(record_path, RECORD_LIMIT, "record")
+    record_text = decode_utf8(record_bytes, "record")
+    updated = replace_deck_result(record_text, block_text, parsed)
+    atomic_write_bytes(record_path, updated.encode("utf-8"))
+    written = decode_utf8(
+        read_bytes_bounded(record_path, RECORD_LIMIT, "record"), "record")
+    if extract_deck_result(written) != block_text:
+        refuse("record-write-mismatch",
+               "the written block does not byte-match the input block")
+    print("recorded: %s status=%s" %
+          (record_path.name, parsed.get("status", "unknown")))
+    return 0
+
+
 # --- Parser -----------------------------------------------------------------
 
 
@@ -2230,6 +2548,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="validate one headless headroom receipt")
     validate.add_argument("--receipt", required=True)
 
+    validate_result = sub.add_parser(
+        "validate-result",
+        help="validate one returned Deck summary block against the package")
+    validate_result.add_argument("--block", required=True)
+    validate_result.add_argument("--package", required=True)
+
+    record_result = sub.add_parser(
+        "record-result",
+        help="record one returned Deck summary block verbatim")
+    record_result.add_argument("--block", required=True)
+    record_result.add_argument("--record", required=True)
+
     package = sub.add_parser(
         "package", help="copy the Deck package allowlist and SHA256SUMS")
     package.add_argument("--core", required=True)
@@ -2267,6 +2597,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return headless_command(args)
         if args.command == "validate-headroom":
             return validate_headroom_command(args)
+        if args.command == "validate-result":
+            return validate_result_command(args)
+        if args.command == "record-result":
+            return record_result_command(args)
         if args.command == "build-core":
             return build_core_command(args)
         if args.command == "package":
