@@ -253,9 +253,19 @@ class RetroArchPreflightTests(unittest.TestCase):
             "phase 25 verification report", "relocated installed module",
             "phase 26 checks command preparation", "synthetic profile sentinels",
             "actual application discovery, visible presentation", "permitted host",
-            "blocking-human", "do not launch it or try to work around that policy",
+            "blocking-human", "the preparation helper never launches retroarch",
+            "host policy still denies a retroarch launch", "phase 68 rehearsal",
+            "one scene, one setup, and one build", "recovered from retained evidence",
+            "core information string is not the checkpoint identity",
+            "random per-build nonce", "refuse each other's states",
+            "exact same core build",
         ):
             self.assertIn(evidence, normalized_guide)
+        for stale in (
+            "do not launch it or try to work around that policy",
+            "start the exact same core build with the exact same cartridge and profile",
+        ):
+            self.assertNotIn(stale, normalized_guide)
 
         documented_options = ("--prefix", "--diagnostic", "--task-root", "--retroarch")
         for option in documented_options:
