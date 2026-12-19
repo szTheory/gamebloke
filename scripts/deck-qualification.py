@@ -44,6 +44,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -1463,7 +1464,9 @@ def resolve_platform_image(docker: str, image: str) -> str:
 
 
 def build_core_command(args: argparse.Namespace) -> int:
-    out = Path(args.out)
+    # linux-lane.sh requires an absolute output directory, and the plan's
+    # command passes a repository-relative one.
+    out = Path(args.out).resolve()
     check_private(out, "out")
     if out.exists():
         refuse("output-not-empty", "the output directory must not exist")
@@ -1497,17 +1500,31 @@ def build_core_command(args: argparse.Namespace) -> int:
                "linux/amd64 emulation did not report x86_64")
     lane = ROOT / "scripts" / "linux-lane.sh"
     lstat_regular(lane, "linux-lane")
+    # The lane refuses an output directory inside the repository, so build in
+    # a task-owned temporary directory and copy the module into the caller's
+    # requested output afterwards.
+    staging = Path(tempfile.mkdtemp(prefix="gamebloke-phase72-core-"))
     try:
-        completed = subprocess.run(
-            ["sh", str(lane), "retain-module", str(out), "gcc"],
-            capture_output=True, text=True, timeout=3600.0, check=False)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        refuse("build-core-failed", "%s" % exc.__class__.__name__)
-    if completed.returncode != 0:
-        tail = (completed.stderr or completed.stdout or "").strip().splitlines()
-        for line in tail[-10:]:
-            print(line, file=sys.stderr, flush=True)
-        refuse("build-core-failed", tail[-1] if tail else "lane failed")
+        try:
+            completed = subprocess.run(
+                ["sh", str(lane), "retain-module", str(staging), "gcc"],
+                capture_output=True, text=True, timeout=3600.0, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            refuse("build-core-failed", "%s" % exc.__class__.__name__)
+        if completed.returncode != 0:
+            tail = (completed.stderr or completed.stdout or "").strip() \
+                .splitlines()
+            for line in tail[-10:]:
+                print(line, file=sys.stderr, flush=True)
+            refuse("build-core-failed", tail[-1] if tail else "lane failed")
+        staged_module = staging / "gamebloke_libretro.so"
+        lstat_regular(staged_module, "module")
+        try:
+            shutil.copyfile(staged_module, out / "gamebloke_libretro.so")
+        except OSError as exc:
+            refuse("output-unwritable", exc.__class__.__name__)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     module = out / "gamebloke_libretro.so"
     lstat_regular(module, "module")
     try:
