@@ -121,7 +121,9 @@ DECK_SUMMARY_FIELDS = (
     "time_bound_s",
 )
 
-CONTROL_SUMMARY_FIELDS = DECK_SUMMARY_FIELDS + ("video_driver",)
+CONTROL_SUMMARY_FIELDS = DECK_SUMMARY_FIELDS + ("video_driver",
+                                                 "input_driver", "audio_driver",
+                                                 "session_source")
 
 FINISH_LINE = "59.73-fps-no-underrun"
 FINISH_LINE_FPS = 59.73
@@ -1853,7 +1855,9 @@ def require_binding_constants() -> None:
             refuse("binding-constant-empty", "%s is empty" % name)
 
 
-def write_retroarch_config(work: Path, video_driver: Optional[str] = None) -> Path:
+def write_retroarch_config(work: Path, video_driver: Optional[str] = None,
+                           input_driver: Optional[str] = None,
+                           audio_driver: Optional[str] = None) -> Path:
     directories = {
         "savefile_directory": work / "saves",
         "savestate_directory": work / "states",
@@ -1881,6 +1885,10 @@ def write_retroarch_config(work: Path, video_driver: Optional[str] = None) -> Pa
     ]
     if video_driver is not None:
         lines.append('video_driver = "%s"' % video_driver)
+    if input_driver is not None:
+        lines.append('input_driver = "%s"' % input_driver)
+    if audio_driver is not None:
+        lines.append('audio_driver = "%s"' % audio_driver)
     for key in sorted(directories):
         lines.append('%s = "%s"' % (key, directories[key]))
     config = work / "retroarch.cfg"
@@ -1983,6 +1991,62 @@ def wait_for_window(log_path: Path, frames: int, deadline: float) -> None:
         time.sleep(0.05)
 
 
+def synthesize_session(log_path: Path) -> str:
+    """Build a session line from window telemetry when the core never unloads.
+
+    Control runs only. An offscreen frontend may never process QUIT, so the
+    core never writes its own session line. The window lines carry the same
+    primitives, and summing them keeps the observation honest; the control
+    block records `session_source: windows`.
+    """
+    frames = wall_ns = offered = accepted = shortfall = dropped = 0
+    last_tokens: Optional[Dict[str, str]] = None
+    try:
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    for line in find_telemetry_lines(text):
+        try:
+            parsed = parse_telemetry_line(line)
+        except KitError:
+            continue
+        if parsed["kind"] != "window":
+            continue
+        tokens = {}
+        for token in line[len(TELEMETRY_PREFIX):].split():
+            key, value = token.split("=", 1)
+            tokens[key] = value
+        last_tokens = tokens
+        frames += parsed["frames"]
+        wall_ns += parsed["wall_ns"]
+        offered += int(tokens["audio_offered"])
+        accepted += int(tokens["audio_accepted"])
+        shortfall += int(tokens["audio_shortfall"])
+        dropped += int(tokens["audio_dropped"])
+    if last_tokens is None or frames < 1 or wall_ns < 1:
+        refuse("session-line-missing",
+               "no session line and no window telemetry to summarize")
+    fps_milli = frames * 1000000 // max(1, wall_ns // 1000000)
+    values = {
+        "schema": "1",
+        "kind": "session",
+        "session_frames": str(frames),
+        "session_wall_ns": str(wall_ns),
+        "run_mean_ns": last_tokens["run_mean_ns"],
+        "fps_milli": str(fps_milli),
+        "audio_sink": last_tokens["audio_sink"],
+        "audio_offered": str(offered),
+        "audio_accepted": str(accepted),
+        "audio_shortfall": str(shortfall),
+        "audio_dropped": str(dropped),
+        "audio_status": last_tokens["audio_status"],
+        "audio_underrun_likely": last_tokens["audio_underrun_likely"],
+        "audio_occupancy_min": last_tokens["audio_occupancy_min"],
+    }
+    return TELEMETRY_PREFIX + " " + " ".join(
+        "%s=%s" % (key, values[key]) for key in SESSION_KEYS)
+
+
 def wait_for_session(log_path: Path, deadline: float) -> str:
     while time.monotonic() < deadline:
         try:
@@ -2006,6 +2070,14 @@ def deck_command(args: argparse.Namespace) -> int:
     ensure_work_dir(work)
     control = bool(getattr(args, "control", False))
     video_driver = getattr(args, "video_driver", None)
+    input_driver = getattr(args, "input_driver", None)
+    audio_driver = getattr(args, "audio_driver", None)
+    if control:
+        # The offscreen control selects its drivers explicitly: the default
+        # input driver can fail to initialize without a session, and a missing
+        # audio driver exits the process.
+        input_driver = input_driver or "udev"
+        audio_driver = audio_driver or "null"
     mode = "deck-control" if control else "deck"
     state: Dict[str, Any] = {
         "schema": "gamebloke.deck-kit/1",
@@ -2016,6 +2088,8 @@ def deck_command(args: argparse.Namespace) -> int:
     }
     if control:
         state["video_driver"] = video_driver
+        state["input_driver"] = input_driver
+        state["audio_driver"] = audio_driver
     partial_path = work / "deck.json"
     total = 10
 
@@ -2054,6 +2128,12 @@ def deck_command(args: argparse.Namespace) -> int:
         if video_driver and not control:
             refuse("control-flag-required",
                    "--video-driver is only valid with --control")
+        if input_driver and not control:
+            refuse("control-flag-required",
+                   "--input-driver is only valid with --control")
+        if audio_driver and not control:
+            refuse("control-flag-required",
+                   "--audio-driver is only valid with --control")
         require_binding_constants()
 
         progress(1, total, "validate kit")
@@ -2112,7 +2192,8 @@ def deck_command(args: argparse.Namespace) -> int:
         progress(5, total, "write config")
         if not is_loopback_available():
             refuse("loopback-unavailable", "no loopback interface is present")
-        config = write_retroarch_config(work, video_driver)
+        config = write_retroarch_config(work, video_driver, input_driver,
+                                        audio_driver)
         log_path = work / "retroarch.log"
         write_partial("write-config")
 
@@ -2127,8 +2208,9 @@ def deck_command(args: argparse.Namespace) -> int:
         try:
             with open(startup_log, "ab") as output:
                 _ACTIVE_PROCESS = subprocess.Popen(
-                    [str(retroarch), "--config", str(config), "-L",
-                     str(core), str(fixture)],
+                    [str(retroarch), "--config", str(config),
+                     "--log-file=" + str(log_path), "-L", str(core),
+                     str(fixture)],
                     stdout=output, stderr=subprocess.STDOUT)
         except OSError as exc:
             refuse("retroarch-launch-failed", exc.__class__.__name__)
@@ -2158,7 +2240,19 @@ def deck_command(args: argparse.Namespace) -> int:
                 pass
         session_deadline = time.monotonic() + min(10.0,
                                                   max(1.0, args.time_bound))
-        text = wait_for_session(log_path, session_deadline)
+        session_source = "core"
+        try:
+            text = wait_for_session(log_path, session_deadline)
+        except KitError as exc:
+            if not (control and exc.code == "session-line-missing"):
+                raise
+            try:
+                log_text = log_path.read_text(encoding="utf-8",
+                                              errors="replace")
+            except OSError:
+                log_text = ""
+            text = log_text + "\n" + synthesize_session(log_path) + "\n"
+            session_source = "windows"
         session = single_session_line(text)
         core_version = log_core_version(text)
         retroarch_version = log_retroarch_version(text)
@@ -2170,6 +2264,9 @@ def deck_command(args: argparse.Namespace) -> int:
             fields["finish_line"] = "not-assessed"
             fields["finish_line_met"] = "unmeasured"
             fields["video_driver"] = video_driver
+            fields["input_driver"] = input_driver
+            fields["audio_driver"] = audio_driver
+            fields["session_source"] = session_source
         state.update(fields)
         write_partial("collect-telemetry")
 
@@ -2669,6 +2766,10 @@ def build_parser() -> argparse.ArgumentParser:
                       help="startup control run; never a finish-line result")
     deck.add_argument("--video-driver", default=None,
                       help="video driver for a --control run")
+    deck.add_argument("--input-driver", default=None,
+                      help="input driver for a --control run (default udev)")
+    deck.add_argument("--audio-driver", default=None,
+                      help="audio driver for a --control run (default null)")
 
     rehearse = sub.add_parser(
         "rehearse", help="parse a canned telemetry log without launching")

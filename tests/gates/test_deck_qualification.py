@@ -755,6 +755,8 @@ class StubLaunchTest(unittest.TestCase):
         self.assertIn("finish_line: not-assessed", out)
         self.assertIn("finish_line_met: unmeasured", out)
         self.assertIn("video_driver: null", out)
+        self.assertIn("input_driver: udev", out)
+        self.assertIn("audio_driver: null", out)
         lines = out.splitlines()
         start = lines.index(gate.SUMMARY_HEADER)
         end = lines.index(gate.SUMMARY_FOOTER)
@@ -766,6 +768,50 @@ class StubLaunchTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("result-mode-mismatch", verr)
 
+    def test_control_synthesizes_session_from_windows(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        window = telemetry_line("window", frames=600,
+                                wall_ns=10_000_000_000)
+        stub = self.tmp / "retroarch-stub-windows"
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import socket, sys, time\n"
+            "config = sys.argv[sys.argv.index('--config') + 1]\n"
+            "values = {}\n"
+            "for line in open(config):\n"
+            "    if '=' in line:\n"
+            "        key, value = line.split('=', 1)\n"
+            "        values[key.strip()] = value.strip().strip('\"')\n"
+            "with open(values['log_path'], 'a') as log:\n"
+            "    log.write('[Core] Version: \"0.3.0+test\"\\n')\n"
+            "    log.write('[INFO] Version: 1.19.0\\n')\n"
+            "    log.write(%r + '\\n')\n"
+            "    log.flush()\n"
+            "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+            "udp.bind(('127.0.0.1', 55355))\n"
+            "udp.settimeout(0.2)\n"
+            "end = time.time() + 8.0\n"
+            "while time.time() < end:\n"
+            "    try:\n"
+            "        data, addr = udp.recvfrom(1024)\n"
+            "    except socket.timeout:\n"
+            "        continue\n"
+            "    if data.startswith(b'VERSION'):\n"
+            "        udp.sendto(b'1.19.0\\n', addr)\n" % window)
+        stub.chmod(0o755)
+        work = self.tmp / "work-windows"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--retroarch", str(stub), "--frames", "600",
+                "--time-bound", "5", "--control", "--video-driver", "null"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 0, err)
+        self.assertIn("mode: deck-control", out)
+        self.assertIn("session_source: windows", out)
+        self.assertIn("finish_line_met: unmeasured", out)
+
     def test_video_driver_requires_control(self) -> None:
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
         work = self.tmp / "work-driver"
@@ -773,6 +819,19 @@ class StubLaunchTest(unittest.TestCase):
                 core_sha, "--fixture", str(fixture), "--work", str(work),
                 "--frames", "600", "--time-bound", "5",
                 "--video-driver", "null"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, _err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: control-flag-required", out)
+
+    def test_input_driver_requires_control(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        work = self.tmp / "work-input-driver"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--frames", "600", "--time-bound", "5",
+                "--input-driver", "udev"]
         with Patched(KIT_PATH=package / "deck-qualification.py",
                      PINNED_FIXTURE_SHA256=fixture_sha):
             code, out, _err = run_gate(argv, cwd=package)
