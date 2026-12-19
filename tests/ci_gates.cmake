@@ -523,6 +523,15 @@ if(GBL_LANE STREQUAL "ci")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase70.proof.unit PROPERTIES TIMEOUT 60)
 
+  # Phase 71 instruction ceiling: hermetic derivation, boundary, seeded-control,
+  # malformed-input, path-guard, and report-only wall-time controls.
+  gbl_add_test(
+    NAME gates.phase71.instructions.unit
+    LABELS gate unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase71_instructions
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.phase71.instructions.unit PROPERTIES TIMEOUT 60)
+
   # Phase 44 trace record and options unit tests: hermetic, no private evidence, no Docker, no speed check.
   gbl_add_test(
     NAME gates.phase44.trace.unit
