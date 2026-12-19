@@ -3,6 +3,8 @@ name: Release
 # Builds the Linux x86_64 Libretro core and publishes a GitHub prerelease.
 # Triggered by a v* tag push, or manually with a tag input. The ubuntu-26.04
 # runner is x86_64; the local macOS Docker lane is arm64 and is not used here.
+# A release only publishes a tree that passed the full CI and ASan presets on
+# the exact tag: the gate job runs both before the packaging job may start.
 
 on:
   push:
@@ -24,7 +26,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Re-run the complete local gate on the exact release tree. The two checks in
+  # linux-x86_64 are too narrow to qualify a published artifact on their own.
+  gate:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          persist-credentials: false
+      - run: dpkg -s clang-21 libclang-rt-21-dev >/dev/null 2>&1 || { sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y clang-21 libclang-rt-21-dev; }
+      - env:
+          GBL_EXPECT_C_ID: GNU
+        run: cmake --workflow --preset ci
+      - env:
+          GBL_EXPECT_C_ID: Clang
+        run: cmake --workflow --preset asan
+
   linux-x86_64:
+    needs: gate
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
