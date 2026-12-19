@@ -1021,8 +1021,19 @@ HALT-loop spec carries `cycles=505612798`, two cycles before the 1800-frame
 boundary, so the true HALT wait leaves the final frame complete and the receipt
 records an observable `frame_epoch`. The gate requires identical guest work
 across every sample, enforces the ABBA order and the pinned fixture digests, and
-writes the validated `gamebloke.phase70-speed/2` receipt `70-SPEED.json`. The
+writes the validated `gamebloke.phase70-speed/3` receipt `70-SPEED.json`. The
 record is `70-SPEED.md`.
+
+Both Phase 70 receipts are schema `/3`. Each records `binding.before_build` and
+`binding.after_build` (build type, compiler id and version, C flags, release
+flags), a per-fixture `profile_binding` (profile path, the profile file's id and
+version, its contract version when the file declares one, and the BIOS
+provider), and a per-fixture `fast_path` (`cpu_path` and the profile's HLE
+services). A receipt missing any of those bindings, a `/2` receipt, or a receipt
+whose build, profile, or fast-path values differ from the documented build or
+profile is refused. Both `compare` subcommands require `--before-build-dir` and
+`--after-build-dir` so the build identity is read from each build tree's
+`CMakeCache.txt`.
 
 Wall time is reported and never gates. The receipt carries no threshold and no
 speed verdict, and it makes no real-time, audio-quality, presentation, or
