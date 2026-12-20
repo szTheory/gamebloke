@@ -1111,6 +1111,71 @@ identity. `tests/gates/test_phase71_wording.py` refuses every removed sentence
 and requires every corrected one. The next release carries the corrections; no
 release was cut in this phase.
 
+## Deck qualification kit and Deck result (Phase 72)
+
+Phase 72 checks the v19.0 finish line on the Steam Deck. The kit is one
+standard-library-only script, `scripts/deck-qualification.py`, plus the tracked
+record `72-DECK.md`. The deck path imports no repository module and reads no
+profile file; the embedded agb-hle binding is asserted against
+`profiles/agb-hle.json` by the repository suite.
+
+### Kit (DECK-01)
+
+`self-check` validates the runner, the pinned fixture digest
+`b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48`, the
+profile binding, the build flags, and the pinned Phase 70 20-frame video/PCM
+outputs before printing `result: PASS`. `build-core` builds the module through
+the pinned `linux/amd64` lane; `package` produces the six-entry allowlist
+(script, x86-64 core, `.gba` fixture, two renamed notices, `SHA256SUMS`).
+`deck` launches the package from its own directory, requires a loopback command
+interface before sending input, sends Start/A/Right over Remote RetroPad, and
+prints one summary block. `validate-result` parses that block in the fixed field
+order, recomputes `fps_milli`, `guest_fps`, and `realtime_ratio` from `frames`
+and `wall_ns`, binds the kit, core, and fixture digests to `SHA256SUMS` and the
+pinned fixture digest, enforces the audio-status rules, and applies the total
+finish-line decision. `record-result` writes the returned block between the
+record's fences without changing a byte. The hermetic suite
+(`tests/gates/test_deck_qualification.py`) covers the pass and refusal paths,
+the package allowlist, the package-alone stub launch, every rehearsal
+finish-line and audio-status case, the result validator, and the verbatim
+writer.
+
+### Deck session (DECK-02)
+
+One Deck desktop session was run by Deck QA on 2026-12-19 and returned one
+summary block, recorded verbatim in `72-DECK.md`. SteamOS 6.11 (Jupiter),
+RetroArch Flatpak 1.22.2, the packaged core version
+`0.3.0+gc3e419b5c42e.sae58d2ec32d1`, 608 frames in 21.47 s:
+
+- `guest_fps` 28.316, `realtime_ratio` 0.474
+- `audio_status` available, `audio_underrun_likely` 260,
+  `audio_occupancy_min` 0
+- `finish_line_met` **no** against the owner-approved 59.73 guest FPS with no
+  reported underrun
+
+No retry was run. This is the recorded shortfall, not an open handoff.
+
+### Headless headroom (DECK-03, deferred)
+
+The `headless` and `validate-headroom` paths are implemented and covered: the
+replay runs three fresh processes against the pinned fixture with the canonical
+cycle-based input script, requires every run to agree on the guest-work
+counters, recomputes the statistics from the samples, and keeps `threshold` and
+`speed_verdict` null. The real three-run measurement was **not run**: the
+development Mac was not otherwise-idle (load average about 13.6 from
+other-session CPU processes), so guest FPS under that load would be false
+evidence. DECK-03 is deferred with the load condition and the exact resume
+command in `72-HEADROOM-DEFERRED.md`; no headless receipt or record exists and
+none is claimed.
+
+### Claim ceiling (Phase 72)
+
+The results describe one scripted session, one fixture, one build, and one
+Deck. The input is scripted, not a physical button press. They make no claim
+about commercial titles, x86_64 behavior independent of the Deck, subjective
+playability, or any speed threshold; the Deck and arm64 numbers are never
+pooled.
+
 ## Libretro session report
 
 Subject: the built `gamebloke_libretro` module, driven by the headless consumer
