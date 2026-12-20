@@ -1313,6 +1313,10 @@ def headless_command(args: argparse.Namespace) -> int:
                    (HEADLESS_MIN_RUNS, HEADLESS_MAX_RUNS))
         if args.frames < 1:
             refuse("frames-invalid", "frames must be positive")
+        if args.frames != HEADLESS_DEFAULT_FRAMES:
+            refuse("frames-invalid",
+                   "frames must be %d for the pinned receipt" %
+                   HEADLESS_DEFAULT_FRAMES)
         if args.time_bound < 1:
             refuse("time-bound-invalid", "the time bound must be positive")
 

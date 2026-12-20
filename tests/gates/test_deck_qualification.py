@@ -1329,6 +1329,15 @@ class HeadlessTest(unittest.TestCase):
         self.assertFalse((self.tmp / "launched").exists())
         self.assertFalse(inputs["output"].exists())
 
+    def test_non_default_frames_refused_before_launch(self) -> None:
+        inputs = self._inputs(marker=self.tmp / "launched")
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, _err = self._run(inputs, runs=1, frames=300)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: frames-invalid", out)
+        self.assertFalse((self.tmp / "launched").exists())
+        self.assertFalse(inputs["output"].exists())
+
     def test_profile_load_failure_refuses_before_launch(self) -> None:
         inputs = self._inputs(marker=self.tmp / "launched")
         bad = write_profile(self.tmp, id="")
