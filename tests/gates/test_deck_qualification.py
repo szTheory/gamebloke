@@ -441,6 +441,17 @@ class SelfCheckTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("reason: build-missing", out)
 
+    def test_time_bound_bounds_the_runner(self) -> None:
+        inputs = self._inputs(sleep=3.0)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = run_gate(self_check_argv(
+                self.tmp, inputs["runner"], inputs["build"],
+                inputs["fixture"], inputs["profile"], inputs["work"],
+                time_bound=1))
+        self.assertEqual(code, 2)
+        self.assertIn("reason: expected-output-timeout", out)
+        self.assertIn("expected-output-timeout", err)
+
     def test_interrupted_prints_incomplete(self) -> None:
         inputs = self._inputs(sleep=3.0)
         with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):

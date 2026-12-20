@@ -234,7 +234,6 @@ RETRO_PAD_ORDER = (
     ("right", 7),
 )
 
-PROCESS_TIMEOUT = 300.0
 RESULT_LIMIT = 4 * 1024 * 1024
 LOG_LIMIT = 16 * 1024 * 1024
 MAX_INTEGER = 10 ** 15
@@ -1121,7 +1120,8 @@ def validate_headroom_receipt(receipt: Any) -> Dict[str, Any]:
 
 
 def run_expected_output(runner: Path, fixture: Path, work: Path,
-                        fixture_sha256: str) -> Dict[str, Any]:
+                        fixture_sha256: str,
+                        timeout: float) -> Dict[str, Any]:
     """Run the 20-frame expected-output check and return the validated sample."""
     spec = parse_fixture_spec(
         "id=%s,path=%s,frames=%d,audio-cycles=%d" %
@@ -1147,12 +1147,12 @@ def run_expected_output(runner: Path, fixture: Path, work: Path,
         _ACTIVE_PROCESS = subprocess.Popen(
             argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         completed = _ACTIVE_PROCESS
-        stdout, _stderr = _ACTIVE_PROCESS.communicate(timeout=PROCESS_TIMEOUT)
+        stdout, _stderr = _ACTIVE_PROCESS.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         if _ACTIVE_PROCESS is not None:
             _ACTIVE_PROCESS.kill()
         refuse("expected-output-timeout",
-               "the runner exceeded %.0fs" % PROCESS_TIMEOUT)
+               "the runner exceeded %.0fs" % timeout)
     except OSError as exc:
         refuse("expected-output-launch-failed", exc.__class__.__name__)
     finally:
@@ -1188,6 +1188,7 @@ def self_check_command(args: argparse.Namespace) -> int:
     }
     partial_path = work / "self-check.json"
     total = 6
+    deadline = time.monotonic() + max(1, args.time_bound)
 
     def write_partial(step: str) -> None:
         state["step"] = step
@@ -1256,7 +1257,13 @@ def self_check_command(args: argparse.Namespace) -> int:
         write_partial("read-build")
 
         progress(5, total, "run expected-output check")
-        sample = run_expected_output(runner, fixture, work, fixture_sha256)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            refuse("time-bound-exceeded",
+                   "the self-check reached its %ds bound before the runner" %
+                   args.time_bound)
+        sample = run_expected_output(runner, fixture, work, fixture_sha256,
+                                     remaining)
         matched = (sample["video_sha256"] == EXPECTED_VIDEO_SHA256 and
                    sample["pcm_sha256"] == EXPECTED_PCM_SHA256)
         if not matched:
