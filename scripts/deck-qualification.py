@@ -3323,7 +3323,7 @@ def rehearse_command(args: argparse.Namespace) -> int:
     fields = session_fields(
         session, None, kit_sha, core_sha, core_version, fixture_sha,
         retroarch_version, "unknown", "unknown", args.time_bound,
-        "rehearsal", "log", "unknown", "unknown")
+        "rehearsal", "log", "unknown", "unknown", result="rehearsal")
     if args.block is not None:
         block_path = Path(args.block)
         check_private(block_path, "block")

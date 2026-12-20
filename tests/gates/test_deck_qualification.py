@@ -1956,7 +1956,7 @@ class RehearseTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(out.count(gate.SUMMARY_HEADER), 1)
         values = self._block_values(out)
-        self.assertEqual(values["result"], "PASS")
+        self.assertEqual(values["result"], "REHEARSAL")
         self.assertEqual(values["session_source"], "log")
         self.assertEqual(values["guest_fps"], "60.000")
         self.assertEqual(values["realtime_ratio"], "1.005")
