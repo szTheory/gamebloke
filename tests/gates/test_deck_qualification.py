@@ -2855,6 +2855,11 @@ class DeckResultTest(unittest.TestCase):
                               "pacing_options_sha256", "0" * 64)
         self._assert_refused(block, "pacing-options-mismatch")
 
+    def test_non_core_session_source_refused(self) -> None:
+        block = replace_field(result_block(self.package), "session_source",
+                              "windows")
+        self._assert_refused(block, "result-session-source")
+
     def test_malformed_nonce_refused(self) -> None:
         block = replace_field(result_block(self.package), "run_nonce", "xyz")
         self._assert_refused(block, "result-malformed")
