@@ -948,6 +948,10 @@ def need(parent: Any, key: str, kind: Any, where: str) -> Any:
     if kind == "number":
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             refuse("receipt-malformed", "key %s has the wrong type" % name)
+        if isinstance(value, int) and abs(value) > MAX_INTEGER:
+            refuse("receipt-malformed", "key %s is out of range" % name)
+        if isinstance(value, float) and not math.isfinite(value):
+            refuse("receipt-malformed", "key %s is not finite" % name)
     elif kind == "hex":
         if not is_hex64(value):
             refuse("receipt-malformed",
@@ -961,6 +965,8 @@ def need(parent: Any, key: str, kind: Any, where: str) -> Any:
     elif kind is int:
         if isinstance(value, bool) or not isinstance(value, int):
             refuse("receipt-malformed", "key %s has the wrong type" % name)
+        if abs(value) > MAX_INTEGER:
+            refuse("receipt-malformed", "key %s is out of range" % name)
     elif not isinstance(value, kind):
         refuse("receipt-malformed", "key %s has the wrong type" % name)
     return value

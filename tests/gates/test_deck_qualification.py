@@ -1692,6 +1692,15 @@ class HeadroomValidateTest(unittest.TestCase):
             self.assertEqual(err.count("refused"), 1, key)
             self.assertIn("run-malformed", err, key)
 
+    def test_huge_integer_refused_without_traceback(self) -> None:
+        receipt = self._mutated()
+        receipt["runs"][0]["cycles"] = 10 ** 400
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("receipt-malformed", err)
+        self.assertNotIn("Traceback", err)
+
     def test_run_disagreement_refused(self) -> None:
         receipt = self._mutated()
         receipt["runs"][1]["semantic_state"] = "different"
