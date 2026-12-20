@@ -443,15 +443,21 @@ class SelfCheckTest(unittest.TestCase):
         self.assertIn("reason: build-missing", out)
 
     def test_time_bound_bounds_the_runner(self) -> None:
-        inputs = self._inputs(sleep=3.0)
+        # The self-check deadline starts at entry, so setup (digests and two
+        # compiler invocations) can consume part of a short bound on a loaded
+        # host. Either bounded-time refusal is correct; the stub must never
+        # run to completion.
+        inputs = self._inputs(sleep=10.0)
         with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
             code, out, err = run_gate(self_check_argv(
                 self.tmp, inputs["runner"], inputs["build"],
                 inputs["fixture"], inputs["profile"], inputs["work"],
-                time_bound=1))
+                time_bound=3))
         self.assertEqual(code, 2)
-        self.assertIn("reason: expected-output-timeout", out)
-        self.assertIn("expected-output-timeout", err)
+        reasons = ("expected-output-timeout", "time-bound-exceeded")
+        self.assertTrue(any("reason: %s" % reason in out for reason in reasons),
+                        out)
+        self.assertTrue(any(reason in err for reason in reasons), err)
 
     def test_interrupted_prints_incomplete(self) -> None:
         inputs = self._inputs(sleep=3.0)
