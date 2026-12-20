@@ -213,7 +213,8 @@ HEADROOM_SCHEDULE_KEYS = frozenset(("label", "events", "digest"))
 HEADROOM_INPUT_SCRIPT_KEYS = frozenset(("sha256", "lines"))
 HEADROOM_RUN_KEYS = frozenset((
     "elapsed_ns", "cycles", "instructions", "frame_epoch", "semantic_state",
-    "termination", "guest_fps", "realtime_ratio"))
+    "termination", "guest_fps", "realtime_ratio",
+    "reported_bios_provider", "reported_contract_version"))
 HEADROOM_STATS_KEYS = frozenset(("guest_fps", "realtime_ratio"))
 HEADROOM_STAT_KEYS = frozenset(("min", "median", "max", "spread"))
 HEADROOM_HEADROOM_KEYS = frozenset((
@@ -706,13 +707,27 @@ def headroom_host() -> Dict[str, str]:
     }
 
 
+def check_reported_headless_binding(sample: Dict[str, Any],
+                                    expected: Dict[str, Any],
+                                    label: str) -> None:
+    """Refuse a run whose observed profile binding is not the bound one."""
+    if sample["reported_bios_provider"] != expected["bios_provider"]:
+        refuse("profile-binding-mismatch",
+               "%s: the runner reported a different bios_provider" % label)
+    contract = expected.get("contract_version", expected["profile_version"])
+    if sample["reported_contract_version"] != contract:
+        refuse("profile-binding-mismatch",
+               "%s: the runner reported a different contract version" % label)
+
+
 def run_headless_replay(runner: Path, fixture: Path, frames: int,
                         script: Path, label: str, fixture_sha256: str,
-                        time_bound: int) -> Dict[str, Any]:
+                        time_bound: int, profile: Path,
+                        expected_binding: Dict[str, Any]) -> Dict[str, Any]:
     """Run one fresh-process bounded replay and return its measured sample."""
     global _ACTIVE_PROCESS
     argv = [str(runner), "--rom", str(fixture), "--frames", str(frames),
-            "--input-script", str(script)]
+            "--input-script", str(script), "--profile", str(profile)]
     began = time.monotonic_ns()
     completed: Optional[subprocess.Popen] = None
     try:
@@ -747,6 +762,7 @@ def run_headless_replay(runner: Path, fixture: Path, frames: int,
         refuse("headless-malformed",
                "%s: output is not one JSON object" % label)
     sample = headless_extract_sample(document, label, fixture_sha256)
+    check_reported_headless_binding(sample, expected_binding, label)
     frame = document.get("phase10", {})
     if not isinstance(frame, dict):
         frame = {}
@@ -773,6 +789,8 @@ def run_headless_replay(runner: Path, fixture: Path, frames: int,
         "guest_fps": cycles / FRAME_CYCLES / (elapsed_ns / 1e9),
         "realtime_ratio": (
             cycles / REALTIME_CYCLES_PER_SECOND / (elapsed_ns / 1e9)),
+        "reported_bios_provider": sample["reported_bios_provider"],
+        "reported_contract_version": sample["reported_contract_version"],
     }
 
 
@@ -1002,6 +1020,12 @@ def validate_headroom_receipt(receipt: Any) -> Dict[str, Any]:
             refuse("run-malformed", "%stermination is not timeout" % where)
         guest_fps = need(run, "guest_fps", "number", where)
         ratio = need(run, "realtime_ratio", "number", where)
+        reported_provider = need(run, "reported_bios_provider", str, where)
+        reported_contract = need(run, "reported_contract_version", int, where)
+        check_reported_headless_binding(
+            {"reported_bios_provider": reported_provider,
+             "reported_contract_version": reported_contract},
+            expected_binding, where)
         expected_fps = cycles / FRAME_CYCLES / (elapsed / 1e9)
         expected_ratio = cycles / REALTIME_CYCLES_PER_SECOND / (elapsed / 1e9)
         if guest_fps != expected_fps or ratio != expected_ratio:
@@ -1352,7 +1376,8 @@ def headless_command(args: argparse.Namespace) -> int:
         for index in range(args.runs):
             runs.append(run_headless_replay(
                 runner, fixture, args.frames, script_path,
-                "run-%d" % (index + 1), fixture_sha256, args.time_bound))
+                "run-%d" % (index + 1), fixture_sha256, args.time_bound,
+                profile, binding))
         stats, headroom = headroom_statistics(runs)
         state["runs"] = len(runs)
         state["guest_fps_min"] = "%.3f" % stats["guest_fps"]["min"]

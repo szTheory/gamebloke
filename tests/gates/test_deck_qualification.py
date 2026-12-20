@@ -1183,6 +1183,8 @@ def write_headless_runner(directory: Path, fixture_sha: str,
                           marker: Optional[Path] = None,
                           status: str = "TIMEOUT",
                           reason: str = "cycle-budget",
+                          bios_provider: str = "none",
+                          profile_version: int = 16,
                           payload: Optional[str] = None) -> Path:
     marker_code = ""
     if marker is not None:
@@ -1194,12 +1196,12 @@ def write_headless_runner(directory: Path, fixture_sha: str,
         "termination": termination,
         "fixture": {"ran": True, "rom_sha256": fixture_sha},
         "phase10": {"frame": {"state": "valid", "epoch": str(frame_epoch)},
-                    "profile_version": 16},
+                    "profile_version": profile_version},
         "semantic": {"state": semantic_state, "case_id": "0"},
         "time": {"cycles": str(cycles), "instructions": str(instructions),
                  "bus_cycles": "1", "internal_cycles": "1",
                  "wait_cycles": "1"},
-        "claim": {"bios_provider": "none",
+        "claim": {"bios_provider": bios_provider,
                   "input_timeline": {"kind": "script",
                                      "sha256": CANONICAL_SCRIPT_SHA}},
     }
@@ -1337,6 +1339,15 @@ class HeadlessTest(unittest.TestCase):
         self.assertFalse((self.tmp / "launched").exists())
         self.assertFalse(inputs["output"].exists())
 
+    def test_reported_profile_mismatch_refused(self) -> None:
+        inputs = self._inputs(bios_provider="hle:cpuset,halt")
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("result: REFUSED", out)
+        self.assertIn("profile-binding-mismatch", err)
+        self.assertFalse(inputs["output"].exists())
+
     def test_claim_ceiling_keys(self) -> None:
         inputs = self._inputs()
         with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
@@ -1426,6 +1437,14 @@ class HeadroomValidateTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(err.count("refused"), 1)
         self.assertIn("input-script-mismatch", err)
+
+    def test_changed_reported_binding_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["runs"][0]["reported_bios_provider"] = "hle:cpuset"
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("profile-binding-mismatch", err)
 
     def test_run_disagreement_refused(self) -> None:
         receipt = self._mutated()
