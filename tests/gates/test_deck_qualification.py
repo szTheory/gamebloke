@@ -1994,6 +1994,8 @@ class ConfigIsolationTest(unittest.TestCase):
             work.mkdir()
             config = gate.write_retroarch_config(work)
             text = config.read_text()
+            self.assertTrue((work / "config").is_dir())
+            self.assertTrue((work / "playlists").is_dir())
         self.assertIn('config_save_on_exit = "false"', text)
         self.assertIn('core_options_path = "%s"' % (work / "core-options.cfg"),
                       text)

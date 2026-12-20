@@ -1999,7 +1999,11 @@ def write_retroarch_config(work: Path, video_driver: Optional[str] = None,
         "screenshot_directory": work / "screenshots",
         "cache_directory": work / "cache",
     }
-    for directory in directories.values():
+    # The frontend also writes into these; create them here so the isolation
+    # guarantee never depends on RetroArch creating a directory or falling
+    # back to a host default.
+    for directory in list(directories.values()) + [work / "config",
+                                                   work / "playlists"]:
         try:
             directory.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
