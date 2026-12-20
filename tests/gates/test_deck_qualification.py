@@ -538,6 +538,20 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("fixture-digest-mismatch", err)
 
+    def test_package_digests_refuses_symlinked_entry(self) -> None:
+        package, core, _fixture, _fixture_sha, _core_sha = make_package(
+            self.tmp)
+        external = self.tmp / "external.so"
+        shutil.copyfile(core, external)
+        entry = package / "gamebloke_libretro.so"
+        entry.unlink()
+        entry.symlink_to(external)
+        # SHA256SUMS still covers the target's bytes; the link itself is the
+        # refused input.
+        with self.assertRaises(gate.KitError) as caught:
+            gate.package_digests(package)
+        self.assertEqual(caught.exception.code, "package-entry-symlink")
+
     def test_package_refuses_private_path(self) -> None:
         private = self.tmp / "private"
         private.mkdir()

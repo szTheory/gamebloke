@@ -2601,6 +2601,9 @@ def package_digests(package: Path) -> Tuple[str, str, str]:
     if set(sums) != allowed - {"SHA256SUMS"}:
         refuse("package-allowlist", "SHA256SUMS does not cover the package")
     for name, digest in sums.items():
+        # An allowlisted name that is a symlink to a file outside the package
+        # would otherwise be read and hashed through the link.
+        lstat_regular(package / name, "package-entry")
         actual = sha256_file(package / name)
         if actual != digest:
             refuse("package-digest-mismatch",
