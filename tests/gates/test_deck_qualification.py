@@ -1176,6 +1176,70 @@ class StubLaunchTest(unittest.TestCase):
         self.assertIn("measured_frames: 600", out)
         self.assertNotIn("window_verdict: native", out)
 
+    def test_load_gap_passes_on_window_fails_on_session(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        # Four native windows, then a session whose clock carries a 1 s
+        # startup gap. The window verdict must stay native; the session ratio
+        # is a labelled cross-check and falls below 1.0.
+        session = telemetry_line(
+            "session", frames=1200, wall_ns=21_000_000_000,
+            input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
+            qualification="canonical-v1")
+        windows = [telemetry_line("window", frames=300,
+                                  wall_ns=5_000_000_000)
+                   for _ in range(4)]
+        stub = self.tmp / "retroarch-stub-load-gap"
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import socket, sys, time\n"
+            "config = sys.argv[sys.argv.index('--config') + 1]\n"
+            "values = {}\n"
+            "for line in open(config):\n"
+            "    if '=' in line:\n"
+            "        key, value = line.split('=', 1)\n"
+            "        values[key.strip()] = value.strip().strip('\"')\n"
+            "log_path = values['log_path']\n"
+            "with open(log_path, 'a') as log:\n"
+            "    log.write('[Core] Version: \"0.3.0+test\"\\n')\n"
+            "    log.write('[INFO] Version: 1.19.0\\n')\n"
+            "    for line in %r:\n"
+            "        log.write(line + '\\n')\n"
+            "    log.flush()\n" % windows +
+            "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+            "udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+            "udp.bind(('127.0.0.1', 55355))\n"
+            "udp.settimeout(10.0)\n"
+            "while True:\n"
+            "    try:\n"
+            "        data, addr = udp.recvfrom(1024)\n"
+            "    except socket.timeout:\n"
+            "        break\n"
+            "    if data.startswith(b'VERSION'):\n"
+            "        udp.sendto(b'1.19.0\\n', addr)\n"
+            "    elif data.startswith(b'QUIT'):\n"
+            "        break\n"
+            "with open(log_path, 'a') as log:\n"
+            "    log.write(%r + '\\n')\n"
+            "    log.flush()\n"
+            "udp.close()\n" % session)
+        stub.chmod(0o755)
+        work = self.tmp / "work-load-gap"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--retroarch", str(stub), "--frames", "1200",
+                "--time-bound", "600"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 0, err)
+        self.assertIn("window_verdict: native", out)
+        values = {line.split(": ", 1)[0]: line.split(": ", 1)[1]
+                  for line in out.splitlines()
+                  if ": " in line and line.split(": ", 1)[0] in
+                  ("realtime_ratio", "window_ratio")}
+        self.assertLess(float(values["realtime_ratio"]), 1.0)
+        self.assertGreater(float(values["window_ratio"]), 1.0)
+
     def test_video_driver_requires_control(self) -> None:
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
         work = self.tmp / "work-driver"
@@ -1325,6 +1389,21 @@ class WindowDecisionTest(unittest.TestCase):
         self.assertEqual(gate.window_verdict(
             {"label": "measured", "frames": 900,
              "cycles": 168_537_600, "wall_ns": 10_045_623_780}), "shortfall")
+
+    def test_display_string_never_decides(self) -> None:
+        boundary = (168_537_600, 10_045_623_779)
+        _, boundary_display, _ = gate.derive_rates(600, boundary[1])
+        self.assertEqual(boundary_display, "59.728")
+        self.assertTrue(gate.is_native(*boundary))
+        slower = (168_537_600, 10_045_724_791)
+        _, slower_display, _ = gate.derive_rates(600, slower[1])
+        self.assertEqual(slower_display, "59.727")
+        self.assertFalse(gate.is_native(*slower))
+        # The one-nanosecond step displays the same string but fails exactly.
+        one_ns = (168_537_600, 10_045_623_780)
+        _, one_ns_display, _ = gate.derive_rates(600, one_ns[1])
+        self.assertEqual(one_ns_display, boundary_display)
+        self.assertFalse(gate.is_native(*one_ns))
 
     def test_three_windows_refused_as_short(self) -> None:
         with self.assertRaises(gate.KitError) as caught:
@@ -2372,6 +2451,15 @@ class DeckResultTest(unittest.TestCase):
             window_verdict="comparability"))
         self.assertEqual(code, 0, err)
         self.assertIn("window_verdict=comparability", out)
+
+    def test_changed_workload_id_refused(self) -> None:
+        block = replace_field(result_block(self.package), "workload_id",
+                              "0" * 64)
+        self._assert_refused(block, "workload-id-mismatch")
+
+    def test_non_uncapped_pacing_refused(self) -> None:
+        block = result_block(self.package, pacing="vsync-paced")
+        self._assert_refused(block, "unmeasured-pacing")
 
     def test_fps_milli_mismatch_refused(self) -> None:
         block = replace_field(result_block(self.package), "fps_milli",
