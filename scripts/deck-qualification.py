@@ -213,7 +213,7 @@ HEADROOM_SCHEDULE_KEYS = frozenset(("label", "events", "digest"))
 HEADROOM_INPUT_SCRIPT_KEYS = frozenset(("sha256", "lines"))
 HEADROOM_RUN_KEYS = frozenset((
     "elapsed_ns", "cycles", "instructions", "frame_epoch", "semantic_state",
-    "termination", "guest_fps", "realtime_ratio",
+    "termination", "guest_fps", "realtime_ratio", "budget_cycles",
     "reported_bios_provider", "reported_contract_version"))
 HEADROOM_STATS_KEYS = frozenset(("guest_fps", "realtime_ratio"))
 HEADROOM_STAT_KEYS = frozenset(("min", "median", "max", "spread"))
@@ -763,6 +763,24 @@ def run_headless_replay(runner: Path, fixture: Path, frames: int,
                "%s: output is not one JSON object" % label)
     sample = headless_extract_sample(document, label, fixture_sha256)
     check_reported_headless_binding(sample, expected_binding, label)
+    time_block = document.get("time")
+    if not isinstance(time_block, dict):
+        refuse("headless-malformed", "%s: time is not an object" % label)
+    budget_raw = time_block.get("budget_cycles")
+    if not isinstance(budget_raw, str) or \
+            re.fullmatch(r"(0x[0-9a-fA-F]+|[0-9]+)", budget_raw) is None:
+        refuse("headless-malformed",
+               "%s: time.budget_cycles is not an integer string" % label)
+    budget_cycles = (int(budget_raw, 16) if budget_raw.startswith("0x")
+                     else int(budget_raw, 10))
+    if budget_cycles != frames * FRAME_CYCLES:
+        refuse("frame-budget-mismatch",
+               "%s: the runner's cycle budget is not %d frames" %
+               (label, frames))
+    if sample["frame_epoch"] != frames - 1:
+        refuse("frame-epoch-mismatch",
+               "%s: the runner's frame epoch is not consistent with %d frames" %
+               (label, frames))
     frame = document.get("phase10", {})
     if not isinstance(frame, dict):
         frame = {}
@@ -789,6 +807,7 @@ def run_headless_replay(runner: Path, fixture: Path, frames: int,
         "guest_fps": cycles / FRAME_CYCLES / (elapsed_ns / 1e9),
         "realtime_ratio": (
             cycles / REALTIME_CYCLES_PER_SECOND / (elapsed_ns / 1e9)),
+        "budget_cycles": budget_cycles,
         "reported_bios_provider": sample["reported_bios_provider"],
         "reported_contract_version": sample["reported_contract_version"],
     }
@@ -1012,6 +1031,15 @@ def validate_headroom_receipt(receipt: Any) -> Dict[str, Any]:
         cycles = need(run, "cycles", int, where)
         instructions = need(run, "instructions", int, where)
         frame_epoch = need(run, "frame_epoch", int, where)
+        budget_cycles = need(run, "budget_cycles", int, where)
+        if budget_cycles != frames * FRAME_CYCLES:
+            refuse("frame-budget-mismatch",
+                   "%sbudget_cycles is not frames * %d" %
+                   (where, FRAME_CYCLES))
+        if frame_epoch != frames - 1:
+            refuse("frame-epoch-mismatch",
+                   "%sframe_epoch is not consistent with the frame budget" %
+                   where)
         semantic = need(run, "semantic_state", str, where)
         if not semantic:
             refuse("run-malformed", "%ssemantic_state is empty" % where)

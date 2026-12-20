@@ -1175,6 +1175,7 @@ CANONICAL_SCRIPT_SHA = sha256_bytes(CANONICAL_SCRIPT.encode("utf-8"))
 
 def write_headless_runner(directory: Path, fixture_sha: str,
                           cycles: int = 168537600,
+                          budget_cycles: int = 168537600,
                           instructions: int = 19000000,
                           frame_epoch: int = 599,
                           semantic_state: str = "absent",
@@ -1198,7 +1199,8 @@ def write_headless_runner(directory: Path, fixture_sha: str,
         "phase10": {"frame": {"state": "valid", "epoch": str(frame_epoch)},
                     "profile_version": profile_version},
         "semantic": {"state": semantic_state, "case_id": "0"},
-        "time": {"cycles": str(cycles), "instructions": str(instructions),
+        "time": {"cycles": str(cycles), "budget_cycles": str(budget_cycles),
+                 "instructions": str(instructions),
                  "bus_cycles": "1", "internal_cycles": "1",
                  "wait_cycles": "1"},
         "claim": {"bios_provider": bios_provider,
@@ -1360,6 +1362,24 @@ class HeadlessTest(unittest.TestCase):
         self.assertIn("profile-binding-mismatch", err)
         self.assertFalse(inputs["output"].exists())
 
+    def test_short_cycle_budget_refused(self) -> None:
+        inputs = self._inputs(budget_cycles=100)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("result: REFUSED", out)
+        self.assertIn("frame-budget-mismatch", err)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_inconsistent_frame_epoch_refused(self) -> None:
+        inputs = self._inputs(frame_epoch=0)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("result: REFUSED", out)
+        self.assertIn("frame-epoch-mismatch", err)
+        self.assertFalse(inputs["output"].exists())
+
     def test_claim_ceiling_keys(self) -> None:
         inputs = self._inputs()
         with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
@@ -1457,6 +1477,22 @@ class HeadroomValidateTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(err.count("refused"), 1)
         self.assertIn("profile-binding-mismatch", err)
+
+    def test_short_observed_budget_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["runs"][0]["budget_cycles"] = 100
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("frame-budget-mismatch", err)
+
+    def test_inconsistent_frame_epoch_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["runs"][0]["frame_epoch"] = 0
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("frame-epoch-mismatch", err)
 
     def test_run_disagreement_refused(self) -> None:
         receipt = self._mutated()
