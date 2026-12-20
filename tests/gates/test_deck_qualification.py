@@ -296,12 +296,15 @@ def summary_values(out: str) -> Dict[str, str]:
 
 def status_reply(fixture: Path, status: str = "PLAYING",
                  system_id: str = "game_boy_advance",
-                 crc: Optional[str] = None) -> str:
+                 crc: Optional[str] = None,
+                 basename: Optional[str] = None) -> str:
     """The exact GET_STATUS reply RetroArch 1.22.2 sends for this content."""
     if crc is None:
         crc = "%08x" % (zlib.crc32(fixture.read_bytes()) & 0xffffffff)
+    if basename is None:
+        basename = fixture.name
     return "GET_STATUS %s %s,%s,crc32=%s\n" % (
-        status, system_id, fixture.name, crc)
+        status, system_id, basename, crc)
 
 
 def write_log(path: Path, session: Optional[str] = None,
@@ -855,6 +858,7 @@ class StubLaunchTest(unittest.TestCase):
                         status: str = "PLAYING",
                         system_id: str = "game_boy_advance",
                         crc: Optional[str] = None,
+                        basename: Optional[str] = None,
                         commands: Optional[Path] = None,
                         child_pid: Optional[Path] = None,
                         windows: Optional[List[str]] = None,
@@ -873,7 +877,7 @@ class StubLaunchTest(unittest.TestCase):
                                       wall_ns=5_000_000_000)
                        for _ in range(4)]
         reply = status_reply(fixture, status=status, system_id=system_id,
-                             crc=crc)
+                             crc=crc, basename=basename)
 
         def log_command(name: str) -> str:
             if commands is None:
@@ -1478,15 +1482,18 @@ class StubLaunchTest(unittest.TestCase):
 
     def test_status_mismatch_refused(self) -> None:
         cases = (
-            ("PAUSED", "game_boy_advance", None),
-            ("PLAYING", "game_boy", None),
-            ("PLAYING", "game_boy_advance", "00000000"),
+            ("PAUSED", "game_boy_advance", None, None),
+            ("PLAYING", "game_boy", None, None),
+            ("PLAYING", "game_boy_advance", "00000000", None),
+            ("PLAYING", "game_boy_advance", None, "other.gba"),
         )
-        for index, (status, system_id, crc) in enumerate(cases):
-            with self.subTest(status=status, system_id=system_id, crc=crc):
+        for index, (status, system_id, crc, basename) in enumerate(cases):
+            with self.subTest(status=status, system_id=system_id, crc=crc,
+                              basename=basename):
                 code, out, err, _packets = self._run_deck(
                     True, work_name="work-status-%d" % index,
-                    status=status, system_id=system_id, crc=crc)
+                    status=status, system_id=system_id, crc=crc,
+                    basename=basename)
                 self.assertEqual(code, 2, err)
                 self.assertIn("status-mismatch", err)
                 self.assertNotIn("result: PASS", out)
