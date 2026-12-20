@@ -595,6 +595,25 @@ class BuildCoreTest(unittest.TestCase):
         self.assertNotIn("private-path", err)
 
 
+class PrivatePathTest(unittest.TestCase):
+    def test_symlinked_parent_into_private_refused(self) -> None:
+        root = Path(tempfile.mkdtemp(prefix="deck-private-"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        target = root / "private"
+        target.mkdir()
+        link = root / "link"
+        link.symlink_to(target, target_is_directory=True)
+        with self.assertRaises(gate.KitError) as caught:
+            gate.check_private(link / "work", "work")
+        self.assertEqual(caught.exception.code, "private-path")
+
+    def test_system_tmp_path_stays_allowed(self) -> None:
+        parent = Path(tempfile.mkdtemp(prefix="deck-tmp-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, parent, ignore_errors=True)
+        # macOS /tmp resolves to /private/tmp; the system root is not private.
+        gate.check_private(parent / "work", "work")
+
+
 class LaneScriptTest(unittest.TestCase):
     def setUp(self) -> None:
         self.text = (ROOT / "scripts" / "linux-lane.sh").read_text()

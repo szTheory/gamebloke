@@ -383,10 +383,45 @@ def lstat_directory(path: Path, label: str) -> os.stat_result:
     return info
 
 
+# macOS maps /tmp, /var, and /etc to /private/...; that leading component is
+# the system root, not an owner private directory. Strip it before scanning a
+# resolved path so /tmp stays usable while a deeper "private" component is
+# still refused.
+_SYSTEM_PRIVATE_ROOTS = (Path("/private/tmp"), Path("/private/var"),
+                         Path("/private/etc"))
+
+
+def _resolved_parts(resolved: Path) -> Tuple[str, ...]:
+    for root in _SYSTEM_PRIVATE_ROOTS:
+        try:
+            return resolved.relative_to(root).parts
+        except ValueError:
+            continue
+    return resolved.parts
+
+
 def check_private(path: Path, label: str) -> None:
+    # Keep the lexical check on the argument as given.
     for part in Path(path).parts:
         if part == "private":
             refuse("private-path", "%s contains a private path component" % label)
+    # Resolve symlinked parents so a link cannot smuggle the path into a
+    # private target. The literal argument may be clean while its target is
+    # not.
+    try:
+        resolved = Path(path).resolve()
+    except OSError:
+        resolved = Path(path).absolute()
+    try:
+        resolved.relative_to((ROOT / "private").resolve())
+    except ValueError:
+        pass
+    else:
+        refuse("private-path",
+               "%s resolves under the project's private tree" % label)
+    if "private" in _resolved_parts(resolved):
+        refuse("private-path",
+               "%s resolves through a private path component" % label)
 
 
 def ensure_work_dir(work: Path) -> None:
