@@ -848,6 +848,28 @@ class DeckRefusalTest(unittest.TestCase):
         self.assertFalse((self.tmp / "launched").exists())
 
 
+class TelemetryStreamTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-stream-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def test_missing_file_log_falls_back_to_stdout(self) -> None:
+        startup = self.tmp / "retroarch.stdout.log"
+        startup.write_text(telemetry_line("window") + "\n")
+        text, source = gate.telemetry_stream(startup,
+                                             self.tmp / "missing.log")
+        self.assertEqual(source, str(startup))
+        self.assertIn("kind=window", text)
+
+    def test_oversized_log_refused(self) -> None:
+        log = self.tmp / "retroarch.log"
+        log.write_text("x" * 16)
+        with Patched(LOG_LIMIT=8):
+            with self.assertRaises(gate.KitError) as caught:
+                gate.telemetry_stream(None, log)
+        self.assertEqual(caught.exception.code, "log-too-large")
+
+
 class StubLaunchTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="deck-stub-"))

@@ -2400,9 +2400,13 @@ def telemetry_stream(startup_log: Optional[Path],
         if path is None:
             continue
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
+            text = read_text_bounded(path, LOG_LIMIT, "log")
+        except KitError as exc:
+            # A missing stream is the normal "try the other one" case; every
+            # other refusal (symlink, non-regular, oversized) must surface.
+            if exc.code == "log-missing":
+                continue
+            raise
         if find_telemetry_lines(text):
             return text, str(path)
     return "", ""
