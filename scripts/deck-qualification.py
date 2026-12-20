@@ -2785,12 +2785,15 @@ def strip_parsed_result(lines: List[str], close_index: int) -> List[str]:
     while fence < len(lines) and not lines[fence].startswith("```"):
         fence += 1
     if fence >= len(lines):
-        return lines
+        refuse("record-parsed-unclosed",
+               "the parsed result section has no fenced block")
     end = fence + 1
-    while end < len(lines) and lines[end].rstrip("\r\n") != "```":
+    while end < len(lines) and lines[end].strip() != "```":
         end += 1
-    if end < len(lines):
-        end += 1
+    if end >= len(lines):
+        refuse("record-parsed-unclosed",
+               "the parsed result fence is not closed")
+    end += 1
     return lines[:index] + lines[end:]
 
 

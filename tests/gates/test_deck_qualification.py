@@ -1857,6 +1857,19 @@ class DeckResultTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("record-section-missing", err)
 
+    def test_record_result_refuses_unclosed_parsed_fence(self) -> None:
+        record = self.tmp / "unclosed-parsed.md"
+        record.write_text(
+            "## Deck result (verbatim)\n\n```text\n```\n\n"
+            "### Parsed result\n\n```json\n{\"status\": \"accepted\"}\n"
+            "## What it does not show\n\n- commercial titles\n")
+        before = record.read_text()
+        code, _out, err = self._record_run(result_block(self.package), record)
+        self.assertEqual(code, 2)
+        self.assertIn("record-parsed-unclosed", err)
+        self.assertEqual(record.read_text(), before)
+        self.assertIn("## What it does not show", record.read_text())
+
 
 if __name__ == "__main__":
     unittest.main()
