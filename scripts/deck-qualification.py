@@ -2875,12 +2875,16 @@ def strip_parsed_result(lines: List[str], close_index: int) -> List[str]:
     if index >= len(lines) or \
             lines[index].rstrip("\r\n") != DECK_PARSED_HEADING:
         return lines
+    # Only blank lines may separate the heading from its fenced block. Scanning
+    # forward for any fence would bind to a later section's fence and delete
+    # every tracked line in between.
     fence = index + 1
-    while fence < len(lines) and not lines[fence].startswith("```"):
+    while fence < len(lines) and lines[fence].strip() == "":
         fence += 1
-    if fence >= len(lines):
-        refuse("record-parsed-unclosed",
-               "the parsed result section has no fenced block")
+    if fence >= len(lines) or \
+            lines[fence].rstrip("\r\n") != "```json":
+        refuse("record-parsed-malformed",
+               "the parsed result heading is not followed by a json fence")
     end = fence + 1
     while end < len(lines) and lines[end].strip() != "```":
         end += 1

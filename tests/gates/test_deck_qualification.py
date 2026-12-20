@@ -2112,6 +2112,23 @@ class DeckResultTest(unittest.TestCase):
         self.assertEqual(record.read_text(), before)
         self.assertIn("## What it does not show", record.read_text())
 
+    def test_record_result_refuses_parsed_heading_without_fence(self) -> None:
+        # The heading has no fence of its own, but a later section does. A
+        # forward fence scan would bind to the later fence and delete every
+        # tracked line between the heading and that section.
+        record = self.tmp / "parsed-no-fence.md"
+        record.write_text(
+            "## Deck result (verbatim)\n\n```text\n```\n\n"
+            "### Parsed result\n\n"
+            "## What it does not show\n\n```sh\necho hi\n```\n")
+        before = record.read_text()
+        code, _out, err = self._record_run(result_block(self.package), record)
+        self.assertEqual(code, 2)
+        self.assertIn("record-parsed-malformed", err)
+        self.assertEqual(record.read_text(), before)
+        self.assertIn("## What it does not show", record.read_text())
+        self.assertIn("echo hi", record.read_text())
+
 
 class CoreVersionTest(unittest.TestCase):
     def setUp(self) -> None:
