@@ -114,6 +114,7 @@ typedef struct frontend_state {
     unsigned telemetry_window_lines;
     unsigned telemetry_session_lines;
     uint64_t telemetry_window_frames;
+    uint64_t telemetry_window_cycles;
     uint64_t telemetry_session_frames;
     uint64_t telemetry_window_wall_ns;
     uint64_t telemetry_session_wall_ns;
@@ -216,6 +217,31 @@ static bool telemetry_word(const char *line, const char *key, char *out,
     return length != 0u;
 }
 
+/* The session digest is a 64-character lowercase hex word or the literal null. */
+static bool telemetry_hex64_or_null(const char *line, const char *key)
+{
+    char text[80];
+    size_t index;
+
+    if (!telemetry_word(line, key, text, sizeof(text))) return false;
+    if (strcmp(text, "null") == 0) return true;
+    if (strlen(text) != 64u) return false;
+    for (index = 0u; index < 64u; ++index) {
+        const char c = text[index];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+}
+
+/* The session line echoes the qualification option's two enumerated values. */
+static bool telemetry_qualification(const char *line)
+{
+    char text[24];
+
+    if (!telemetry_word(line, "qualification", text, sizeof(text))) return false;
+    return strcmp(text, "off") == 0 || strcmp(text, "canonical-v1") == 0;
+}
+
 /* The line must end with the named key's value (decimal digits or the literal
  * null) before the newline, so a truncated record that lost its tail fails. */
 static bool telemetry_ends_with_value(const char *line, const char *key)
@@ -275,12 +301,21 @@ static void test_log(enum retro_log_level level, const char *format, ...)
     (void)vsnprintf(message, sizeof(message), format, arguments);
     va_end(arguments);
     if (strncmp(message, "Gamebloke telemetry", 19) == 0) {
+        uint64_t schema = 0u;
+
         if (strlen(message) >= 511u) frontend.telemetry_truncated = true;
+        /* schema=2 is the current contract; a schema=1 line is a failure here
+         * rather than a silently accepted older shape. */
+        if (!telemetry_value(message, "schema", &schema) || schema != 2u) {
+            frontend.telemetry_truncated = true;
+        }
         telemetry_parse_audio(message);
         if (strstr(message, "kind=window") != NULL) {
             ++frontend.telemetry_window_lines;
             if (!telemetry_value(message, "window_frames",
                                  &frontend.telemetry_window_frames) ||
+                !telemetry_value(message, "window_cycles",
+                                 &frontend.telemetry_window_cycles) ||
                 !telemetry_value(message, "window_wall_ns",
                                  &frontend.telemetry_window_wall_ns) ||
                 !telemetry_value(message, "run_mean_ns",
@@ -300,6 +335,8 @@ static void test_log(enum retro_log_level level, const char *format, ...)
                                  &frontend.telemetry_run_mean_ns) ||
                 !telemetry_value(message, "fps_milli",
                                  &frontend.telemetry_fps_milli) ||
+                !telemetry_hex64_or_null(message, "input_timeline_sha256") ||
+                !telemetry_qualification(message) ||
                 !telemetry_ends_with_value(message, "audio_occupancy_min")) {
                 frontend.telemetry_truncated = true;
             }
@@ -2261,6 +2298,7 @@ static void telemetry_status_reset(void)
 {
     frontend.telemetry_window_lines = 0u;
     frontend.telemetry_session_lines = 0u;
+    frontend.telemetry_window_cycles = 0u;
     frontend.telemetry_truncated = false;
     frontend.telemetry_audio_sink[0] = '\0';
     frontend.telemetry_audio_status[0] = '\0';
@@ -2381,6 +2419,7 @@ static bool run_telemetry_mode(core_api *api,
             return telemetry_fail("window line missing after 300 runs");
         }
         if (frontend.telemetry_window_frames != 300u ||
+            frontend.telemetry_window_cycles == 0u ||
             frontend.telemetry_window_wall_ns == 0u ||
             frontend.telemetry_fps_milli == 0u ||
             frontend.telemetry_run_mean_ns !=
