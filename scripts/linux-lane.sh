@@ -77,7 +77,6 @@ root=$(cd "$(dirname "$0")/.." && pwd -P) || exit 1
 platform_args=
 image_ref=$GBL_LINUX_IMAGE
 if [ "$preset" = retain-module ]; then
-    out_arg=$out_dir
     case "$out_dir" in
         /*) ;;
         *) echo "linux-lane: retain-module output directory must be absolute" >&2; exit 2 ;;
@@ -108,8 +107,19 @@ if [ "$preset" = retain-module ]; then
             exit 2
             ;;
     esac
-    case "$out_arg" in
-        *"/private/"*|*/private)
+    # Check the resolved path, not only the argument: a symlink from a clean
+    # argument can still land on a private directory. macOS maps /tmp, /var,
+    # and /etc under /private; strip that system root before scanning the rest
+    # so a normal temporary directory stays usable.
+    case "$out_dir" in
+        /private/tmp/*) private_rel=${out_dir#/private/tmp/} ;;
+        /private/var/*) private_rel=${out_dir#/private/var/} ;;
+        /private/etc/*) private_rel=${out_dir#/private/etc/} ;;
+        /private/tmp|/private/var|/private/etc) private_rel= ;;
+        *) private_rel=$out_dir ;;
+    esac
+    case "/$private_rel/" in
+        *"/private/"*)
             echo "linux-lane: retain-module output directory is not allowed" >&2
             exit 2
             ;;

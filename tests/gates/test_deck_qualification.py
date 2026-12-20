@@ -654,6 +654,23 @@ class LaneScriptTest(unittest.TestCase):
         self.assertEqual(completed.returncode, 2, completed.stderr)
         self.assertIn("not allowed", completed.stderr)
 
+    def test_retain_module_refuses_symlink_into_private(self) -> None:
+        # The argument is clean; only the resolved target names a private
+        # directory, so the check must run on the resolved path.
+        parent = Path(tempfile.mkdtemp(prefix="deck-lane-private-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, parent, ignore_errors=True)
+        target = parent / "private"
+        target.mkdir()
+        link_parent = Path(tempfile.mkdtemp(prefix="deck-lane-clean-"))
+        self.addCleanup(shutil.rmtree, link_parent, ignore_errors=True)
+        link = link_parent / "out"
+        link.symlink_to(target, target_is_directory=True)
+        completed = subprocess.run(
+            ["sh", str(ROOT / "scripts" / "linux-lane.sh"), "retain-module",
+             str(link)], capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 2, completed.stderr)
+        self.assertIn("not allowed", completed.stderr)
+
     def test_usage_mentions_retain_module(self) -> None:
         self.assertIn("retain-module <out-dir>", self.text)
 
