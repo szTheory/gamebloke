@@ -2224,9 +2224,23 @@ def classify_pacing(options: Dict[str, Any]) -> str:
     return "vsync-paced"
 
 
+def _digest_option_value(value: Any) -> str:
+    """Canonical text for a digest field so ``0`` and ``0.0`` hash alike."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    text = str(value).strip()
+    try:
+        number = float(text)
+    except (TypeError, ValueError):
+        return text
+    if number.is_integer():
+        return str(int(number))
+    return repr(number)
+
+
 def pacing_options_digest(options: Dict[str, Any]) -> str:
-    """SHA-256 over the sorted key=value lines of an option table."""
-    payload = "".join("%s=%s\n" % (key, options[key])
+    """SHA-256 over the sorted, normalized key=value lines of an option table."""
+    payload = "".join("%s=%s\n" % (key, _digest_option_value(options[key]))
                       for key in sorted(options))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 

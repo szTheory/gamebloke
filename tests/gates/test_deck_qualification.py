@@ -1677,6 +1677,17 @@ class PacingReadbackTest(unittest.TestCase):
         options = gate.read_pacing_options(self.config, "pulse")
         self.assertEqual(options["video_swap_interval"], "0.0")
 
+    def test_zero_point_zero_readback_digests_as_the_normalized_table(
+            self) -> None:
+        text = self.config.read_text().replace(
+            'video_swap_interval = "0"',
+            'video_swap_interval = "0.0"')
+        self.config.write_text(text)
+        options = gate.read_pacing_options(self.config, "pulse")
+        self.assertEqual(
+            gate.pacing_options_digest(options),
+            gate.pacing_options_digest(gate.performance_options("pulse")))
+
     def test_write_core_options_is_the_hle_source(self) -> None:
         path = self.work / "core-options.cfg"
         gate.write_core_options(path, "canonical-v1")
