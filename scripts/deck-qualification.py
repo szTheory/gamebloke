@@ -2153,9 +2153,16 @@ def wait_for_window(startup_log: Optional[Path], file_log: Optional[Path],
                 continue
             if parsed["kind"] == "window":
                 total += parsed["frames"]
+            elif parsed["kind"] == "session" and parsed["frames"] >= frames:
+                # A session line that already reports the target is proof the
+                # workload ran, even when the window lines are not present.
+                return
         if total >= frames:
             return
         time.sleep(0.05)
+    refuse("frame-target-unreached",
+           "the telemetry recorded %d of %d frames before the deadline" %
+           (total, frames))
 
 
 def synthesize_session(startup_log: Optional[Path],
@@ -2346,6 +2353,10 @@ def deck_command(args: argparse.Namespace) -> int:
                    "the frame target must be at least %d" % DECK_MIN_FRAMES)
         if args.time_bound < 1:
             refuse("time-bound-invalid", "the time bound must be positive")
+        if not control and args.time_bound < DECK_DEFAULT_TIME_BOUND:
+            refuse("time-bound-invalid",
+                   "the time bound must be at least %d seconds for a result "
+                   "run" % DECK_DEFAULT_TIME_BOUND)
         state["profile"] = EXPECTED_PROFILE
         state["hle_services"] = ",".join(EXPECTED_HLE_SERVICES)
         state["schedule"] = EXPECTED_SCHEDULE
@@ -2440,6 +2451,11 @@ def deck_command(args: argparse.Namespace) -> int:
                         synthesize_session(startup_log, file_log) + "\n")
                 session_source = "windows"
         session = single_session_line(text)
+        if session["frames"] < args.frames or \
+                session["frames"] < DECK_MIN_FRAMES:
+            refuse("frame-target-unreached",
+                   "the session recorded %d frames, below the %d-frame target" %
+                   (session["frames"], args.frames))
         retroarch_version = log_retroarch_version(text)
         fields = session_fields(
             session, kit_sha256, core_sha256, core_version, fixture_sha256,

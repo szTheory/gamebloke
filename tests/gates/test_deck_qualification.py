@@ -673,6 +673,18 @@ class DeckRefusalTest(unittest.TestCase):
         self.assertIn("reason: frames-below-minimum", out)
         self.assertFalse((self.tmp / "launched").exists())
 
+    def test_time_bound_below_minimum_refuses(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        stub = self._stub_retroarch()
+        argv = self._argv(package, core, fixture, core_sha, stub)
+        argv[argv.index("--time-bound") + 1] = "599"
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, _err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: time-bound-invalid", out)
+        self.assertFalse((self.tmp / "launched").exists())
+
     def test_empty_binding_constant_refuses(self) -> None:
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
         stub = self._stub_retroarch()
@@ -718,7 +730,7 @@ class StubLaunchTest(unittest.TestCase):
             "    log.flush()\n"
             "cmd.close()\n" % session
         ) if listen else (
-            "time.sleep(5.0)\n"
+            "time.sleep(10.0)\n"
         )
         stub.write_text(
             "#!/usr/bin/env python3\n"
@@ -756,7 +768,7 @@ class StubLaunchTest(unittest.TestCase):
         argv = ["deck", "--core", str(core), "--expect-core-sha256",
                 core_sha, "--fixture", str(fixture), "--work", str(work),
                 "--retroarch", str(stub), "--frames", "600",
-                "--time-bound", "10"]
+                "--time-bound", "600"]
         with Patched(KIT_PATH=package / "deck-qualification.py",
                      PINNED_FIXTURE_SHA256=fixture_sha):
             code, out, err = run_gate(argv, cwd=package)
@@ -859,7 +871,7 @@ class StubLaunchTest(unittest.TestCase):
         argv = ["deck", "--core", str(core), "--expect-core-sha256",
                 core_sha, "--fixture", str(fixture), "--work", str(work),
                 "--retroarch", str(stub), "--frames", "600",
-                "--time-bound", "5"]
+                "--time-bound", "600"]
         with Patched(KIT_PATH=package / "deck-qualification.py",
                      PINNED_FIXTURE_SHA256=fixture_sha):
             code, out, err = run_gate(argv, cwd=package)
@@ -905,15 +917,17 @@ class StubLaunchTest(unittest.TestCase):
         argv = ["deck", "--core", str(core), "--expect-core-sha256",
                 core_sha, "--fixture", str(fixture), "--work", str(work),
                 "--retroarch", str(stub), "--frames", "600",
-                "--time-bound", "4", "--control", "--video-driver", "null"]
+                "--time-bound", "2", "--control", "--video-driver", "null"]
         with Patched(KIT_PATH=package / "deck-qualification.py",
                      PINNED_FIXTURE_SHA256=fixture_sha):
             code, out, err = run_gate(argv, cwd=package)
-        self.assertEqual(code, 0, err)
+        self.assertEqual(code, 2, err)
         # One 300-frame window appears in both streams; consuming both would
-        # reach 600 and falsely satisfy the target.
-        self.assertIn("frames: 300", out)
-        self.assertIn("session_source: windows", out)
+        # reach 600 and falsely satisfy the target. The run must refuse the
+        # short workload instead of reporting PASS, and the refusal detail
+        # proves only one stream was counted.
+        self.assertIn("reason: frame-target-unreached", out)
+        self.assertIn("recorded 300 of 600 frames", err)
 
     def test_control_synthesizes_session_from_windows(self) -> None:
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
@@ -1019,7 +1033,7 @@ class StubLaunchTest(unittest.TestCase):
         argv = ["deck", "--core", str(core), "--expect-core-sha256",
                 core_sha, "--fixture", str(fixture), "--work", str(work),
                 "--retroarch", str(stub), "--frames", "600",
-                "--time-bound", "5"]
+                "--time-bound", "600"]
         with Patched(KIT_PATH=package / "deck-qualification.py",
                      PINNED_FIXTURE_SHA256=fixture_sha):
             code, out, _err = run_gate(argv, cwd=package)
@@ -1040,7 +1054,7 @@ class StubLaunchTest(unittest.TestCase):
         argv = ["deck", "--core", str(core), "--expect-core-sha256",
                 core_sha, "--fixture", str(fixture), "--work", str(work),
                 "--retroarch", str(stub), "--frames", "600",
-                "--time-bound", "1"]
+                "--time-bound", "600"]
         with Patched(KIT_PATH=package / "deck-qualification.py",
                      PINNED_FIXTURE_SHA256=fixture_sha):
             code, out, _err = run_gate(argv, cwd=package)
