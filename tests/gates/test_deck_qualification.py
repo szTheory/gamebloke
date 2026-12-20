@@ -3238,5 +3238,31 @@ class ConfigIsolationTest(unittest.TestCase):
             self.assertFalse((work / "retroarch.cfg").exists())
 
 
+class CombineFixtureBindingTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-combine-binding-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        (self.package, self.core, self.fixture, self.fixture_sha,
+         self.core_sha) = make_package(self.tmp)
+
+    def test_foreign_fixture_digest_refused(self) -> None:
+        foreign = "1" * 64
+        paths = []
+        for index in range(3):
+            block = result_block(self.package, run_nonce=run_nonce(index))
+            block = replace_field(block, "fixture_sha256", foreign)
+            block = replace_field(block, "workload_id",
+                                  gate.workload_identity(foreign))
+            path = self.tmp / ("run%d.txt" % index)
+            path.write_text(block)
+            paths.append(path)
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, _out, err = run_gate(
+                ["combine", "--run", str(paths[0]), "--run", str(paths[1]),
+                 "--run", str(paths[2])])
+        self.assertEqual(code, 2)
+        self.assertIn("fixture-binding-invalid", err)
+
+
 if __name__ == "__main__":
     unittest.main()

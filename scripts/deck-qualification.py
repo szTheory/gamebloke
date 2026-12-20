@@ -3479,6 +3479,9 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
         if not is_hex64(fields[key]):
             refuse("result-malformed",
                    "%s is not a lowercase SHA-256 digest" % key)
+    if fields["fixture_sha256"] != PINNED_FIXTURE_SHA256:
+        refuse("fixture-binding-invalid",
+               "fixture_sha256 is not the pinned fixture digest")
     frames = parse_result_int(fields["frames"], "frames", DECK_MIN_FRAMES)
     wall_ns = parse_result_int(fields["wall_ns"], "wall_ns", 1)
     recorded_fps_milli = parse_result_int(
