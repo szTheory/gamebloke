@@ -1236,7 +1236,7 @@ def self_check_command(args: argparse.Namespace) -> int:
         write_partial("validate-fixture")
 
         progress(3, total, "load profile")
-        profile = Path(args.profile)
+        profile = resolve_cli_path(args.profile)
         lstat_regular(profile, "profile")
         check_private(profile, "profile")
         binding, _fast_path = load_expected_bindings(str(profile))

@@ -412,6 +412,24 @@ class SelfCheckTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("reason: profile-malformed", out)
 
+    def test_relative_profile_resolves_against_repository(self) -> None:
+        inputs = self._inputs()
+        elsewhere = self.tmp / "elsewhere"
+        (elsewhere / "profiles").mkdir(parents=True)
+        (elsewhere / "profiles" / "agb.json").write_text(json.dumps({
+            "schema": "gamebloke.profile/1", "profile_version": 99,
+            "id": "evil", "bios_provider": "none", "hle": {"services": []}}))
+        repo_profile = ROOT / "profiles" / "agb.json"
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = run_gate(self_check_argv(
+                self.tmp, inputs["runner"], inputs["build"],
+                inputs["fixture"], Path("profiles/agb.json"),
+                inputs["work"]), cwd=elsewhere)
+        self.assertEqual(code, 0, err)
+        self.assertIn("profile_id: agb", out)
+        self.assertIn("profile_version: 16", out)
+        self.assertIn("profile_sha256: %s" % sha256_file(repo_profile), out)
+
     def test_build_missing_flags_refused(self) -> None:
         inputs = self._inputs()
         build = write_build_dir(self.tmp / "build-bad",
