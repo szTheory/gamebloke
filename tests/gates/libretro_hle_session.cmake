@@ -9,7 +9,7 @@ cmake_minimum_required(VERSION 3.25)
 include("${CMAKE_CURRENT_LIST_DIR}/libretro_hle_session_oracle.cmake")
 
 set(stage admission)
-set(checks_remaining admission hle-pass reset mask0 invalid v0 stale epoch boot-sp input qualification qualification-off qualification-invalid qualification-v0 controls)
+set(checks_remaining admission hle-pass reset mask0 invalid v0 stale epoch boot-sp input qualification qualification-off qualification-invalid qualification-v0 qualification-reset controls)
 
 function(session_fail reason)
   list(REMOVE_ITEM checks_remaining "${stage}")
@@ -444,6 +444,50 @@ if(NOT qualification_v0_digest STREQUAL
 endif()
 session_require_keyinput("${qualification_v0_report}" 5 "0x03ff")
 list(REMOVE_ITEM checks_remaining qualification-v0)
+
+# --- qualification-reset: the canonical timeline is re-installed after reset -
+# The reset path clears the machine's input events. If the adapter did not
+# re-install the canonical timeline, qualification-active retro_run would still
+# suppress the sampled pad, so the guest would read the no-input mask 0x03ff
+# rather than a canonical event. Post-reset run 7 (array index 8) must carry
+# Start (0x03f7): the canonical timeline, not the no-input 0x03ff and not the
+# held-A 0x03fe. The load-time qualification stage cannot catch this regression
+# because it never resets.
+set(stage qualification-reset)
+session_run(qualification_reset_report qualification-reset owned-hle-input.gba 9
+  --option agb-hle --qualification canonical-v1 --hold-a --reset-after 2)
+set(qualification_reset_expect "{}")
+session_expect(qualification_reset_expect "${qualification_reset_expect}"
+  fixture_sha "\"${qualification_reset_report_sha}\"")
+session_expect(qualification_reset_expect "${qualification_reset_expect}"
+  registration "\"v2\"")
+session_expect(qualification_reset_expect "${qualification_reset_expect}"
+  load_accepted true)
+session_expect(qualification_reset_expect "${qualification_reset_expect}" mask
+  "\"0x00007fff\"")
+session_expect(qualification_reset_expect "${qualification_reset_expect}"
+  boot_state "\"applied\"")
+session_expect(qualification_reset_expect "${qualification_reset_expect}"
+  runs 9)
+session_expect(qualification_reset_expect "${qualification_reset_expect}"
+  reset_performed true)
+session_require_pass(qualification-reset "${qualification_reset_report}"
+  "${qualification_reset_expect}")
+session_read(qualification_reset_echo "${qualification_reset_report}"
+  qualification session qualification)
+if(NOT qualification_reset_echo STREQUAL "canonical-v1")
+  session_fail("qualification-reset-echo-wrong: '${qualification_reset_echo}'")
+endif()
+session_read(qualification_reset_digest "${qualification_reset_report}"
+  qualification session input_timeline_sha256)
+if(NOT qualification_reset_digest STREQUAL
+   "a7a83f87f4ed4e022ed063056f746d28b0e2fc81426ad3e27ef78be644735e30")
+  session_fail(
+    "qualification-reset-digest-wrong: '${qualification_reset_digest}'")
+endif()
+session_require_keyinput("${qualification_reset_report}" 7 "0x03ff")
+session_require_keyinput("${qualification_reset_report}" 8 "0x03f7")
+list(REMOVE_ITEM checks_remaining qualification-reset)
 
 # --- controls: one mutation per judge rule --------------------------------
 set(stage controls)
