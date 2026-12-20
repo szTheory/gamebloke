@@ -38,6 +38,7 @@ import math
 import os
 import platform
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -47,6 +48,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -132,6 +134,7 @@ DECK_SUMMARY_FIELDS = (
     "deck_model",
     "steamos_version",
     "time_bound_s",
+    "run_nonce",
 )
 
 # A control run observes; it can never carry a verdict field.
@@ -364,8 +367,6 @@ HEADROOM_NOT_MEASURED_KEYS = frozenset(("id", "reason"))
 # Remote RetroPad is the libretro joypad protocol, not the GBA key mask.
 RETRO_DEVICE_JOYPAD = 1
 RETRO_DEVICE_ID_JOYPAD_B = 0
-REMOTE_RETROPAD_PORT = 55400
-COMMAND_INTERFACE_PORT = 55355
 RETRO_PAD_ORDER = (
     ("start", 3),
     ("a", 8),
@@ -374,10 +375,17 @@ RETRO_PAD_ORDER = (
 
 RESULT_LIMIT = 4 * 1024 * 1024
 LOG_LIMIT = 16 * 1024 * 1024
+FIXTURE_LIMIT = 64 * 1024 * 1024
 MAX_INTEGER = 10 ** 15
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SHA256SUMS_RE = re.compile(r"^([0-9a-f]{64})  (.+)$")
+NONCE_RE = re.compile(r"^[0-9a-f]{32}$")
 DRIVER_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+# RetroArch's command_get_status reply: "GET_STATUS PLAYING <system>,<base>,crc32=<hex>".
+# The frontend prints crc32 with %lx, which is not zero-padded, so accept 1..8
+# lowercase hex digits and compare the numeric value.
+GET_STATUS_RE = re.compile(
+    r"^GET_STATUS (PLAYING|PAUSED) ([^,\s]+),([^,]+),crc32=([0-9a-f]{1,8})$")
 TELEMETRY_PREFIX = "Gamebloke telemetry"
 TELEMETRY_ORDER = (
     "schema",
@@ -446,6 +454,9 @@ KIT_PATH = Path(__file__).resolve()
 # A bounded amount of state shared with the signal handler.
 _SUMMARY_EMITTED = False
 _ACTIVE_PROCESS: Optional[subprocess.Popen] = None
+# The frontend's process group id, captured at launch. It stays valid while any
+# member of the group is alive, even after the leader exits and is reaped.
+_ACTIVE_PGID: Optional[int] = None
 
 
 class KitError(Exception):
@@ -571,11 +582,54 @@ def ensure_work_dir(work: Path) -> None:
     check_private(work, "work")
     if work.exists():
         lstat_directory(work, "work")
+        # A reused work directory can carry a previous run's log or session
+        # line, so it is refused rather than cleaned. Mirror
+        # scripts/prepare-retroarch.py's task-root-not-empty refusal.
+        try:
+            if any(work.iterdir()):
+                refuse("work-not-fresh",
+                       "the work directory must be empty")
+        except OSError as exc:
+            refuse("work-unwritable", "work: %s" % exc.__class__.__name__)
     else:
         try:
             work.mkdir(parents=True)
         except OSError as exc:
             refuse("work-unwritable", "work: %s" % exc.__class__.__name__)
+
+
+def write_run_nonce(work: Path) -> str:
+    """Write a fresh per-run nonce under the work directory.
+
+    A pre-existing nonce means this work directory already served a run, so it
+    is refused rather than overwritten. The nonce binds the summary block to
+    this directory and this launch.
+    """
+    path = work / "nonce"
+    if path.exists() or path.is_symlink():
+        refuse("nonce-reused", "the work directory already carries a nonce")
+    nonce = secrets.token_hex(16)
+    atomic_write_bytes(path, nonce.encode("ascii"))
+    return nonce
+
+
+def free_udp_port() -> int:
+    """Return an ephemeral loopback UDP port the kernel just assigned."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+    finally:
+        sock.close()
+
+
+def distinct_udp_ports() -> Tuple[int, int]:
+    """Allocate two distinct ephemeral loopback UDP ports."""
+    command_port = free_udp_port()
+    remote_port = free_udp_port()
+    while remote_port == command_port:
+        remote_port = free_udp_port()
+    return command_port, remote_port
 
 
 def is_loopback_available() -> bool:
@@ -2475,7 +2529,19 @@ def require_binding_constants() -> None:
 
 def write_retroarch_config(work: Path, video_driver: Optional[str] = None,
                            input_driver: Optional[str] = None,
-                           audio_driver: Optional[str] = None) -> Path:
+                           audio_driver: Optional[str] = None,
+                           command_port: Optional[int] = None,
+                           remote_port: Optional[int] = None) -> Path:
+    if command_port is None:
+        command_port = free_udp_port()
+    if remote_port is None:
+        remote_port = free_udp_port()
+        while remote_port == command_port:
+            remote_port = free_udp_port()
+    for name, port in (("command_port", command_port),
+                       ("remote_port", remote_port)):
+        if isinstance(port, bool) or not 1 <= port <= 65535:
+            refuse("port-invalid", "%s is not a UDP port" % name)
     directories = {
         "savefile_directory": work / "saves",
         "savestate_directory": work / "states",
@@ -2512,9 +2578,9 @@ def write_retroarch_config(work: Path, video_driver: Optional[str] = None,
         quoted("log_path", log_path),
         quoted("log_verbosity", "true"),
         quoted("network_cmd_enable", "true"),
-        quoted("network_cmd_port", COMMAND_INTERFACE_PORT),
+        quoted("network_cmd_port", command_port),
         quoted("network_remote_enable", "true"),
-        quoted("network_remote_base_port", REMOTE_RETROPAD_PORT),
+        quoted("network_remote_base_port", remote_port),
         quoted("config_save_on_exit", "false"),
         quoted("core_options_path", work / "core-options.cfg"),
         quoted("rgui_config_directory", work / "config"),
@@ -2555,7 +2621,7 @@ def startup_log_tail(path: Path, limit: int = 8) -> str:
     return " | ".join(tail)[:800] if tail else "no startup output"
 
 
-def connect_command(deadline: float,
+def connect_command(deadline: float, command_port: int,
                     process: Optional[subprocess.Popen] = None,
                     startup_log: Optional[Path] = None,
                     file_log: Optional[Path] = None) -> socket.socket:
@@ -2586,7 +2652,7 @@ def connect_command(deadline: float,
         while time.monotonic() < deadline:
             exited()
             try:
-                sock.sendto(b"VERSION", ("127.0.0.1", COMMAND_INTERFACE_PORT))
+                sock.sendto(b"VERSION", ("127.0.0.1", command_port))
                 sock.recvfrom(2048)
                 return sock
             except OSError:
@@ -2596,33 +2662,88 @@ def connect_command(deadline: float,
         pass
     sock.close()
     refuse("command-interface-unreachable",
-           "127.0.0.1:%d did not answer a VERSION request" %
-           COMMAND_INTERFACE_PORT)
+           "127.0.0.1:%d did not answer a VERSION request" % command_port)
+
+
+def probe_get_status(connection: socket.socket, command_port: int,
+                     fixture_path: Path, deadline: float) -> None:
+    """Prove the frontend loaded this core and this content.
+
+    RetroArch's GET_STATUS reply is ``GET_STATUS PLAYING <system_id>,
+    <basename>,crc32=<hex>``. A PAUSED reply, a different system id, a
+    different basename or a different crc32 means the telemetry that follows
+    cannot be trusted, so the run refuses with ``status-mismatch``. A
+    CONTENTLESS or malformed reply is retried until the deadline, because the
+    content may still be initializing.
+    """
+    fixture_bytes = read_bytes_bounded(fixture_path, FIXTURE_LIMIT, "fixture")
+    expected_crc = zlib.crc32(fixture_bytes) & 0xffffffff
+    expected_basename = fixture_path.name
+    last = "no reply"
+    while time.monotonic() < deadline:
+        try:
+            connection.sendto(b"GET_STATUS", ("127.0.0.1", command_port))
+            reply, _addr = connection.recvfrom(4096)
+        except OSError:
+            last = "no reply"
+            time.sleep(0.05)
+            continue
+        text = reply.decode("utf-8", "replace").strip()
+        match = GET_STATUS_RE.match(text)
+        if match is None:
+            last = "malformed reply"
+            time.sleep(0.05)
+            continue
+        status, system_id, basename, crc = match.groups()
+        if status != "PLAYING":
+            refuse("status-mismatch", "the frontend reports %s" % status)
+        if system_id != "game_boy_advance":
+            refuse("status-mismatch", "the system id is %r" % system_id)
+        if basename != expected_basename:
+            refuse("status-mismatch",
+                   "the content basename is %r" % basename)
+        if int(crc, 16) != expected_crc:
+            refuse("status-mismatch",
+                   "the content crc32 is %s" % crc)
+        return
+    refuse("status-mismatch",
+           "GET_STATUS did not prove the content: %s" % last)
 
 
 def stop_active_process(grace: float = 10.0) -> None:
-    """Stop the frontend the kit launched, waiting for its graceful unload.
+    """Stop the frontend's whole process group, waiting for its unload.
 
     A frontend that ignores QUIT still unloads the core on SIGTERM and writes
-    the session line; the kit owns this process, so stopping it is safe.
+    the session line; the kit owns this process group, so stopping it is safe.
+    The group stop also reaps any helper the frontend spawned, even when the
+    leader has already exited: the captured pgid remains valid while a member
+    is alive.
     """
-    global _ACTIVE_PROCESS
+    global _ACTIVE_PROCESS, _ACTIVE_PGID
     process = _ACTIVE_PROCESS
     if process is None:
         return
+    pgid = _ACTIVE_PGID if _ACTIVE_PGID is not None else process.pid
     try:
-        process.terminate()
+        os.killpg(pgid, signal.SIGTERM)
+    except OSError:
+        pass
+    try:
         process.wait(timeout=grace)
     except (OSError, subprocess.TimeoutExpired):
         try:
-            process.kill()
+            os.killpg(pgid, signal.SIGKILL)
+        except OSError:
+            pass
+        try:
             process.wait(timeout=5.0)
         except (OSError, subprocess.TimeoutExpired):
             pass
     _ACTIVE_PROCESS = None
+    _ACTIVE_PGID = None
 
 
-def send_remote_pad() -> None:
+def send_remote_pad(remote_port: int) -> None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         for _name, joypad_id in RETRO_PAD_ORDER:
@@ -2631,18 +2752,20 @@ def send_remote_pad() -> None:
             # latched, so every press needs its matching release.
             packet = struct.pack("<iiiiH2x", 0, RETRO_DEVICE_JOYPAD, 0,
                                  joypad_id, 1)
-            sock.sendto(packet, ("127.0.0.1", REMOTE_RETROPAD_PORT))
+            sock.sendto(packet, ("127.0.0.1", remote_port))
             time.sleep(0.02)
             packet = struct.pack("<iiiiH2x", 0, RETRO_DEVICE_JOYPAD, 0,
                                  joypad_id, 0)
-            sock.sendto(packet, ("127.0.0.1", REMOTE_RETROPAD_PORT))
+            sock.sendto(packet, ("127.0.0.1", remote_port))
             time.sleep(0.02)
     finally:
         sock.close()
 
 
 def wait_for_window(startup_log: Optional[Path], file_log: Optional[Path],
-                    frames: int, deadline: float) -> None:
+                    frames: int, deadline: float,
+                    process: Optional[subprocess.Popen] = None,
+                    refusal_code: str = "frame-target-unreached") -> None:
     total = 0
     while time.monotonic() < deadline:
         text, _source = telemetry_stream(startup_log, file_log)
@@ -2654,14 +2777,19 @@ def wait_for_window(startup_log: Optional[Path], file_log: Optional[Path],
                 continue
             if parsed["kind"] == "window":
                 total += parsed["frames"]
-            elif parsed["kind"] == "session" and parsed["frames"] >= frames:
-                # A session line that already reports the target is proof the
-                # workload ran, even when the window lines are not present.
+            elif parsed["kind"] == "session":
+                # A session line closes the run: the core wrote it while
+                # unloading, so no further window can arrive. The caller's
+                # session check owns whether the frame target was reached.
                 return
         if total >= frames:
             return
+        if process is not None and process.poll() is not None:
+            # The frontend exited without reaching the target; waiting out the
+            # whole time bound would only delay the refusal.
+            break
         time.sleep(0.05)
-    refuse("frame-target-unreached",
+    refuse(refusal_code,
            "the telemetry recorded %d of %d frames before the deadline" %
            (total, frames))
 
@@ -2724,7 +2852,8 @@ def synthesize_session(startup_log: Optional[Path],
 
 
 def wait_for_session(startup_log: Optional[Path],
-                     file_log: Optional[Path], deadline: float) -> str:
+                     file_log: Optional[Path], deadline: float,
+                     process: Optional[subprocess.Popen] = None) -> str:
     while time.monotonic() < deadline:
         text, _source = telemetry_stream(startup_log, file_log)
         sessions = [line for line in find_telemetry_lines(text)
@@ -2733,14 +2862,20 @@ def wait_for_session(startup_log: Optional[Path],
             refuse("session-line-multiple", "more than one kind=session line")
         if sessions:
             return text
+        if process is not None and process.poll() is not None:
+            # The core writes its session line while unloading, so an exited
+            # frontend with no session line will never produce one.
+            refuse(UNMEASURED_MISSING_SESSION,
+                   "the frontend exited without a kind=session line")
         time.sleep(0.05)
     refuse(UNMEASURED_MISSING_SESSION, "no kind=session telemetry line")
 
 
 def deck_command(args: argparse.Namespace) -> int:
-    global _ACTIVE_PROCESS
+    global _ACTIVE_PROCESS, _ACTIVE_PGID
     work = Path(args.work)
     ensure_work_dir(work)
+    run_nonce = write_run_nonce(work)
     control = bool(getattr(args, "control", False))
     video_driver = getattr(args, "video_driver", None)
     input_driver = getattr(args, "input_driver", None)
@@ -2758,6 +2893,7 @@ def deck_command(args: argparse.Namespace) -> int:
         "result": "incomplete",
         "step": "start",
         "time_bound_s": args.time_bound,
+        "run_nonce": run_nonce,
     }
     if control:
         state["video_driver"] = video_driver
@@ -2781,8 +2917,10 @@ def deck_command(args: argparse.Namespace) -> int:
         except KitError:
             pass
         if _ACTIVE_PROCESS is not None:
+            pgid = (_ACTIVE_PGID if _ACTIVE_PGID is not None
+                    else _ACTIVE_PROCESS.pid)
             try:
-                _ACTIVE_PROCESS.kill()
+                os.killpg(pgid, signal.SIGTERM)
             except OSError:
                 pass
         emit_summary(mode, state)
@@ -2804,9 +2942,6 @@ def deck_command(args: argparse.Namespace) -> int:
         if input_driver and not control:
             refuse("control-flag-required",
                    "--input-driver is only valid with --control")
-        if audio_driver and not control:
-            refuse("control-flag-required",
-                   "--audio-driver is only valid with --control")
         require_binding_constants()
 
         progress(1, total, "validate kit")
@@ -2871,9 +3006,13 @@ def deck_command(args: argparse.Namespace) -> int:
         progress(5, total, "write config")
         if not is_loopback_available():
             refuse("loopback-unavailable", "no loopback interface is present")
+        command_port, remote_port = distinct_udp_ports()
         config = write_retroarch_config(work, video_driver, input_driver,
-                                        audio_driver)
+                                        audio_driver, command_port,
+                                        remote_port)
         log_path = work / "retroarch.log"
+        state["command_port"] = command_port
+        state["remote_port"] = remote_port
         write_partial("write-config")
 
         progress(6, total, "launch retroarch")
@@ -2884,35 +3023,51 @@ def deck_command(args: argparse.Namespace) -> int:
         file_log = log_path
         state["startup_log"] = str(startup_log)
         state["retroarch_log"] = str(file_log)
+        # A reused log would let a previous run's session line be read as this
+        # run's result. Both streams are removed before the launch.
+        for stale in (startup_log, file_log):
+            try:
+                stale.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                refuse("work-unwritable",
+                       "%s: %s" % (stale.name, exc.__class__.__name__))
         try:
-            with open(startup_log, "ab") as output:
+            with open(startup_log, "wb") as output:
                 _ACTIVE_PROCESS = subprocess.Popen(
                     [str(retroarch), "--config", str(config),
-                     "--log-file=" + str(log_path), "-L", str(core),
-                     str(fixture)],
-                    stdout=output, stderr=subprocess.STDOUT)
+                     "--log-file=" + str(log_path),
+                     "--max-frames=%d" % args.frames,
+                     "-L", str(core), str(fixture)],
+                    stdout=output, stderr=subprocess.STDOUT,
+                    start_new_session=True)
+                _ACTIVE_PGID = _ACTIVE_PROCESS.pid
         except OSError as exc:
             refuse("retroarch-launch-failed", exc.__class__.__name__)
         write_partial("launch-retroarch")
 
         progress(7, total, "connect command interface")
         deadline = time.monotonic() + min(5.0, max(1.0, args.time_bound))
-        connection = connect_command(deadline, _ACTIVE_PROCESS, startup_log,
-                                     file_log)
+        connection = connect_command(deadline, command_port, _ACTIVE_PROCESS,
+                                     startup_log, file_log)
+        status_deadline = time.monotonic() + min(10.0,
+                                                 max(1.0, args.time_bound))
+        probe_get_status(connection, command_port, fixture, status_deadline)
         write_partial("connect-command-interface")
 
         progress(8, total, "send input")
-        send_remote_pad()
+        send_remote_pad(remote_port)
         write_partial("send-input")
 
         progress(9, total, "collect telemetry")
         collect_deadline = time.monotonic() + max(1.0, args.time_bound)
-        wait_for_window(startup_log, file_log, args.frames, collect_deadline)
+        wait_for_window(startup_log, file_log, args.frames, collect_deadline,
+                        process=_ACTIVE_PROCESS)
         try:
             # UDP is fire-and-forget; send QUIT more than once.
             for _attempt in range(3):
-                connection.sendto(b"QUIT",
-                                  ("127.0.0.1", COMMAND_INTERFACE_PORT))
+                connection.sendto(b"QUIT", ("127.0.0.1", command_port))
                 time.sleep(0.2)
         except OSError:
             pass
@@ -2934,16 +3089,19 @@ def deck_command(args: argparse.Namespace) -> int:
                                                   max(1.0, args.time_bound))
         session_source = "core"
         try:
-            text = wait_for_session(startup_log, file_log, session_deadline)
+            text = wait_for_session(startup_log, file_log, session_deadline,
+                                    process=_ACTIVE_PROCESS)
         except KitError as exc:
             if exc.code != UNMEASURED_MISSING_SESSION:
                 raise
             # The frontend may ignore QUIT. Stop the process the kit launched;
             # it unloads the core and writes the session line on the way out.
+            stopped = _ACTIVE_PROCESS
             stop_active_process()
             try:
                 text = wait_for_session(startup_log, file_log,
-                                        time.monotonic() + 10.0)
+                                        time.monotonic() + 10.0,
+                                        process=stopped)
             except KitError as second:
                 if second.code != UNMEASURED_MISSING_SESSION:
                     raise
@@ -2976,6 +3134,7 @@ def deck_command(args: argparse.Namespace) -> int:
             fixture_sha256, retroarch_version, deck_model(), steamos_version(),
             args.time_bound, "control" if control else "qualification",
             session_source, "unknown", resolved_audio_driver)
+        fields["run_nonce"] = run_nonce
         if control:
             fields["video_driver"] = video_driver
             fields["input_driver"] = input_driver
@@ -3000,16 +3159,7 @@ def deck_command(args: argparse.Namespace) -> int:
         emit_summary(mode, state)
         return 2
     finally:
-        if _ACTIVE_PROCESS is not None:
-            try:
-                _ACTIVE_PROCESS.terminate()
-                _ACTIVE_PROCESS.wait(timeout=5.0)
-            except (OSError, subprocess.TimeoutExpired):
-                try:
-                    _ACTIVE_PROCESS.kill()
-                except OSError:
-                    pass
-            _ACTIVE_PROCESS = None
+        stop_active_process(grace=5.0)
         for signum, prior in previous.items():
             try:
                 signal.signal(signum, prior)
@@ -3280,6 +3430,9 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
         refuse("audio-status-inconsistent",
                "%s audio must carry null underrun and occupancy" % status)
     time_bound = parse_result_int(fields["time_bound_s"], "time_bound_s", 600)
+    if NONCE_RE.match(fields["run_nonce"]) is None:
+        refuse("result-malformed",
+               "run_nonce is not 32 lowercase hex characters")
     for key in ("retroarch_version", "deck_model", "steamos_version"):
         if not fields[key]:
             refuse("result-source-missing", "%s is empty" % key)
@@ -3317,6 +3470,7 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
         "deck_model": fields["deck_model"],
         "steamos_version": fields["steamos_version"],
         "time_bound_s": time_bound,
+        "run_nonce": fields["run_nonce"],
     }
 
 

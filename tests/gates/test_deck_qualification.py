@@ -27,6 +27,7 @@ import threading
 import time
 import unittest
 import unittest.mock
+import zlib
 from contextlib import redirect_stderr, redirect_stdout
 from fractions import Fraction
 from pathlib import Path
@@ -78,6 +79,7 @@ def run_gate(argv: List[str],
              cwd: Optional[Path] = None) -> Tuple[int, str, str]:
     gate._SUMMARY_EMITTED = False
     gate._ACTIVE_PROCESS = None
+    gate._ACTIVE_PGID = None
     out, err = io.StringIO(), io.StringIO()
     code = 0
     old_cwd = os.getcwd()
@@ -92,6 +94,7 @@ def run_gate(argv: List[str],
     finally:
         os.chdir(old_cwd)
         gate._ACTIVE_PROCESS = None
+        gate._ACTIVE_PGID = None
     return code, out.getvalue(), err.getvalue()
 
 
@@ -280,6 +283,16 @@ def telemetry_line(kind: str, frames: int = 600,
             (kind, head, max(1, wall_ns // frames), fps_milli, extra,
              offered, accepted, shortfall, dropped, audio_status,
              underrun_text, occupancy_text))
+
+
+def status_reply(fixture: Path, status: str = "PLAYING",
+                 system_id: str = "game_boy_advance",
+                 crc: Optional[str] = None) -> str:
+    """The exact GET_STATUS reply RetroArch 1.22.2 sends for this content."""
+    if crc is None:
+        crc = "%08x" % (zlib.crc32(fixture.read_bytes()) & 0xffffffff)
+    return "GET_STATUS %s %s,%s,crc32=%s\n" % (
+        status, system_id, fixture.name, crc)
 
 
 def write_log(path: Path, session: Optional[str] = None,
@@ -828,31 +841,55 @@ class StubLaunchTest(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="deck-stub-"))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
-    def _stub_retroarch(self, listen: bool) -> Path:
+    def _stub_retroarch(self, listen: bool, *,
+                        fixture: Optional[Path] = None,
+                        status: str = "PLAYING",
+                        system_id: str = "game_boy_advance",
+                        crc: Optional[str] = None,
+                        commands: Optional[Path] = None,
+                        child_pid: Optional[Path] = None,
+                        windows: Optional[List[str]] = None,
+                        session: Optional[str] = None) -> Path:
         packets = self.tmp / "packets.txt"
-        session = telemetry_line(
-            "session", frames=1200, wall_ns=20_000_000_000,
-            input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
-            qualification="canonical-v1")
-        windows = [telemetry_line("window", frames=300,
-                                  wall_ns=5_000_000_000)
-                   for _ in range(4)]
-        stub = self.tmp / "retroarch-stub"
+        if fixture is None:
+            fixture = self.tmp / "package" / "rkanoid-fast-smoke.gba"
+        if session is None:
+            session = telemetry_line(
+                "session", frames=1200, wall_ns=20_000_000_000,
+                input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
+                qualification="canonical-v1")
+        if windows is None:
+            windows = [telemetry_line("window", frames=300,
+                                      wall_ns=5_000_000_000)
+                       for _ in range(4)]
+        reply = status_reply(fixture, status=status, system_id=system_id,
+                             crc=crc)
+
+        def log_command(name: str) -> str:
+            if commands is None:
+                return ""
+            return ("        with open(%r, 'a') as log:\n"
+                    "            log.write(%r + '\\n')\n" %
+                    (str(commands), name))
+
         bind_udp = (
             "cmd = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
             "cmd.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
-            "cmd.bind(('127.0.0.1', 55355))\n"
+            "cmd.bind(('127.0.0.1', int(values['network_cmd_port'])))\n"
             "cmd.settimeout(10.0)\n"
             "while True:\n"
             "    try:\n"
             "        data, addr = cmd.recvfrom(1024)\n"
             "    except socket.timeout:\n"
             "        break\n"
-            "    if data.startswith(b'VERSION'):\n"
+            "    if data.startswith(b'VERSION'):\n" +
+            log_command("VERSION") +
             "        cmd.sendto(b'1.19.0\\n', addr)\n"
-            "    elif data.startswith(b'GET_STATUS'):\n"
-            "        cmd.sendto(b'GET_STATUS PAUSED game_boy_advance\\n', addr)\n"
-            "    elif data.startswith(b'QUIT'):\n"
+            "    elif data.startswith(b'GET_STATUS'):\n" +
+            log_command("GET_STATUS") +
+            "        cmd.sendto(%r.encode(), addr)\n" % reply +
+            "    elif data.startswith(b'QUIT'):\n" +
+            log_command("QUIT") +
             "        break\n"
             "with open(log_path, 'a') as log:\n"
             "    log.write(%r + '\\n')\n"
@@ -861,9 +898,17 @@ class StubLaunchTest(unittest.TestCase):
         ) if listen else (
             "time.sleep(10.0)\n"
         )
+        child = ""
+        if child_pid is not None:
+            child = (
+                "child = subprocess.Popen([sys.executable, '-c', "
+                "'import time; time.sleep(60)'])\n"
+                "open(%r, 'w').write(str(child.pid))\n" % str(child_pid))
+        stub = self.tmp / ("retroarch-stub-%d" % len(list(
+            self.tmp.iterdir())))
         stub.write_text(
             "#!/usr/bin/env python3\n"
-            "import socket, sys, threading, time\n"
+            "import socket, subprocess, sys, threading, time\n"
             "config = sys.argv[sys.argv.index('--config') + 1]\n"
             "values = {}\n"
             "for line in open(config):\n"
@@ -878,7 +923,8 @@ class StubLaunchTest(unittest.TestCase):
             "        log.write(line + '\\n')\n"
             "    log.flush()\n" % windows +
             "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
-            "udp.bind(('127.0.0.1', 55400))\n"
+            "udp.bind(('127.0.0.1', "
+            "int(values['network_remote_base_port'])))\n"
             "def record():\n"
             "    with open(%r, 'w') as out:\n" % str(packets) +
             "        while True:\n"
@@ -886,18 +932,30 @@ class StubLaunchTest(unittest.TestCase):
             "            out.write(data.hex() + '\\n')\n"
             "            out.flush()\n"
             "threading.Thread(target=record, daemon=True).start()\n" +
+            child +
             bind_udp +
             "time.sleep(0.2)\n")
         stub.chmod(0o755)
         return stub
 
-    def _run_deck(self, listen: bool) -> Tuple[int, str, str, Path]:
-        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
-        stub = self._stub_retroarch(listen)
-        work = self.tmp / "work"
+    def _package(self) -> Tuple[Path, Path, Path, str, str]:
+        package = self.tmp / "package"
+        if not package.exists():
+            return make_package(self.tmp)
+        sums = package_sums(package)
+        return (package, package / "gamebloke_libretro.so",
+                package / "rkanoid-fast-smoke.gba",
+                sums["rkanoid-fast-smoke.gba"],
+                sums["gamebloke_libretro.so"])
+
+    def _run_deck(self, listen: bool, work_name: str = "work",
+                  **stub: Any) -> Tuple[int, str, str, Path]:
+        package, core, fixture, fixture_sha, core_sha = self._package()
+        stub_path = self._stub_retroarch(listen, fixture=fixture, **stub)
+        work = self.tmp / work_name
         argv = ["deck", "--core", str(core), "--expect-core-sha256",
                 core_sha, "--fixture", str(fixture), "--work", str(work),
-                "--retroarch", str(stub), "--frames", "1200",
+                "--retroarch", str(stub_path), "--frames", "1200",
                 "--time-bound", "600"]
         with Patched(KIT_PATH=package / "deck-qualification.py",
                      PINNED_FIXTURE_SHA256=fixture_sha):
@@ -988,13 +1046,18 @@ class StubLaunchTest(unittest.TestCase):
             "#!/usr/bin/env python3\n"
             "import socket, sys, time\n"
             "config = sys.argv[sys.argv.index('--config') + 1]\n"
+            "values = {}\n"
+            "for line in open(config):\n"
+            "    if '=' in line:\n"
+            "        key, value = line.split('=', 1)\n"
+            "        values[key.strip()] = value.strip().strip('\"')\n"
             "print('[INFO] [Core] Version: \"0.3.0+test\"')\n"
             "print('[INFO] Version: 1.19.0')\n" +
             windows + "\n"
             "print(%r)\n" % session +
             "sys.stdout.flush()\n"
             "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
-            "udp.bind(('127.0.0.1', 55355))\n"
+            "udp.bind(('127.0.0.1', int(values['network_cmd_port'])))\n"
             "udp.settimeout(0.2)\n"
             "end = time.time() + 8.0\n"
             "while time.time() < end:\n"
@@ -1004,6 +1067,9 @@ class StubLaunchTest(unittest.TestCase):
             "        continue\n"
             "    if data.startswith(b'VERSION'):\n"
             "        udp.sendto(b'1.19.0\\n', addr)\n"
+            "    elif data.startswith(b'GET_STATUS'):\n"
+            "        udp.sendto(%r.encode(), addr)\n" %
+            status_reply(fixture) +
             "    elif data.startswith(b'QUIT'):\n"
             "        break\n")
         stub.chmod(0o755)
@@ -1041,7 +1107,7 @@ class StubLaunchTest(unittest.TestCase):
             "print('[libretro INFO] ' + %r)\n" % window +
             "sys.stdout.flush()\n"
             "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
-            "udp.bind(('127.0.0.1', 55355))\n"
+            "udp.bind(('127.0.0.1', int(values['network_cmd_port'])))\n"
             "udp.settimeout(0.2)\n"
             "end = time.time() + 8.0\n"
             "while time.time() < end:\n"
@@ -1051,6 +1117,9 @@ class StubLaunchTest(unittest.TestCase):
             "        continue\n"
             "    if data.startswith(b'VERSION'):\n"
             "        udp.sendto(b'1.19.0\\n', addr)\n"
+            "    elif data.startswith(b'GET_STATUS'):\n"
+            "        udp.sendto(%r.encode(), addr)\n" %
+            status_reply(fixture) +
             "    elif data.startswith(b'QUIT'):\n"
             "        break\n")
         stub.chmod(0o755)
@@ -1092,7 +1161,7 @@ class StubLaunchTest(unittest.TestCase):
             "        log.write(line + '\\n')\n"
             "    log.flush()\n" % windows +
             "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
-            "udp.bind(('127.0.0.1', 55355))\n"
+            "udp.bind(('127.0.0.1', int(values['network_cmd_port'])))\n"
             "udp.settimeout(0.2)\n"
             "end = time.time() + 8.0\n"
             "while time.time() < end:\n"
@@ -1102,6 +1171,9 @@ class StubLaunchTest(unittest.TestCase):
             "        continue\n"
             "    if data.startswith(b'VERSION'):\n"
             "        udp.sendto(b'1.19.0\\n', addr)\n"
+            "    elif data.startswith(b'GET_STATUS'):\n"
+            "        udp.sendto(%r.encode(), addr)\n" %
+            status_reply(fixture) +
             "    elif data.startswith(b'QUIT'):\n"
             "        break\n")
         stub.chmod(0o755)
@@ -1147,7 +1219,7 @@ class StubLaunchTest(unittest.TestCase):
             "    log.flush()\n" % windows +
             "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
             "udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
-            "udp.bind(('127.0.0.1', 55355))\n"
+            "udp.bind(('127.0.0.1', int(values['network_cmd_port'])))\n"
             "udp.settimeout(10.0)\n"
             "while True:\n"
             "    try:\n"
@@ -1156,6 +1228,9 @@ class StubLaunchTest(unittest.TestCase):
             "        break\n"
             "    if data.startswith(b'VERSION'):\n"
             "        udp.sendto(b'1.19.0\\n', addr)\n"
+            "    elif data.startswith(b'GET_STATUS'):\n"
+            "        udp.sendto(%r.encode(), addr)\n" %
+            status_reply(fixture) +
             "    elif data.startswith(b'QUIT'):\n"
             "        break\n"
             "with open(log_path, 'a') as log:\n"
@@ -1207,7 +1282,7 @@ class StubLaunchTest(unittest.TestCase):
             "    log.flush()\n" % windows +
             "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
             "udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
-            "udp.bind(('127.0.0.1', 55355))\n"
+            "udp.bind(('127.0.0.1', int(values['network_cmd_port'])))\n"
             "udp.settimeout(10.0)\n"
             "while True:\n"
             "    try:\n"
@@ -1216,6 +1291,9 @@ class StubLaunchTest(unittest.TestCase):
             "        break\n"
             "    if data.startswith(b'VERSION'):\n"
             "        udp.sendto(b'1.19.0\\n', addr)\n"
+            "    elif data.startswith(b'GET_STATUS'):\n"
+            "        udp.sendto(%r.encode(), addr)\n" %
+            status_reply(fixture) +
             "    elif data.startswith(b'QUIT'):\n"
             "        break\n"
             "with open(log_path, 'a') as log:\n"
@@ -1328,6 +1406,102 @@ class StubLaunchTest(unittest.TestCase):
         packets = self.tmp / "packets.txt"
         self.assertTrue(not packets.exists() or packets.read_text() == "")
         self.assertTrue((work / "deck.json").exists())
+
+    def test_work_directory_not_fresh_refused(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = self._package()
+        work = self.tmp / "work-not-fresh"
+        work.mkdir()
+        (work / "stale.log").write_text("old session line\n")
+        marker = self.tmp / "launched"
+        stub = self.tmp / "retroarch-stub-marker"
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "open(%r, 'w').write('launched')\n" % str(marker))
+        stub.chmod(0o755)
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--retroarch", str(stub), "--frames", "1200",
+                "--time-bound", "600"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("work-not-fresh", err)
+        self.assertNotIn("result: PASS", out)
+        self.assertFalse(marker.exists())
+
+    def test_allocated_ports_are_unique_and_used(self) -> None:
+        first = self._run_deck(listen=True, work_name="work-ports-1")
+        second = self._run_deck(listen=True, work_name="work-ports-2")
+        self.assertEqual(first[0], 0, first[2])
+        self.assertEqual(second[0], 0, second[2])
+
+        def ports(work: Path) -> Tuple[int, int]:
+            values: Dict[str, str] = {}
+            for line in (work / "retroarch.cfg").read_text().splitlines():
+                if " = " in line:
+                    key, value = line.split(" = ", 1)
+                    values[key] = value.strip().strip('"')
+            return (int(values["network_cmd_port"]),
+                    int(values["network_remote_base_port"]))
+
+        first_ports = ports(self.tmp / "work-ports-1")
+        second_ports = ports(self.tmp / "work-ports-2")
+        self.assertEqual(len(set(first_ports)), 2)
+        self.assertEqual(len(set(second_ports)), 2)
+        self.assertNotEqual(first_ports, second_ports)
+
+    def test_status_mismatch_refused(self) -> None:
+        cases = (
+            ("PAUSED", "game_boy_advance", None),
+            ("PLAYING", "game_boy", None),
+            ("PLAYING", "game_boy_advance", "00000000"),
+        )
+        for index, (status, system_id, crc) in enumerate(cases):
+            with self.subTest(status=status, system_id=system_id, crc=crc):
+                code, out, err, _packets = self._run_deck(
+                    True, work_name="work-status-%d" % index,
+                    status=status, system_id=system_id, crc=crc)
+                self.assertEqual(code, 2, err)
+                self.assertIn("status-mismatch", err)
+                self.assertNotIn("result: PASS", out)
+
+    def test_process_group_stop_leaves_no_child(self) -> None:
+        child_pid_path = self.tmp / "child.pid"
+        code, _out, err, _packets = self._run_deck(
+            True, child_pid=child_pid_path)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(child_pid_path.exists())
+        pid = int(child_pid_path.read_text())
+        deadline = time.monotonic() + 5.0
+        alive = True
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                alive = False
+                break
+            time.sleep(0.05)
+        self.assertFalse(alive, "the stub child survived the process-group stop")
+
+    def test_fresh_nonce_is_32_hex(self) -> None:
+        code, out, err, _packets = self._run_deck(
+            True, work_name="work-nonce")
+        self.assertEqual(code, 0, err)
+        values = {line.split(": ", 1)[0]: line.split(": ", 1)[1]
+                  for line in out.splitlines() if ": " in line}
+        self.assertRegex(values["run_nonce"], r"^[0-9a-f]{32}$")
+        self.assertEqual((self.tmp / "work-nonce" / "nonce").read_text(),
+                         values["run_nonce"])
+
+    def test_write_run_nonce_refuses_reuse(self) -> None:
+        work = self.tmp / "work-nonce-reuse"
+        work.mkdir()
+        first = gate.write_run_nonce(work)
+        self.assertRegex(first, r"^[0-9a-f]{32}$")
+        with self.assertRaises(gate.KitError) as caught:
+            gate.write_run_nonce(work)
+        self.assertEqual(caught.exception.code, "nonce-reused")
 
 
 class WindowDecisionTest(unittest.TestCase):
@@ -2265,6 +2439,7 @@ def result_block(package: Path, frames: int = 1200,
                  window_verdict: Optional[str] = None,
                  pacing: str = "uncapped",
                  result: str = "PASS",
+                 run_nonce: str = "0123456789abcdef0123456789abcdef",
                  **overrides: Any) -> str:
     sums = package_sums(package)
     fps_milli, guest_fps, realtime_ratio = gate.derive_rates(frames, wall_ns)
@@ -2308,6 +2483,7 @@ def result_block(package: Path, frames: int = 1200,
         "deck_model": "Jupiter",
         "steamos_version": "3.5.0",
         "time_bound_s": 600,
+        "run_nonce": run_nonce,
     }
     values.update(overrides)
     lines = [gate.SUMMARY_HEADER, "mode: deck"]
@@ -2727,6 +2903,12 @@ class ConfigIsolationTest(unittest.TestCase):
         self.assertIn('playlist_directory = "%s"' % (work / "playlists"), text)
         self.assertIn('content_history_path = "%s"' %
                       (work / "playlists" / "content_history.lpl"), text)
+        values = {line.split(" = ", 1)[0]: line.split(" = ", 1)[1].strip('"')
+                  for line in text.splitlines() if " = " in line}
+        self.assertIn("network_cmd_port", values)
+        self.assertIn("network_remote_base_port", values)
+        self.assertNotEqual(values["network_cmd_port"],
+                            values["network_remote_base_port"])
 
     def test_driver_name_injection_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
