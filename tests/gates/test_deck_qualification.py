@@ -1174,6 +1174,24 @@ class RehearseTest(unittest.TestCase):
         expected = "\n".join(lines[start:end + 1]) + "\n"
         self.assertEqual(block.read_text(), expected)
 
+    def test_private_log_path_refused(self) -> None:
+        private = self.tmp / "private"
+        private.mkdir()
+        log = write_log(private / "log.txt",
+                        session=telemetry_line("session"))
+        code, _out, err = self._rehearse(log)
+        self.assertEqual(code, 2)
+        self.assertIn("private-path", err)
+
+    def test_private_package_path_refused(self) -> None:
+        private = self.tmp / "private"
+        private.mkdir()
+        log = write_log(self.tmp / "private-package.log",
+                        session=telemetry_line("session"))
+        code, _out, err = self._rehearse(log, "--package", str(private))
+        self.assertEqual(code, 2)
+        self.assertIn("private-path", err)
+
     def test_rehearse_with_package_digests(self) -> None:
         package, _core, _fixture, _fixture_sha, _core_sha = make_package(
             self.tmp)
@@ -1584,6 +1602,16 @@ class HeadroomValidateTest(unittest.TestCase):
         self.assertEqual(err.count("refused"), 1)
         self.assertIn("receipt-schema-mismatch", err)
 
+    def test_private_receipt_path_refused(self) -> None:
+        private = self.tmp / "private"
+        private.mkdir()
+        path = private / "receipt.json"
+        path.write_text(json.dumps(self.receipt))
+        code, _out, err = run_gate(
+            ["validate-headroom", "--receipt", str(path)])
+        self.assertEqual(code, 2)
+        self.assertIn("private-path", err)
+
 
 def package_sums(package: Path) -> Dict[str, str]:
     sums: Dict[str, str] = {}
@@ -1849,6 +1877,27 @@ class DeckResultTest(unittest.TestCase):
         block = replace_field(result_block(self.package), "deck_model",
                               "/home" + "/deck")
         self._assert_refused(block, "path-escape")
+
+    def test_private_block_path_refused(self) -> None:
+        private = self.tmp / "private"
+        private.mkdir()
+        path = private / "block.txt"
+        path.write_text(result_block(self.package))
+        code, _out, err = run_gate(
+            ["validate-result", "--block", str(path), "--package",
+             str(self.package)])
+        self.assertEqual(code, 2)
+        self.assertIn("private-path", err)
+
+    def test_private_package_path_refused(self) -> None:
+        private = self.tmp / "private"
+        private.mkdir()
+        path = self._write_block(result_block(self.package))
+        code, _out, err = run_gate(
+            ["validate-result", "--block", str(path), "--package",
+             str(private)])
+        self.assertEqual(code, 2)
+        self.assertIn("private-path", err)
 
     def test_refused_result_block_refused(self) -> None:
         block = result_block(self.package, result="REFUSED")

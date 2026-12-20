@@ -1480,6 +1480,7 @@ def headless_command(args: argparse.Namespace) -> int:
 
 def validate_headroom_command(args: argparse.Namespace) -> int:
     receipt_path = resolve_cli_path(args.receipt)
+    check_private(receipt_path, "receipt")
     lstat_regular(receipt_path, "receipt")
     if receipt_path.stat().st_size > HEADROOM_RECEIPT_LIMIT:
         refuse("receipt-too-large",
@@ -2543,9 +2544,12 @@ def package_digests(package: Path) -> Tuple[str, str, str]:
 
 def rehearse_command(args: argparse.Namespace) -> int:
     log = Path(args.log)
+    check_private(log, "log")
     text = read_log_text(log)
     if args.package is not None:
-        kit_sha, core_sha, fixture_sha = package_digests(Path(args.package))
+        package = Path(args.package)
+        check_private(package, "package")
+        kit_sha, core_sha, fixture_sha = package_digests(package)
     else:
         kit_sha = core_sha = fixture_sha = "unknown"
     session = single_session_line(text)
@@ -2780,9 +2784,11 @@ def validate_result_block(text: str, package: Path) -> Dict[str, Any]:
 
 def validate_result_command(args: argparse.Namespace) -> int:
     block_path = resolve_cli_path(args.block)
+    check_private(block_path, "block")
     block_text = decode_utf8(
         read_bytes_bounded(block_path, RESULT_BLOCK_LIMIT, "block"), "block")
     package = resolve_cli_path(args.package)
+    check_private(package, "package")
     result = validate_result_block(block_text, package)
     print("result: valid finish_line_met=%s guest_fps=%s "
           "realtime_ratio=%s audio_status=%s" %
