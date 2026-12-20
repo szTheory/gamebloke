@@ -6,7 +6,15 @@ if(GBL_LANE STREQUAL "diagnostics" OR GBL_REQUIRE_DIAGNOSTICS)
   set(gbl_require_source_authority TRUE)
 endif()
 gbl_ci_preflight("${CMAKE_CURRENT_SOURCE_DIR}" "${gbl_require_source_authority}")
-project(gamebloke VERSION 0.3.0 LANGUAGES C)
+# Single version source: version.txt holds the release version (for example
+# 0.3.0-alpha.8). CMake's project() takes the numeric base; the release tag and
+# the changelog carry the prerelease suffix. release-please updates this file.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/version.txt" GBL_RELEASE_VERSION LIMIT_COUNT 1)
+if(NOT GBL_RELEASE_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$")
+  message(FATAL_ERROR "version.txt is not a semver version: '${GBL_RELEASE_VERSION}'")
+endif()
+string(REGEX REPLACE "-.*$" "" GBL_PROJECT_VERSION "${GBL_RELEASE_VERSION}")
+project(gamebloke VERSION ${GBL_PROJECT_VERSION} LANGUAGES C)
 
 # Keep the public API version stable while making each Libretro build
 # distinguishable in frontend core information. The source fingerprint covers

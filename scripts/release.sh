@@ -16,8 +16,9 @@ usage() {
     cat >&2 <<'EOF'
 usage: release.sh [--tag vX.Y.Z-alpha.N] [--rerun]
 
-  --tag TAG   Release tag (default: next v<PROJECT_VERSION>-alpha.N)
-  --rerun     Dispatch the workflow for an existing tag with allow_rerun=true
+  --tag TAG   Release tag (default: next v<version>-alpha.N from version.txt)
+  --rerun     Dispatch the workflow for an existing tag to retry an unpublished
+              draft (a published release is immutable)
 EOF
     exit 2
 }
@@ -64,21 +65,28 @@ head=$(git rev-parse HEAD)
     exit 1
 }
 
-version=$(sed -n 's/^project(gamebloke VERSION \([0-9][0-9.]*\).*/\1/p' CMakeLists.txt)
-[ -n "$version" ] || {
-    echo "release: cannot read PROJECT_VERSION from CMakeLists.txt" >&2
+release_version=$(sed -n '1p' version.txt | tr -d '[:space:]')
+[ -n "$release_version" ] || {
+    echo "release: cannot read version.txt" >&2
     exit 1
 }
+version=${release_version%%-*}
 
 if [ -z "$tag" ]; then
-    n=0
-    for t in $(git tag --list "v${version}-alpha.*"); do
-        suffix=${t##*-alpha.}
-        case $suffix in
-            ''|*[!0-9]*) continue ;;
-        esac
-        [ "$suffix" -gt "$n" ] && n=$suffix
-    done
+    case "$release_version" in
+        *-alpha.*)
+            n=${release_version##*-alpha.}
+            case $n in
+                ''|*[!0-9]*)
+                    echo "release: version.txt has a malformed alpha suffix: $release_version" >&2
+                    exit 1
+                    ;;
+            esac
+            ;;
+        *)
+            n=0
+            ;;
+    esac
     tag="v${version}-alpha.$((n + 1))"
 fi
 
@@ -96,15 +104,6 @@ base=${base%%-*}
     exit 1
 }
 
-if git rev-parse "$tag" >/dev/null 2>&1; then
-    echo "release: tag $tag already exists" >&2
-    exit 1
-fi
-if gh release view "$tag" >/dev/null 2>&1; then
-    echo "release: release $tag already exists (use --rerun to replace)" >&2
-    exit 1
-fi
-
 repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
 green=$(gh api \
     "repos/$repo/commits/$head/check-runs?check_name=CI%20required&per_page=100" \
@@ -115,8 +114,20 @@ green=$(gh api \
 }
 
 if [ "$rerun" = true ]; then
-    gh workflow run release.yml --ref main -f tag="$tag" -f allow_rerun=true
+    if ! git rev-parse "$tag" >/dev/null 2>&1; then
+        echo "release: --rerun needs an existing tag: $tag" >&2
+        exit 1
+    fi
+    gh workflow run release.yml --ref main -f tag="$tag"
 else
+    if git rev-parse "$tag" >/dev/null 2>&1; then
+        echo "release: tag $tag already exists" >&2
+        exit 1
+    fi
+    if gh release view "$tag" >/dev/null 2>&1; then
+        echo "release: release $tag already exists (published releases are immutable; cut a new tag)" >&2
+        exit 1
+    fi
     git tag -a "$tag" -m "Gamebloke $tag"
     git push origin "$tag"
 fi

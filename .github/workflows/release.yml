@@ -22,10 +22,6 @@ on:
       tag:
         description: 'Release tag (e.g. v0.2.0-alpha.1)'
         required: true
-      allow_rerun:
-        description: 'Replace an existing published release (deliberate re-run)'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -37,7 +33,7 @@ concurrency:
 jobs:
   preflight:
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
       checks: read
@@ -54,7 +50,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_INPUT: ${{ github.event.inputs.tag || github.ref_name }}
-          ALLOW_RERUN: ${{ github.event.inputs.allow_rerun || 'false' }}
         run: |
           tag="$TAG_INPUT"
           case "$tag" in
@@ -78,9 +73,13 @@ jobs:
             echo "release: version-mismatch: tag $tag, CMakeLists $version"
             exit 1
           }
-          if gh release view "$tag" >/dev/null 2>&1 && [ "$ALLOW_RERUN" != "true" ]; then
-            echo "release: already-published: $tag (dispatch with allow_rerun=true to replace)"
-            exit 1
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" 2>/dev/null || true)
+          if [ -n "$release" ]; then
+            draft=$(printf '%s' "$release" | jq -r '.draft')
+            if [ "$draft" != "true" ]; then
+              echo "release: already-published: $tag (published releases are immutable; cut a new tag)"
+              exit 1
+            fi
           fi
 
       - name: Reuse a green CI required check
@@ -89,9 +88,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha=$(git rev-parse HEAD)
-          n=$(gh api \
-            "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?check_name=CI%20required&per_page=100" \
-            --jq '[.check_runs[] | select(.status == "completed" and .conclusion == "success")] | length')
+          n=0
+          i=0
+          # A release-please tag is created moments after the release pull
+          # request merges, while the push CI is still running. Poll for the
+          # aggregate check so a validated commit does not run the gate again.
+          while [ "$i" -lt 20 ]; do
+            n=$(gh api \
+              "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?check_name=CI%20required&per_page=100" \
+              --jq '[.check_runs[] | select(.status == "completed" and .conclusion == "success")] | length')
+            [ "$n" -gt 0 ] && break
+            i=$((i + 1))
+            sleep 30
+          done
           if [ "$n" -gt 0 ]; then
             echo "ci_green=true" >> "$GITHUB_OUTPUT"
             echo "release: ci-required green on $sha; the gate is skipped"
@@ -190,16 +199,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
-          ALLOW_RERUN: ${{ github.event.inputs.allow_rerun || 'false' }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            if [ "$ALLOW_RERUN" != "true" ]; then
-              echo "release: already-published: $TAG (dispatch with allow_rerun=true to replace)"
-              exit 1
-            fi
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" 2>/dev/null || true)
+          if [ -n "$release" ]; then
+            # The expected path is release-please's draft: upload to it, then
+            # publish. A published release is refused by the preflight because
+            # release immutability forbids replacing its assets.
             gh release upload "$TAG" dist/* --clobber
-            gh release edit "$TAG" --notes-file /tmp/release-notes.md \
-              --prerelease --latest=false
+            gh release edit "$TAG" --draft=false --prerelease --latest=false \
+              --notes-file /tmp/release-notes.md
           else
             gh release create "$TAG" dist/* \
               --prerelease --latest=false --verify-tag \
