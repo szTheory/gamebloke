@@ -34,7 +34,9 @@
 #                                            pull-requests: read (or `{}`); release.yml's
 #                                            preflight may hold checks: read and its
 #                                            linux-x86_64 job may hold contents: write,
-#                                            id-token: write and attestations: write
+#                                            id-token: write and attestations: write;
+#                                            release-please.yml's release-please job may
+#                                            hold contents, pull-requests and issues write
 #   workflow: missing-ci-yml                 no argument given and .github/workflows/ci.yml is absent
 #   workflow: persist-credentials: <line>    checkout without persist-credentials: false
 #   workflow: full-history-required: <job>  admitted build/ASan/diagnostics checkout without fetch-depth: 0
@@ -117,6 +119,10 @@ BEGIN {
   # contents: write. The top-level default still has to be contents: read and
   # no other job may escalate.
   release = (fname == "release.yml")
+  # release-please.yml opens the release pull request and dispatches the
+  # Release workflow, so its release-please job may hold the write scopes the
+  # action and the dispatch need.
+  release_please = (fname == "release-please.yml")
   # The only run lines a heavy job may have besides `cmake --workflow --preset
   # <name>`: the pinned package or host-tool setup guards.
   setup_re = "^dpkg -s [a-z0-9.+ -]+ >/dev/null 2>&1 \\|\\| \\{ sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y [a-z0-9.+ -]+; \\}$"
@@ -232,7 +238,10 @@ BEGIN {
             !(release && permcol == "preflight" && pl == "checks: read") &&
             !(release && permcol == "linux-x86_64" &&
               (pl == "contents: write" || pl == "id-token: write" ||
-               pl == "attestations: write")))
+               pl == "attestations: write")) &&
+            !(release_please && permcol == "release-please" &&
+              (pl == "contents: write" || pl == "pull-requests: write" ||
+               pl == "issues: write")))
           jperm_bad[permcol] = 1
       }
     }
