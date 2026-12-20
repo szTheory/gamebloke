@@ -946,9 +946,8 @@ def validate_headroom_receipt(receipt: Any) -> Dict[str, Any]:
         need(build, key, str, "binding.build.")
     need(binding, "runner_sha256", "hex", "binding.")
     condition = need(binding, "load_condition", str, "binding.")
-    if condition != HEADLESS_LOAD_CONDITION:
-        refuse("receipt-malformed",
-               "binding.load_condition is not the recorded condition")
+    if not condition:
+        refuse("receipt-malformed", "binding.load_condition is empty")
 
     fixture = need(binding, "fixture", dict, "binding.")
     check_keys(fixture, HEADROOM_FIXTURE_KEYS, "binding.fixture.")

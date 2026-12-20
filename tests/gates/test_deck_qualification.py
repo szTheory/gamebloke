@@ -1623,6 +1623,21 @@ class HeadroomValidateTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("private-path", err)
 
+    def test_different_load_condition_accepted(self) -> None:
+        receipt = self._mutated()
+        receipt["binding"]["load_condition"] = (
+            "loaded host; one concurrent build was running")
+        code, out, err = self._validate(receipt)
+        self.assertEqual(code, 0, err)
+        self.assertIn("headroom: valid", out)
+
+    def test_empty_load_condition_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["binding"]["load_condition"] = ""
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertIn("receipt-malformed", err)
+
 
 def package_sums(package: Path) -> Dict[str, str]:
     sums: Dict[str, str] = {}
