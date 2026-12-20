@@ -1540,9 +1540,12 @@ def resolve_platform_image(docker: str, image: str) -> str:
 
 def build_core_command(args: argparse.Namespace) -> int:
     # linux-lane.sh requires an absolute output directory, and the plan's
-    # command passes a repository-relative one.
-    out = Path(args.out).resolve()
-    check_private(out, "out")
+    # command passes a repository-relative one. The private-path guard runs on
+    # the argument as given: on macOS /tmp resolves to /private/tmp, which is
+    # not the owner's private tree.
+    out_arg = Path(args.out)
+    check_private(out_arg, "out")
+    out = out_arg.resolve()
     if out.exists():
         refuse("output-not-empty", "the output directory must not exist")
     try:

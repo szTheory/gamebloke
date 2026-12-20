@@ -26,6 +26,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -569,6 +570,18 @@ class PackageTest(unittest.TestCase):
                  "--out", str(out)])
         self.assertEqual(code, 2)
         self.assertIn("output-not-empty", err)
+
+
+class BuildCoreTest(unittest.TestCase):
+    def test_tmp_output_is_not_a_private_path(self) -> None:
+        parent = Path(tempfile.mkdtemp(prefix="deck-build-core-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, parent, ignore_errors=True)
+        out = parent / "core"
+        with unittest.mock.patch("shutil.which", return_value=None):
+            code, _out, err = run_gate(["build-core", "--out", str(out)])
+        self.assertEqual(code, 2)
+        self.assertIn("docker-missing", err)
+        self.assertNotIn("private-path", err)
 
 
 class LaneScriptTest(unittest.TestCase):
