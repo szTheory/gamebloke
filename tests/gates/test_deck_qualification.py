@@ -285,6 +285,15 @@ def telemetry_line(kind: str, frames: int = 600,
              underrun_text, occupancy_text))
 
 
+def summary_values(out: str) -> Dict[str, str]:
+    """Return the key/value pairs of the one summary block in ``out``."""
+    lines = out.splitlines()
+    start = lines.index(gate.SUMMARY_HEADER)
+    end = lines.index(gate.SUMMARY_FOOTER)
+    return {line.split(": ", 1)[0]: line.split(": ", 1)[1]
+            for line in lines[start + 1:end] if ": " in line}
+
+
 def status_reply(fixture: Path, status: str = "PLAYING",
                  system_id: str = "game_boy_advance",
                  crc: Optional[str] = None) -> str:
@@ -949,6 +958,8 @@ class StubLaunchTest(unittest.TestCase):
                 sums["gamebloke_libretro.so"])
 
     def _run_deck(self, listen: bool, work_name: str = "work",
+                  argv_extra: Optional[List[str]] = None,
+                  patched: Optional[Dict[str, Any]] = None,
                   **stub: Any) -> Tuple[int, str, str, Path]:
         package, core, fixture, fixture_sha, core_sha = self._package()
         stub_path = self._stub_retroarch(listen, fixture=fixture, **stub)
@@ -956,9 +967,10 @@ class StubLaunchTest(unittest.TestCase):
         argv = ["deck", "--core", str(core), "--expect-core-sha256",
                 core_sha, "--fixture", str(fixture), "--work", str(work),
                 "--retroarch", str(stub_path), "--frames", "1200",
-                "--time-bound", "600"]
+                "--time-bound", "600"] + list(argv_extra or [])
         with Patched(KIT_PATH=package / "deck-qualification.py",
-                     PINNED_FIXTURE_SHA256=fixture_sha):
+                     PINNED_FIXTURE_SHA256=fixture_sha,
+                     **(patched or {})):
             code, out, err = run_gate(argv, cwd=package)
         return code, out, err, self.tmp / "packets.txt"
 
@@ -1502,6 +1514,136 @@ class StubLaunchTest(unittest.TestCase):
         with self.assertRaises(gate.KitError) as caught:
             gate.write_run_nonce(work)
         self.assertEqual(caught.exception.code, "nonce-reused")
+
+    def test_deck_writes_and_records_every_performance_option(self) -> None:
+        code, out, err, _packets = self._run_deck(
+            True, work_name="work-pulse")
+        self.assertEqual(code, 0, err)
+        values = summary_values(out)
+        self.assertEqual(values["audio_driver"], "pulse")
+        self.assertEqual(values["pacing"], "uncapped")
+        self.assertEqual(
+            values["pacing_options_sha256"],
+            gate.pacing_options_digest(gate.performance_options("pulse")))
+        config = (self.tmp / "work-pulse" / "retroarch.cfg").read_text()
+        for key, expected in gate.performance_options("pulse").items():
+            lines = [line for line in config.splitlines()
+                     if line.startswith(key + " = ")]
+            self.assertEqual(len(lines), 1, key)
+            self.assertEqual(lines[0], '%s = "%s"' % (key, expected))
+        self.assertNotIn("gamebloke_hle", config)
+        self.assertIn('global_core_options = "true"', config)
+        core_options = (
+            self.tmp / "work-pulse" / "core-options.cfg").read_text()
+        self.assertIn('gamebloke_hle = "agb-hle"', core_options)
+        self.assertIn('gamebloke_qualification = "canonical-v1"',
+                      core_options)
+
+    def test_deck_audio_driver_null_is_recorded(self) -> None:
+        code, out, err, _packets = self._run_deck(
+            True, work_name="work-null",
+            argv_extra=["--audio-driver", "null"])
+        self.assertEqual(code, 0, err)
+        values = summary_values(out)
+        self.assertEqual(values["audio_driver"], "null")
+        config = (self.tmp / "work-null" / "retroarch.cfg").read_text()
+        self.assertIn('audio_driver = "null"', config)
+
+    def test_control_writes_null_audio_driver(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = self._package()
+        stub = self._stub_retroarch(True, fixture=fixture)
+        work = self.tmp / "work-control-audio"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--retroarch", str(stub), "--frames", "1200",
+                "--time-bound", "10", "--control", "--video-driver", "null"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(summary_values(out)["audio_driver"], "null")
+        config = (work / "retroarch.cfg").read_text()
+        self.assertIn('audio_driver = "null"', config)
+
+    def test_paced_options_refuse_before_launch(self) -> None:
+        paced = tuple(
+            (key, "true" if key == "audio_sync" else value)
+            for key, value in gate.PERFORMANCE_OPTIONS)
+        code, out, err, _packets = self._run_deck(
+            True, work_name="work-paced",
+            patched={"PERFORMANCE_OPTIONS": paced})
+        self.assertEqual(code, 2, err)
+        self.assertIn("unmeasured-pacing", err)
+        self.assertNotIn("result: PASS", out)
+
+    def test_missing_qualification_echo_refuses_option_missing(self) -> None:
+        session = telemetry_line(
+            "session", frames=1200, wall_ns=20_000_000_000,
+            input_timeline_sha256=None, qualification="off")
+        code, _out, err, _packets = self._run_deck(
+            True, work_name="work-echo-missing", session=session)
+        self.assertEqual(code, 2, err)
+        self.assertIn("unmeasured-option-missing", err)
+
+    def test_different_echo_digest_refuses_timeline_mismatch(self) -> None:
+        session = telemetry_line(
+            "session", frames=1200, wall_ns=20_000_000_000,
+            input_timeline_sha256="0" * 64,
+            qualification="canonical-v1")
+        code, _out, err, _packets = self._run_deck(
+            True, work_name="work-echo-digest", session=session)
+        self.assertEqual(code, 2, err)
+        self.assertIn("unmeasured-timeline-mismatch", err)
+        self.assertIn("timeline_mismatch", err)
+
+
+class PacingReadbackTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-pacing-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.work = self.tmp / "work"
+        self.work.mkdir()
+        self.config = gate.write_retroarch_config(
+            self.work, audio_driver="pulse")
+
+    def test_read_back_matches_the_pinned_table(self) -> None:
+        options = gate.read_pacing_options(self.config, "pulse")
+        self.assertEqual(
+            {key: str(value) for key, value in
+             gate.performance_options("pulse").items()},
+            options)
+        self.assertEqual(gate.classify_pacing(options), "uncapped")
+
+    def test_missing_key_refuses_option_missing(self) -> None:
+        text = self.config.read_text().replace(
+            'video_vsync = "false"\n', "")
+        self.config.write_text(text)
+        with self.assertRaises(gate.KitError) as caught:
+            gate.read_pacing_options(self.config, "pulse")
+        self.assertEqual(caught.exception.code, "unmeasured-option-missing")
+
+    def test_changed_value_refuses_option_missing(self) -> None:
+        text = self.config.read_text().replace(
+            'video_vsync = "false"', 'video_vsync = "true"')
+        self.config.write_text(text)
+        with self.assertRaises(gate.KitError) as caught:
+            gate.read_pacing_options(self.config, "pulse")
+        self.assertEqual(caught.exception.code, "unmeasured-option-missing")
+
+    def test_zero_and_zero_point_zero_are_equivalent(self) -> None:
+        text = self.config.read_text().replace(
+            'video_swap_interval = "0"',
+            'video_swap_interval = "0.0"')
+        self.config.write_text(text)
+        options = gate.read_pacing_options(self.config, "pulse")
+        self.assertEqual(options["video_swap_interval"], "0.0")
+
+    def test_write_core_options_is_the_hle_source(self) -> None:
+        path = self.work / "core-options.cfg"
+        gate.write_core_options(path, "canonical-v1")
+        text = path.read_text()
+        self.assertIn('gamebloke_hle = "agb-hle"', text)
+        self.assertIn('gamebloke_qualification = "canonical-v1"', text)
 
 
 class WindowDecisionTest(unittest.TestCase):
@@ -2440,8 +2582,13 @@ def result_block(package: Path, frames: int = 1200,
                  pacing: str = "uncapped",
                  result: str = "PASS",
                  run_nonce: str = "0123456789abcdef0123456789abcdef",
+                 audio_driver: str = "pulse",
+                 pacing_options_sha256: Optional[str] = None,
                  **overrides: Any) -> str:
     sums = package_sums(package)
+    if pacing_options_sha256 is None:
+        pacing_options_sha256 = gate.pacing_options_digest(
+            gate.performance_options(audio_driver))
     fps_milli, guest_fps, realtime_ratio = gate.derive_rates(frames, wall_ns)
     if window_verdict is None:
         window_verdict = gate.window_verdict(
@@ -2469,7 +2616,7 @@ def result_block(package: Path, frames: int = 1200,
         "qualification": "canonical-v1",
         "session_source": "core",
         "pacing": pacing,
-        "audio_driver": "pulse",
+        "audio_driver": audio_driver,
         "measured_frames": measured_frames,
         "measured_cycles": measured_cycles,
         "measured_wall_ns": measured_wall_ns,
@@ -2484,6 +2631,7 @@ def result_block(package: Path, frames: int = 1200,
         "steamos_version": "3.5.0",
         "time_bound_s": 600,
         "run_nonce": run_nonce,
+        "pacing_options_sha256": pacing_options_sha256,
     }
     values.update(overrides)
     lines = [gate.SUMMARY_HEADER, "mode: deck"]
@@ -2636,6 +2784,15 @@ class DeckResultTest(unittest.TestCase):
     def test_non_uncapped_pacing_refused(self) -> None:
         block = result_block(self.package, pacing="vsync-paced")
         self._assert_refused(block, "unmeasured-pacing")
+
+    def test_changed_pacing_digest_refused(self) -> None:
+        block = replace_field(result_block(self.package),
+                              "pacing_options_sha256", "0" * 64)
+        self._assert_refused(block, "pacing-options-mismatch")
+
+    def test_malformed_nonce_refused(self) -> None:
+        block = replace_field(result_block(self.package), "run_nonce", "xyz")
+        self._assert_refused(block, "result-malformed")
 
     def test_fps_milli_mismatch_refused(self) -> None:
         block = replace_field(result_block(self.package), "fps_milli",

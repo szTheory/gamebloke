@@ -135,6 +135,7 @@ DECK_SUMMARY_FIELDS = (
     "steamos_version",
     "time_bound_s",
     "run_nonce",
+    "pacing_options_sha256",
 )
 
 # A control run observes; it can never carry a verdict field.
@@ -275,6 +276,7 @@ SUMMARY_FOOTER = "====================================="
 DECK_MIN_FRAMES = 600
 DECK_DEFAULT_FRAMES = 1200
 DECK_DEFAULT_TIME_BOUND = 600
+DECK_DEFAULT_AUDIO_DRIVER = "pulse"
 SELF_CHECK_DEFAULT_TIME_BOUND = 180
 
 # --- Headless headroom constants -------------------------------------------
@@ -2228,6 +2230,54 @@ def pacing_options_digest(options: Dict[str, Any]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+CONFIG_LINE_RE = re.compile(r'^([A-Za-z0-9_]+) = "(.*)"$')
+
+
+def _option_value_matches(actual: str, expected: Any) -> bool:
+    """Compare a read-back value with the pinned value, normalizing 0 and 0.0."""
+    if isinstance(expected, bool):
+        return actual.strip().lower() == ("true" if expected else "false")
+    if isinstance(expected, (int, float)):
+        try:
+            return float(actual) == float(expected)
+        except (TypeError, ValueError):
+            return False
+    return actual == str(expected)
+
+
+def read_pacing_options(config_path: Path,
+                        audio_driver: Optional[str]) -> Dict[str, str]:
+    """Read back every performance-relevant option from the generated config.
+
+    Every key in the pinned table must appear exactly once with its pinned
+    value; a missing or different key is ``unmeasured-option-missing``. The
+    read-back is what the frontend actually loaded, not what the kit intended
+    to write.
+    """
+    driver = audio_driver or DECK_DEFAULT_AUDIO_DRIVER
+    text = read_text_bounded(config_path, 1024 * 1024, "config")
+    values: Dict[str, str] = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        match = CONFIG_LINE_RE.match(line)
+        if match is None:
+            refuse("unmeasured-option-missing",
+                   "the config line is not key = \"value\"")
+        key, value = match.group(1), match.group(2)
+        if key in values:
+            refuse("unmeasured-option-missing", "%s appears twice" % key)
+        values[key] = value
+    expected = performance_options(driver)
+    for key, value in expected.items():
+        if key not in values:
+            refuse("unmeasured-option-missing", "%s is missing" % key)
+        if not _option_value_matches(values[key], value):
+            refuse("unmeasured-option-missing",
+                   "%s is %r, not %r" % (key, values[key], value))
+    return {key: values[key] for key in expected}
+
+
 def workload_identity(fixture_sha256: Optional[str] = None) -> str:
     """The provisional Phase 73 workload identity.
 
@@ -2560,6 +2610,10 @@ def write_retroarch_config(work: Path, video_driver: Optional[str] = None,
             refuse("work-unwritable", "%s: %s" %
                    (directory.name, exc.__class__.__name__))
     log_path = work / "retroarch.log"
+    # A deck run records its pacing with a real driver; the control selects
+    # null explicitly. A direct caller gets the deck default so the option
+    # table is always complete and readable.
+    audio_driver = audio_driver or DECK_DEFAULT_AUDIO_DRIVER
 
     def quoted(key: str, value: Any) -> str:
         text = str(value)
@@ -2583,6 +2637,10 @@ def write_retroarch_config(work: Path, video_driver: Optional[str] = None,
         quoted("network_remote_base_port", remote_port),
         quoted("config_save_on_exit", "false"),
         quoted("core_options_path", work / "core-options.cfg"),
+        # global_core_options=true removes the per-core option file from the
+        # resolution path, so the file named by core_options_path is the single
+        # authoritative source for gamebloke_hle and gamebloke_qualification.
+        quoted("global_core_options", "true"),
         quoted("rgui_config_directory", work / "config"),
         quoted("playlist_directory", work / "playlists"),
         quoted("content_history_path",
@@ -2596,19 +2654,37 @@ def write_retroarch_config(work: Path, video_driver: Optional[str] = None,
         quoted("content_video_history_path",
                work / "playlists" / "content_video_history.lpl"),
         quoted("audio_mute", "false"),
-        quoted("gamebloke_hle", EXPECTED_PROFILE),
     ]
+    # Every performance-relevant option is written exactly once from the pinned
+    # table; audio_driver is part of that table, so there is no separate append.
+    for key, value in performance_options(audio_driver).items():
+        lines.append(quoted(key, value))
     if video_driver is not None:
         lines.append(quoted("video_driver", video_driver))
     if input_driver is not None:
         lines.append(quoted("input_driver", input_driver))
-    if audio_driver is not None:
-        lines.append(quoted("audio_driver", audio_driver))
     for key in sorted(directories):
         lines.append(quoted(key, directories[key]))
     config = work / "retroarch.cfg"
     atomic_write_bytes(config, ("\n".join(lines) + "\n").encode("utf-8"))
     return config
+
+
+def write_core_options(path: Path, qualification: str) -> None:
+    """Write the core-options file named by core_options_path.
+
+    The main config no longer carries gamebloke_hle: the core-options file is
+    the single authoritative source, so the HLE profile and the qualification
+    workload are delivered together and read back from the core's echo.
+    """
+    if qualification not in QUALIFICATION_VALUES:
+        refuse("config-invalid",
+               "qualification is not off or canonical-v1")
+    lines = [
+        'gamebloke_hle = "%s"' % EXPECTED_PROFILE,
+        'gamebloke_qualification = "%s"' % qualification,
+    ]
+    atomic_write_bytes(path, ("\n".join(lines) + "\n").encode("utf-8"))
 
 
 def startup_log_tail(path: Path, limit: int = 8) -> str:
@@ -2886,6 +2962,8 @@ def deck_command(args: argparse.Namespace) -> int:
         # audio driver exits the process.
         input_driver = input_driver or "udev"
         audio_driver = audio_driver or "null"
+    else:
+        audio_driver = audio_driver or DECK_DEFAULT_AUDIO_DRIVER
     mode = "deck-control" if control else "deck"
     state: Dict[str, Any] = {
         "schema": "gamebloke.deck-kit/1",
@@ -3010,6 +3088,13 @@ def deck_command(args: argparse.Namespace) -> int:
         config = write_retroarch_config(work, video_driver, input_driver,
                                         audio_driver, command_port,
                                         remote_port)
+        write_core_options(work / "core-options.cfg", "canonical-v1")
+        readback = read_pacing_options(config, audio_driver)
+        pacing = classify_pacing(readback)
+        if pacing != "uncapped":
+            refuse("unmeasured-pacing",
+                   "the read-back options are %s, not uncapped" % pacing)
+        pacing_digest = pacing_options_digest(readback)
         log_path = work / "retroarch.log"
         state["command_port"] = command_port
         state["remote_port"] = remote_port
@@ -3133,8 +3218,10 @@ def deck_command(args: argparse.Namespace) -> int:
             session, window, kit_sha256, core_sha256, core_version,
             fixture_sha256, retroarch_version, deck_model(), steamos_version(),
             args.time_bound, "control" if control else "qualification",
-            session_source, "unknown", resolved_audio_driver)
+            session_source, pacing, resolved_audio_driver)
         fields["run_nonce"] = run_nonce
+        if not control:
+            fields["pacing_options_sha256"] = pacing_digest
         if control:
             fields["video_driver"] = video_driver
             fields["input_driver"] = input_driver
@@ -3378,6 +3465,14 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
                "pacing is %r, not uncapped" % fields["pacing"])
     if not fields["audio_driver"]:
         refuse("result-source-missing", "audio_driver is empty")
+    if not is_hex64(fields["pacing_options_sha256"]):
+        refuse("result-malformed",
+               "pacing_options_sha256 is not a lowercase SHA-256 digest")
+    if fields["pacing_options_sha256"] != pacing_options_digest(
+            performance_options(fields["audio_driver"])):
+        refuse("pacing-options-mismatch",
+               "pacing_options_sha256 is not the digest of the recorded "
+               "options")
     measured_frames = parse_result_int(
         fields["measured_frames"], "measured_frames", 0)
     measured_cycles = parse_result_int(
@@ -3471,6 +3566,7 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
         "steamos_version": fields["steamos_version"],
         "time_bound_s": time_bound,
         "run_nonce": fields["run_nonce"],
+        "pacing_options_sha256": fields["pacing_options_sha256"],
     }
 
 
@@ -3761,7 +3857,8 @@ def build_parser() -> argparse.ArgumentParser:
     deck.add_argument("--input-driver", default=None,
                       help="input driver for a --control run (default udev)")
     deck.add_argument("--audio-driver", default=None,
-                      help="audio driver for a --control run (default null)")
+                      help="audio driver (default pulse for a deck run, null "
+                           "for --control)")
 
     rehearse = sub.add_parser(
         "rehearse", help="parse a canned telemetry log without launching")
