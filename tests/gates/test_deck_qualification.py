@@ -28,6 +28,7 @@ import time
 import unittest
 import unittest.mock
 from contextlib import redirect_stderr, redirect_stdout
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -1342,6 +1343,165 @@ class WindowDecisionTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, "unmeasured-short-session")
 
 
+class PacingTest(unittest.TestCase):
+    def test_all_off_is_uncapped(self) -> None:
+        self.assertEqual(
+            gate.classify_pacing(gate.performance_options("pulse")),
+            "uncapped")
+
+    def test_audio_sync_is_audio_paced(self) -> None:
+        options = gate.performance_options("pulse")
+        options["audio_sync"] = "true"
+        self.assertEqual(gate.classify_pacing(options), "audio-paced")
+
+    def test_audio_rate_control_is_audio_paced(self) -> None:
+        options = gate.performance_options("pulse")
+        options["audio_rate_control"] = "true"
+        self.assertEqual(gate.classify_pacing(options), "audio-paced")
+
+    def test_video_vsync_is_vsync_paced(self) -> None:
+        options = gate.performance_options("pulse")
+        options["video_vsync"] = "true"
+        self.assertEqual(gate.classify_pacing(options), "vsync-paced")
+
+    def test_zero_and_zero_point_zero_are_the_same(self) -> None:
+        options = gate.performance_options("pulse")
+        for field in gate.PACING_ZERO_FIELDS:
+            options[field] = 0.0
+        self.assertEqual(gate.classify_pacing(options), "uncapped")
+        options["fastforward_ratio"] = 2.0
+        self.assertNotEqual(gate.classify_pacing(options), "uncapped")
+
+    def test_digest_is_stable_and_sensitive(self) -> None:
+        options = gate.performance_options("pulse")
+        self.assertEqual(gate.pacing_options_digest(options),
+                         gate.pacing_options_digest(dict(options)))
+        self.assertNotEqual(
+            gate.pacing_options_digest(options),
+            gate.pacing_options_digest(gate.performance_options("null")))
+
+
+class WorkloadIdentityTest(unittest.TestCase):
+    def test_stable_and_hex64(self) -> None:
+        self.assertEqual(gate.workload_identity(), gate.workload_identity())
+        self.assertRegex(gate.workload_identity(), r"^[0-9a-f]{64}$")
+
+    def test_changes_with_schedule(self) -> None:
+        base = gate.workload_identity()
+        with Patched(EXPECTED_SCHEDULE="start=5:3"):
+            self.assertNotEqual(base, gate.workload_identity())
+
+    def test_changes_with_digest(self) -> None:
+        base = gate.workload_identity()
+        with Patched(EXPECTED_INPUT_TIMELINE_SHA256="0" * 64):
+            self.assertNotEqual(base, gate.workload_identity())
+
+
+def combined_run(ratio: Fraction, workload_id: str = "workload",
+                 pacing: str = "uncapped") -> Dict[str, Any]:
+    cycles = 168_537_600
+    wall_ns = (cycles * 1_000_000_000 * ratio.denominator) // (
+        gate.MASTER_CLOCK_HZ * ratio.numerator)
+    return {"measured_cycles": cycles, "measured_wall_ns": wall_ns,
+            "workload_id": workload_id, "pacing": pacing}
+
+
+class CombineTest(unittest.TestCase):
+    def test_three_native(self) -> None:
+        runs = [combined_run(Fraction(1, 1)) for _ in range(3)]
+        self.assertEqual(gate.combine_runs(runs)["verdict"], "native")
+
+    def test_native_within_one_percent(self) -> None:
+        runs = [combined_run(Fraction(1, 1)),
+                combined_run(Fraction(1, 1)),
+                combined_run(Fraction(99, 100))]
+        self.assertEqual(gate.combine_runs(runs)["verdict"],
+                         "native within 1%")
+
+    def test_shortfall(self) -> None:
+        runs = [combined_run(Fraction(98, 100)) for _ in range(3)]
+        self.assertEqual(gate.combine_runs(runs)["verdict"], "shortfall")
+
+    def test_indeterminate(self) -> None:
+        runs = [combined_run(Fraction(1, 1)),
+                combined_run(Fraction(99, 100)),
+                combined_run(Fraction(98, 100))]
+        self.assertEqual(gate.combine_runs(runs)["verdict"], "indeterminate")
+
+    def test_four_runs_refused(self) -> None:
+        with self.assertRaises(gate.KitError) as caught:
+            gate.combine_runs(
+                [combined_run(Fraction(1, 1)) for _ in range(4)])
+        self.assertEqual(caught.exception.code, "runs-invalid")
+
+    def test_changed_workload_id_refused(self) -> None:
+        runs = [combined_run(Fraction(1, 1), "a"),
+                combined_run(Fraction(1, 1), "b"),
+                combined_run(Fraction(1, 1), "a")]
+        with self.assertRaises(gate.KitError) as caught:
+            gate.combine_runs(runs)
+        self.assertEqual(caught.exception.code, "workload-id-mismatch")
+
+    def test_non_uncapped_refused(self) -> None:
+        runs = [combined_run(Fraction(1, 1)),
+                combined_run(Fraction(1, 1)),
+                combined_run(Fraction(1, 1), pacing="vsync-paced")]
+        with self.assertRaises(gate.KitError) as caught:
+            gate.combine_runs(runs)
+        self.assertEqual(caught.exception.code, "unmeasured-pacing")
+
+
+class CombineCommandTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-combine-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        (self.package, self.core, self.fixture, self.fixture_sha,
+         self.core_sha) = make_package(self.tmp)
+
+    def _write(self, name: str, **overrides: Any) -> Path:
+        path = self.tmp / name
+        path.write_text(result_block(self.package, **overrides))
+        return path
+
+    def test_combine_prints_one_block(self) -> None:
+        paths = [self._write("run%d.txt" % index) for index in range(3)]
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, out, err = run_gate(
+                ["combine", "--run", str(paths[0]), "--run", str(paths[1]),
+                 "--run", str(paths[2])])
+        self.assertEqual(code, 0, err)
+        self.assertIn("mode: combine", out)
+        self.assertIn("verdict: native", out)
+        lines = out.splitlines()
+        start = lines.index(gate.SUMMARY_HEADER)
+        end = lines.index(gate.SUMMARY_FOOTER)
+        keys = [line.split(": ", 1)[0] for line in lines[start + 2:end]]
+        self.assertEqual(tuple(keys), gate.COMBINED_SUMMARY_FIELDS)
+
+    def test_two_runs_refused(self) -> None:
+        paths = [self._write("run%d.txt" % index) for index in range(2)]
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, _out, err = run_gate(
+                ["combine", "--run", str(paths[0]),
+                 "--run", str(paths[1])])
+        self.assertEqual(code, 2)
+        self.assertIn("runs-invalid", err)
+
+    def test_changed_workload_id_refused(self) -> None:
+        paths = [self._write("run0.txt"), self._write("run1.txt"),
+                 self._write("run2.txt")]
+        old = next(line for line in paths[1].read_text().splitlines()
+                   if line.startswith("workload_id: "))
+        paths[1].write_text(paths[1].read_text().replace(
+            old, "workload_id: %s" % ("0" * 64)))
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, _out, err = run_gate(
+                ["combine", "--run", str(paths[0]), "--run", str(paths[1]),
+                 "--run", str(paths[2])])
+        self.assertEqual(code, 2)
+        self.assertIn("workload-id-mismatch", err)
+
+
 class RehearseTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="deck-rehearse-"))
@@ -2045,7 +2205,7 @@ def result_block(package: Path, frames: int = 1200,
         "profile": gate.EXPECTED_PROFILE,
         "hle_services": ",".join(gate.EXPECTED_HLE_SERVICES),
         "schedule": gate.EXPECTED_SCHEDULE,
-        "workload_id": "provisional",
+        "workload_id": gate.workload_identity(sums["rkanoid-fast-smoke.gba"]),
         "frames": frames,
         "wall_ns": wall_ns,
         "fps_milli": fps_milli,

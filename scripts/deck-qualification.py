@@ -220,6 +220,39 @@ EXPECTED_INPUT_TIMELINE_SHA256 = (
     "a7a83f87f4ed4e022ed063056f746d28b0e2fc81426ad3e27ef78be644735e30")
 PACING_LABELS = ("uncapped", "vsync-paced", "audio-paced")
 
+# The pinned performance-relevant frontend options. Numeric values are integers
+# so the config readback and the classifier agree; Plan 03 writes and reads
+# them back.
+PERFORMANCE_OPTIONS = (
+    ("video_vsync", "false"),
+    ("video_hard_sync", "false"),
+    ("video_swap_interval", 0),
+    ("video_frame_delay", 0),
+    ("video_threaded", "false"),
+    ("fastforward_ratio", 0),
+    ("run_ahead_enabled", "false"),
+    ("rewind_enable", "false"),
+    ("savestate_auto_save", "false"),
+    ("audio_sync", "false"),
+    ("audio_rate_control", "false"),
+    ("pause_nonactive", "false"),
+    ("audio_latency", 64),
+)
+PACING_OFF_FLAGS = (
+    "video_vsync",
+    "video_hard_sync",
+    "video_threaded",
+    "run_ahead_enabled",
+    "rewind_enable",
+    "savestate_auto_save",
+    "audio_sync",
+    "audio_rate_control",
+    "pause_nonactive",
+)
+PACING_ZERO_FIELDS = ("video_swap_interval", "video_frame_delay",
+                      "fastforward_ratio")
+WORKLOAD_DOMAIN = "gamebloke-workload-1"
+
 UNMEASURED_MISSING_SESSION = "unmeasured-missing-session"
 UNMEASURED_CODES = (
     "unmeasured-missing-session",
@@ -2098,6 +2131,101 @@ def window_lines(text: str) -> List[Dict[str, Any]]:
     return windows
 
 
+def performance_options(audio_driver: str) -> Dict[str, Any]:
+    """The pinned option table with the selected audio driver."""
+    options: Dict[str, Any] = dict(PERFORMANCE_OPTIONS)
+    options["audio_driver"] = audio_driver
+    return options
+
+
+def _option_off(value: Any) -> bool:
+    if isinstance(value, bool):
+        return not value
+    return str(value).strip().lower() in ("false", "0", "0.0", "off")
+
+
+def _option_zero(value: Any) -> bool:
+    if isinstance(value, bool):
+        return not value
+    try:
+        return float(value) == 0.0
+    except (TypeError, ValueError):
+        return False
+
+
+def classify_pacing(options: Dict[str, Any]) -> str:
+    """Classify a run's pacing from its read-back options, exactly."""
+    all_off = all(_option_off(options.get(key, "false"))
+                  for key in PACING_OFF_FLAGS)
+    all_zero = all(_option_zero(options.get(key, 0))
+                   for key in PACING_ZERO_FIELDS)
+    if all_off and all_zero:
+        return "uncapped"
+    if not _option_off(options.get("audio_sync", "false")) or \
+            not _option_off(options.get("audio_rate_control", "false")):
+        return "audio-paced"
+    return "vsync-paced"
+
+
+def pacing_options_digest(options: Dict[str, Any]) -> str:
+    """SHA-256 over the sorted key=value lines of an option table."""
+    payload = "".join("%s=%s\n" % (key, options[key])
+                      for key in sorted(options))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def workload_identity(fixture_sha256: Optional[str] = None) -> str:
+    """The provisional Phase 73 workload identity.
+
+    Phase 74 replaces this with the canonical manifest identity; Phase 73
+    refuses a changed id in ``combine`` and ``validate-result``. The recorded
+    fixture digest may be supplied so a block is recomputed against its own
+    binding rather than the embedded default.
+    """
+    fixture = (fixture_sha256 if fixture_sha256 is not None
+               else PINNED_FIXTURE_SHA256)
+    lines = (
+        "fixture_id=%s" % PINNED_FIXTURE_ID,
+        "fixture_sha256=%s" % fixture,
+        "profile=%s" % EXPECTED_PROFILE,
+        "hle_services=%s" % ",".join(EXPECTED_HLE_SERVICES),
+        "schedule=%s" % EXPECTED_SCHEDULE,
+        "input_timeline_sha256=%s" % EXPECTED_INPUT_TIMELINE_SHA256,
+        "frame_cycles=%d" % FRAME_CYCLES,
+    )
+    digest = hashlib.sha256()
+    digest.update((WORKLOAD_DOMAIN + "\n").encode("utf-8"))
+    digest.update("\n".join(lines).encode("utf-8"))
+    return digest.hexdigest()
+
+
+def combine_runs(runs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Apply the pre-declared three-run rule over exact ratios."""
+    if len(runs) != 3:
+        refuse("runs-invalid", "the combination needs exactly three runs")
+    identities = {run["workload_id"] for run in runs}
+    if len(identities) != 1:
+        refuse("workload-id-mismatch",
+               "the runs do not share one workload_id")
+    for run in runs:
+        if run["pacing"] != "uncapped":
+            refuse("unmeasured-pacing",
+                   "a combined run is not uncapped")
+    ratios = sorted(window_ratio(run["measured_cycles"],
+                                 run["measured_wall_ns"]) for run in runs)
+    minimum, median, maximum = ratios[0], ratios[1], ratios[2]
+    if minimum >= Fraction(1):
+        verdict = "native"
+    elif median >= Fraction(1) and minimum >= Fraction(99, 100):
+        verdict = "native within 1%"
+    elif maximum < Fraction(99, 100):
+        verdict = "shortfall"
+    else:
+        verdict = "indeterminate"
+    return {"verdict": verdict, "min": minimum, "median": median,
+            "max": maximum}
+
+
 def derive_rates(frames: int, wall_ns: int) -> Tuple[int, str, str]:
     fps_milli = frames * 1000000 // max(1, wall_ns // 1000000)
     guest_fps = frames * 1_000_000_000.0 / wall_ns
@@ -2311,7 +2439,7 @@ def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
         refuse("unmeasured-short-session",
                "the qualification run has no measured window")
     verdict = window_verdict(window)
-    fields["workload_id"] = "provisional"
+    fields["workload_id"] = workload_identity()
     fields["input_timeline_sha256"] = digest
     fields["qualification"] = qualification
     fields["pacing"] = pacing
@@ -3132,9 +3260,9 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
     if fields["decision_rule"] != DECISION_RULE:
         refuse("result-decision-rule",
                "decision_rule is not %s" % DECISION_RULE)
-    if fields["workload_id"] != "provisional":
+    if fields["workload_id"] != workload_identity(fields["fixture_sha256"]):
         refuse("workload-id-mismatch",
-               "workload_id is not the provisional identity")
+               "workload_id is not the provisional workload identity")
     status = fields["audio_status"]
     if status not in AUDIO_STATUSES:
         refuse("result-malformed",
@@ -3225,6 +3353,43 @@ def validate_result_command(args: argparse.Namespace) -> int:
           (result["window_verdict"], result["window_ratio"],
            result["measured_frames"], result["guest_fps"],
            result["realtime_ratio"], result["audio_status"]))
+    return 0
+
+
+def combine_command(args: argparse.Namespace) -> int:
+    runs = []
+    for run_text in args.run:
+        path = resolve_cli_path(run_text)
+        check_private(path, "run")
+        block = decode_utf8(
+            read_bytes_bounded(path, RESULT_BLOCK_LIMIT, "run"), "run")
+        runs.append(parse_result_values(parse_block_fields(block)))
+    if len(runs) != 3:
+        refuse("runs-invalid", "combine needs exactly three --run blocks")
+    combined = combine_runs(runs)
+    cycles = sorted(run["measured_cycles"] for run in runs)
+    walls = sorted(run["measured_wall_ns"] for run in runs)
+    first = runs[0]
+    fields = {
+        "result": "PASS",
+        "workload_id": first["workload_id"],
+        "runs": len(runs),
+        "decision_rule": DECISION_RULE,
+        "verdict": combined["verdict"],
+        "window_ratio_min": "%.6f" % float(combined["min"]),
+        "window_ratio_median": "%.6f" % float(combined["median"]),
+        "window_ratio_max": "%.6f" % float(combined["max"]),
+        "measured_cycles_min": cycles[0],
+        "measured_cycles_median": cycles[1],
+        "measured_cycles_max": cycles[2],
+        "measured_wall_ns_min": walls[0],
+        "measured_wall_ns_median": walls[1],
+        "measured_wall_ns_max": walls[2],
+        "pacing": first["pacing"],
+        "input_timeline_sha256": first["input_timeline_sha256"],
+        "qualification": first["qualification"],
+    }
+    emit_summary("combine", fields)
     return 0
 
 
@@ -3415,6 +3580,11 @@ def build_parser() -> argparse.ArgumentParser:
     record_result.add_argument("--record", required=True)
     record_result.add_argument("--package", required=True)
 
+    combine = sub.add_parser(
+        "combine",
+        help="combine exactly three returned Deck run blocks")
+    combine.add_argument("--run", action="append", required=True)
+
     package = sub.add_parser(
         "package", help="copy the Deck package allowlist and SHA256SUMS")
     package.add_argument("--core", required=True)
@@ -3462,6 +3632,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return validate_result_command(args)
         if args.command == "record-result":
             return record_result_command(args)
+        if args.command == "combine":
+            return combine_command(args)
         if args.command == "build-core":
             return build_core_command(args)
         if args.command == "package":
