@@ -221,6 +221,8 @@ if(GBL_LANE STREQUAL "ci")
 endif()
 
 add_executable(version_test tests/version_test.c)
+target_compile_definitions(version_test PRIVATE
+  "GBL_EXPECTED_VERSION=\"${PROJECT_VERSION}\"")
 target_link_libraries(version_test PRIVATE gamebloke_core gbl_warnings)
 gbl_add_test(
   NAME core.version

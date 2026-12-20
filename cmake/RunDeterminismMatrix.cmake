@@ -446,6 +446,8 @@ set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
+file(STRINGS "${GBL_SRC}/version.txt" GBL_RELEASE_VERSION LIMIT_COUNT 1)
+string(REGEX REPLACE "-.*$" "" GBL_PROJECT_VERSION "${GBL_RELEASE_VERSION}")
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/matrix-work")
 file(WRITE "${CMAKE_BINARY_DIR}/identity.txt"
   "${CMAKE_C_COMPILER_ID}|${CMAKE_C_COMPILER_VERSION}|${CMAKE_C_COMPILER}\n")
@@ -463,7 +465,7 @@ foreach(level IN ITEMS O0 O2)
   add_library(core_${level} STATIC ${core_sources})
   target_include_directories(core_${level} PUBLIC "${GBL_SRC}/include")
   target_compile_definitions(core_${level} PRIVATE
-    "GBL_VERSION_STRING=\"0.3.0\"")
+    "GBL_VERSION_STRING=\"${GBL_PROJECT_VERSION}\"")
   target_compile_definitions(core_${level} PRIVATE
     "GBL_LOGO_EXPECTED_SHA256=\"${GBL_LOGO_DIGEST}\"")
   target_compile_options(core_${level} PRIVATE ${warnings}
