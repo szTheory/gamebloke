@@ -778,6 +778,27 @@ def check_reported_headless_binding(sample: Dict[str, Any],
                "%s: the runner reported a different contract version" % label)
 
 
+def parse_raster_epoch(phase10: Dict[str, Any], label: str) -> Optional[int]:
+    """Return phase10.raster.frame_epoch, which is present on every run.
+
+    phase10.frame.epoch is null when the runner ends exactly on a frame
+    boundary, so it cannot be the only observed-workload check.
+    """
+    raster = phase10.get("raster")
+    if not isinstance(raster, dict):
+        return None
+    raw = raster.get("frame_epoch")
+    if isinstance(raw, bool):
+        refuse("headless-malformed",
+               "%s: phase10.raster.frame_epoch is not an integer" % label)
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, str) and re.fullmatch(r"[0-9]+", raw) is not None:
+        return int(raw, 10)
+    refuse("headless-malformed",
+           "%s: phase10.raster.frame_epoch is not an integer" % label)
+
+
 def run_headless_replay(runner: Path, fixture: Path, frames: int,
                         script: Path, label: str, fixture_sha256: str,
                         time_bound: int, profile: Path,
@@ -819,6 +840,19 @@ def run_headless_replay(runner: Path, fixture: Path, frames: int,
     if not isinstance(document, dict):
         refuse("headless-malformed",
                "%s: output is not one JSON object" % label)
+    phase10 = document.get("phase10")
+    if not isinstance(phase10, dict):
+        refuse("headless-malformed", "%s: phase10 is not an object" % label)
+    frame = phase10.get("frame")
+    if not isinstance(frame, dict):
+        refuse("headless-malformed",
+               "%s: phase10.frame is not an object" % label)
+    raster_epoch = parse_raster_epoch(phase10, label)
+    # A run that ends exactly on the frame budget reports a null capture-state
+    # epoch. The raster epoch is always present, so use it for the observed
+    # workload and fill the frame epoch the sample extractor reads.
+    if frame.get("epoch") is None and raster_epoch is not None:
+        frame["epoch"] = str(raster_epoch)
     sample = headless_extract_sample(document, label, fixture_sha256)
     check_reported_headless_binding(sample, expected_binding, label)
     time_block = document.get("time")
@@ -835,15 +869,19 @@ def run_headless_replay(runner: Path, fixture: Path, frames: int,
         refuse("frame-budget-mismatch",
                "%s: the runner's cycle budget is not %d frames" %
                (label, frames))
-    if sample["frame_epoch"] != frames - 1:
+    observed_epoch = (raster_epoch if raster_epoch is not None
+                      else sample["frame_epoch"])
+    if observed_epoch != frames - 1:
         refuse("frame-epoch-mismatch",
                "%s: the runner's frame epoch is not consistent with %d frames" %
                (label, frames))
-    frame = document.get("phase10", {})
-    if not isinstance(frame, dict):
-        frame = {}
-    frame = frame.get("frame", {})
-    if not isinstance(frame, dict) or frame.get("state") != "valid":
+    frame_state = frame.get("state")
+    if frame_state == "incomplete":
+        if sample["cycles"] < budget_cycles:
+            refuse("headless-refused",
+                   "%s: the capture is incomplete before the frame budget" %
+                   label)
+    elif frame_state != "valid":
         refuse("headless-refused",
                "%s: phase10.frame.state is not valid" % label)
     claim = document.get("claim")

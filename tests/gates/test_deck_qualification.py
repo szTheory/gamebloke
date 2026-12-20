@@ -1346,6 +1346,8 @@ def write_headless_runner(directory: Path, fixture_sha: str,
                           budget_cycles: int = 168537600,
                           instructions: int = 19000000,
                           frame_epoch: int = 599,
+                          frame_state: str = "valid",
+                          null_frame_epoch: bool = False,
                           semantic_state: str = "absent",
                           termination: str = "timeout",
                           sleep: float = 0.01,
@@ -1365,7 +1367,11 @@ def write_headless_runner(directory: Path, fixture_sha: str,
         "reason": reason,
         "termination": termination,
         "fixture": {"ran": True, "rom_sha256": fixture_sha},
-        "phase10": {"frame": {"state": "valid", "epoch": str(frame_epoch)},
+        "phase10": {"frame": {
+                        "state": frame_state,
+                        "epoch": None if null_frame_epoch
+                        else str(frame_epoch)},
+                    "raster": {"frame_epoch": str(frame_epoch)},
                     "profile_version": profile_version},
         "semantic": {"state": semantic_state, "case_id": "0"},
         "time": {"cycles": str(cycles), "budget_cycles": str(budget_cycles),
@@ -1490,6 +1496,29 @@ class HeadlessTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("reason: input-script-mismatch", out)
         self.assertIn("input-script-mismatch", err)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_incomplete_capture_at_frame_boundary_accepted(self) -> None:
+        # A run that ends exactly on the budget reports a null capture-state
+        # epoch; the raster epoch is still present and proves the workload.
+        inputs = self._inputs(frame_state="incomplete",
+                              null_frame_epoch=True,
+                              cycles=168537600, budget_cycles=168537600)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 0, err)
+        receipt = json.loads(inputs["output"].read_text())
+        self.assertEqual(receipt["runs"][0]["frame_epoch"], 599)
+
+    def test_incomplete_capture_before_budget_refused(self) -> None:
+        inputs = self._inputs(frame_state="incomplete",
+                              null_frame_epoch=True,
+                              cycles=1000, budget_cycles=168537600)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: headless-refused", out)
+        self.assertIn("headless-refused", err)
         self.assertFalse(inputs["output"].exists())
 
     def test_stop_refused_writes_no_receipt(self) -> None:
