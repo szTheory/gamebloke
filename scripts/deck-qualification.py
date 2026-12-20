@@ -1333,6 +1333,8 @@ def headless_command(args: argparse.Namespace) -> int:
             refuse("fixture-digest-mismatch",
                    "fixture SHA-256 differs from the pinned digest")
         fixture_bytes = fixture.stat().st_size
+        state["fixture_id"] = PINNED_FIXTURE_ID
+        state["fixture_sha256"] = fixture_sha256
         write_partial("validate-fixture")
 
         progress(3, total, "load profile")
