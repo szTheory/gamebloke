@@ -47,6 +47,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -94,9 +95,47 @@ EXPECTED_VIDEO_SHA256 = (
 EXPECTED_PCM_SHA256 = (
     "9bb2b6bbcd4f1973592a2dc602fa9da25af47645f2f8370df8ed160cb3ec8852")
 
-# The one summary field order shared by deck, rehearse, and Plan 03's
-# validate-result.
+# The one summary field order shared by the deck qualification path and
+# validate-result. Control and rehearsal have their own observation-only sets so
+# they can never carry a verdict.
 DECK_SUMMARY_FIELDS = (
+    "result",
+    "kit_sha256",
+    "core_sha256",
+    "core_version",
+    "fixture_id",
+    "fixture_sha256",
+    "profile",
+    "hle_services",
+    "schedule",
+    "workload_id",
+    "frames",
+    "wall_ns",
+    "fps_milli",
+    "guest_fps",
+    "realtime_ratio",
+    "input_timeline_sha256",
+    "qualification",
+    "session_source",
+    "pacing",
+    "audio_driver",
+    "measured_frames",
+    "measured_cycles",
+    "measured_wall_ns",
+    "window_ratio",
+    "window_verdict",
+    "decision_rule",
+    "audio_status",
+    "audio_underrun_likely",
+    "audio_occupancy_min",
+    "retroarch_version",
+    "deck_model",
+    "steamos_version",
+    "time_bound_s",
+)
+
+# A control run observes; it can never carry a verdict field.
+CONTROL_SUMMARY_FIELDS = (
     "result",
     "kit_sha256",
     "core_sha256",
@@ -114,20 +153,83 @@ DECK_SUMMARY_FIELDS = (
     "audio_status",
     "audio_underrun_likely",
     "audio_occupancy_min",
-    "finish_line",
-    "finish_line_met",
     "retroarch_version",
     "deck_model",
     "steamos_version",
     "time_bound_s",
+    "video_driver",
+    "input_driver",
+    "audio_driver",
+    "session_source",
 )
 
-CONTROL_SUMMARY_FIELDS = DECK_SUMMARY_FIELDS + ("video_driver",
-                                                 "input_driver", "audio_driver",
-                                                 "session_source")
+# A rehearsal renders observations only, with no verdict-shaped fields.
+REHEARSAL_SUMMARY_FIELDS = (
+    "result",
+    "kit_sha256",
+    "core_sha256",
+    "core_version",
+    "fixture_id",
+    "fixture_sha256",
+    "profile",
+    "hle_services",
+    "schedule",
+    "frames",
+    "wall_ns",
+    "fps_milli",
+    "guest_fps",
+    "realtime_ratio",
+    "audio_status",
+    "audio_underrun_likely",
+    "audio_occupancy_min",
+    "session_source",
+)
 
-FINISH_LINE = "59.73-fps-no-underrun"
-FINISH_LINE_FPS = 59.73
+# The three-run combination block. It carries no single-run verdict field.
+COMBINED_SUMMARY_FIELDS = (
+    "result",
+    "workload_id",
+    "runs",
+    "decision_rule",
+    "verdict",
+    "window_ratio_min",
+    "window_ratio_median",
+    "window_ratio_max",
+    "measured_cycles_min",
+    "measured_cycles_median",
+    "measured_cycles_max",
+    "measured_wall_ns_min",
+    "measured_wall_ns_median",
+    "measured_wall_ns_max",
+    "pacing",
+    "input_timeline_sha256",
+    "qualification",
+)
+
+# The D1 decision rule: an exact integer comparison of accumulated master
+# cycles against CLOCK_MONOTONIC nanoseconds over a measured window.
+DECISION_RULE = "master-cycles-vs-monotonic-window-v1"
+MASTER_CLOCK_HZ = 16_777_216
+WINDOW_FRAMES = 300
+MEASURED_WINDOW_FRAMES = 900
+MEASURED_DISCARD_FRAMES = 300
+MEASURED_MIN_FRAMES = 1200
+COMPARABILITY_FRAMES = 600
+# The pinned public fixture's canonical input timeline digest (Plan 01).
+EXPECTED_INPUT_TIMELINE_SHA256 = (
+    "a7a83f87f4ed4e022ed063056f746d28b0e2fc81426ad3e27ef78be644735e30")
+PACING_LABELS = ("uncapped", "vsync-paced", "audio-paced")
+
+UNMEASURED_MISSING_SESSION = "unmeasured-missing-session"
+UNMEASURED_CODES = (
+    "unmeasured-missing-session",
+    "unmeasured-short-session",
+    "unmeasured-timeline-mismatch",
+    "unmeasured-option-missing",
+    "unmeasured-pacing",
+    "unmeasured-session-source",
+)
+
 FRAME_CYCLES = 280896
 REALTIME_CYCLES_PER_SECOND = 16777216
 
@@ -135,7 +237,7 @@ SUMMARY_HEADER = "===== DECK QUALIFICATION SUMMARY ====="
 SUMMARY_FOOTER = "====================================="
 
 DECK_MIN_FRAMES = 600
-DECK_DEFAULT_FRAMES = 600
+DECK_DEFAULT_FRAMES = 1200
 DECK_DEFAULT_TIME_BOUND = 600
 SELF_CHECK_DEFAULT_TIME_BOUND = 180
 
@@ -248,11 +350,14 @@ TELEMETRY_ORDER = (
     "schema",
     "kind",
     "window_frames",
+    "window_cycles",
     "session_frames",
     "window_wall_ns",
     "session_wall_ns",
     "run_mean_ns",
     "fps_milli",
+    "input_timeline_sha256",
+    "qualification",
     "audio_sink",
     "audio_offered",
     "audio_accepted",
@@ -269,6 +374,8 @@ SESSION_KEYS = (
     "session_wall_ns",
     "run_mean_ns",
     "fps_milli",
+    "input_timeline_sha256",
+    "qualification",
     "audio_sink",
     "audio_offered",
     "audio_accepted",
@@ -282,6 +389,7 @@ WINDOW_KEYS = (
     "schema",
     "kind",
     "window_frames",
+    "window_cycles",
     "window_wall_ns",
     "run_mean_ns",
     "fps_milli",
@@ -295,6 +403,7 @@ WINDOW_KEYS = (
     "audio_occupancy_min",
 )
 AUDIO_STATUSES = ("available", "inactive", "unavailable")
+QUALIFICATION_VALUES = ("off", "canonical-v1")
 
 # The repository root and the kit's own path. Computed at import without
 # reading any file; the deck path never uses ROOT.
@@ -490,6 +599,10 @@ def emit_summary(mode: str, fields: Dict[str, Any]) -> None:
         order = DECK_SUMMARY_FIELDS
     elif mode == "deck-control":
         order = CONTROL_SUMMARY_FIELDS
+    elif mode == "rehearse":
+        order = REHEARSAL_SUMMARY_FIELDS
+    elif mode == "combine":
+        order = COMBINED_SUMMARY_FIELDS
     elif mode == "headless":
         order = HEADLESS_SUMMARY_FIELDS
     else:
@@ -1836,8 +1949,8 @@ def parse_telemetry_line(line: str) -> Dict[str, Any]:
     if tuple(keys) != expected:
         refuse("telemetry-malformed",
                "fields are not the documented %s order" % kind)
-    if values["schema"] != "1":
-        refuse("telemetry-malformed", "schema is not 1")
+    if values["schema"] != "2":
+        refuse("telemetry-malformed", "schema is not 2")
     frames_key = "session_frames" if kind == "session" else "window_frames"
     wall_key = "session_wall_ns" if kind == "session" else "window_wall_ns"
     frames = parse_integer(values[frames_key], frames_key, 1, MAX_INTEGER)
@@ -1846,6 +1959,26 @@ def parse_telemetry_line(line: str) -> Dict[str, Any]:
                                 MAX_INTEGER)
     fps_milli = parse_integer(values["fps_milli"], "fps_milli", 0,
                               MAX_INTEGER)
+    window_cycles: Optional[int] = None
+    if kind != "session":
+        window_cycles = parse_integer(values["window_cycles"], "window_cycles",
+                                      0, MAX_INTEGER)
+    input_timeline_sha256: Optional[str] = None
+    qualification: Optional[str] = None
+    if kind == "session":
+        digest = values["input_timeline_sha256"]
+        if digest == "null":
+            input_timeline_sha256 = None
+        elif SHA256_RE.match(digest) is not None:
+            input_timeline_sha256 = digest
+        else:
+            refuse("telemetry-malformed",
+                   "input_timeline_sha256 is not a lowercase SHA-256 digest "
+                   "or null")
+        qualification = values["qualification"]
+        if qualification not in QUALIFICATION_VALUES:
+            refuse("telemetry-malformed",
+                   "qualification is not off or canonical-v1")
     offered = parse_integer(values["audio_offered"], "audio_offered")
     accepted = parse_integer(values["audio_accepted"], "audio_accepted")
     shortfall = parse_integer(values["audio_shortfall"], "audio_shortfall")
@@ -1881,12 +2014,88 @@ def parse_telemetry_line(line: str) -> Dict[str, Any]:
         "kind": kind,
         "frames": frames,
         "wall_ns": wall_ns,
+        "window_cycles": window_cycles,
         "run_mean_ns": run_mean_ns,
         "fps_milli": fps_milli,
+        "input_timeline_sha256": input_timeline_sha256,
+        "qualification": qualification,
         "audio_status": status,
         "audio_underrun_likely": underrun,
         "audio_occupancy_min": occupancy,
     }
+
+
+def window_ratio(cycles: int, wall_ns: int) -> Fraction:
+    """The exact master-cycles-per-monotonic-second ratio."""
+    return Fraction(cycles * 1_000_000_000, wall_ns * MASTER_CLOCK_HZ)
+
+
+def is_native(cycles: int, wall_ns: int) -> bool:
+    """Exact cross-multiplication: cycles * 1e9 >= wall_ns * master clock."""
+    return cycles * 1_000_000_000 >= wall_ns * MASTER_CLOCK_HZ
+
+
+def _window_dict(windows: Sequence[Dict[str, Any]], label: str,
+                 frames: int, cycles: int, wall_ns: int) -> Dict[str, Any]:
+    return {
+        "label": label,
+        "frames": frames,
+        "cycles": cycles,
+        "wall_ns": wall_ns,
+    }
+
+
+def measured_window(windows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Discard the first 300-frame window and sum the measured remainder."""
+    if len(windows) < 4 or any(window["frames"] != WINDOW_FRAMES
+                               for window in windows):
+        refuse("unmeasured-short-session",
+               "the measured run needs at least four %d-frame windows" %
+               WINDOW_FRAMES)
+    measured = windows[1:]
+    frames = sum(window["frames"] for window in measured)
+    cycles = sum(window["window_cycles"] for window in measured)
+    wall_ns = sum(window["wall_ns"] for window in measured)
+    if frames < MEASURED_WINDOW_FRAMES:
+        refuse("unmeasured-short-session",
+               "the measured window has %d frames, below %d" %
+               (frames, MEASURED_WINDOW_FRAMES))
+    return _window_dict(windows, "measured", frames, cycles, wall_ns)
+
+
+def comparability_window(windows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Sum exactly two 300-frame windows and label the result comparability."""
+    if len(windows) != 2 or any(window["frames"] != WINDOW_FRAMES
+                                for window in windows):
+        refuse("unmeasured-short-session",
+               "the comparability run needs exactly two %d-frame windows" %
+               WINDOW_FRAMES)
+    frames = sum(window["frames"] for window in windows)
+    cycles = sum(window["window_cycles"] for window in windows)
+    wall_ns = sum(window["wall_ns"] for window in windows)
+    if frames != COMPARABILITY_FRAMES:
+        refuse("unmeasured-short-session",
+               "the comparability window has %d frames, not %d" %
+               (frames, COMPARABILITY_FRAMES))
+    return _window_dict(windows, "comparability", frames, cycles, wall_ns)
+
+
+def window_verdict(window: Dict[str, Any]) -> str:
+    """The exact per-run verdict: native or shortfall, never a display string."""
+    if window.get("label") == "comparability":
+        return "comparability"
+    return "native" if is_native(window["cycles"], window["wall_ns"]) \
+        else "shortfall"
+
+
+def window_lines(text: str) -> List[Dict[str, Any]]:
+    """Parse every kind=window line in the selected stream."""
+    windows = []
+    for line in find_telemetry_lines(text):
+        parsed = parse_telemetry_line(line)
+        if parsed["kind"] == "window":
+            windows.append(parsed)
+    return windows
 
 
 def derive_rates(frames: int, wall_ns: int) -> Tuple[int, str, str]:
@@ -1896,19 +2105,6 @@ def derive_rates(frames: int, wall_ns: int) -> Tuple[int, str, str]:
         (frames * FRAME_CYCLES / float(REALTIME_CYCLES_PER_SECOND)) /
         (wall_ns / 1_000_000_000.0))
     return fps_milli, "%.3f" % guest_fps, "%.3f" % realtime_ratio
-
-
-def finish_line_decision(status: str, underrun: Optional[int],
-                         guest_fps_text: str) -> str:
-    if status != "available":
-        return "unmeasured"
-    if underrun is None:
-        return "unmeasured"
-    if underrun > 0:
-        return "no"
-    if float(guest_fps_text) >= FINISH_LINE_FPS:
-        return "yes"
-    return "no"
 
 
 LIBRETRO_LOG_PREFIX = "[libretro INFO] "
@@ -1957,7 +2153,7 @@ def single_session_line(text: str) -> Dict[str, Any]:
         if parsed["kind"] == "session":
             sessions.append(parsed)
     if not sessions:
-        refuse("session-line-missing", "no kind=session telemetry line")
+        refuse(UNMEASURED_MISSING_SESSION, "no kind=session telemetry line")
     if len(sessions) > 1:
         refuse("session-line-multiple", "more than one kind=session line")
     return sessions[0]
@@ -2053,18 +2249,23 @@ def steamos_version() -> str:
     return "unknown"
 
 
-def session_fields(session: Dict[str, Any], kit_sha: str, core_sha: str,
-                   core_version: str, fixture_sha: str, retroarch: str,
-                   model: str, steamos: str, time_bound: int,
+def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
+                   kit_sha: str, core_sha: str, core_version: str,
+                   fixture_sha: str, retroarch: str, model: str,
+                   steamos: str, time_bound: int, mode: str,
+                   session_source: str, pacing: str, audio_driver: str,
                    result: str = "pass") -> Dict[str, Any]:
+    """Build the observation fields, and the verdict fields for qualification.
+
+    ``mode="qualification"`` requires a core-sourced session that echoes the
+    canonical workload; control and rehearsal observe only.
+    """
     fps_milli, guest_fps, realtime_ratio = derive_rates(
         session["frames"], session["wall_ns"])
     if fps_milli != session["fps_milli"]:
         refuse("fps-mismatch",
                "the session fps_milli disagrees with frames and wall_ns")
-    decision = finish_line_decision(
-        session["audio_status"], session["audio_underrun_likely"], guest_fps)
-    return {
+    fields: Dict[str, Any] = {
         "result": result,
         "kit_sha256": kit_sha,
         "core_sha256": core_sha,
@@ -2086,13 +2287,43 @@ def session_fields(session: Dict[str, Any], kit_sha: str, core_sha: str,
         "audio_occupancy_min": (
             "null" if session["audio_occupancy_min"] is None
             else session["audio_occupancy_min"]),
-        "finish_line": FINISH_LINE,
-        "finish_line_met": decision,
         "retroarch_version": retroarch,
         "deck_model": model,
         "steamos_version": steamos,
         "time_bound_s": time_bound,
+        "session_source": session_source,
+        "audio_driver": audio_driver,
     }
+    if mode != "qualification":
+        return fields
+    if session_source != "core":
+        refuse("unmeasured-session-source",
+               "the qualification session source is not core")
+    qualification = session.get("qualification")
+    digest = session.get("input_timeline_sha256")
+    if qualification != "canonical-v1" or digest is None:
+        refuse("unmeasured-option-missing",
+               "the session did not echo the canonical qualification option")
+    if digest != EXPECTED_INPUT_TIMELINE_SHA256:
+        refuse("unmeasured-timeline-mismatch",
+               "timeline_mismatch: %s is not the pinned digest" % digest)
+    if window is None:
+        refuse("unmeasured-short-session",
+               "the qualification run has no measured window")
+    verdict = window_verdict(window)
+    fields["workload_id"] = "provisional"
+    fields["input_timeline_sha256"] = digest
+    fields["qualification"] = qualification
+    fields["pacing"] = pacing
+    fields["measured_frames"] = window["frames"]
+    fields["measured_cycles"] = window["cycles"]
+    fields["measured_wall_ns"] = window["wall_ns"]
+    fields["window_ratio"] = "%.6f" % float(
+        window_ratio(window["cycles"], window["wall_ns"]))
+    fields["window_verdict"] = verdict
+    fields["decision_rule"] = DECISION_RULE
+    fields["session_source"] = "core"
+    return fields
 
 
 # --- Deck run ---------------------------------------------------------------
@@ -2316,7 +2547,7 @@ def synthesize_session(startup_log: Optional[Path],
     primitives, and summing them keeps the observation honest; the control
     block records `session_source: windows`.
     """
-    frames = wall_ns = offered = accepted = shortfall = dropped = 0
+    frames = wall_ns = cycles = offered = accepted = shortfall = dropped = 0
     last_tokens: Optional[Dict[str, str]] = None
     text, _source = telemetry_stream(startup_log, file_log)
     for line in find_telemetry_lines(text):
@@ -2332,22 +2563,25 @@ def synthesize_session(startup_log: Optional[Path],
             tokens[key] = value
         last_tokens = tokens
         frames += parsed["frames"]
+        cycles += parsed["window_cycles"]
         wall_ns += parsed["wall_ns"]
         offered += int(tokens["audio_offered"])
         accepted += int(tokens["audio_accepted"])
         shortfall += int(tokens["audio_shortfall"])
         dropped += int(tokens["audio_dropped"])
     if last_tokens is None or frames < 1 or wall_ns < 1:
-        refuse("session-line-missing",
+        refuse(UNMEASURED_MISSING_SESSION,
                "no session line and no window telemetry to summarize")
     fps_milli = frames * 1000000 // max(1, wall_ns // 1000000)
     values = {
-        "schema": "1",
+        "schema": "2",
         "kind": "session",
         "session_frames": str(frames),
         "session_wall_ns": str(wall_ns),
         "run_mean_ns": last_tokens["run_mean_ns"],
         "fps_milli": str(fps_milli),
+        "input_timeline_sha256": "null",
+        "qualification": "off",
         "audio_sink": last_tokens["audio_sink"],
         "audio_offered": str(offered),
         "audio_accepted": str(accepted),
@@ -2372,7 +2606,7 @@ def wait_for_session(startup_log: Optional[Path],
         if sessions:
             return text
         time.sleep(0.05)
-    refuse("session-line-missing", "no kind=session telemetry line")
+    refuse(UNMEASURED_MISSING_SESSION, "no kind=session telemetry line")
 
 
 def deck_command(args: argparse.Namespace) -> int:
@@ -2574,7 +2808,7 @@ def deck_command(args: argparse.Namespace) -> int:
         try:
             text = wait_for_session(startup_log, file_log, session_deadline)
         except KitError as exc:
-            if exc.code != "session-line-missing":
+            if exc.code != UNMEASURED_MISSING_SESSION:
                 raise
             # The frontend may ignore QUIT. Stop the process the kit launched;
             # it unloads the core and writes the session line on the way out.
@@ -2583,7 +2817,7 @@ def deck_command(args: argparse.Namespace) -> int:
                 text = wait_for_session(startup_log, file_log,
                                         time.monotonic() + 10.0)
             except KitError as second:
-                if second.code != "session-line-missing":
+                if second.code != UNMEASURED_MISSING_SESSION:
                     raise
                 if not control:
                     raise
@@ -2598,18 +2832,26 @@ def deck_command(args: argparse.Namespace) -> int:
             refuse("frame-target-unreached",
                    "the session recorded %d frames, below the %d-frame target" %
                    (session["frames"], args.frames))
+        windows = window_lines(text)
+        if args.frames >= MEASURED_MIN_FRAMES:
+            window = measured_window(windows)
+        elif args.frames == COMPARABILITY_FRAMES:
+            window = comparability_window(windows)
+        else:
+            refuse("frames-invalid",
+                   "frames is not %d or at least %d" %
+                   (COMPARABILITY_FRAMES, MEASURED_MIN_FRAMES))
         retroarch_version = log_retroarch_version(text)
+        resolved_audio_driver = audio_driver or "unknown"
         fields = session_fields(
-            session, kit_sha256, core_sha256, core_version, fixture_sha256,
-            retroarch_version, deck_model(), steamos_version(),
-            args.time_bound)
+            session, window, kit_sha256, core_sha256, core_version,
+            fixture_sha256, retroarch_version, deck_model(), steamos_version(),
+            args.time_bound, "control" if control else "qualification",
+            session_source, "unknown", resolved_audio_driver)
         if control:
-            fields["finish_line"] = "not-assessed"
-            fields["finish_line_met"] = "unmeasured"
             fields["video_driver"] = video_driver
             fields["input_driver"] = input_driver
-            fields["audio_driver"] = audio_driver
-            fields["session_source"] = session_source
+            fields["audio_driver"] = resolved_audio_driver
         state.update(fields)
         write_partial("collect-telemetry")
 
@@ -2696,18 +2938,14 @@ def rehearse_command(args: argparse.Namespace) -> int:
     core_version = log_core_version(text)
     retroarch_version = log_retroarch_version(text)
     fields = session_fields(
-        session, kit_sha, core_sha, core_version, fixture_sha,
-        retroarch_version, "unknown", "unknown", args.time_bound)
-    if args.expect_finish_line is not None and \
-            fields["finish_line_met"] != args.expect_finish_line:
-        refuse("finish-line-mismatch",
-               "the rehearsal decided %s, not %s" %
-               (fields["finish_line_met"], args.expect_finish_line))
+        session, None, kit_sha, core_sha, core_version, fixture_sha,
+        retroarch_version, "unknown", "unknown", args.time_bound,
+        "rehearsal", "log", "unknown", "unknown")
     if args.block is not None:
         block_path = Path(args.block)
         check_private(block_path, "block")
-        lines = [SUMMARY_HEADER, "mode: deck"]
-        for key in DECK_SUMMARY_FIELDS:
+        lines = [SUMMARY_HEADER, "mode: rehearse"]
+        for key in REHEARSAL_SUMMARY_FIELDS:
             value = fields[key]
             if key == "result":
                 value = str(value).upper()
@@ -2717,7 +2955,7 @@ def rehearse_command(args: argparse.Namespace) -> int:
         lines.append(SUMMARY_FOOTER)
         atomic_write_bytes(block_path,
                            ("\n".join(lines) + "\n").encode("utf-8"))
-    emit_summary("deck", fields)
+    emit_summary("rehearse", fields)
     return 0
 
 
@@ -2827,9 +3065,6 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
     if fields["schedule"] != EXPECTED_SCHEDULE:
         refuse("schedule-mismatch",
                "schedule is not %s" % EXPECTED_SCHEDULE)
-    if fields["finish_line"] != FINISH_LINE:
-        refuse("finish-line-mismatch",
-               "finish_line is not %s" % FINISH_LINE)
     if not fields["core_version"].startswith(EXPECTED_CORE_VERSION):
         refuse("core-version-mismatch",
                "core_version does not start with %s" % EXPECTED_CORE_VERSION)
@@ -2851,6 +3086,55 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
     if fields["realtime_ratio"] != realtime_ratio:
         refuse("result-rate-mismatch",
                "realtime_ratio disagrees with frames and wall_ns")
+    if fields["input_timeline_sha256"] != EXPECTED_INPUT_TIMELINE_SHA256:
+        refuse("result-timeline-mismatch",
+               "input_timeline_sha256 is not the pinned digest")
+    if fields["qualification"] != "canonical-v1":
+        refuse("result-option-mismatch",
+               "qualification is not canonical-v1")
+    if fields["session_source"] != "core":
+        refuse("result-session-source",
+               "session_source is not core")
+    if fields["pacing"] != "uncapped":
+        refuse("unmeasured-pacing",
+               "pacing is %r, not uncapped" % fields["pacing"])
+    if not fields["audio_driver"]:
+        refuse("result-source-missing", "audio_driver is empty")
+    measured_frames = parse_result_int(
+        fields["measured_frames"], "measured_frames", 0)
+    measured_cycles = parse_result_int(
+        fields["measured_cycles"], "measured_cycles", 0)
+    measured_wall_ns = parse_result_int(
+        fields["measured_wall_ns"], "measured_wall_ns", 1)
+    recorded_verdict = fields["window_verdict"]
+    ratio_text = "%.6f" % float(window_ratio(measured_cycles,
+                                             measured_wall_ns))
+    if recorded_verdict == "comparability":
+        if measured_frames != COMPARABILITY_FRAMES:
+            refuse("result-rate-mismatch",
+                   "a comparability block must measure %d frames" %
+                   COMPARABILITY_FRAMES)
+        verdict = "comparability"
+    else:
+        if measured_frames < MEASURED_WINDOW_FRAMES:
+            refuse("unmeasured-short-session",
+                   "the measured block has %d frames, below %d" %
+                   (measured_frames, MEASURED_WINDOW_FRAMES))
+        verdict = "native" if is_native(measured_cycles, measured_wall_ns) \
+            else "shortfall"
+        if recorded_verdict != verdict:
+            refuse("result-verdict-mismatch",
+                   "window_verdict is %r, not the recomputed %r" %
+                   (recorded_verdict, verdict))
+    if fields["window_ratio"] != ratio_text:
+        refuse("result-rate-mismatch",
+               "window_ratio disagrees with the measured integers")
+    if fields["decision_rule"] != DECISION_RULE:
+        refuse("result-decision-rule",
+               "decision_rule is not %s" % DECISION_RULE)
+    if fields["workload_id"] != "provisional":
+        refuse("workload-id-mismatch",
+               "workload_id is not the provisional identity")
     status = fields["audio_status"]
     if status not in AUDIO_STATUSES:
         refuse("result-malformed",
@@ -2867,11 +3151,6 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
     elif underrun is not None or occupancy is not None:
         refuse("audio-status-inconsistent",
                "%s audio must carry null underrun and occupancy" % status)
-    decision = finish_line_decision(status, underrun, guest_fps)
-    if fields["finish_line_met"] != decision:
-        refuse("finish-line-mismatch",
-               "finish_line_met is %r, not the recomputed %r" %
-               (fields["finish_line_met"], decision))
     time_bound = parse_result_int(fields["time_bound_s"], "time_bound_s", 600)
     for key in ("retroarch_version", "deck_model", "steamos_version"):
         if not fields[key]:
@@ -2886,16 +3165,26 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
         "profile": fields["profile"],
         "hle_services": fields["hle_services"],
         "schedule": fields["schedule"],
+        "workload_id": fields["workload_id"],
         "frames": frames,
         "wall_ns": wall_ns,
         "fps_milli": fps_milli,
         "guest_fps": guest_fps,
         "realtime_ratio": realtime_ratio,
+        "input_timeline_sha256": fields["input_timeline_sha256"],
+        "qualification": fields["qualification"],
+        "session_source": fields["session_source"],
+        "pacing": fields["pacing"],
+        "audio_driver": fields["audio_driver"],
+        "measured_frames": measured_frames,
+        "measured_cycles": measured_cycles,
+        "measured_wall_ns": measured_wall_ns,
+        "window_ratio": ratio_text,
+        "window_verdict": verdict,
+        "decision_rule": DECISION_RULE,
         "audio_status": status,
         "audio_underrun_likely": underrun,
         "audio_occupancy_min": occupancy,
-        "finish_line": FINISH_LINE,
-        "finish_line_met": decision,
         "retroarch_version": fields["retroarch_version"],
         "deck_model": fields["deck_model"],
         "steamos_version": fields["steamos_version"],
@@ -2930,9 +3219,11 @@ def validate_result_command(args: argparse.Namespace) -> int:
     package = resolve_cli_path(args.package)
     check_private(package, "package")
     result = validate_result_block(block_text, package)
-    print("result: valid finish_line_met=%s guest_fps=%s "
-          "realtime_ratio=%s audio_status=%s" %
-          (result["finish_line_met"], result["guest_fps"],
+    print("result: valid window_verdict=%s window_ratio=%s "
+          "measured_frames=%s guest_fps=%s realtime_ratio=%s "
+          "audio_status=%s" %
+          (result["window_verdict"], result["window_ratio"],
+           result["measured_frames"], result["guest_fps"],
            result["realtime_ratio"], result["audio_status"]))
     return 0
 
@@ -3153,8 +3444,6 @@ def build_parser() -> argparse.ArgumentParser:
     rehearse.add_argument("--log", required=True)
     rehearse.add_argument("--package", default=None)
     rehearse.add_argument("--block", default=None)
-    rehearse.add_argument("--expect-finish-line", default=None,
-                          choices=("yes", "no", "unmeasured"))
     rehearse.add_argument("--time-bound", type=int,
                           default=DECK_DEFAULT_TIME_BOUND)
     return parser

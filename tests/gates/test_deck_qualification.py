@@ -231,12 +231,14 @@ def sha256_file(path: Path) -> str:
 
 
 DECK_SESSION_LINE = (
-    "[libretro INFO] Gamebloke telemetry schema=1 kind=session "
-    "session_frames=1186 session_wall_ns=20717033641 run_mean_ns=17467987 "
-    "fps_milli=57247 audio_sink=batch audio_offered=650505 "
+    "[libretro INFO] Gamebloke telemetry schema=2 kind=session "
+    "session_frames=1200 session_wall_ns=20000000000 run_mean_ns=16666666 "
+    "fps_milli=60000 input_timeline_sha256=" +
+    gate.EXPECTED_INPUT_TIMELINE_SHA256 +
+    " qualification=canonical-v1 audio_sink=batch audio_offered=650505 "
     "audio_accepted=650505 audio_shortfall=0 audio_dropped=0 "
-    "audio_status=inactive audio_underrun_likely=null "
-    "audio_occupancy_min=null")
+    "audio_status=available audio_underrun_likely=0 "
+    "audio_occupancy_min=87")
 
 
 def telemetry_line(kind: str, frames: int = 600,
@@ -247,25 +249,35 @@ def telemetry_line(kind: str, frames: int = 600,
                    occupancy: Optional[int] = 87,
                    offered: int = 1000,
                    accepted: int = 1000,
-                   dropped: int = 0) -> str:
+                   dropped: int = 0,
+                   window_cycles: Optional[int] = None,
+                   input_timeline_sha256: Optional[str] = None,
+                   qualification: str = "off") -> str:
     if fps_milli is None:
         fps_milli = frames * 1000000 // max(1, wall_ns // 1000000)
+    if window_cycles is None:
+        window_cycles = frames * gate.FRAME_CYCLES
+    if input_timeline_sha256 is None:
+        input_timeline_sha256 = "null"
     underrun_text = "null" if underrun is None else str(underrun)
     occupancy_text = "null" if occupancy is None else str(occupancy)
     shortfall = max(0, offered - accepted)
     if kind == "session":
-        frames_field = "session_frames=%d" % frames
-        wall_field = "session_wall_ns=%d" % wall_ns
+        head = ("session_frames=%d session_wall_ns=%d" % (frames, wall_ns))
+        extra = ("input_timeline_sha256=%s qualification=%s " %
+                 (input_timeline_sha256, qualification))
     else:
-        frames_field = "window_frames=%d" % frames
-        wall_field = "window_wall_ns=%d" % wall_ns
-    return ("Gamebloke telemetry schema=1 kind=%s %s %s "
-            "run_mean_ns=%d fps_milli=%d audio_sink=batch "
+        head = ("window_frames=%d window_cycles=%d window_wall_ns=%d" %
+                (frames, window_cycles, wall_ns))
+        extra = ""
+    return ("Gamebloke telemetry schema=2 kind=%s %s "
+            "run_mean_ns=%d fps_milli=%d %s"
+            "audio_sink=batch "
             "audio_offered=%d audio_accepted=%d audio_shortfall=%d "
             "audio_dropped=%d audio_status=%s "
             "audio_underrun_likely=%s audio_occupancy_min=%s" %
-            (kind, frames_field, wall_field, max(1, wall_ns // frames),
-             fps_milli, offered, accepted, shortfall, dropped, audio_status,
+            (kind, head, max(1, wall_ns // frames), fps_milli, extra,
+             offered, accepted, shortfall, dropped, audio_status,
              underrun_text, occupancy_text))
 
 
@@ -817,8 +829,13 @@ class StubLaunchTest(unittest.TestCase):
 
     def _stub_retroarch(self, listen: bool) -> Path:
         packets = self.tmp / "packets.txt"
-        session = telemetry_line("session")
-        window = telemetry_line("window")
+        session = telemetry_line(
+            "session", frames=1200, wall_ns=20_000_000_000,
+            input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
+            qualification="canonical-v1")
+        windows = [telemetry_line("window", frames=300,
+                                  wall_ns=5_000_000_000)
+                   for _ in range(4)]
         stub = self.tmp / "retroarch-stub"
         bind_udp = (
             "cmd = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
@@ -856,8 +873,9 @@ class StubLaunchTest(unittest.TestCase):
             "with open(log_path, 'a') as log:\n"
             "    log.write('[Core] Version: \"0.3.0+test\"\\n')\n"
             "    log.write('[INFO] Version: 1.19.0\\n')\n"
-            "    log.write(%r + '\\n')\n"
-            "    log.flush()\n" % window +
+            "    for line in %r:\n"
+            "        log.write(line + '\\n')\n"
+            "    log.flush()\n" % windows +
             "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
             "udp.bind(('127.0.0.1', 55400))\n"
             "def record():\n"
@@ -878,7 +896,7 @@ class StubLaunchTest(unittest.TestCase):
         work = self.tmp / "work"
         argv = ["deck", "--core", str(core), "--expect-core-sha256",
                 core_sha, "--fixture", str(fixture), "--work", str(work),
-                "--retroarch", str(stub), "--frames", "600",
+                "--retroarch", str(stub), "--frames", "1200",
                 "--time-bound", "600"]
         with Patched(KIT_PATH=package / "deck-qualification.py",
                      PINNED_FIXTURE_SHA256=fixture_sha):
@@ -904,12 +922,18 @@ class StubLaunchTest(unittest.TestCase):
                          ",".join(gate.EXPECTED_HLE_SERVICES))
         self.assertEqual(values["schedule"], gate.EXPECTED_SCHEDULE)
         self.assertEqual(values["fixture_id"], "rkanoid-fast-smoke")
-        self.assertEqual(values["frames"], "600")
+        self.assertEqual(values["frames"], "1200")
         self.assertEqual(values["fps_milli"], "60000")
         self.assertEqual(values["guest_fps"], "60.000")
         self.assertEqual(values["realtime_ratio"], "1.005")
         self.assertEqual(values["audio_status"], "available")
-        self.assertEqual(values["finish_line_met"], "yes")
+        self.assertEqual(values["window_verdict"], "native")
+        self.assertEqual(values["measured_frames"], "900")
+        self.assertEqual(values["decision_rule"], gate.DECISION_RULE)
+        self.assertEqual(values["qualification"], "canonical-v1")
+        self.assertEqual(values["input_timeline_sha256"],
+                         gate.EXPECTED_INPUT_TIMELINE_SHA256)
+        self.assertEqual(values["session_source"], "core")
         self.assertEqual(values["core_version"], "0.3.0+test")
         self.assertEqual(values["retroarch_version"], "1.19.0")
         self.assertTrue(packets.exists())
@@ -927,18 +951,17 @@ class StubLaunchTest(unittest.TestCase):
         work = self.tmp / "work-control"
         argv = ["deck", "--core", str(core), "--expect-core-sha256",
                 core_sha, "--fixture", str(fixture), "--work", str(work),
-                "--retroarch", str(stub), "--frames", "600",
+                "--retroarch", str(stub), "--frames", "1200",
                 "--time-bound", "10", "--control", "--video-driver", "null"]
         with Patched(KIT_PATH=package / "deck-qualification.py",
                      PINNED_FIXTURE_SHA256=fixture_sha):
             code, out, err = run_gate(argv, cwd=package)
         self.assertEqual(code, 0, err)
         self.assertIn("mode: deck-control", out)
-        self.assertIn("finish_line: not-assessed", out)
-        self.assertIn("finish_line_met: unmeasured", out)
         self.assertIn("video_driver: null", out)
         self.assertIn("input_driver: udev", out)
         self.assertIn("audio_driver: null", out)
+        self.assertIn("session_source: core", out)
         lines = out.splitlines()
         start = lines.index(gate.SUMMARY_HEADER)
         end = lines.index(gate.SUMMARY_FOOTER)
@@ -955,13 +978,18 @@ class StubLaunchTest(unittest.TestCase):
         # The exact shape RetroArch 1.22.2 emitted on the Deck: prefixed, with
         # no '[Core] Version:' line anywhere in the log.
         session = DECK_SESSION_LINE
+        windows = "\n".join(
+            "print('[libretro INFO] ' + %r)" %
+            telemetry_line("window", frames=300, wall_ns=5_000_000_000)
+            for _ in range(4))
         stub = self.tmp / "retroarch-stub-prefixed"
         stub.write_text(
             "#!/usr/bin/env python3\n"
             "import socket, sys, time\n"
             "config = sys.argv[sys.argv.index('--config') + 1]\n"
             "print('[INFO] [Core] Version: \"0.3.0+test\"')\n"
-            "print('[INFO] Version: 1.19.0')\n"
+            "print('[INFO] Version: 1.19.0')\n" +
+            windows + "\n"
             "print(%r)\n" % session +
             "sys.stdout.flush()\n"
             "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
@@ -981,14 +1009,15 @@ class StubLaunchTest(unittest.TestCase):
         work = self.tmp / "work-prefixed"
         argv = ["deck", "--core", str(core), "--expect-core-sha256",
                 core_sha, "--fixture", str(fixture), "--work", str(work),
-                "--retroarch", str(stub), "--frames", "600",
+                "--retroarch", str(stub), "--frames", "1200",
                 "--time-bound", "600"]
         with Patched(KIT_PATH=package / "deck-qualification.py",
                      PINNED_FIXTURE_SHA256=fixture_sha):
             code, out, err = run_gate(argv, cwd=package)
         self.assertEqual(code, 0, err)
         self.assertIn("mode: deck", out)
-        self.assertIn("frames: 1186", out)
+        self.assertIn("frames: 1200", out)
+        self.assertIn("window_verdict: native", out)
 
     def test_streams_are_not_double_counted(self) -> None:
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
@@ -1042,8 +1071,9 @@ class StubLaunchTest(unittest.TestCase):
 
     def test_control_synthesizes_session_from_windows(self) -> None:
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
-        window = telemetry_line("window", frames=600,
-                                wall_ns=10_000_000_000)
+        windows = [telemetry_line("window", frames=300,
+                                  wall_ns=5_000_000_000)
+                   for _ in range(4)]
         stub = self.tmp / "retroarch-stub-windows"
         stub.write_text(
             "#!/usr/bin/env python3\n"
@@ -1057,8 +1087,9 @@ class StubLaunchTest(unittest.TestCase):
             "with open(values['log_path'], 'a') as log:\n"
             "    log.write('[Core] Version: \"0.3.0+test\"\\n')\n"
             "    log.write('[INFO] Version: 1.19.0\\n')\n"
-            "    log.write(%r + '\\n')\n"
-            "    log.flush()\n"
+            "    for line in %r:\n"
+            "        log.write(line + '\\n')\n"
+            "    log.flush()\n" % windows +
             "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
             "udp.bind(('127.0.0.1', 55355))\n"
             "udp.settimeout(0.2)\n"
@@ -1071,12 +1102,12 @@ class StubLaunchTest(unittest.TestCase):
             "    if data.startswith(b'VERSION'):\n"
             "        udp.sendto(b'1.19.0\\n', addr)\n"
             "    elif data.startswith(b'QUIT'):\n"
-            "        break\n" % window)
+            "        break\n")
         stub.chmod(0o755)
         work = self.tmp / "work-windows"
         argv = ["deck", "--core", str(core), "--expect-core-sha256",
                 core_sha, "--fixture", str(fixture), "--work", str(work),
-                "--retroarch", str(stub), "--frames", "600",
+                "--retroarch", str(stub), "--frames", "1200",
                 "--time-bound", "5", "--control", "--video-driver", "null"]
         with Patched(KIT_PATH=package / "deck-qualification.py",
                      PINNED_FIXTURE_SHA256=fixture_sha):
@@ -1084,7 +1115,65 @@ class StubLaunchTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("mode: deck-control", out)
         self.assertIn("session_source: windows", out)
-        self.assertIn("finish_line_met: unmeasured", out)
+        self.assertIn("audio_status: available", out)
+        self.assertNotIn("window_verdict", out)
+
+    def test_comparability_run_is_labelled(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        session = telemetry_line(
+            "session", frames=600, wall_ns=10_000_000_000,
+            input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
+            qualification="canonical-v1")
+        windows = [telemetry_line("window", frames=300,
+                                  wall_ns=5_000_000_000)
+                   for _ in range(2)]
+        stub = self.tmp / "retroarch-stub-comparability"
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import socket, sys, time\n"
+            "config = sys.argv[sys.argv.index('--config') + 1]\n"
+            "values = {}\n"
+            "for line in open(config):\n"
+            "    if '=' in line:\n"
+            "        key, value = line.split('=', 1)\n"
+            "        values[key.strip()] = value.strip().strip('\"')\n"
+            "log_path = values['log_path']\n"
+            "with open(log_path, 'a') as log:\n"
+            "    log.write('[Core] Version: \"0.3.0+test\"\\n')\n"
+            "    log.write('[INFO] Version: 1.19.0\\n')\n"
+            "    for line in %r:\n"
+            "        log.write(line + '\\n')\n"
+            "    log.flush()\n" % windows +
+            "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+            "udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+            "udp.bind(('127.0.0.1', 55355))\n"
+            "udp.settimeout(10.0)\n"
+            "while True:\n"
+            "    try:\n"
+            "        data, addr = udp.recvfrom(1024)\n"
+            "    except socket.timeout:\n"
+            "        break\n"
+            "    if data.startswith(b'VERSION'):\n"
+            "        udp.sendto(b'1.19.0\\n', addr)\n"
+            "    elif data.startswith(b'QUIT'):\n"
+            "        break\n"
+            "with open(log_path, 'a') as log:\n"
+            "    log.write(%r + '\\n')\n"
+            "    log.flush()\n"
+            "udp.close()\n" % session)
+        stub.chmod(0o755)
+        work = self.tmp / "work-comparability"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--retroarch", str(stub), "--frames", "600",
+                "--time-bound", "600"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 0, err)
+        self.assertIn("window_verdict: comparability", out)
+        self.assertIn("measured_frames: 600", out)
+        self.assertNotIn("window_verdict: native", out)
 
     def test_video_driver_requires_control(self) -> None:
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
@@ -1176,6 +1265,83 @@ class StubLaunchTest(unittest.TestCase):
         self.assertTrue((work / "deck.json").exists())
 
 
+class WindowDecisionTest(unittest.TestCase):
+    def test_schema2_window_parses_cycles(self) -> None:
+        line = telemetry_line("window", frames=300,
+                              wall_ns=5_000_000_000,
+                              window_cycles=84_268_800)
+        parsed = gate.parse_telemetry_line(line)
+        self.assertEqual(parsed["frames"], 300)
+        self.assertEqual(parsed["window_cycles"], 84_268_800)
+        self.assertIsNone(parsed["input_timeline_sha256"])
+
+    def test_schema1_window_refused(self) -> None:
+        line = telemetry_line("window").replace("schema=2", "schema=1")
+        with self.assertRaises(gate.KitError) as caught:
+            gate.parse_telemetry_line(line)
+        self.assertEqual(caught.exception.code, "telemetry-malformed")
+
+    def test_session_echo_parses(self) -> None:
+        line = telemetry_line(
+            "session",
+            input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
+            qualification="canonical-v1")
+        parsed = gate.parse_telemetry_line(line)
+        self.assertEqual(parsed["qualification"], "canonical-v1")
+        self.assertEqual(parsed["input_timeline_sha256"],
+                         gate.EXPECTED_INPUT_TIMELINE_SHA256)
+
+    def _windows(self, cycles: int = 84_268_800,
+                 wall_ns: int = 5_000_000_000,
+                 count: int = 4) -> List[Dict[str, Any]]:
+        return [gate.parse_telemetry_line(
+            telemetry_line("window", frames=300, wall_ns=wall_ns,
+                           window_cycles=cycles)) for _ in range(count)]
+
+    def test_measured_window_discards_first(self) -> None:
+        window = gate.measured_window(self._windows())
+        self.assertEqual(window["frames"], 900)
+        self.assertEqual(window["cycles"], 3 * 84_268_800)
+        self.assertEqual(window["wall_ns"], 3 * 5_000_000_000)
+        self.assertEqual(gate.window_verdict(window), "native")
+
+    def test_boundary_is_exact(self) -> None:
+        cases = ((168_537_600, 10_045_623_779, True),
+                 (168_537_600, 10_045_623_780, False),
+                 (168_537_600, 10_045_724_791, False))
+        for cycles, wall_ns, native in cases:
+            with self.subTest(cycles=cycles, wall_ns=wall_ns):
+                self.assertEqual(gate.is_native(cycles, wall_ns), native)
+                window = {"label": "measured", "frames": 900,
+                          "cycles": cycles, "wall_ns": wall_ns}
+                self.assertEqual(gate.window_verdict(window),
+                                 "native" if native else "shortfall")
+
+    def test_one_nanosecond_step_flips_the_verdict(self) -> None:
+        self.assertEqual(gate.window_verdict(
+            {"label": "measured", "frames": 900,
+             "cycles": 168_537_600, "wall_ns": 10_045_623_779}), "native")
+        self.assertEqual(gate.window_verdict(
+            {"label": "measured", "frames": 900,
+             "cycles": 168_537_600, "wall_ns": 10_045_623_780}), "shortfall")
+
+    def test_three_windows_refused_as_short(self) -> None:
+        with self.assertRaises(gate.KitError) as caught:
+            gate.measured_window(self._windows(count=3))
+        self.assertEqual(caught.exception.code, "unmeasured-short-session")
+
+    def test_comparability_window_sums_two(self) -> None:
+        window = gate.comparability_window(self._windows(count=2))
+        self.assertEqual(window["frames"], 600)
+        self.assertEqual(window["label"], "comparability")
+        self.assertEqual(gate.window_verdict(window), "comparability")
+
+    def test_comparability_requires_exactly_two(self) -> None:
+        with self.assertRaises(gate.KitError) as caught:
+            gate.comparability_window(self._windows(count=3))
+        self.assertEqual(caught.exception.code, "unmeasured-short-session")
+
+
 class RehearseTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="deck-rehearse-"))
@@ -1190,9 +1356,9 @@ class RehearseTest(unittest.TestCase):
         start = lines.index(gate.SUMMARY_HEADER)
         end = lines.index(gate.SUMMARY_FOOTER)
         block = lines[start + 1:end]
-        self.assertEqual(block[0], "mode: deck")
+        self.assertEqual(block[0], "mode: rehearse")
         keys = [line.split(": ", 1)[0] for line in block[1:]]
-        self.assertEqual(tuple(keys), gate.DECK_SUMMARY_FIELDS)
+        self.assertEqual(tuple(keys), gate.REHEARSAL_SUMMARY_FIELDS)
         return {line.split(": ", 1)[0]: line.split(": ", 1)[1]
                 for line in block[1:]}
 
@@ -1204,7 +1370,7 @@ class RehearseTest(unittest.TestCase):
         self.assertEqual(out.count(gate.SUMMARY_HEADER), 1)
         values = self._block_values(out)
         self.assertEqual(values["result"], "PASS")
-        self.assertEqual(values["finish_line_met"], "yes")
+        self.assertEqual(values["session_source"], "log")
         self.assertEqual(values["guest_fps"], "60.000")
         self.assertEqual(values["realtime_ratio"], "1.005")
 
@@ -1214,7 +1380,6 @@ class RehearseTest(unittest.TestCase):
         code, out, err = self._rehearse(log)
         self.assertEqual(code, 0, err)
         values = self._block_values(out)
-        self.assertEqual(values["finish_line_met"], "no")
         self.assertEqual(values["guest_fps"], "54.545")
 
     def test_available_with_underruns(self) -> None:
@@ -1223,7 +1388,7 @@ class RehearseTest(unittest.TestCase):
         code, out, err = self._rehearse(log)
         self.assertEqual(code, 0, err)
         values = self._block_values(out)
-        self.assertEqual(values["finish_line_met"], "no")
+        self.assertEqual(values["audio_status"], "available")
         self.assertEqual(values["audio_underrun_likely"], "3")
 
     def test_unavailable_audio_is_unmeasured(self) -> None:
@@ -1233,7 +1398,6 @@ class RehearseTest(unittest.TestCase):
         code, out, err = self._rehearse(log)
         self.assertEqual(code, 0, err)
         values = self._block_values(out)
-        self.assertEqual(values["finish_line_met"], "unmeasured")
         self.assertEqual(values["audio_status"], "unavailable")
         self.assertEqual(values["audio_underrun_likely"], "null")
         self.assertEqual(values["audio_occupancy_min"], "null")
@@ -1242,7 +1406,7 @@ class RehearseTest(unittest.TestCase):
         log = write_log(self.tmp / "missing.log")
         code, _out, err = self._rehearse(log)
         self.assertEqual(code, 2)
-        self.assertIn("session-line-missing", err)
+        self.assertIn(gate.UNMEASURED_MISSING_SESSION, err)
 
     def test_malformed_field_refused(self) -> None:
         log = write_log(self.tmp / "malformed.log",
@@ -1319,14 +1483,6 @@ class RehearseTest(unittest.TestCase):
         self.assertEqual(values["core_sha256"], sums["gamebloke_libretro.so"])
         self.assertEqual(values["fixture_sha256"],
                          sums["rkanoid-fast-smoke.gba"])
-
-    def test_expect_finish_line_mismatch_refused(self) -> None:
-        log = write_log(self.tmp / "expect.log",
-                        session=telemetry_line("session"))
-        code, _out, err = self._rehearse(
-            log, "--expect-finish-line", "no")
-        self.assertEqual(code, 2)
-        self.assertIn("finish-line-mismatch", err)
 
 
 CANONICAL_EVENTS = ("0 0", "1404480 8", "2247168 1", "2808960 16", "3360672 0")
@@ -1859,19 +2015,26 @@ def package_sums(package: Path) -> Dict[str, str]:
     return sums
 
 
-def result_block(package: Path, frames: int = 600,
-                 wall_ns: int = 10_000_000_000,
+def result_block(package: Path, frames: int = 1200,
+                 wall_ns: int = 20_000_000_000,
                  audio_status: str = "available",
                  underrun: Optional[int] = 0,
                  occupancy: Optional[int] = 87,
-                 finish_line_met: Optional[str] = None,
+                 measured_frames: int = 900,
+                 measured_cycles: int = 900 * 280896,
+                 measured_wall_ns: int = 15_000_000_000,
+                 window_verdict: Optional[str] = None,
+                 pacing: str = "uncapped",
                  result: str = "PASS",
                  **overrides: Any) -> str:
     sums = package_sums(package)
     fps_milli, guest_fps, realtime_ratio = gate.derive_rates(frames, wall_ns)
-    if finish_line_met is None:
-        finish_line_met = gate.finish_line_decision(
-            audio_status, underrun, guest_fps)
+    if window_verdict is None:
+        window_verdict = gate.window_verdict(
+            {"label": "measured", "cycles": measured_cycles,
+             "wall_ns": measured_wall_ns})
+    window_ratio = "%.6f" % float(
+        gate.window_ratio(measured_cycles, measured_wall_ns))
     values: Dict[str, Any] = {
         "result": result,
         "kit_sha256": sums["deck-qualification.py"],
@@ -1882,16 +2045,26 @@ def result_block(package: Path, frames: int = 600,
         "profile": gate.EXPECTED_PROFILE,
         "hle_services": ",".join(gate.EXPECTED_HLE_SERVICES),
         "schedule": gate.EXPECTED_SCHEDULE,
+        "workload_id": "provisional",
         "frames": frames,
         "wall_ns": wall_ns,
         "fps_milli": fps_milli,
         "guest_fps": guest_fps,
         "realtime_ratio": realtime_ratio,
+        "input_timeline_sha256": gate.EXPECTED_INPUT_TIMELINE_SHA256,
+        "qualification": "canonical-v1",
+        "session_source": "core",
+        "pacing": pacing,
+        "audio_driver": "pulse",
+        "measured_frames": measured_frames,
+        "measured_cycles": measured_cycles,
+        "measured_wall_ns": measured_wall_ns,
+        "window_ratio": window_ratio,
+        "window_verdict": window_verdict,
+        "decision_rule": gate.DECISION_RULE,
         "audio_status": audio_status,
         "audio_underrun_likely": ("null" if underrun is None else underrun),
         "audio_occupancy_min": ("null" if occupancy is None else occupancy),
-        "finish_line": gate.FINISH_LINE,
-        "finish_line_met": finish_line_met,
         "retroarch_version": "1.19.0",
         "deck_model": "Jupiter",
         "steamos_version": "3.5.0",
@@ -2015,19 +2188,30 @@ class DeckResultTest(unittest.TestCase):
                              underrun=None, occupancy=87)
         self._assert_refused(block, "audio-status-inconsistent")
 
-    def test_inactive_audio_is_unmeasured(self) -> None:
+    def test_inactive_audio_is_observed(self) -> None:
         code, out, err = self._validate(result_block(
             self.package, audio_status="inactive", underrun=None,
             occupancy=None))
         self.assertEqual(code, 0, err)
-        self.assertIn("finish_line_met=unmeasured", out)
+        self.assertIn("audio_status=inactive", out)
+        self.assertIn("window_verdict=native", out)
 
-    def test_unavailable_audio_is_unmeasured(self) -> None:
+    def test_unavailable_audio_is_observed(self) -> None:
         code, out, err = self._validate(result_block(
             self.package, audio_status="unavailable", underrun=None,
             occupancy=None))
         self.assertEqual(code, 0, err)
-        self.assertIn("finish_line_met=unmeasured", out)
+        self.assertIn("audio_status=unavailable", out)
+        self.assertIn("window_verdict=native", out)
+
+    def test_comparability_block_is_labelled(self) -> None:
+        code, out, err = self._validate(result_block(
+            self.package, frames=600, wall_ns=10_000_000_000,
+            measured_frames=600, measured_cycles=600 * 280896,
+            measured_wall_ns=10_000_000_000,
+            window_verdict="comparability"))
+        self.assertEqual(code, 0, err)
+        self.assertIn("window_verdict=comparability", out)
 
     def test_fps_milli_mismatch_refused(self) -> None:
         block = replace_field(result_block(self.package), "fps_milli",
@@ -2044,32 +2228,10 @@ class DeckResultTest(unittest.TestCase):
                               "1.004")
         self._assert_refused(block, "result-rate-mismatch")
 
-    def test_available_zero_underrun_at_finish_line_is_yes(self) -> None:
-        code, out, err = self._validate(result_block(self.package))
-        self.assertEqual(code, 0, err)
-        self.assertIn("finish_line_met=yes", out)
-
-    def test_available_zero_underrun_below_finish_line_is_no(self) -> None:
-        code, out, err = self._validate(result_block(
-            self.package, wall_ns=11_000_000_000))
-        self.assertEqual(code, 0, err)
-        self.assertIn("finish_line_met=no", out)
-
-    def test_available_with_underruns_above_finish_line_is_no(self) -> None:
-        code, out, err = self._validate(result_block(
-            self.package, underrun=3))
-        self.assertEqual(code, 0, err)
-        self.assertIn("finish_line_met=no", out)
-
-    def test_recorded_finish_line_disagreement_refused(self) -> None:
-        block = replace_field(result_block(self.package), "finish_line_met",
-                              "no")
-        self._assert_refused(block, "finish-line-mismatch")
-
-    def test_underrun_above_finish_line_cannot_claim_yes(self) -> None:
-        block = result_block(self.package, underrun=3,
-                             finish_line_met="yes")
-        self._assert_refused(block, "finish-line-mismatch")
+    def test_recorded_window_verdict_disagreement_refused(self) -> None:
+        block = replace_field(result_block(self.package), "window_verdict",
+                              "shortfall")
+        self._assert_refused(block, "result-verdict-mismatch")
 
     def test_core_version_mismatch_refused(self) -> None:
         block = replace_field(result_block(self.package), "core_version",
@@ -2089,11 +2251,6 @@ class DeckResultTest(unittest.TestCase):
         block = replace_field(result_block(self.package), "schedule",
                               "start=5:3")
         self._assert_refused(block, "schedule-mismatch")
-
-    def test_finish_line_constant_mismatch_refused(self) -> None:
-        block = replace_field(result_block(self.package), "finish_line",
-                              "60.00-fps-no-underrun")
-        self._assert_refused(block, "finish-line-mismatch")
 
     def test_frames_below_minimum_refused(self) -> None:
         block = replace_field(result_block(self.package), "frames", "599")
