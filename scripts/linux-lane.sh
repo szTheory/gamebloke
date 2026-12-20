@@ -71,12 +71,13 @@ case "$preset" in
     ci | compile | runner-audio | retain-module) packages="$packages python3" ;;
 esac
 
-root=$(cd "$(dirname "$0")/.." && pwd) || exit 1
+root=$(cd "$(dirname "$0")/.." && pwd -P) || exit 1
 
 # retain-module mounts only the caller's new empty output directory at /out.
 platform_args=
 image_ref=$GBL_LINUX_IMAGE
 if [ "$preset" = retain-module ]; then
+    out_arg=$out_dir
     case "$out_dir" in
         /*) ;;
         *) echo "linux-lane: retain-module output directory must be absolute" >&2; exit 2 ;;
@@ -88,12 +89,27 @@ if [ "$preset" = retain-module ]; then
         echo "linux-lane: retain-module output directory is missing" >&2
         exit 2
     }
+    # Resolve symlinks before the guard so a link cannot point the read-write
+    # mount at the checkout or its private/ tree.
+    out_dir=$(cd "$out_dir" && pwd -P) || {
+        echo "linux-lane: retain-module output directory is not readable" >&2
+        exit 2
+    }
+    case "$out_dir" in
+        *[!A-Za-z0-9._/-]*) echo "linux-lane: retain-module output directory has an unsupported character" >&2; exit 2 ;;
+    esac
     if [ -n "$(ls -A "$out_dir" 2>/dev/null)" ]; then
         echo "linux-lane: retain-module output directory must be empty" >&2
         exit 2
     fi
     case "$out_dir" in
-        "$root"|"$root"/*|*"/private/"*|*/private)
+        "$root"|"$root"/*)
+            echo "linux-lane: retain-module output directory is not allowed" >&2
+            exit 2
+            ;;
+    esac
+    case "$out_arg" in
+        *"/private/"*|*/private)
             echo "linux-lane: retain-module output directory is not allowed" >&2
             exit 2
             ;;

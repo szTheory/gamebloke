@@ -604,6 +604,26 @@ class LaneScriptTest(unittest.TestCase):
         self.assertIn("cp build/ci/gamebloke_libretro.so /out/", self.text)
         self.assertIn('"$(uname -m)" = x86_64', self.text)
 
+    def test_retain_module_resolves_the_output_before_the_guard(self) -> None:
+        self.assertIn('out_dir=$(cd "$out_dir" && pwd -P)', self.text)
+        self.assertIn('"$root"|"$root"/*)', self.text)
+
+    def test_retain_module_refuses_symlink_into_checkout(self) -> None:
+        build = ROOT / "build"
+        if not build.is_dir():
+            self.skipTest("no build directory")
+        target = Path(tempfile.mkdtemp(prefix="deck-lane-target-", dir=build))
+        self.addCleanup(shutil.rmtree, target, ignore_errors=True)
+        link_parent = Path(tempfile.mkdtemp(prefix="deck-lane-link-"))
+        self.addCleanup(shutil.rmtree, link_parent, ignore_errors=True)
+        link = link_parent / "out"
+        link.symlink_to(target, target_is_directory=True)
+        completed = subprocess.run(
+            ["sh", str(ROOT / "scripts" / "linux-lane.sh"), "retain-module",
+             str(link)], capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 2, completed.stderr)
+        self.assertIn("not allowed", completed.stderr)
+
     def test_usage_mentions_retain_module(self) -> None:
         self.assertIn("retain-module <out-dir>", self.text)
 
