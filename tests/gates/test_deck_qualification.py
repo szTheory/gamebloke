@@ -1278,6 +1278,19 @@ CANONICAL_SCRIPT = "\n".join(CANONICAL_EVENTS) + "\n"
 CANONICAL_SCRIPT_SHA = sha256_bytes(CANONICAL_SCRIPT.encode("utf-8"))
 
 
+def canonical_event_digest() -> str:
+    """Mirror gbl_runner_input_timeline_digest (runner/run.c)."""
+    digest = hashlib.sha256()
+    digest.update(b"gamebloke-input-timeline-1")
+    for event in CANONICAL_EVENTS:
+        cycle, mask = (int(part) for part in event.split())
+        digest.update(struct.pack("<QH", cycle, mask))
+    return digest.hexdigest()
+
+
+CANONICAL_EVENT_SHA = canonical_event_digest()
+
+
 def write_headless_runner(directory: Path, fixture_sha: str,
                           cycles: int = 168537600,
                           budget_cycles: int = 168537600,
@@ -1291,6 +1304,7 @@ def write_headless_runner(directory: Path, fixture_sha: str,
                           reason: str = "cycle-budget",
                           bios_provider: str = "none",
                           profile_version: int = 16,
+                          timeline_sha: Optional[str] = None,
                           payload: Optional[str] = None) -> Path:
     marker_code = ""
     if marker is not None:
@@ -1309,8 +1323,9 @@ def write_headless_runner(directory: Path, fixture_sha: str,
                  "bus_cycles": "1", "internal_cycles": "1",
                  "wait_cycles": "1"},
         "claim": {"bios_provider": bios_provider,
-                  "input_timeline": {"kind": "script",
-                                     "sha256": CANONICAL_SCRIPT_SHA}},
+                  "input_timeline": {
+                      "kind": "script",
+                      "sha256": timeline_sha or CANONICAL_EVENT_SHA}},
     }
     text = payload if payload is not None else json.dumps(document)
     script = directory / "headless-runner.py"
@@ -1407,6 +1422,25 @@ class HeadlessTest(unittest.TestCase):
         self.assertEqual(schedule["digest"], CANONICAL_SCRIPT_SHA)
         self.assertEqual(receipt["binding"]["input_script"]["sha256"],
                          CANONICAL_SCRIPT_SHA)
+
+    def test_event_digest_matches_the_real_runner(self) -> None:
+        # The real runner reported this digest for the pinned events; the
+        # script-file digest is a different value, so a comparison against the
+        # file digest would refuse every real run.
+        self.assertEqual(
+            gate.headroom_event_digest(),
+            "a7a83f87f4ed4e022ed063056f746d28b0e2fc81426ad3e27ef78be644735e30")
+        self.assertNotEqual(gate.headroom_event_digest(),
+                            gate.headroom_events_sha256())
+
+    def test_timeline_file_digest_refused(self) -> None:
+        inputs = self._inputs(timeline_sha=CANONICAL_SCRIPT_SHA)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: input-script-mismatch", out)
+        self.assertIn("input-script-mismatch", err)
+        self.assertFalse(inputs["output"].exists())
 
     def test_stop_refused_writes_no_receipt(self) -> None:
         inputs = self._inputs(status="STOP", reason="named-stop",

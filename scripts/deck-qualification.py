@@ -161,6 +161,9 @@ HEADROOM_EVENTS = (
     "2808960 16",
     "3360672 0",
 )
+# The runner hashes the parsed events with this domain prefix; see
+# gbl_runner_input_timeline_digest in runner/run.c.
+HEADROOM_EVENTS_DOMAIN = b"gamebloke-input-timeline-1"
 HEADLESS_LOAD_CONDITION = (
     "otherwise-idle development Mac; one measurement session; "
     "no concurrent build or test process")
@@ -670,6 +673,22 @@ def headroom_events_sha256() -> str:
     return hashlib.sha256(headroom_events_text().encode("utf-8")).hexdigest()
 
 
+def headroom_event_digest() -> str:
+    """The digest the runner reports over the parsed input events.
+
+    This mirrors gbl_runner_input_timeline_digest (runner/run.c): the
+    domain-separated prefix followed by a little-endian <QH> cycle/pressed-mask
+    pair for each event. The runner's claim.input_timeline.sha256 is this
+    value, not the SHA-256 of the input-script file text.
+    """
+    digest = hashlib.sha256()
+    digest.update(HEADROOM_EVENTS_DOMAIN)
+    for event in HEADROOM_EVENTS:
+        cycle_text, mask_text = event.split()
+        digest.update(struct.pack("<QH", int(cycle_text), int(mask_text)))
+    return digest.hexdigest()
+
+
 def now_utc() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -794,9 +813,9 @@ def run_headless_replay(runner: Path, fixture: Path, frames: int,
     claim = document.get("claim")
     timeline = claim.get("input_timeline") if isinstance(claim, dict) else None
     if isinstance(timeline, dict) and timeline.get("kind") == "script":
-        if timeline.get("sha256") != headroom_events_sha256():
+        if timeline.get("sha256") != headroom_event_digest():
             refuse("input-script-mismatch",
-                   "%s: the runner reports a different input-script digest" %
+                   "%s: the runner reports a different input-event digest" %
                    label)
     elapsed_ns = ended - began
     cycles = sample["cycles"]
