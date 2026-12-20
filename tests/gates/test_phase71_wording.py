@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 FILES = (
     "README.md",
-    ".github/workflows/release.yml",
+    "docs/release-notes-template.md",
     "docs/releasing.md",
     "docs/retroarch-first-use.md",
     "docs/verification.md",
@@ -39,7 +39,7 @@ STALE = {
         "regression bar.",
         "Steam Deck and ES-DE are not yet qualified",
     ),
-    ".github/workflows/release.yml": (
+    "docs/release-notes-template.md": (
         "Speed on Steam Deck is unmeasured; no speed claim, target or "
         "regression bar.",
         "Save states are verified by a generated-fixture round trip and are "
@@ -69,7 +69,7 @@ REQUIRED = {
         "finish line is not yet met",
         "commercial titles",
     ),
-    ".github/workflows/release.yml": (
+    "docs/release-notes-template.md": (
         "at least 59.73 guest frames per second",
         "scripted-play bundled fixture",
         "no reported audio underrun",
@@ -199,6 +199,13 @@ class Phase71WordingTests(unittest.TestCase):
         texts = read_texts()
         del texts["docs/releasing.md"]
         self.assertIn("docs/releasing.md: missing document", check_texts(texts))
+
+    def test_release_workflow_renders_the_notes_template(self) -> None:
+        """The release body lives in the template, not in the workflow YAML."""
+        workflow = (ROOT / ".github/workflows/release.yml").read_text(
+            encoding="utf-8")
+        self.assertIn("docs/release-notes-template.md", workflow)
+        self.assertNotIn("Known-good smoke test", workflow)
 
     def test_notes_only_allowlist_docs_are_guarded_by_the_always_on_gate(
             self) -> None:

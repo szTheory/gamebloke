@@ -43,9 +43,9 @@ revision=$(git rev-parse HEAD 2>/dev/null || echo unknown)
 } > "$out_dir/BUILD-INFO.txt"
 
 if command -v sha256sum >/dev/null 2>&1; then
-    (cd "$out_dir" && sha256sum gamebloke_libretro.so gamebloke_libretro.info > SHA256SUMS)
+    (cd "$out_dir" && sha256sum gamebloke_libretro.so gamebloke_libretro.info BUILD-INFO.txt > SHA256SUMS)
 else
-    (cd "$out_dir" && shasum -a 256 gamebloke_libretro.so gamebloke_libretro.info > SHA256SUMS)
+    (cd "$out_dir" && shasum -a 256 gamebloke_libretro.so gamebloke_libretro.info BUILD-INFO.txt > SHA256SUMS)
 fi
 
 echo "package-libretro-release: wrote $out_dir (version $version, revision $revision)"

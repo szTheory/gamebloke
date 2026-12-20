@@ -32,7 +32,9 @@
 #   workflow: permissions                    top-level permissions not exactly contents: read
 #   workflow: job-permissions: <job>         job-level permissions beyond contents: read and
 #                                            pull-requests: read (or `{}`); release.yml's
-#                                            linux-x86_64 job may also hold contents: write
+#                                            preflight may hold checks: read and its
+#                                            linux-x86_64 job may hold contents: write,
+#                                            id-token: write and attestations: write
 #   workflow: missing-ci-yml                 no argument given and .github/workflows/ci.yml is absent
 #   workflow: persist-credentials: <line>    checkout without persist-credentials: false
 #   workflow: full-history-required: <job>  admitted build/ASan/diagnostics checkout without fetch-depth: 0
@@ -227,7 +229,10 @@ BEGIN {
         pl = t
         gsub(/[ \t]+/, " ", pl)
         if (pl != "contents: read" && pl != "pull-requests: read" &&
-            !(release && permcol == "linux-x86_64" && pl == "contents: write"))
+            !(release && permcol == "preflight" && pl == "checks: read") &&
+            !(release && permcol == "linux-x86_64" &&
+              (pl == "contents: write" || pl == "id-token: write" ||
+               pl == "attestations: write")))
           jperm_bad[permcol] = 1
       }
     }
