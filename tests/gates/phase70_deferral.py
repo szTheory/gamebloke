@@ -30,8 +30,42 @@ import planning_guard  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 WORKSTREAM = REPO / ".planning/workstreams/bios-less-service-path"
-REQUIREMENTS_PATH = WORKSTREAM / "REQUIREMENTS.md"
-PROFILE_PATH = WORKSTREAM / "phases/69-measure-and-profile/69-PROFILE.md"
+
+
+def _resolve_phase_dir(phase_dir: str) -> Path:
+    """Follow a phase directory into the archived milestone tree when moved.
+
+    The milestone close-out archives `phases/<dir>` under
+    `milestones/<milestone>-phases/<dir>`. Resolve the active location first,
+    then the single archived match, so the gate keeps pinning the real record.
+    """
+    active = WORKSTREAM / "phases" / phase_dir
+    if active.is_dir():
+        return active
+    archived = sorted((WORKSTREAM / "milestones").glob(f"*-phases/{phase_dir}"))
+    if len(archived) == 1:
+        return archived[0]
+    return active
+
+
+def _resolve_requirements() -> Path:
+    """Use the live requirements, else the archived milestone that holds the rows."""
+    active = WORKSTREAM / "REQUIREMENTS.md"
+    if active.is_file():
+        return active
+    for candidate in sorted(
+            (WORKSTREAM / "milestones").glob("*-REQUIREMENTS.md"), reverse=True):
+        try:
+            text = candidate.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if "SPD-03" in text and "Deferred (69-PROFILE.md)" in text:
+            return candidate
+    return active
+
+
+REQUIREMENTS_PATH = _resolve_requirements()
+PROFILE_PATH = _resolve_phase_dir("69-measure-and-profile") / "69-PROFILE.md"
 
 SCHEMA = "gamebloke.phase70-deferral/1"
 GATE_NAME = "phase70-deferral"
