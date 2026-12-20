@@ -1512,6 +1512,15 @@ class HeadroomValidateTest(unittest.TestCase):
         self.assertEqual(err.count("refused"), 1)
         self.assertIn("frame-epoch-mismatch", err)
 
+    def test_negative_guest_work_refused(self) -> None:
+        for key, value in (("instructions", -5), ("frame_epoch", -1)):
+            receipt = self._mutated()
+            receipt["runs"][0][key] = value
+            code, _out, err = self._validate(receipt)
+            self.assertEqual(code, 2, key)
+            self.assertEqual(err.count("refused"), 1, key)
+            self.assertIn("run-malformed", err, key)
+
     def test_run_disagreement_refused(self) -> None:
         receipt = self._mutated()
         receipt["runs"][1]["semantic_state"] = "different"

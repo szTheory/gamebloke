@@ -1031,6 +1031,8 @@ def validate_headroom_receipt(receipt: Any) -> Dict[str, Any]:
         cycles = need(run, "cycles", int, where)
         instructions = need(run, "instructions", int, where)
         frame_epoch = need(run, "frame_epoch", int, where)
+        if cycles < 0 or instructions < 0 or frame_epoch < 0:
+            refuse("run-malformed", "%sguest-work counters are negative" % where)
         budget_cycles = need(run, "budget_cycles", int, where)
         if budget_cycles != frames * FRAME_CYCLES:
             refuse("frame-budget-mismatch",
