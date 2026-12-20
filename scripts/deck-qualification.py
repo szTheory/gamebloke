@@ -258,6 +258,7 @@ PACING_ZERO_FIELDS = ("video_swap_interval", "video_frame_delay",
 WORKLOAD_DOMAIN = "gamebloke-workload-1"
 
 UNMEASURED_MISSING_SESSION = "unmeasured-missing-session"
+UNMEASURED_SHORT_SESSION = "unmeasured-short-session"
 UNMEASURED_CODES = (
     "unmeasured-missing-session",
     "unmeasured-short-session",
@@ -2526,8 +2527,19 @@ def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
         "session_source": session_source,
         "audio_driver": audio_driver,
     }
-    if mode != "qualification":
+    if mode == "control":
+        # A control run observes. A synthesized session is accepted here, but
+        # CONTROL_SUMMARY_FIELDS carries no verdict, pacing, measured-window or
+        # qualification field, so it can never reach the verdict.
+        if session_source not in ("core", "windows"):
+            refuse("unmeasured-session-source",
+                   "the control session source is not core or windows")
         return fields
+    if mode == "rehearsal":
+        # A canned log is observation only and cannot qualify.
+        return fields
+    if mode != "qualification":
+        refuse("mode-invalid", "unknown session mode %r" % mode)
     if session_source != "core":
         refuse("unmeasured-session-source",
                "the qualification session source is not core")
@@ -3147,8 +3159,11 @@ def deck_command(args: argparse.Namespace) -> int:
 
         progress(9, total, "collect telemetry")
         collect_deadline = time.monotonic() + max(1.0, args.time_bound)
-        wait_for_window(startup_log, file_log, args.frames, collect_deadline,
-                        process=_ACTIVE_PROCESS)
+        wait_for_window(
+            startup_log, file_log, args.frames, collect_deadline,
+            process=_ACTIVE_PROCESS,
+            refusal_code=("frame-target-unreached" if control
+                          else UNMEASURED_SHORT_SESSION))
         try:
             # UDP is fire-and-forget; send QUIT more than once.
             for _attempt in range(3):
@@ -3200,7 +3215,10 @@ def deck_command(args: argparse.Namespace) -> int:
         session = single_session_line(text)
         if session["frames"] < args.frames or \
                 session["frames"] < DECK_MIN_FRAMES:
-            refuse("frame-target-unreached",
+            # The control wait keeps its own code; a qualification run that
+            # did not reach the declared workload is unmeasured.
+            refuse("frame-target-unreached" if control
+                   else UNMEASURED_SHORT_SESSION,
                    "the session recorded %d frames, below the %d-frame target" %
                    (session["frames"], args.frames))
         windows = window_lines(text)

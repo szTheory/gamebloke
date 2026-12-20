@@ -858,7 +858,8 @@ class StubLaunchTest(unittest.TestCase):
                         commands: Optional[Path] = None,
                         child_pid: Optional[Path] = None,
                         windows: Optional[List[str]] = None,
-                        session: Optional[str] = None) -> Path:
+                        session: Optional[str] = None,
+                        session_before_quit: bool = False) -> Path:
         packets = self.tmp / "packets.txt"
         if fixture is None:
             fixture = self.tmp / "package" / "rkanoid-fast-smoke.gba"
@@ -881,6 +882,15 @@ class StubLaunchTest(unittest.TestCase):
                     "            log.write(%r + '\\n')\n" %
                     (str(commands), name))
 
+        initial_session = ""
+        if session_before_quit and session:
+            initial_session = ("    log.write(%r + '\\n')\n" % session)
+        final_session = ""
+        if not session_before_quit:
+            final_session = ("with open(log_path, 'a') as log:\n"
+                             "    log.write(%r + '\\n')\n"
+                             "    log.flush()\n" % session)
+
         bind_udp = (
             "cmd = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
             "cmd.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
@@ -899,11 +909,9 @@ class StubLaunchTest(unittest.TestCase):
             "        cmd.sendto(%r.encode(), addr)\n" % reply +
             "    elif data.startswith(b'QUIT'):\n" +
             log_command("QUIT") +
-            "        break\n"
-            "with open(log_path, 'a') as log:\n"
-            "    log.write(%r + '\\n')\n"
-            "    log.flush()\n"
-            "cmd.close()\n" % session
+            "        break\n" +
+            final_session +
+            "cmd.close()\n"
         ) if listen else (
             "time.sleep(10.0)\n"
         )
@@ -929,8 +937,9 @@ class StubLaunchTest(unittest.TestCase):
             "    log.write('[Core] Version: \"0.3.0+test\"\\n')\n"
             "    log.write('[INFO] Version: 1.19.0\\n')\n"
             "    for line in %r:\n"
-            "        log.write(line + '\\n')\n"
-            "    log.flush()\n" % windows +
+            "        log.write(line + '\\n')\n" % windows +
+            initial_session +
+            "    log.flush()\n"
             "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
             "udp.bind(('127.0.0.1', "
             "int(values['network_remote_base_port'])))\n"
@@ -1201,7 +1210,11 @@ class StubLaunchTest(unittest.TestCase):
         self.assertIn("mode: deck-control", out)
         self.assertIn("session_source: windows", out)
         self.assertIn("audio_status: available", out)
-        self.assertNotIn("window_verdict", out)
+        for verdict_key in ("window_verdict", "pacing", "measured_frames",
+                            "measured_cycles", "measured_wall_ns",
+                            "window_ratio", "decision_rule",
+                            "input_timeline_sha256", "qualification"):
+            self.assertNotIn(verdict_key, out)
 
     def test_comparability_run_is_labelled(self) -> None:
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
@@ -1595,6 +1608,25 @@ class StubLaunchTest(unittest.TestCase):
         self.assertEqual(code, 2, err)
         self.assertIn("unmeasured-timeline-mismatch", err)
         self.assertIn("timeline_mismatch", err)
+
+    def test_missing_session_line_refuses_unmeasured(self) -> None:
+        code, out, err, _packets = self._run_deck(
+            True, work_name="work-missing-session", session="")
+        self.assertEqual(code, 2, err)
+        self.assertIn(gate.UNMEASURED_MISSING_SESSION, err)
+        self.assertNotIn("result: PASS", out)
+
+    def test_short_session_refuses_unmeasured(self) -> None:
+        session = telemetry_line("session", frames=599,
+                                 wall_ns=10_000_000_000)
+        window = telemetry_line("window", frames=300,
+                                wall_ns=5_000_000_000)
+        code, out, err, _packets = self._run_deck(
+            True, work_name="work-short", session=session,
+            windows=[window], session_before_quit=True)
+        self.assertEqual(code, 2, err)
+        self.assertIn("unmeasured-short-session", err)
+        self.assertNotIn("result: PASS", out)
 
 
 class PacingReadbackTest(unittest.TestCase):
@@ -2038,6 +2070,39 @@ class RehearseTest(unittest.TestCase):
         self.assertEqual(values["core_sha256"], sums["gamebloke_libretro.so"])
         self.assertEqual(values["fixture_sha256"],
                          sums["rkanoid-fast-smoke.gba"])
+
+    def test_rehearsal_block_cannot_be_validated(self) -> None:
+        package, _core, _fixture, _fixture_sha, _core_sha = make_package(
+            self.tmp)
+        log = write_log(self.tmp / "rehearsal-block.log",
+                        session=telemetry_line("session"))
+        block = self.tmp / "rehearsal-block.txt"
+        code, _out, err = self._rehearse(log, "--block", str(block))
+        self.assertEqual(code, 0, err)
+        code, _vout, verr = run_gate(
+            ["validate-result", "--block", str(block), "--package",
+             str(package)])
+        self.assertEqual(code, 2)
+        self.assertIn("result-mode-mismatch", verr)
+
+    def test_synthesized_session_cannot_reach_the_verdict(self) -> None:
+        session = gate.parse_telemetry_line(telemetry_line("session"))
+        control = gate.session_fields(
+            session, None, "k" * 64, "c" * 64, "0.3.0+test", "f" * 64,
+            "1.19.0", "Jupiter", "3.5.0", 600, "control", "windows",
+            "uncapped", "null")
+        self.assertEqual(control["session_source"], "windows")
+        for key in ("window_verdict", "pacing", "measured_frames",
+                    "measured_cycles", "measured_wall_ns", "window_ratio",
+                    "decision_rule", "input_timeline_sha256",
+                    "qualification"):
+            self.assertNotIn(key, control)
+        with self.assertRaises(gate.KitError) as caught:
+            gate.session_fields(
+                session, None, "k" * 64, "c" * 64, "0.3.0+test", "f" * 64,
+                "1.19.0", "Jupiter", "3.5.0", 600, "qualification",
+                "windows", "uncapped", "pulse")
+        self.assertEqual(caught.exception.code, "unmeasured-session-source")
 
 
 CANONICAL_EVENTS = ("0 0", "1404480 8", "2247168 1", "2808960 16", "3360672 0")
