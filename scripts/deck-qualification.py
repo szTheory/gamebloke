@@ -2265,9 +2265,14 @@ def read_pacing_options(config_path: Path,
     """Read back every performance-relevant option from the generated config.
 
     Every key in the pinned table must appear exactly once with its pinned
-    value; a missing or different key is ``unmeasured-option-missing``. The
-    read-back is what the frontend actually loaded, not what the kit intended
-    to write.
+    value; a missing or different key is ``unmeasured-option-missing``.
+
+    This reads the config file the kit itself just wrote, not the frontend's
+    effective options after launch. It therefore proves the generated file is
+    self-consistent and classifies as uncapped; it does not prove that the
+    frontend or driver honored those values. That observation remains the
+    manual "Real RetroArch option delivery and readback" gate in
+    ``73-VALIDATION.md`` until it is automated.
     """
     driver = audio_driver or DECK_DEFAULT_AUDIO_DRIVER
     text = read_text_bounded(config_path, 1024 * 1024, "config")
