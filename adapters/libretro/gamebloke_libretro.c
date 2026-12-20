@@ -166,6 +166,13 @@ static bool gbl_retro_progress_stopped;
 static unsigned gbl_retro_progress_reports;
 static char gbl_retro_rom_sha256[GBL_SHA256_HEX_CAPACITY];
 static bool gbl_retro_rom_sha256_ready;
+/* The qualification option installs the canonical timeline once at load and
+ * after reset. While it is active retro_run never replaces that timeline with
+ * the sampled pad, and the session line echoes the installed digest. */
+static bool gbl_retro_qualification_active;
+static bool gbl_retro_input_timeline_ready;
+static char gbl_retro_input_timeline_sha256[GBL_SHA256_HEX_CAPACITY];
+static uint64_t gbl_retro_telemetry_window_start_cycles;
 static gbl_machine gbl_retro_checkpoint_machine_staging;
 static gbl_retro_checkpoint_adapter gbl_retro_checkpoint_adapter_staging;
 static uint8_t gbl_retro_checkpoint_encode_scratch[
@@ -246,6 +253,20 @@ static struct retro_core_option_v2_definition gbl_retro_option_defs[] = {
         },
         "disabled"
     },
+    {
+        "gamebloke_qualification",
+        "Qualification workload",
+        "Qualification workload",
+        "Install the canonical frame-indexed input timeline at load. Restart content after changing.",
+        "Install the canonical frame-indexed input timeline at load. Restart content after changing.",
+        NULL,
+        {
+            { "off", "Off" },
+            { "canonical-v1", "Canonical v1 (start=5:3,a=8:2,right=10:2)" },
+            { NULL, NULL }
+        },
+        "off"
+    },
     { 0 }
 };
 
@@ -257,6 +278,7 @@ static struct retro_core_options_v2 gbl_retro_options = {
 static struct retro_variable gbl_retro_variables[] = {
     { "gamebloke_hle", "HLE services; agb-hle|none" },
     { "gamebloke_progress", "Progress report; disabled|enabled" },
+    { "gamebloke_qualification", "Qualification workload; off|canonical-v1" },
     { NULL, NULL }
 };
 
@@ -312,6 +334,80 @@ static bool gbl_retro_progress_option(void)
     return gbl_retro_environment != NULL &&
            gbl_retro_environment(RETRO_ENVIRONMENT_GET_VARIABLE, &variable) &&
            variable.value != NULL && strcmp(variable.value, "enabled") == 0;
+}
+
+/* off (or unset) selects no workload; canonical-v1 selects the pinned one; any
+ * other value refuses the load rather than running an unnamed workload. */
+static bool gbl_retro_qualification_option(bool *canonical_out)
+{
+    struct retro_variable variable = { "gamebloke_qualification", NULL };
+    const char *value = NULL;
+
+    *canonical_out = false;
+    if (gbl_retro_environment == NULL) return true;
+    if (gbl_retro_environment(RETRO_ENVIRONMENT_GET_VARIABLE, &variable)) {
+        value = variable.value;
+    }
+    if (value == NULL || value[0] == '\0' || strcmp(value, "off") == 0) {
+        return true;
+    }
+    if (strcmp(value, "canonical-v1") == 0) {
+        *canonical_out = true;
+        return true;
+    }
+    return false;
+}
+
+/* The tracked canonical tuple. The release cycle is the literal 3360672, not
+ * 12 * 280896 = 3370752; recomputing it changes the pinned digest. */
+static const gbl_input_event gbl_retro_canonical_events[] = {
+    { UINT64_C(0), UINT16_C(0) },
+    { UINT64_C(1404480), UINT16_C(8) },
+    { UINT64_C(2247168), UINT16_C(1) },
+    { UINT64_C(2808960), UINT16_C(16) },
+    { UINT64_C(3360672), UINT16_C(0) }
+};
+
+/* Mirror gbl_runner_input_timeline_digest exactly: the ASCII domain, then an
+ * 8-byte little-endian cycle and a 2-byte little-endian mask per event. */
+static bool gbl_retro_input_timeline_digest(
+    const gbl_input_event *events, size_t event_count,
+    char output[GBL_SHA256_HEX_CAPACITY])
+{
+    static const uint8_t domain[] = "gamebloke-input-timeline-1";
+    uint8_t canonical[sizeof domain - 1u +
+                      GBL_INPUT_EVENT_CAPACITY * 10u];
+    size_t offset = sizeof domain - 1u;
+    size_t index;
+
+    if (event_count > GBL_INPUT_EVENT_CAPACITY ||
+        (event_count != 0u && events == NULL)) {
+        return false;
+    }
+    memcpy(canonical, domain, sizeof domain - 1u);
+    for (index = 0u; index < event_count; ++index) {
+        unsigned int byte_index;
+        const uint64_t cycle = events[index].cycle;
+        const uint16_t pressed_mask = events[index].pressed_mask;
+
+        for (byte_index = 0u; byte_index < 8u; ++byte_index) {
+            canonical[offset++] = (uint8_t)(cycle >> (byte_index * 8u));
+        }
+        canonical[offset++] = (uint8_t)pressed_mask;
+        canonical[offset++] = (uint8_t)(pressed_mask >> 8u);
+    }
+    return gbl_sha256_span(canonical, offset, output);
+}
+
+/* Install the canonical timeline. Legal only while master_cycles is zero, so
+ * it is called at load and after reset, never from retro_run. */
+static bool gbl_retro_install_canonical(void)
+{
+    return gbl_machine_set_input_timeline(
+               gbl_retro_machine, gbl_retro_canonical_events,
+               sizeof(gbl_retro_canonical_events) /
+                   sizeof(gbl_retro_canonical_events[0])) ==
+           GBL_TIME_STATUS_OK;
 }
 
 static void gbl_retro_message(enum retro_log_level level, const char *format,
@@ -535,6 +631,8 @@ static void gbl_retro_telemetry_restart(void)
     gbl_retro_telemetry_session_frames = 0u;
     gbl_retro_telemetry_window_start_ns = now;
     gbl_retro_telemetry_session_start_ns = now;
+    gbl_retro_telemetry_window_start_cycles =
+        gbl_retro_machine != NULL ? gbl_retro_machine->master_cycles : 0u;
     gbl_retro_telemetry_session_reported = false;
     gbl_retro_telemetry_closed = false;
     gbl_retro_telemetry_audio_window_reset();
@@ -557,6 +655,11 @@ static void gbl_retro_telemetry_session_line(void)
     char occupancy_text[24];
     const char *underrun_out = "null";
     const char *occupancy_out = "null";
+    const char *timeline_out =
+        gbl_retro_input_timeline_ready ? gbl_retro_input_timeline_sha256
+                                       : "null";
+    const char *qualification_out =
+        gbl_retro_qualification_active ? "canonical-v1" : "off";
 
     if (gbl_retro_log == NULL || gbl_retro_telemetry_session_reported ||
         gbl_retro_telemetry_closed) {
@@ -576,13 +679,15 @@ static void gbl_retro_telemetry_session_line(void)
     gbl_retro_telemetry_rates(gbl_retro_telemetry_session_frames, wall,
                               &run_mean, &fps_milli);
     gbl_retro_telemetry_line(
-        "Gamebloke telemetry schema=1 kind=session"
+        "Gamebloke telemetry schema=2 kind=session"
         " session_frames=%" PRIu64 " session_wall_ns=%" PRIu64
         " run_mean_ns=%" PRIu64 " fps_milli=%" PRIu64
+        " input_timeline_sha256=%s qualification=%s"
         " audio_sink=%s audio_offered=%" PRIu64 " audio_accepted=%" PRIu64
         " audio_shortfall=%" PRIu64 " audio_dropped=%" PRIu64
         " audio_status=%s audio_underrun_likely=%s audio_occupancy_min=%s",
         gbl_retro_telemetry_session_frames, wall, run_mean, fps_milli,
+        timeline_out, qualification_out,
         gbl_retro_audio_sink_name(), gbl_retro_audio_session_offered,
         gbl_retro_audio_session_accepted,
         gbl_retro_audio_session_shortfall, gbl_retro_audio_session_dropped,
@@ -597,6 +702,7 @@ static void gbl_retro_telemetry_observe(bool named_stop)
 {
     uint64_t now;
     uint64_t wall;
+    uint64_t window_cycles;
     uint64_t run_mean;
     uint64_t fps_milli;
     const gbl_retro_audio_status status =
@@ -625,22 +731,32 @@ static void gbl_retro_telemetry_observe(bool named_stop)
         now = gbl_retro_now_ns();
         wall = now > gbl_retro_telemetry_window_start_ns
             ? now - gbl_retro_telemetry_window_start_ns : 0u;
+        window_cycles = gbl_retro_machine != NULL &&
+                        gbl_retro_machine->master_cycles >
+                            gbl_retro_telemetry_window_start_cycles
+            ? gbl_retro_machine->master_cycles -
+                  gbl_retro_telemetry_window_start_cycles
+            : 0u;
         gbl_retro_telemetry_rates(gbl_retro_telemetry_window_frames, wall,
                                   &run_mean, &fps_milli);
         gbl_retro_telemetry_line(
-            "Gamebloke telemetry schema=1 kind=window"
-            " window_frames=%" PRIu64 " window_wall_ns=%" PRIu64
+            "Gamebloke telemetry schema=2 kind=window"
+            " window_frames=%" PRIu64 " window_cycles=%" PRIu64
+            " window_wall_ns=%" PRIu64
             " run_mean_ns=%" PRIu64 " fps_milli=%" PRIu64
             " audio_sink=%s audio_offered=%" PRIu64 " audio_accepted=%" PRIu64
             " audio_shortfall=%" PRIu64 " audio_dropped=%" PRIu64
             " audio_status=%s audio_underrun_likely=%s audio_occupancy_min=%s",
-            gbl_retro_telemetry_window_frames, wall, run_mean, fps_milli,
+            gbl_retro_telemetry_window_frames, window_cycles, wall, run_mean,
+            fps_milli,
             gbl_retro_audio_sink_name(), gbl_retro_audio_window_offered,
             gbl_retro_audio_window_accepted,
             gbl_retro_audio_window_shortfall, gbl_retro_audio_window_dropped,
             gbl_retro_audio_status_name(status), underrun_out, occupancy_out);
         gbl_retro_telemetry_window_frames = 0u;
         gbl_retro_telemetry_window_start_ns = now;
+        gbl_retro_telemetry_window_start_cycles =
+            gbl_retro_machine != NULL ? gbl_retro_machine->master_cycles : 0u;
         gbl_retro_telemetry_audio_window_reset();
     }
     if (named_stop) gbl_retro_telemetry_session_line();
@@ -954,6 +1070,11 @@ static void gbl_retro_machine_destroy(void)
     gbl_retro_hle_mask = 0u;
     gbl_retro_rom_sha256_ready = false;
     memset(gbl_retro_rom_sha256, 0, sizeof(gbl_retro_rom_sha256));
+    gbl_retro_qualification_active = false;
+    gbl_retro_input_timeline_ready = false;
+    memset(gbl_retro_input_timeline_sha256, 0,
+           sizeof(gbl_retro_input_timeline_sha256));
+    gbl_retro_telemetry_window_start_cycles = 0u;
     gbl_retro_run_index = 0u;
     memset(gbl_retro_pixels, 0, sizeof(gbl_retro_pixels));
     gbl_retro_audio_clear(true);
@@ -1178,6 +1299,15 @@ RETRO_API void retro_reset(void)
                     " boot_state=applied", gbl_retro_hle_mask);
             }
         }
+        if (gbl_retro_qualification_active) {
+            if (!gbl_retro_install_canonical()) {
+                gbl_retro_message(RETRO_LOG_ERROR,
+                    "Gamebloke canonical input timeline re-install was refused; session marked terminal.");
+                gbl_retro_terminal_reported = true;
+            } else {
+                gbl_retro_input_timeline_ready = true;
+            }
+        }
     }
 }
 
@@ -1217,14 +1347,16 @@ RETRO_API void retro_run(void)
     input_event.cycle = machine_cycle;
     input_event.pressed_mask = gbl_retro_sample_buttons();
     gbl_retro_progress_input(input_event.pressed_mask, machine_cycle);
-    if (gbl_machine_set_input_timeline(gbl_retro_machine, &input_event, 1u) !=
-        GBL_TIME_STATUS_OK) {
-        if (!gbl_retro_terminal_reported) {
-            gbl_retro_message(RETRO_LOG_ERROR,
-                              "Gamebloke could not install input at the current emulated cycle.");
-            gbl_retro_terminal_reported = true;
+    if (!gbl_retro_qualification_active) {
+        if (gbl_machine_set_input_timeline(gbl_retro_machine, &input_event,
+                                           1u) != GBL_TIME_STATUS_OK) {
+            if (!gbl_retro_terminal_reported) {
+                gbl_retro_message(RETRO_LOG_ERROR,
+                                  "Gamebloke could not install input at the current emulated cycle.");
+                gbl_retro_terminal_reported = true;
+            }
+            goto deliver;
         }
-        goto deliver;
     }
 
     if (gbl_retro_next_deadline <= machine_cycle) {
@@ -2184,6 +2316,40 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
             " boot_state=%s",
             hle_mask != 0u ? "agb-hle" : "none", hle_mask,
             hle_mask != 0u ? "applied" : "not-applied");
+    }
+    {
+        bool canonical = false;
+
+        if (!gbl_retro_qualification_option(&canonical)) {
+            gbl_retro_message(RETRO_LOG_ERROR,
+                "Gamebloke refused load: gamebloke_qualification value is not off or canonical-v1.");
+            gbl_retro_machine_destroy();
+            return false;
+        }
+        gbl_retro_qualification_active = canonical;
+        gbl_retro_input_timeline_ready = false;
+        gbl_retro_input_timeline_sha256[0] = '\0';
+        if (canonical) {
+            if (!gbl_retro_install_canonical() ||
+                !gbl_retro_input_timeline_digest(
+                    gbl_retro_canonical_events,
+                    sizeof(gbl_retro_canonical_events) /
+                        sizeof(gbl_retro_canonical_events[0]),
+                    gbl_retro_input_timeline_sha256)) {
+                gbl_retro_message(RETRO_LOG_ERROR,
+                    "Gamebloke refused load: canonical input timeline was refused.");
+                gbl_retro_machine_destroy();
+                return false;
+            }
+            gbl_retro_input_timeline_ready = true;
+            gbl_retro_message(RETRO_LOG_DEBUG,
+                "Gamebloke marker qualification value=canonical-v1"
+                " input_timeline_sha256=%s",
+                gbl_retro_input_timeline_sha256);
+        } else {
+            gbl_retro_message(RETRO_LOG_DEBUG,
+                "Gamebloke marker qualification value=off");
+        }
     }
     gbl_retro_audio_status_register(gbl_retro_environment);
     gbl_retro_loaded = true;

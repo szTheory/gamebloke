@@ -303,6 +303,50 @@ ctl_set(rep "${rep}" true reset mask_reapplied)
 ctl_judge(r "${rep}" "${expect_reset}")
 expect_fail(reset-pass-missing "${r}" "reset-pass-missing")
 
+# --- qualification -----------------------------------------------------------
+# A canonical-v1 report echoes the pinned digest and shows mask 0 at the first
+# observable KEYINPUT write (run index 5). Each mutation proves one reason.
+function(ctl_qualification_report out)
+  ctl_report(base)
+  set(canonical_digest
+    "a7a83f87f4ed4e022ed063056f746d28b0e2fc81426ad3e27ef78be644735e30")
+  string(CONCAT qualification
+    "{\"key\":\"gamebloke_qualification\",\"value\":\"canonical-v1\","
+    "\"default\":\"off\",\"values\":[\"off\",\"canonical-v1\"],"
+    "\"session\":{\"qualification\":\"canonical-v1\","
+    "\"input_timeline_sha256\":\"${canonical_digest}\"},"
+    "\"run_keyinput\":[\"0x0000\",\"0x0000\",\"0x0000\",\"0x0000\","
+    "\"0x0000\",\"0x03ff\",\"0x03f7\",\"0x03fe\",\"0x03ef\",\"0x03ff\"]}")
+  ctl_set(report "${base}" "${qualification}" qualification)
+  set(${out} "${report}" PARENT_SCOPE)
+endfunction()
+
+ctl_qualification_report(qual_base)
+set(qual_expect "${expect}")
+ctl_expect(qual_expect "${qual_expect}" qualification "\"canonical-v1\"")
+ctl_judge(r "${qual_base}" "${qual_expect}")
+expect_pass(qualification-nominal "${r}")
+
+ctl_set(rep "${qual_base}"
+  "\"0000000000000000000000000000000000000000000000000000000000000000\""
+  qualification session input_timeline_sha256)
+ctl_judge(r "${rep}" "${qual_expect}")
+expect_fail(timeline-mismatch "${r}" "timeline-mismatch")
+
+ctl_set(rep "${qual_base}" "\"\"" qualification session qualification)
+ctl_judge(r "${rep}" "${qual_expect}")
+expect_fail(qualification-option-missing "${r}" "qualification-option-missing")
+
+ctl_set(rep "${qual_base}" "\"0x03fe\"" qualification run_keyinput 5)
+ctl_judge(r "${rep}" "${qual_expect}")
+expect_fail(timeline-not-installed "${r}" "timeline-not-installed")
+
+ctl_set(rep "${qual_base}" "\"off\"" qualification session qualification)
+ctl_set(rep "${rep}" "\"null\"" qualification session input_timeline_sha256)
+ctl_set(qual_off_expect "${qual_expect}" "\"off\"" qualification)
+ctl_judge(r "${rep}" "${qual_off_expect}")
+expect_pass(qualification-off-nominal "${r}")
+
 # --- save RAM ----------------------------------------------------------------
 ctl_set(rep "${base}" 1 memory save_ram_size)
 ctl_judge(r "${rep}" "${expect}")
