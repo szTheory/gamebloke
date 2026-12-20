@@ -2813,18 +2813,27 @@ def replace_deck_result(text: str, block_text: str,
 def record_result_command(args: argparse.Namespace) -> int:
     block_path = resolve_cli_path(args.block)
     record_path = resolve_cli_path(args.record)
+    package = resolve_cli_path(args.package)
+    check_private(block_path, "block")
+    check_private(record_path, "record")
+    check_private(package, "package")
     block_bytes = read_bytes_bounded(block_path, RESULT_BLOCK_LIMIT, "block")
     block_text = decode_utf8(block_bytes, "block")
     if not block_text.endswith("\n"):
         refuse("result-block-malformed",
                "the block must end with a newline so its fence stays intact")
-    try:
-        parsed: Dict[str, Any] = parse_result_values(
-            parse_block_fields(block_text))
-        parsed["status"] = "accepted"
-    except KitError as exc:
-        parsed = {"status": "refused", "reason": exc.code,
-                  "detail": exc.detail}
+    # A claim key must never reach the tracked record, even in a line the
+    # shape parser would otherwise ignore.
+    for line in block_text.splitlines():
+        if ": " in line:
+            key = line.split(": ", 1)[0]
+            if key in BANNED_CLAIM_KEYS:
+                refuse("result-claim-violated",
+                       "%s is a claim the result record forbids" % key)
+    # The record writer runs the same validation as validate-result: field
+    # semantics, path scan, package digests, and the pinned fixture digest.
+    parsed: Dict[str, Any] = validate_result_block(block_text, package)
+    parsed["status"] = "accepted"
     record_bytes = read_bytes_bounded(record_path, RECORD_LIMIT, "record")
     record_text = decode_utf8(record_bytes, "record")
     updated = replace_deck_result(record_text, block_text, parsed)
@@ -2895,6 +2904,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="record one returned Deck summary block verbatim")
     record_result.add_argument("--block", required=True)
     record_result.add_argument("--record", required=True)
+    record_result.add_argument("--package", required=True)
 
     package = sub.add_parser(
         "package", help="copy the Deck package allowlist and SHA256SUMS")

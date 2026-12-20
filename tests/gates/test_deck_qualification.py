@@ -1787,8 +1787,10 @@ class DeckResultTest(unittest.TestCase):
     def _record_run(self, block_text: str,
                     record: Path) -> Tuple[int, str, str]:
         path = self._write_block(block_text)
-        return run_gate(["record-result", "--block", str(path),
-                         "--record", str(record)])
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            return run_gate(["record-result", "--block", str(path),
+                             "--record", str(record),
+                             "--package", str(self.package)])
 
     def _recorded_block(self, record: Path) -> str:
         lines = record.read_text().splitlines()
@@ -1812,11 +1814,41 @@ class DeckResultTest(unittest.TestCase):
 
     def test_record_result_refuses_different_existing_block(self) -> None:
         first = result_block(self.package)
-        second = replace_field(first, "guest_fps", "59.999")
+        second = result_block(self.package, wall_ns=11_000_000_000)
         record = self._record(existing=first)
         code, _out, err = self._record_run(second, record)
         self.assertEqual(code, 2)
         self.assertIn("record-conflict", err)
+
+    def test_record_result_refuses_private_path(self) -> None:
+        block = replace_field(result_block(self.package), "deck_model",
+                              "/home" + "/deck")
+        record = self._record()
+        before = record.read_text()
+        code, _out, err = self._record_run(block, record)
+        self.assertEqual(code, 2)
+        self.assertIn("path-escape", err)
+        self.assertEqual(record.read_text(), before)
+
+    def test_record_result_refuses_digest_absent_from_package(self) -> None:
+        block = replace_field(result_block(self.package), "kit_sha256",
+                              "a" * 64)
+        record = self._record()
+        before = record.read_text()
+        code, _out, err = self._record_run(block, record)
+        self.assertEqual(code, 2)
+        self.assertIn("result-digest-mismatch", err)
+        self.assertEqual(record.read_text(), before)
+
+    def test_record_result_refuses_claim_key(self) -> None:
+        block = result_block(self.package).replace(
+            gate.SUMMARY_FOOTER, "speed_verdict: fast\n" + gate.SUMMARY_FOOTER)
+        record = self._record()
+        before = record.read_text()
+        code, _out, err = self._record_run(block, record)
+        self.assertEqual(code, 2)
+        self.assertIn("result-claim-violated", err)
+        self.assertEqual(record.read_text(), before)
 
     def test_record_result_refuses_missing_section(self) -> None:
         record = self.tmp / "no-section.md"
