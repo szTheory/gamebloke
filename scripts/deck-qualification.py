@@ -2316,6 +2316,16 @@ def combine_runs(runs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         if run["pacing"] != "uncapped":
             refuse("unmeasured-pacing",
                    "a combined run is not uncapped")
+        # A comparability block produces no verdict and a short block never
+        # reached the measured window, so neither may feed the three-run rule.
+        if run.get("window_verdict") == "comparability" or \
+                run.get("measured_frames", 0) < MEASURED_WINDOW_FRAMES:
+            refuse("runs-invalid",
+                   "a combined run is not a measured window")
+    nonces = {run.get("run_nonce") for run in runs}
+    if len(nonces) != 3:
+        refuse("run-nonce-duplicate",
+               "the three runs do not have distinct nonces")
     ratios = sorted(window_ratio(run["measured_cycles"],
                                  run["measured_wall_ns"]) for run in runs)
     minimum, median, maximum = ratios[0], ratios[1], ratios[2]

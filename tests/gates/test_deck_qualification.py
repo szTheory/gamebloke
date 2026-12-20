@@ -1831,58 +1831,96 @@ class WorkloadIdentityTest(unittest.TestCase):
             self.assertNotEqual(base, gate.workload_identity())
 
 
+def run_nonce(index: int) -> str:
+    """A distinct 32-hex run nonce for a test block."""
+    return "%032x" % (index + 1)
+
+
 def combined_run(ratio: Fraction, workload_id: str = "workload",
-                 pacing: str = "uncapped") -> Dict[str, Any]:
+                 pacing: str = "uncapped",
+                 nonce: str = "0123456789abcdef0123456789abcdef",
+                 window_verdict: str = "native",
+                 measured_frames: int = 900) -> Dict[str, Any]:
     cycles = 168_537_600
     wall_ns = (cycles * 1_000_000_000 * ratio.denominator) // (
         gate.MASTER_CLOCK_HZ * ratio.numerator)
     return {"measured_cycles": cycles, "measured_wall_ns": wall_ns,
-            "workload_id": workload_id, "pacing": pacing}
+            "workload_id": workload_id, "pacing": pacing,
+            "run_nonce": nonce, "window_verdict": window_verdict,
+            "measured_frames": measured_frames}
 
 
 class CombineTest(unittest.TestCase):
     def test_three_native(self) -> None:
-        runs = [combined_run(Fraction(1, 1)) for _ in range(3)]
+        runs = [combined_run(Fraction(1, 1), nonce=run_nonce(index))
+                for index in range(3)]
         self.assertEqual(gate.combine_runs(runs)["verdict"], "native")
 
     def test_native_within_one_percent(self) -> None:
-        runs = [combined_run(Fraction(1, 1)),
-                combined_run(Fraction(1, 1)),
-                combined_run(Fraction(99, 100))]
+        runs = [combined_run(Fraction(1, 1), nonce=run_nonce(0)),
+                combined_run(Fraction(1, 1), nonce=run_nonce(1)),
+                combined_run(Fraction(99, 100), nonce=run_nonce(2))]
         self.assertEqual(gate.combine_runs(runs)["verdict"],
                          "native within 1%")
 
     def test_shortfall(self) -> None:
-        runs = [combined_run(Fraction(98, 100)) for _ in range(3)]
+        runs = [combined_run(Fraction(98, 100), nonce=run_nonce(index))
+                for index in range(3)]
         self.assertEqual(gate.combine_runs(runs)["verdict"], "shortfall")
 
     def test_indeterminate(self) -> None:
-        runs = [combined_run(Fraction(1, 1)),
-                combined_run(Fraction(99, 100)),
-                combined_run(Fraction(98, 100))]
+        runs = [combined_run(Fraction(1, 1), nonce=run_nonce(0)),
+                combined_run(Fraction(99, 100), nonce=run_nonce(1)),
+                combined_run(Fraction(98, 100), nonce=run_nonce(2))]
         self.assertEqual(gate.combine_runs(runs)["verdict"], "indeterminate")
 
     def test_four_runs_refused(self) -> None:
         with self.assertRaises(gate.KitError) as caught:
             gate.combine_runs(
-                [combined_run(Fraction(1, 1)) for _ in range(4)])
+                [combined_run(Fraction(1, 1), nonce=run_nonce(index))
+                 for index in range(4)])
         self.assertEqual(caught.exception.code, "runs-invalid")
 
     def test_changed_workload_id_refused(self) -> None:
-        runs = [combined_run(Fraction(1, 1), "a"),
-                combined_run(Fraction(1, 1), "b"),
-                combined_run(Fraction(1, 1), "a")]
+        runs = [combined_run(Fraction(1, 1), "a", nonce=run_nonce(0)),
+                combined_run(Fraction(1, 1), "b", nonce=run_nonce(1)),
+                combined_run(Fraction(1, 1), "a", nonce=run_nonce(2))]
         with self.assertRaises(gate.KitError) as caught:
             gate.combine_runs(runs)
         self.assertEqual(caught.exception.code, "workload-id-mismatch")
 
     def test_non_uncapped_refused(self) -> None:
-        runs = [combined_run(Fraction(1, 1)),
-                combined_run(Fraction(1, 1)),
-                combined_run(Fraction(1, 1), pacing="vsync-paced")]
+        runs = [combined_run(Fraction(1, 1), nonce=run_nonce(0)),
+                combined_run(Fraction(1, 1), nonce=run_nonce(1)),
+                combined_run(Fraction(1, 1), pacing="vsync-paced",
+                             nonce=run_nonce(2))]
         with self.assertRaises(gate.KitError) as caught:
             gate.combine_runs(runs)
         self.assertEqual(caught.exception.code, "unmeasured-pacing")
+
+    def test_comparability_run_refused(self) -> None:
+        runs = [combined_run(Fraction(1, 1), nonce=run_nonce(index),
+                             window_verdict="comparability",
+                             measured_frames=gate.COMPARABILITY_FRAMES)
+                for index in range(3)]
+        with self.assertRaises(gate.KitError) as caught:
+            gate.combine_runs(runs)
+        self.assertEqual(caught.exception.code, "runs-invalid")
+
+    def test_short_measured_window_refused(self) -> None:
+        runs = [combined_run(Fraction(1, 1), nonce=run_nonce(index),
+                             measured_frames=600)
+                for index in range(3)]
+        with self.assertRaises(gate.KitError) as caught:
+            gate.combine_runs(runs)
+        self.assertEqual(caught.exception.code, "runs-invalid")
+
+    def test_duplicate_nonce_refused(self) -> None:
+        runs = [combined_run(Fraction(1, 1), nonce=run_nonce(0))
+                for _ in range(3)]
+        with self.assertRaises(gate.KitError) as caught:
+            gate.combine_runs(runs)
+        self.assertEqual(caught.exception.code, "run-nonce-duplicate")
 
 
 class CombineCommandTest(unittest.TestCase):
@@ -1898,7 +1936,8 @@ class CombineCommandTest(unittest.TestCase):
         return path
 
     def test_combine_prints_one_block(self) -> None:
-        paths = [self._write("run%d.txt" % index) for index in range(3)]
+        paths = [self._write("run%d.txt" % index, run_nonce=run_nonce(index))
+                 for index in range(3)]
         with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
             code, out, err = run_gate(
                 ["combine", "--run", str(paths[0]), "--run", str(paths[1]),
@@ -1913,7 +1952,8 @@ class CombineCommandTest(unittest.TestCase):
         self.assertEqual(tuple(keys), gate.COMBINED_SUMMARY_FIELDS)
 
     def test_two_runs_refused(self) -> None:
-        paths = [self._write("run%d.txt" % index) for index in range(2)]
+        paths = [self._write("run%d.txt" % index, run_nonce=run_nonce(index))
+                 for index in range(2)]
         with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
             code, _out, err = run_gate(
                 ["combine", "--run", str(paths[0]),
@@ -1922,8 +1962,8 @@ class CombineCommandTest(unittest.TestCase):
         self.assertIn("runs-invalid", err)
 
     def test_changed_workload_id_refused(self) -> None:
-        paths = [self._write("run0.txt"), self._write("run1.txt"),
-                 self._write("run2.txt")]
+        paths = [self._write("run%d.txt" % index, run_nonce=run_nonce(index))
+                 for index in range(3)]
         old = next(line for line in paths[1].read_text().splitlines()
                    if line.startswith("workload_id: "))
         paths[1].write_text(paths[1].read_text().replace(
@@ -1934,6 +1974,29 @@ class CombineCommandTest(unittest.TestCase):
                  "--run", str(paths[2])])
         self.assertEqual(code, 2)
         self.assertIn("workload-id-mismatch", err)
+
+    def test_comparability_runs_refused(self) -> None:
+        paths = [self._write("run%d.txt" % index, run_nonce=run_nonce(index),
+                             measured_frames=gate.COMPARABILITY_FRAMES,
+                             window_verdict="comparability")
+                 for index in range(3)]
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, out, err = run_gate(
+                ["combine", "--run", str(paths[0]), "--run", str(paths[1]),
+                 "--run", str(paths[2])])
+        self.assertEqual(code, 2, err)
+        self.assertIn("runs-invalid", err)
+        self.assertNotIn("result: PASS", out)
+
+    def test_duplicate_nonce_refused(self) -> None:
+        paths = [self._write("run%d.txt" % index, run_nonce=run_nonce(0))
+                 for index in range(3)]
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, _out, err = run_gate(
+                ["combine", "--run", str(paths[0]), "--run", str(paths[1]),
+                 "--run", str(paths[2])])
+        self.assertEqual(code, 2)
+        self.assertIn("run-nonce-duplicate", err)
 
 
 class RehearseTest(unittest.TestCase):
