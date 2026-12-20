@@ -572,6 +572,17 @@ class PackageTest(unittest.TestCase):
         self.assertIn("output-not-empty", err)
 
 
+class AtomicWriteTest(unittest.TestCase):
+    def test_stale_temp_file_is_a_stable_refusal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "out.json"
+            stale = target.with_name(target.name + ".tmp-%d" % os.getpid())
+            stale.write_text("stale")
+            with self.assertRaises(gate.KitError) as caught:
+                gate.atomic_write_bytes(target, b"data")
+        self.assertEqual(caught.exception.code, "output-unwritable")
+
+
 class BuildCoreTest(unittest.TestCase):
     def test_tmp_output_is_not_a_private_path(self) -> None:
         parent = Path(tempfile.mkdtemp(prefix="deck-build-core-", dir="/tmp"))

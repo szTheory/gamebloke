@@ -331,19 +331,23 @@ def sha256_file(path: Path) -> str:
 
 def atomic_write_bytes(path: Path, data: bytes) -> None:
     temp = path.with_name(path.name + ".tmp-%d" % os.getpid())
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temp, path)
-    except BaseException:
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
-            temp.unlink()
-        except FileNotFoundError:
-            pass
-        raise
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, path)
+        except BaseException:
+            try:
+                temp.unlink()
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        refuse("output-unwritable",
+               "%s: %s" % (path.name, exc.__class__.__name__))
 
 
 def atomic_write_json(path: Path, value: Dict[str, Any]) -> None:
@@ -1193,15 +1197,15 @@ def self_check_command(args: argparse.Namespace) -> int:
         state["step"] = step
         try:
             atomic_write_json(partial_path, state)
-        except OSError as exc:
-            refuse("work-unwritable", exc.__class__.__name__)
+        except KitError:
+            refuse("work-unwritable", "the work directory is not writable")
 
     def handler(signum: int, _frame: Any) -> None:
         state["result"] = "incomplete"
         state["reason"] = "interrupted"
         try:
             atomic_write_json(partial_path, state)
-        except OSError:
+        except KitError:
             pass
         if _ACTIVE_PROCESS is not None:
             try:
@@ -1283,7 +1287,7 @@ def self_check_command(args: argparse.Namespace) -> int:
         state["reason"] = exc.code
         try:
             atomic_write_json(partial_path, state)
-        except OSError:
+        except KitError:
             pass
         print_refusal(exc)
         emit_summary("self-check", state)
@@ -1319,15 +1323,15 @@ def headless_command(args: argparse.Namespace) -> int:
         state["step"] = step
         try:
             atomic_write_json(partial_path, state)
-        except OSError as exc:
-            refuse("work-unwritable", exc.__class__.__name__)
+        except KitError:
+            refuse("work-unwritable", "the work directory is not writable")
 
     def handler(signum: int, _frame: Any) -> None:
         state["result"] = "incomplete"
         state["reason"] = "interrupted"
         try:
             atomic_write_json(partial_path, state)
-        except OSError:
+        except KitError:
             pass
         if _ACTIVE_PROCESS is not None:
             try:
@@ -1471,7 +1475,7 @@ def headless_command(args: argparse.Namespace) -> int:
         state["reason"] = exc.code
         try:
             atomic_write_json(partial_path, state)
-        except OSError:
+        except KitError:
             pass
         print_refusal(exc)
         emit_summary("headless", state)
@@ -2280,15 +2284,15 @@ def deck_command(args: argparse.Namespace) -> int:
         state["step"] = step
         try:
             atomic_write_json(partial_path, state)
-        except OSError as exc:
-            refuse("work-unwritable", exc.__class__.__name__)
+        except KitError:
+            refuse("work-unwritable", "the work directory is not writable")
 
     def handler(signum: int, _frame: Any) -> None:
         state["result"] = "incomplete"
         state["reason"] = "interrupted"
         try:
             atomic_write_json(partial_path, state)
-        except OSError:
+        except KitError:
             pass
         if _ACTIVE_PROCESS is not None:
             try:
@@ -2496,7 +2500,7 @@ def deck_command(args: argparse.Namespace) -> int:
         state["reason"] = exc.code
         try:
             atomic_write_json(partial_path, state)
-        except OSError:
+        except KitError:
             pass
         print_refusal(exc)
         emit_summary(mode, state)
