@@ -242,6 +242,7 @@ LOG_LIMIT = 16 * 1024 * 1024
 MAX_INTEGER = 10 ** 15
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SHA256SUMS_RE = re.compile(r"^([0-9a-f]{64})  (.+)$")
+DRIVER_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 TELEMETRY_PREFIX = "Gamebloke telemetry"
 TELEMETRY_ORDER = (
     "schema",
@@ -2084,39 +2085,52 @@ def write_retroarch_config(work: Path, video_driver: Optional[str] = None,
             refuse("work-unwritable", "%s: %s" %
                    (directory.name, exc.__class__.__name__))
     log_path = work / "retroarch.log"
+
+    def quoted(key: str, value: Any) -> str:
+        text = str(value)
+        if any(ord(char) < 0x20 or char in ('"', "\\") for char in text):
+            refuse("config-invalid",
+                   "%s contains an unsupported character" % key)
+        return '%s = "%s"' % (key, text)
+
+    for name, driver in (("video_driver", video_driver),
+                         ("input_driver", input_driver),
+                         ("audio_driver", audio_driver)):
+        if driver is not None and DRIVER_RE.match(driver) is None:
+            refuse("driver-invalid", "%s is not a plain driver name" % name)
     lines = [
-        'log_to_file = "true"',
-        'log_path = "%s"' % log_path,
-        'log_verbosity = "true"',
-        'network_cmd_enable = "true"',
-        'network_cmd_port = "%d"' % COMMAND_INTERFACE_PORT,
-        'network_remote_enable = "true"',
-        'network_remote_base_port = "%d"' % REMOTE_RETROPAD_PORT,
-        'config_save_on_exit = "false"',
-        'core_options_path = "%s"' % (work / "core-options.cfg"),
-        'rgui_config_directory = "%s"' % (work / "config"),
-        'playlist_directory = "%s"' % (work / "playlists"),
-        'content_history_path = "%s"' % (work / "playlists" /
-                                          "content_history.lpl"),
-        'content_favorites_path = "%s"' % (work / "playlists" /
-                                            "content_favorites.lpl"),
-        'content_image_history_path = "%s"' % (work / "playlists" /
-                                                "content_image_history.lpl"),
-        'content_music_history_path = "%s"' % (work / "playlists" /
-                                                "content_music_history.lpl"),
-        'content_video_history_path = "%s"' % (work / "playlists" /
-                                                "content_video_history.lpl"),
-        'audio_mute = "false"',
-        'gamebloke_hle = "%s"' % EXPECTED_PROFILE,
+        quoted("log_to_file", "true"),
+        quoted("log_path", log_path),
+        quoted("log_verbosity", "true"),
+        quoted("network_cmd_enable", "true"),
+        quoted("network_cmd_port", COMMAND_INTERFACE_PORT),
+        quoted("network_remote_enable", "true"),
+        quoted("network_remote_base_port", REMOTE_RETROPAD_PORT),
+        quoted("config_save_on_exit", "false"),
+        quoted("core_options_path", work / "core-options.cfg"),
+        quoted("rgui_config_directory", work / "config"),
+        quoted("playlist_directory", work / "playlists"),
+        quoted("content_history_path",
+               work / "playlists" / "content_history.lpl"),
+        quoted("content_favorites_path",
+               work / "playlists" / "content_favorites.lpl"),
+        quoted("content_image_history_path",
+               work / "playlists" / "content_image_history.lpl"),
+        quoted("content_music_history_path",
+               work / "playlists" / "content_music_history.lpl"),
+        quoted("content_video_history_path",
+               work / "playlists" / "content_video_history.lpl"),
+        quoted("audio_mute", "false"),
+        quoted("gamebloke_hle", EXPECTED_PROFILE),
     ]
     if video_driver is not None:
-        lines.append('video_driver = "%s"' % video_driver)
+        lines.append(quoted("video_driver", video_driver))
     if input_driver is not None:
-        lines.append('input_driver = "%s"' % input_driver)
+        lines.append(quoted("input_driver", input_driver))
     if audio_driver is not None:
-        lines.append('audio_driver = "%s"' % audio_driver)
+        lines.append(quoted("audio_driver", audio_driver))
     for key in sorted(directories):
-        lines.append('%s = "%s"' % (key, directories[key]))
+        lines.append(quoted(key, directories[key]))
     config = work / "retroarch.cfg"
     atomic_write_bytes(config, ("\n".join(lines) + "\n").encode("utf-8"))
     return config

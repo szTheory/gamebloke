@@ -2229,6 +2229,25 @@ class ConfigIsolationTest(unittest.TestCase):
         self.assertIn('content_history_path = "%s"' %
                       (work / "playlists" / "content_history.lpl"), text)
 
+    def test_driver_name_injection_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "work"
+            work.mkdir()
+            with self.assertRaises(gate.KitError) as caught:
+                gate.write_retroarch_config(
+                    work, video_driver='null"\ngamebloke_hle = "agb')
+            self.assertEqual(caught.exception.code, "driver-invalid")
+            self.assertFalse((work / "retroarch.cfg").exists())
+
+    def test_work_path_injection_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / 'work"bad'
+            work.mkdir()
+            with self.assertRaises(gate.KitError) as caught:
+                gate.write_retroarch_config(work)
+            self.assertEqual(caught.exception.code, "config-invalid")
+            self.assertFalse((work / "retroarch.cfg").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
