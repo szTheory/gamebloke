@@ -1,0 +1,2347 @@
+"""Hermetic tests for the Phase 72 Deck qualification kit.
+
+Every case uses temporary directories and stub commands. The suite needs no
+build tree, no runner, no fixture, no Docker, and no network. The one stub
+launch binds loopback ports, records the Remote RetroPad packets, and exits;
+no real RetroArch is started.
+
+The pinned constants are asserted against their tracked sources: the fixture
+digest against the Phase 70 proof gate and the video/PCM digests against
+``tests/gates/homebrew_rkanoid.cmake``. The embedded agb-hle binding is
+asserted against ``profiles/agb-hle.json``.
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import unittest.mock
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts" / "deck-qualification.py"
+GATES = ROOT / "tests" / "gates"
+
+PINNED_VIDEO = (
+    "d019495a08497d0bd61e6b510b09a9b7558bb4e80641e8bcc740717df8cf78ac")
+PINNED_PCM = (
+    "9bb2b6bbcd4f1973592a2dc602fa9da25af47645f2f8370df8ed160cb3ec8852")
+PINNED_FIXTURE = (
+    "b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48")
+
+
+def load_gate():
+    spec = importlib.util.spec_from_file_location("deck_qualification", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+gate = load_gate()
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+class Patched:
+    def __init__(self, **values: Any):
+        self.values = values
+        self.old: Dict[str, Any] = {}
+
+    def __enter__(self) -> "Patched":
+        for key, value in self.values.items():
+            self.old[key] = getattr(gate, key)
+            setattr(gate, key, value)
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        for key, value in self.old.items():
+            setattr(gate, key, value)
+
+
+def run_gate(argv: List[str],
+             cwd: Optional[Path] = None) -> Tuple[int, str, str]:
+    gate._SUMMARY_EMITTED = False
+    gate._ACTIVE_PROCESS = None
+    out, err = io.StringIO(), io.StringIO()
+    code = 0
+    old_cwd = os.getcwd()
+    try:
+        if cwd is not None:
+            os.chdir(cwd)
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                code = gate.main(argv)
+            except SystemExit as exc:
+                code = int(exc.code or 0)
+    finally:
+        os.chdir(old_cwd)
+        gate._ACTIVE_PROCESS = None
+    return code, out.getvalue(), err.getvalue()
+
+
+def write_stub_runner(directory: Path, fixture_sha: str,
+                      video_sha: str = PINNED_VIDEO,
+                      pcm_sha: str = PINNED_PCM,
+                      sleep: float = 0.0,
+                      marker: Optional[Path] = None,
+                      status: str = "TIMEOUT",
+                      reason: str = "cycle-budget") -> Path:
+    marker_code = ""
+    if marker is not None:
+        marker_code = "open(%r, 'w').write('launched')\n" % str(marker)
+    document = {
+        "schema": "gamebloke.result/1",
+        "status": status,
+        "reason": reason,
+        "fixture": {"ran": True, "rom_sha256": fixture_sha},
+        "phase10": {"frame": {"state": "valid"}, "profile_version": 16},
+        "raw_video": {"emitted": True, "sha256": video_sha},
+        "audio": {"artifact": {"state": "emitted", "sha256": pcm_sha}},
+        "semantic": {"state": "absent", "case_id": "0"},
+        "time": {"cycles": "5617920", "instructions": "1", "bus_cycles": "1",
+                 "internal_cycles": "1", "wait_cycles": "1"},
+        "claim": {"bios_provider": "none"},
+    }
+    script = directory / "stub-runner.py"
+    script.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys, time\n"
+        "time.sleep(%r)\n" % sleep +
+        marker_code +
+        "sys.stdout.write(%r)\n" % json.dumps(document) +
+        "sys.stdout.flush()\n")
+    script.chmod(0o755)
+    return script
+
+
+def write_profile(directory: Path, **overrides: Any) -> Path:
+    data: Dict[str, Any] = {
+        "schema": "gamebloke.profile/1",
+        "profile_version": 16,
+        "id": "agb",
+        "bios_provider": "none",
+        "hle": {"services": []},
+    }
+    data.update(overrides)
+    path = directory / "profile.json"
+    path.write_text(json.dumps(data))
+    return path
+
+
+def write_build_dir(directory: Path, omit: Optional[str] = None) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    compiler = shutil.which("cc") or sys.executable
+    lines = [
+        "CMAKE_BUILD_TYPE:STRING=Release",
+        "CMAKE_C_FLAGS:STRING=-O2",
+        "CMAKE_C_FLAGS_RELEASE:STRING=-O3 -DNDEBUG",
+        "CMAKE_C_COMPILER:FILEPATH=%s" % compiler,
+    ]
+    if omit is not None:
+        lines = [line for line in lines if not line.startswith(omit + ":")]
+    (directory / "CMakeCache.txt").write_text("\n".join(lines) + "\n")
+    return directory
+
+
+def self_check_argv(tmp: Path, runner: Path, build: Path, fixture: Path,
+                    profile: Path, work: Path,
+                    time_bound: int = 180) -> List[str]:
+    return ["self-check", "--runner", str(runner), "--build-dir", str(build),
+            "--fixture", str(fixture), "--profile", str(profile),
+            "--work", str(work), "--time-bound", str(time_bound)]
+
+
+STUB_CORE_SOURCE = """
+#include <stdbool.h>
+struct retro_system_info {
+  const char *library_name;
+  const char *library_version;
+  const char *valid_extensions;
+  bool need_fullpath;
+  bool block_extract;
+};
+void retro_get_system_info(struct retro_system_info *info) {
+  info->library_name = "Gamebloke";
+  info->library_version = "%s";
+  info->valid_extensions = "gba";
+  info->need_fullpath = true;
+  info->block_extract = false;
+}
+"""
+
+
+def build_stub_core(path: Path, version: str = "0.3.0+test") -> Path:
+    """Compile a minimal libretro module so the version path is real."""
+    source = path.with_suffix(".c")
+    source.write_text(STUB_CORE_SOURCE % version)
+    cc = os.environ.get("CC", "cc")
+    flags = ["-shared", "-fPIC"]
+    if sys.platform == "darwin":
+        flags = ["-dynamiclib", "-fPIC"]
+    subprocess.run([cc] + flags + ["-o", str(path), str(source)], check=True)
+    source.unlink()
+    return path
+
+
+def make_package(tmp: Path) -> Tuple[Path, Path, Path, str, str]:
+    """Create a package-like directory and return its paths and digests."""
+    package = tmp / "package"
+    package.mkdir()
+    shutil.copyfile(SCRIPT, package / "deck-qualification.py")
+    core = package / "gamebloke_libretro.so"
+    build_stub_core(core)
+    fixture = package / "rkanoid-fast-smoke.gba"
+    fixture.write_bytes(b"stub fixture bytes")
+    shutil.copyfile(ROOT / "tests" / "fixtures" / "rkanoid-homebrew-NOTICE.md",
+                    package / "rkanoid-fast-smoke-NOTICE.md")
+    shutil.copyfile(ROOT / "tests" / "fixtures" / "rkanoid-MIT-LICENSE.txt",
+                    package / "rkanoid-fast-smoke-LICENSE.txt")
+    names = [
+        "deck-qualification.py",
+        "gamebloke_libretro.so",
+        "rkanoid-fast-smoke.gba",
+        "rkanoid-fast-smoke-NOTICE.md",
+        "rkanoid-fast-smoke-LICENSE.txt",
+    ]
+    entries = ["%s  %s" % (sha256_file(package / name), name)
+               for name in names]
+    (package / "SHA256SUMS").write_text("\n".join(entries) + "\n")
+    fixture_sha = sha256_file(fixture)
+    core_sha = sha256_file(core)
+    return package, core, fixture, fixture_sha, core_sha
+
+
+def sha256_file(path: Path) -> str:
+    return sha256_bytes(path.read_bytes())
+
+
+DECK_SESSION_LINE = (
+    "[libretro INFO] Gamebloke telemetry schema=1 kind=session "
+    "session_frames=1186 session_wall_ns=20717033641 run_mean_ns=17467987 "
+    "fps_milli=57247 audio_sink=batch audio_offered=650505 "
+    "audio_accepted=650505 audio_shortfall=0 audio_dropped=0 "
+    "audio_status=inactive audio_underrun_likely=null "
+    "audio_occupancy_min=null")
+
+
+def telemetry_line(kind: str, frames: int = 600,
+                   wall_ns: int = 10_000_000_000,
+                   fps_milli: Optional[int] = None,
+                   audio_status: str = "available",
+                   underrun: Optional[int] = 0,
+                   occupancy: Optional[int] = 87,
+                   offered: int = 1000,
+                   accepted: int = 1000,
+                   dropped: int = 0) -> str:
+    if fps_milli is None:
+        fps_milli = frames * 1000000 // max(1, wall_ns // 1000000)
+    underrun_text = "null" if underrun is None else str(underrun)
+    occupancy_text = "null" if occupancy is None else str(occupancy)
+    shortfall = max(0, offered - accepted)
+    if kind == "session":
+        frames_field = "session_frames=%d" % frames
+        wall_field = "session_wall_ns=%d" % wall_ns
+    else:
+        frames_field = "window_frames=%d" % frames
+        wall_field = "window_wall_ns=%d" % wall_ns
+    return ("Gamebloke telemetry schema=1 kind=%s %s %s "
+            "run_mean_ns=%d fps_milli=%d audio_sink=batch "
+            "audio_offered=%d audio_accepted=%d audio_shortfall=%d "
+            "audio_dropped=%d audio_status=%s "
+            "audio_underrun_likely=%s audio_occupancy_min=%s" %
+            (kind, frames_field, wall_field, max(1, wall_ns // frames),
+             fps_milli, offered, accepted, shortfall, dropped, audio_status,
+             underrun_text, occupancy_text))
+
+
+def write_log(path: Path, session: Optional[str] = None,
+              window: Optional[str] = None,
+              core: str = '[Core] Version: "0.3.0+test"',
+              retroarch: str = "[INFO] Version: 1.19.0") -> Path:
+    lines = [core, retroarch]
+    if window is None:
+        window = telemetry_line("window")
+    lines.append(window)
+    if session is not None:
+        lines.append(session)
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+class ConstantsTest(unittest.TestCase):
+    def test_fixture_matches_phase70_proof(self) -> None:
+        sys.path.insert(0, str(GATES))
+        try:
+            import phase70_proof
+        finally:
+            sys.path.pop(0)
+        self.assertEqual(gate.PINNED_FIXTURE_SHA256,
+                         phase70_proof.PINNED_FIXTURE_SHA256[
+                             "rkanoid-fast-smoke"])
+
+    def test_video_and_pcm_match_homebrew_gate(self) -> None:
+        text = (GATES / "homebrew_rkanoid.cmake").read_text()
+        self.assertIn(gate.EXPECTED_VIDEO_SHA256, text)
+        self.assertIn(gate.EXPECTED_PCM_SHA256, text)
+        self.assertIn("set(phase70_audio_cycles %d)" %
+                      gate.EXPECTED_AUDIO_CYCLES, text)
+
+    def test_embedded_binding_matches_tracked_profile(self) -> None:
+        profile = json.loads((ROOT / "profiles" / "agb-hle.json").read_text())
+        self.assertEqual(gate.EXPECTED_PROFILE_ID, profile["id"])
+        self.assertEqual(gate.EXPECTED_PROFILE_VERSION,
+                         profile["profile_version"])
+        self.assertEqual(gate.EXPECTED_BIOS_PROVIDER,
+                         profile["bios_provider"])
+        self.assertEqual(list(gate.EXPECTED_HLE_SERVICES),
+                         profile["hle"]["services"])
+
+    def test_summary_field_order_is_unique(self) -> None:
+        self.assertEqual(len(gate.DECK_SUMMARY_FIELDS),
+                         len(set(gate.DECK_SUMMARY_FIELDS)))
+
+
+class SelfCheckTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-self-check-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def _fixture(self) -> Tuple[Path, str]:
+        fixture = self.tmp / "fixture.bin"
+        fixture.write_bytes(b"fixture bytes")
+        return fixture, sha256_file(fixture)
+
+    def _inputs(self, **stub: Any) -> Dict[str, Any]:
+        fixture, fixture_sha = self._fixture()
+        runner = write_stub_runner(self.tmp, fixture_sha, **stub)
+        profile = write_profile(self.tmp)
+        build = write_build_dir(self.tmp / "build")
+        work = self.tmp / "work"
+        return {"fixture": fixture, "fixture_sha": fixture_sha,
+                "runner": runner, "profile": profile, "build": build,
+                "work": work}
+
+    def test_pass_prints_one_summary(self) -> None:
+        inputs = self._inputs(marker=self.tmp / "launched")
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = run_gate(self_check_argv(
+                self.tmp, inputs["runner"], inputs["build"],
+                inputs["fixture"], inputs["profile"], inputs["work"]))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.count(gate.SUMMARY_HEADER), 1)
+        self.assertIn("result: PASS", out)
+        self.assertIn("expected_output_matched: true", out)
+        self.assertTrue((self.tmp / "launched").exists())
+        partial = json.loads((inputs["work"] / "self-check.json").read_text())
+        self.assertEqual(partial["result"], "pass")
+
+    def test_fixture_digest_mismatch_refuses_before_launch(self) -> None:
+        inputs = self._inputs(marker=self.tmp / "launched")
+        with Patched(PINNED_FIXTURE_SHA256="0" * 64):
+            code, out, err = run_gate(self_check_argv(
+                self.tmp, inputs["runner"], inputs["build"],
+                inputs["fixture"], inputs["profile"], inputs["work"]))
+        self.assertEqual(code, 2)
+        self.assertIn("result: REFUSED", out)
+        self.assertIn("reason: fixture-digest-mismatch", out)
+        self.assertFalse((self.tmp / "launched").exists())
+        self.assertIn("fixture-digest-mismatch", err)
+
+    def test_expected_output_mismatch_refuses_after_launch(self) -> None:
+        inputs = self._inputs(marker=self.tmp / "launched",
+                              video_sha="1" * 64)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = run_gate(self_check_argv(
+                self.tmp, inputs["runner"], inputs["build"],
+                inputs["fixture"], inputs["profile"], inputs["work"]))
+        self.assertEqual(code, 2)
+        self.assertIn("result: REFUSED", out)
+        self.assertIn("reason: expected-output-mismatch", out)
+        self.assertTrue((self.tmp / "launched").exists())
+
+    def test_directory_runner_refused(self) -> None:
+        inputs = self._inputs()
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, _err = run_gate(self_check_argv(
+                self.tmp, self.tmp, inputs["build"], inputs["fixture"],
+                inputs["profile"], inputs["work"]))
+        self.assertEqual(code, 2)
+        self.assertIn("reason: runner-not-regular", out)
+
+    def test_symlink_runner_refused(self) -> None:
+        inputs = self._inputs()
+        link = self.tmp / "runner-link"
+        link.symlink_to(inputs["runner"])
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, _err = run_gate(self_check_argv(
+                self.tmp, link, inputs["build"], inputs["fixture"],
+                inputs["profile"], inputs["work"]))
+        self.assertEqual(code, 2)
+        self.assertIn("reason: runner-symlink", out)
+
+    def test_missing_runner_refused(self) -> None:
+        inputs = self._inputs()
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, _err = run_gate(self_check_argv(
+                self.tmp, self.tmp / "absent", inputs["build"],
+                inputs["fixture"], inputs["profile"], inputs["work"]))
+        self.assertEqual(code, 2)
+        self.assertIn("reason: runner-missing", out)
+
+    def test_profile_missing_field_refused(self) -> None:
+        inputs = self._inputs()
+        profile = write_profile(self.tmp, id="")
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, _err = run_gate(self_check_argv(
+                self.tmp, inputs["runner"], inputs["build"],
+                inputs["fixture"], profile, inputs["work"]))
+        self.assertEqual(code, 2)
+        self.assertIn("reason: profile-malformed", out)
+
+    def test_relative_profile_resolves_against_repository(self) -> None:
+        inputs = self._inputs()
+        elsewhere = self.tmp / "elsewhere"
+        (elsewhere / "profiles").mkdir(parents=True)
+        (elsewhere / "profiles" / "agb.json").write_text(json.dumps({
+            "schema": "gamebloke.profile/1", "profile_version": 99,
+            "id": "evil", "bios_provider": "none", "hle": {"services": []}}))
+        repo_profile = ROOT / "profiles" / "agb.json"
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = run_gate(self_check_argv(
+                self.tmp, inputs["runner"], inputs["build"],
+                inputs["fixture"], Path("profiles/agb.json"),
+                inputs["work"]), cwd=elsewhere)
+        self.assertEqual(code, 0, err)
+        self.assertIn("profile_id: agb", out)
+        self.assertIn("profile_version: 16", out)
+        self.assertIn("profile_sha256: %s" % sha256_file(repo_profile), out)
+
+    def test_build_missing_flags_refused(self) -> None:
+        inputs = self._inputs()
+        build = write_build_dir(self.tmp / "build-bad",
+                                omit="CMAKE_C_FLAGS_RELEASE")
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, _err = run_gate(self_check_argv(
+                self.tmp, inputs["runner"], build, inputs["fixture"],
+                inputs["profile"], inputs["work"]))
+        self.assertEqual(code, 2)
+        self.assertIn("reason: build-missing", out)
+
+    def test_time_bound_bounds_the_runner(self) -> None:
+        # The self-check deadline starts at entry, so setup (digests and two
+        # compiler invocations) can consume part of a short bound on a loaded
+        # host. Either bounded-time refusal is correct; the stub must never
+        # run to completion.
+        inputs = self._inputs(sleep=10.0)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = run_gate(self_check_argv(
+                self.tmp, inputs["runner"], inputs["build"],
+                inputs["fixture"], inputs["profile"], inputs["work"],
+                time_bound=3))
+        self.assertEqual(code, 2)
+        reasons = ("expected-output-timeout", "time-bound-exceeded")
+        self.assertTrue(any("reason: %s" % reason in out for reason in reasons),
+                        out)
+        self.assertTrue(any(reason in err for reason in reasons), err)
+
+    def test_interrupted_prints_incomplete(self) -> None:
+        inputs = self._inputs(sleep=3.0)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            def interrupt() -> None:
+                time.sleep(0.8)
+                os.kill(os.getpid(), signal.SIGTERM)
+
+            thread = threading.Thread(target=interrupt, daemon=True)
+            thread.start()
+            code, out, _err = run_gate(self_check_argv(
+                self.tmp, inputs["runner"], inputs["build"],
+                inputs["fixture"], inputs["profile"], inputs["work"]))
+            thread.join(timeout=5.0)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(out.count(gate.SUMMARY_HEADER), 1)
+        self.assertIn("result: INCOMPLETE", out)
+        partial = json.loads((inputs["work"] / "self-check.json").read_text())
+        self.assertEqual(partial["result"], "incomplete")
+
+    def test_import_needs_no_repository_module(self) -> None:
+        package = self.tmp / "alone"
+        package.mkdir()
+        shutil.copyfile(SCRIPT, package / "deck-qualification.py")
+        program = (
+            "import importlib.util, sys\n"
+            "spec = importlib.util.spec_from_file_location("
+            "'deck_qualification', 'deck-qualification.py')\n"
+            "module = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(module)\n"
+            "bad = [name for name in sys.modules if name in "
+            "('phase70_proof', 'phase70_measure', 'phase35_benchmark', "
+            "'phase60_measure')]\n"
+            "print('BAD' if bad else 'OK')\n")
+        completed = subprocess.run(
+            [sys.executable, "-B", "-c", program], cwd=str(package),
+            capture_output=True, text=True, check=False,
+            env={"PATH": os.environ.get("PATH", "")})
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.stdout.strip(), "OK")
+
+
+class PackageTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-package-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def _core_fixture(self) -> Tuple[Path, Path, str]:
+        core = self.tmp / "gamebloke_libretro.so"
+        core.write_bytes(b"core bytes")
+        fixture = self.tmp / "fixture.bin"
+        fixture.write_bytes(b"fixture bytes")
+        return core, fixture, sha256_file(fixture)
+
+    def test_package_allowlist_and_sums(self) -> None:
+        core, fixture, fixture_sha = self._core_fixture()
+        out = self.tmp / "out"
+        with Patched(PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out_text, err = run_gate(
+                ["package", "--core", str(core), "--fixture", str(fixture),
+                 "--out", str(out)])
+        self.assertEqual(code, 0, err)
+        names = sorted(entry.name for entry in out.iterdir())
+        self.assertEqual(names, sorted([
+            "deck-qualification.py",
+            "gamebloke_libretro.so",
+            "rkanoid-fast-smoke.gba",
+            "rkanoid-fast-smoke-NOTICE.md",
+            "rkanoid-fast-smoke-LICENSE.txt",
+            "SHA256SUMS",
+        ]))
+        lines = (out / "SHA256SUMS").read_text().splitlines()
+        self.assertEqual(len(lines), 5)
+        for line in lines:
+            digest, name = line.split("  ", 1)
+            self.assertEqual(digest, sha256_file(out / name))
+
+    def test_package_refuses_digest_mismatch(self) -> None:
+        core, fixture, _fixture_sha = self._core_fixture()
+        out = self.tmp / "out"
+        code, _out, err = run_gate(
+            ["package", "--core", str(core), "--fixture", str(fixture),
+             "--out", str(out)])
+        self.assertEqual(code, 2)
+        self.assertIn("fixture-digest-mismatch", err)
+
+    def test_package_digests_refuses_symlinked_entry(self) -> None:
+        package, core, _fixture, _fixture_sha, _core_sha = make_package(
+            self.tmp)
+        external = self.tmp / "external.so"
+        shutil.copyfile(core, external)
+        entry = package / "gamebloke_libretro.so"
+        entry.unlink()
+        entry.symlink_to(external)
+        # SHA256SUMS still covers the target's bytes; the link itself is the
+        # refused input.
+        with self.assertRaises(gate.KitError) as caught:
+            gate.package_digests(package)
+        self.assertEqual(caught.exception.code, "package-entry-symlink")
+
+    def test_package_refuses_private_path(self) -> None:
+        private = self.tmp / "private"
+        private.mkdir()
+        fixture = private / "fixture.bin"
+        fixture.write_bytes(b"fixture bytes")
+        core, _fixture, _fixture_sha = self._core_fixture()
+        code, _out, err = run_gate(
+            ["package", "--core", str(core), "--fixture", str(fixture),
+             "--out", str(self.tmp / "out")])
+        self.assertEqual(code, 2)
+        self.assertIn("private-path", err)
+
+    def test_package_refuses_directory_core(self) -> None:
+        _core, fixture, fixture_sha = self._core_fixture()
+        with Patched(PINNED_FIXTURE_SHA256=fixture_sha):
+            code, _out, err = run_gate(
+                ["package", "--core", str(self.tmp), "--fixture", str(fixture),
+                 "--out", str(self.tmp / "out")])
+        self.assertEqual(code, 2)
+        self.assertIn("core-not-regular", err)
+
+    def test_package_refuses_nonempty_output(self) -> None:
+        core, fixture, fixture_sha = self._core_fixture()
+        out = self.tmp / "out"
+        out.mkdir()
+        (out / "keep").write_text("x")
+        with Patched(PINNED_FIXTURE_SHA256=fixture_sha):
+            code, _out, err = run_gate(
+                ["package", "--core", str(core), "--fixture", str(fixture),
+                 "--out", str(out)])
+        self.assertEqual(code, 2)
+        self.assertIn("output-not-empty", err)
+
+
+class AtomicWriteTest(unittest.TestCase):
+    def test_stale_temp_file_is_a_stable_refusal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "out.json"
+            stale = target.with_name(target.name + ".tmp-%d" % os.getpid())
+            stale.write_text("stale")
+            with self.assertRaises(gate.KitError) as caught:
+                gate.atomic_write_bytes(target, b"data")
+        self.assertEqual(caught.exception.code, "output-unwritable")
+
+
+class BuildCoreTest(unittest.TestCase):
+    def test_tmp_output_is_not_a_private_path(self) -> None:
+        parent = Path(tempfile.mkdtemp(prefix="deck-build-core-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, parent, ignore_errors=True)
+        out = parent / "core"
+        with unittest.mock.patch("shutil.which", return_value=None):
+            code, _out, err = run_gate(["build-core", "--out", str(out)])
+        self.assertEqual(code, 2)
+        self.assertIn("docker-missing", err)
+        self.assertNotIn("private-path", err)
+
+
+class PrivatePathTest(unittest.TestCase):
+    def test_symlinked_parent_into_private_refused(self) -> None:
+        root = Path(tempfile.mkdtemp(prefix="deck-private-"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        target = root / "private"
+        target.mkdir()
+        link = root / "link"
+        link.symlink_to(target, target_is_directory=True)
+        with self.assertRaises(gate.KitError) as caught:
+            gate.check_private(link / "work", "work")
+        self.assertEqual(caught.exception.code, "private-path")
+
+    def test_system_tmp_path_stays_allowed(self) -> None:
+        parent = Path(tempfile.mkdtemp(prefix="deck-tmp-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, parent, ignore_errors=True)
+        # macOS /tmp resolves to /private/tmp; the system root is not private.
+        gate.check_private(parent / "work", "work")
+
+
+class LaneScriptTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.text = (ROOT / "scripts" / "linux-lane.sh").read_text()
+
+    def test_pinned_image_and_labels(self) -> None:
+        self.assertIn(
+            "ubuntu:26.04@sha256:"
+            "6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c",
+            self.text)
+        self.assertIn("gamebloke.project=gamebloke", self.text)
+        self.assertIn("gamebloke.task=linux-lane-", self.text)
+
+    def test_retain_module_platform_and_build(self) -> None:
+        self.assertIn("retain-module", self.text)
+        self.assertIn("--platform linux/amd64", self.text)
+        self.assertIn("cmake --build --preset ci --target gamebloke_libretro "
+                      "--parallel 2", self.text)
+        self.assertIn("cp build/ci/gamebloke_libretro.so /out/", self.text)
+        self.assertIn('"$(uname -m)" = x86_64', self.text)
+
+    def test_retain_module_resolves_the_output_before_the_guard(self) -> None:
+        self.assertIn('out_dir=$(cd "$out_dir" && pwd -P)', self.text)
+        self.assertIn('"$root"|"$root"/*)', self.text)
+
+    def test_retain_module_refuses_symlink_into_checkout(self) -> None:
+        build = ROOT / "build"
+        if not build.is_dir():
+            self.skipTest("no build directory")
+        target = Path(tempfile.mkdtemp(prefix="deck-lane-target-", dir=build))
+        self.addCleanup(shutil.rmtree, target, ignore_errors=True)
+        link_parent = Path(tempfile.mkdtemp(prefix="deck-lane-link-"))
+        self.addCleanup(shutil.rmtree, link_parent, ignore_errors=True)
+        link = link_parent / "out"
+        link.symlink_to(target, target_is_directory=True)
+        completed = subprocess.run(
+            ["sh", str(ROOT / "scripts" / "linux-lane.sh"), "retain-module",
+             str(link)], capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 2, completed.stderr)
+        self.assertIn("not allowed", completed.stderr)
+
+    def test_retain_module_refuses_symlink_into_private(self) -> None:
+        # The argument is clean; only the resolved target names a private
+        # directory, so the check must run on the resolved path.
+        parent = Path(tempfile.mkdtemp(prefix="deck-lane-private-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, parent, ignore_errors=True)
+        target = parent / "private"
+        target.mkdir()
+        link_parent = Path(tempfile.mkdtemp(prefix="deck-lane-clean-"))
+        self.addCleanup(shutil.rmtree, link_parent, ignore_errors=True)
+        link = link_parent / "out"
+        link.symlink_to(target, target_is_directory=True)
+        completed = subprocess.run(
+            ["sh", str(ROOT / "scripts" / "linux-lane.sh"), "retain-module",
+             str(link)], capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 2, completed.stderr)
+        self.assertIn("not allowed", completed.stderr)
+
+    def test_usage_mentions_retain_module(self) -> None:
+        self.assertIn("retain-module <out-dir>", self.text)
+
+
+class DeckRefusalTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-refusal-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def _stub_retroarch(self) -> Path:
+        marker = self.tmp / "launched"
+        stub = self.tmp / "retroarch-stub"
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "open(%r, 'w').write('launched')\n" % str(marker))
+        stub.chmod(0o755)
+        return stub
+
+    def _argv(self, package: Path, core: Path, fixture: Path,
+              core_sha: str, stub: Path) -> List[str]:
+        return ["deck", "--core", str(core), "--expect-core-sha256", core_sha,
+                "--fixture", str(fixture), "--work", str(self.tmp / "work"),
+                "--retroarch", str(stub), "--frames", "600",
+                "--time-bound", "5"]
+
+    def test_core_digest_mismatch_refuses_before_launch(self) -> None:
+        package, core, fixture, fixture_sha, _core_sha = make_package(self.tmp)
+        stub = self._stub_retroarch()
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, _err = run_gate(
+                self._argv(package, core, fixture, "0" * 64, stub),
+                cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: core-digest-mismatch", out)
+        self.assertFalse((self.tmp / "launched").exists())
+
+    def test_fixture_digest_mismatch_refuses_before_launch(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        stub = self._stub_retroarch()
+        fixture.write_bytes(b"changed fixture")
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, _err = run_gate(
+                self._argv(package, core, fixture, core_sha, stub),
+                cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: fixture-digest-mismatch", out)
+        self.assertFalse((self.tmp / "launched").exists())
+
+    def test_kit_digest_mismatch_refuses_before_launch(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        stub = self._stub_retroarch()
+        sums = package / "SHA256SUMS"
+        lines = sums.read_text().splitlines()
+        lines = ["%s  %s" % ("0" * 64, line.split("  ", 1)[1])
+                 if line.endswith("deck-qualification.py") else line
+                 for line in lines]
+        sums.write_text("\n".join(lines) + "\n")
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, _err = run_gate(
+                self._argv(package, core, fixture, core_sha, stub),
+                cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: kit-digest-mismatch", out)
+        self.assertFalse((self.tmp / "launched").exists())
+
+    def test_missing_manifest_refuses(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        stub = self._stub_retroarch()
+        (package / "SHA256SUMS").unlink()
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, _err = run_gate(
+                self._argv(package, core, fixture, core_sha, stub),
+                cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: kit-manifest-missing", out)
+        self.assertFalse((self.tmp / "launched").exists())
+
+    def test_frames_below_minimum_refuses(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        stub = self._stub_retroarch()
+        argv = self._argv(package, core, fixture, core_sha, stub)
+        argv[argv.index("--frames") + 1] = "10"
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, _err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: frames-below-minimum", out)
+        self.assertFalse((self.tmp / "launched").exists())
+
+    def test_time_bound_below_minimum_refuses(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        stub = self._stub_retroarch()
+        argv = self._argv(package, core, fixture, core_sha, stub)
+        argv[argv.index("--time-bound") + 1] = "599"
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, _err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: time-bound-invalid", out)
+        self.assertFalse((self.tmp / "launched").exists())
+
+    def test_empty_binding_constant_refuses(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        stub = self._stub_retroarch()
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha,
+                     EXPECTED_HLE_SERVICES=()):
+            code, out, _err = run_gate(
+                self._argv(package, core, fixture, core_sha, stub),
+                cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: binding-constant-empty", out)
+        self.assertFalse((self.tmp / "launched").exists())
+
+
+class StubLaunchTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-stub-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def _stub_retroarch(self, listen: bool) -> Path:
+        packets = self.tmp / "packets.txt"
+        session = telemetry_line("session")
+        window = telemetry_line("window")
+        stub = self.tmp / "retroarch-stub"
+        bind_udp = (
+            "cmd = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+            "cmd.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+            "cmd.bind(('127.0.0.1', 55355))\n"
+            "cmd.settimeout(10.0)\n"
+            "while True:\n"
+            "    try:\n"
+            "        data, addr = cmd.recvfrom(1024)\n"
+            "    except socket.timeout:\n"
+            "        break\n"
+            "    if data.startswith(b'VERSION'):\n"
+            "        cmd.sendto(b'1.19.0\\n', addr)\n"
+            "    elif data.startswith(b'GET_STATUS'):\n"
+            "        cmd.sendto(b'GET_STATUS PAUSED game_boy_advance\\n', addr)\n"
+            "    elif data.startswith(b'QUIT'):\n"
+            "        break\n"
+            "with open(log_path, 'a') as log:\n"
+            "    log.write(%r + '\\n')\n"
+            "    log.flush()\n"
+            "cmd.close()\n" % session
+        ) if listen else (
+            "time.sleep(10.0)\n"
+        )
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import socket, sys, threading, time\n"
+            "config = sys.argv[sys.argv.index('--config') + 1]\n"
+            "values = {}\n"
+            "for line in open(config):\n"
+            "    if '=' in line:\n"
+            "        key, value = line.split('=', 1)\n"
+            "        values[key.strip()] = value.strip().strip('\"')\n"
+            "log_path = values['log_path']\n"
+            "with open(log_path, 'a') as log:\n"
+            "    log.write('[Core] Version: \"0.3.0+test\"\\n')\n"
+            "    log.write('[INFO] Version: 1.19.0\\n')\n"
+            "    log.write(%r + '\\n')\n"
+            "    log.flush()\n" % window +
+            "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+            "udp.bind(('127.0.0.1', 55400))\n"
+            "def record():\n"
+            "    with open(%r, 'w') as out:\n" % str(packets) +
+            "        while True:\n"
+            "            data, _ = udp.recvfrom(1024)\n"
+            "            out.write(data.hex() + '\\n')\n"
+            "            out.flush()\n"
+            "threading.Thread(target=record, daemon=True).start()\n" +
+            bind_udp +
+            "time.sleep(0.2)\n")
+        stub.chmod(0o755)
+        return stub
+
+    def _run_deck(self, listen: bool) -> Tuple[int, str, str, Path]:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        stub = self._stub_retroarch(listen)
+        work = self.tmp / "work"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--retroarch", str(stub), "--frames", "600",
+                "--time-bound", "600"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, err = run_gate(argv, cwd=package)
+        return code, out, err, self.tmp / "packets.txt"
+
+    def test_stub_launch_summary_and_packets(self) -> None:
+        code, out, err, packets = self._run_deck(listen=True)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.count(gate.SUMMARY_HEADER), 1)
+        lines = out.splitlines()
+        start = lines.index(gate.SUMMARY_HEADER)
+        end = lines.index(gate.SUMMARY_FOOTER)
+        block = lines[start + 1:end]
+        self.assertEqual(block[0], "mode: deck")
+        keys = [line.split(": ", 1)[0] for line in block[1:]]
+        self.assertEqual(tuple(keys), gate.DECK_SUMMARY_FIELDS)
+        values = {line.split(": ", 1)[0]: line.split(": ", 1)[1]
+                  for line in block[1:]}
+        self.assertEqual(values["result"], "PASS")
+        self.assertEqual(values["profile"], "agb-hle")
+        self.assertEqual(values["hle_services"],
+                         ",".join(gate.EXPECTED_HLE_SERVICES))
+        self.assertEqual(values["schedule"], gate.EXPECTED_SCHEDULE)
+        self.assertEqual(values["fixture_id"], "rkanoid-fast-smoke")
+        self.assertEqual(values["frames"], "600")
+        self.assertEqual(values["fps_milli"], "60000")
+        self.assertEqual(values["guest_fps"], "60.000")
+        self.assertEqual(values["realtime_ratio"], "1.005")
+        self.assertEqual(values["audio_status"], "available")
+        self.assertEqual(values["finish_line_met"], "yes")
+        self.assertEqual(values["core_version"], "0.3.0+test")
+        self.assertEqual(values["retroarch_version"], "1.19.0")
+        self.assertTrue(packets.exists())
+        records = [struct.unpack("<iiiiH2x", bytes.fromhex(line))
+                   for line in packets.read_text().splitlines()]
+        self.assertEqual(records, [
+            (0, 1, 0, 3, 1), (0, 1, 0, 3, 0),
+            (0, 1, 0, 8, 1), (0, 1, 0, 8, 0),
+            (0, 1, 0, 7, 1), (0, 1, 0, 7, 0),
+        ])
+
+    def test_control_run_is_labeled_and_not_a_result(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        stub = self._stub_retroarch(listen=True)
+        work = self.tmp / "work-control"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--retroarch", str(stub), "--frames", "600",
+                "--time-bound", "10", "--control", "--video-driver", "null"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 0, err)
+        self.assertIn("mode: deck-control", out)
+        self.assertIn("finish_line: not-assessed", out)
+        self.assertIn("finish_line_met: unmeasured", out)
+        self.assertIn("video_driver: null", out)
+        self.assertIn("input_driver: udev", out)
+        self.assertIn("audio_driver: null", out)
+        lines = out.splitlines()
+        start = lines.index(gate.SUMMARY_HEADER)
+        end = lines.index(gate.SUMMARY_FOOTER)
+        block = self.tmp / "control-block.txt"
+        block.write_text("\n".join(lines[start:end + 1]) + "\n")
+        code, _vout, verr = run_gate(
+            ["validate-result", "--block", str(block), "--package",
+             str(package)], cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("result-mode-mismatch", verr)
+
+    def test_prefixed_telemetry_lines_are_ingested(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        # The exact shape RetroArch 1.22.2 emitted on the Deck: prefixed, with
+        # no '[Core] Version:' line anywhere in the log.
+        session = DECK_SESSION_LINE
+        stub = self.tmp / "retroarch-stub-prefixed"
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import socket, sys, time\n"
+            "config = sys.argv[sys.argv.index('--config') + 1]\n"
+            "print('[INFO] [Core] Version: \"0.3.0+test\"')\n"
+            "print('[INFO] Version: 1.19.0')\n"
+            "print(%r)\n" % session +
+            "sys.stdout.flush()\n"
+            "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+            "udp.bind(('127.0.0.1', 55355))\n"
+            "udp.settimeout(0.2)\n"
+            "end = time.time() + 8.0\n"
+            "while time.time() < end:\n"
+            "    try:\n"
+            "        data, addr = udp.recvfrom(1024)\n"
+            "    except socket.timeout:\n"
+            "        continue\n"
+            "    if data.startswith(b'VERSION'):\n"
+            "        udp.sendto(b'1.19.0\\n', addr)\n"
+            "    elif data.startswith(b'QUIT'):\n"
+            "        break\n")
+        stub.chmod(0o755)
+        work = self.tmp / "work-prefixed"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--retroarch", str(stub), "--frames", "600",
+                "--time-bound", "600"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 0, err)
+        self.assertIn("mode: deck", out)
+        self.assertIn("frames: 1186", out)
+
+    def test_streams_are_not_double_counted(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        window = telemetry_line("window", frames=300,
+                                wall_ns=5_000_000_000)
+        stub = self.tmp / "retroarch-stub-both-streams"
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import socket, sys, time\n"
+            "config = sys.argv[sys.argv.index('--config') + 1]\n"
+            "values = {}\n"
+            "for line in open(config):\n"
+            "    if '=' in line:\n"
+            "        key, value = line.split('=', 1)\n"
+            "        values[key.strip()] = value.strip().strip('\"')\n"
+            "with open(values['log_path'], 'a') as log:\n"
+            "    log.write('[INFO] [Core] Version: \"0.3.0+test\"\\n')\n"
+            "    log.write(%r + '\\n')\n" % window +
+            "print('[INFO] [Core] Version: \"0.3.0+test\"')\n"
+            "print('[libretro INFO] ' + %r)\n" % window +
+            "sys.stdout.flush()\n"
+            "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+            "udp.bind(('127.0.0.1', 55355))\n"
+            "udp.settimeout(0.2)\n"
+            "end = time.time() + 8.0\n"
+            "while time.time() < end:\n"
+            "    try:\n"
+            "        data, addr = udp.recvfrom(1024)\n"
+            "    except socket.timeout:\n"
+            "        continue\n"
+            "    if data.startswith(b'VERSION'):\n"
+            "        udp.sendto(b'1.19.0\\n', addr)\n"
+            "    elif data.startswith(b'QUIT'):\n"
+            "        break\n")
+        stub.chmod(0o755)
+        work = self.tmp / "work-both-streams"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--retroarch", str(stub), "--frames", "600",
+                "--time-bound", "2", "--control", "--video-driver", "null"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 2, err)
+        # One 300-frame window appears in both streams; consuming both would
+        # reach 600 and falsely satisfy the target. The run must refuse the
+        # short workload instead of reporting PASS, and the refusal detail
+        # proves only one stream was counted.
+        self.assertIn("reason: frame-target-unreached", out)
+        self.assertIn("recorded 300 of 600 frames", err)
+
+    def test_control_synthesizes_session_from_windows(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        window = telemetry_line("window", frames=600,
+                                wall_ns=10_000_000_000)
+        stub = self.tmp / "retroarch-stub-windows"
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import socket, sys, time\n"
+            "config = sys.argv[sys.argv.index('--config') + 1]\n"
+            "values = {}\n"
+            "for line in open(config):\n"
+            "    if '=' in line:\n"
+            "        key, value = line.split('=', 1)\n"
+            "        values[key.strip()] = value.strip().strip('\"')\n"
+            "with open(values['log_path'], 'a') as log:\n"
+            "    log.write('[Core] Version: \"0.3.0+test\"\\n')\n"
+            "    log.write('[INFO] Version: 1.19.0\\n')\n"
+            "    log.write(%r + '\\n')\n"
+            "    log.flush()\n"
+            "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+            "udp.bind(('127.0.0.1', 55355))\n"
+            "udp.settimeout(0.2)\n"
+            "end = time.time() + 8.0\n"
+            "while time.time() < end:\n"
+            "    try:\n"
+            "        data, addr = udp.recvfrom(1024)\n"
+            "    except socket.timeout:\n"
+            "        continue\n"
+            "    if data.startswith(b'VERSION'):\n"
+            "        udp.sendto(b'1.19.0\\n', addr)\n"
+            "    elif data.startswith(b'QUIT'):\n"
+            "        break\n" % window)
+        stub.chmod(0o755)
+        work = self.tmp / "work-windows"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--retroarch", str(stub), "--frames", "600",
+                "--time-bound", "5", "--control", "--video-driver", "null"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 0, err)
+        self.assertIn("mode: deck-control", out)
+        self.assertIn("session_source: windows", out)
+        self.assertIn("finish_line_met: unmeasured", out)
+
+    def test_video_driver_requires_control(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        work = self.tmp / "work-driver"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--frames", "600", "--time-bound", "5",
+                "--video-driver", "null"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, _err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: control-flag-required", out)
+
+    def test_input_driver_requires_control(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        work = self.tmp / "work-input-driver"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--frames", "600", "--time-bound", "5",
+                "--input-driver", "udev"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, _err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: control-flag-required", out)
+
+    def test_control_requires_video_driver(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        work = self.tmp / "work-control-missing"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--frames", "600", "--time-bound", "5", "--control"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, _err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: control-driver-missing", out)
+
+    def test_early_exit_reported_separately(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        stub = self.tmp / "retroarch-stub-early-exit"
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "config = sys.argv[sys.argv.index('--config') + 1]\n"
+            "values = {}\n"
+            "for line in open(config):\n"
+            "    if '=' in line:\n"
+            "        key, value = line.split('=', 1)\n"
+            "        values[key.strip()] = value.strip().strip('\"')\n"
+            "with open(values['log_path'], 'a') as log:\n"
+            "    log.write('[ERROR] [Video] Cannot open video driver. Exiting...\\n')\n"
+            "sys.exit(1)\n")
+        stub.chmod(0o755)
+        work = self.tmp / "work-early-exit"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--retroarch", str(stub), "--frames", "600",
+                "--time-bound", "600"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, _err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: retroarch-exited-early", out)
+        self.assertNotIn("reason: command-interface-unreachable", out)
+        startup = work / "retroarch.stdout.log"
+        self.assertTrue(startup.exists())
+        self.assertIn("Cannot open video driver", (work / "retroarch.log").read_text())
+        # The refusal detail on stderr carries the configured file log tail,
+        # which is where RetroArch writes when its stdout is empty.
+        self.assertIn("Cannot open video driver", _err)
+
+    def test_unreachable_command_interface_refuses(self) -> None:
+        package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
+        stub = self._stub_retroarch(listen=False)
+        work = self.tmp / "work"
+        argv = ["deck", "--core", str(core), "--expect-core-sha256",
+                core_sha, "--fixture", str(fixture), "--work", str(work),
+                "--retroarch", str(stub), "--frames", "600",
+                "--time-bound", "600"]
+        with Patched(KIT_PATH=package / "deck-qualification.py",
+                     PINNED_FIXTURE_SHA256=fixture_sha):
+            code, out, _err = run_gate(argv, cwd=package)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: command-interface-unreachable", out)
+        packets = self.tmp / "packets.txt"
+        self.assertTrue(not packets.exists() or packets.read_text() == "")
+        self.assertTrue((work / "deck.json").exists())
+
+
+class RehearseTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-rehearse-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def _rehearse(self, log: Path, *extra: str) -> Tuple[int, str, str]:
+        argv = ["rehearse", "--log", str(log)] + list(extra)
+        return run_gate(argv)
+
+    def _block_values(self, out: str) -> Dict[str, str]:
+        lines = out.splitlines()
+        start = lines.index(gate.SUMMARY_HEADER)
+        end = lines.index(gate.SUMMARY_FOOTER)
+        block = lines[start + 1:end]
+        self.assertEqual(block[0], "mode: deck")
+        keys = [line.split(": ", 1)[0] for line in block[1:]]
+        self.assertEqual(tuple(keys), gate.DECK_SUMMARY_FIELDS)
+        return {line.split(": ", 1)[0]: line.split(": ", 1)[1]
+                for line in block[1:]}
+
+    def test_passing_log(self) -> None:
+        log = write_log(self.tmp / "pass.log",
+                        session=telemetry_line("session"))
+        code, out, err = self._rehearse(log)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.count(gate.SUMMARY_HEADER), 1)
+        values = self._block_values(out)
+        self.assertEqual(values["result"], "PASS")
+        self.assertEqual(values["finish_line_met"], "yes")
+        self.assertEqual(values["guest_fps"], "60.000")
+        self.assertEqual(values["realtime_ratio"], "1.005")
+
+    def test_below_finish_line(self) -> None:
+        log = write_log(self.tmp / "slow.log", session=telemetry_line(
+            "session", wall_ns=11_000_000_000))
+        code, out, err = self._rehearse(log)
+        self.assertEqual(code, 0, err)
+        values = self._block_values(out)
+        self.assertEqual(values["finish_line_met"], "no")
+        self.assertEqual(values["guest_fps"], "54.545")
+
+    def test_available_with_underruns(self) -> None:
+        log = write_log(self.tmp / "underrun.log", session=telemetry_line(
+            "session", underrun=3))
+        code, out, err = self._rehearse(log)
+        self.assertEqual(code, 0, err)
+        values = self._block_values(out)
+        self.assertEqual(values["finish_line_met"], "no")
+        self.assertEqual(values["audio_underrun_likely"], "3")
+
+    def test_unavailable_audio_is_unmeasured(self) -> None:
+        log = write_log(self.tmp / "unavailable.log", session=telemetry_line(
+            "session", audio_status="unavailable", underrun=None,
+            occupancy=None))
+        code, out, err = self._rehearse(log)
+        self.assertEqual(code, 0, err)
+        values = self._block_values(out)
+        self.assertEqual(values["finish_line_met"], "unmeasured")
+        self.assertEqual(values["audio_status"], "unavailable")
+        self.assertEqual(values["audio_underrun_likely"], "null")
+        self.assertEqual(values["audio_occupancy_min"], "null")
+
+    def test_missing_session_line_refused(self) -> None:
+        log = write_log(self.tmp / "missing.log")
+        code, _out, err = self._rehearse(log)
+        self.assertEqual(code, 2)
+        self.assertIn("session-line-missing", err)
+
+    def test_malformed_field_refused(self) -> None:
+        log = write_log(self.tmp / "malformed.log",
+                        session=telemetry_line("session", fps_milli=1)
+                        .replace("fps_milli=1", "fps_milli=abc"))
+        code, _out, err = self._rehearse(log)
+        self.assertEqual(code, 2)
+        self.assertIn("telemetry-malformed", err)
+
+    def test_fps_mismatch_refused(self) -> None:
+        log = write_log(self.tmp / "fps.log", session=telemetry_line(
+            "session", fps_milli=12345))
+        code, _out, err = self._rehearse(log)
+        self.assertEqual(code, 2)
+        self.assertIn("fps-mismatch", err)
+
+    def test_available_null_underrun_refused(self) -> None:
+        log = write_log(self.tmp / "avail-null.log", session=telemetry_line(
+            "session", audio_status="available", underrun=None))
+        code, _out, err = self._rehearse(log)
+        self.assertEqual(code, 2)
+        self.assertIn("audio-status-inconsistent", err)
+
+    def test_unavailable_numeric_underrun_refused(self) -> None:
+        log = write_log(self.tmp / "unavail-num.log", session=telemetry_line(
+            "session", audio_status="unavailable", underrun=0))
+        code, _out, err = self._rehearse(log)
+        self.assertEqual(code, 2)
+        self.assertIn("audio-status-inconsistent", err)
+
+    def test_block_file_matches_printed_block(self) -> None:
+        log = write_log(self.tmp / "block.log",
+                        session=telemetry_line("session"))
+        block = self.tmp / "block.txt"
+        code, out, err = self._rehearse(log, "--block", str(block))
+        self.assertEqual(code, 0, err)
+        lines = out.splitlines()
+        start = lines.index(gate.SUMMARY_HEADER)
+        end = lines.index(gate.SUMMARY_FOOTER)
+        expected = "\n".join(lines[start:end + 1]) + "\n"
+        self.assertEqual(block.read_text(), expected)
+
+    def test_private_log_path_refused(self) -> None:
+        private = self.tmp / "private"
+        private.mkdir()
+        log = write_log(private / "log.txt",
+                        session=telemetry_line("session"))
+        code, _out, err = self._rehearse(log)
+        self.assertEqual(code, 2)
+        self.assertIn("private-path", err)
+
+    def test_private_package_path_refused(self) -> None:
+        private = self.tmp / "private"
+        private.mkdir()
+        log = write_log(self.tmp / "private-package.log",
+                        session=telemetry_line("session"))
+        code, _out, err = self._rehearse(log, "--package", str(private))
+        self.assertEqual(code, 2)
+        self.assertIn("private-path", err)
+
+    def test_rehearse_with_package_digests(self) -> None:
+        package, _core, _fixture, _fixture_sha, _core_sha = make_package(
+            self.tmp)
+        log = write_log(self.tmp / "package.log",
+                        session=telemetry_line("session"))
+        code, out, err = self._rehearse(log, "--package", str(package))
+        self.assertEqual(code, 0, err)
+        values = self._block_values(out)
+        sums = {}
+        for line in (package / "SHA256SUMS").read_text().splitlines():
+            digest, name = line.split("  ", 1)
+            sums[name] = digest
+        self.assertEqual(values["kit_sha256"], sums["deck-qualification.py"])
+        self.assertEqual(values["core_sha256"], sums["gamebloke_libretro.so"])
+        self.assertEqual(values["fixture_sha256"],
+                         sums["rkanoid-fast-smoke.gba"])
+
+    def test_expect_finish_line_mismatch_refused(self) -> None:
+        log = write_log(self.tmp / "expect.log",
+                        session=telemetry_line("session"))
+        code, _out, err = self._rehearse(
+            log, "--expect-finish-line", "no")
+        self.assertEqual(code, 2)
+        self.assertIn("finish-line-mismatch", err)
+
+
+CANONICAL_EVENTS = ("0 0", "1404480 8", "2247168 1", "2808960 16", "3360672 0")
+CANONICAL_SCRIPT = "\n".join(CANONICAL_EVENTS) + "\n"
+CANONICAL_SCRIPT_SHA = sha256_bytes(CANONICAL_SCRIPT.encode("utf-8"))
+
+
+def canonical_event_digest() -> str:
+    """Mirror gbl_runner_input_timeline_digest (runner/run.c)."""
+    digest = hashlib.sha256()
+    digest.update(b"gamebloke-input-timeline-1")
+    for event in CANONICAL_EVENTS:
+        cycle, mask = (int(part) for part in event.split())
+        digest.update(struct.pack("<QH", cycle, mask))
+    return digest.hexdigest()
+
+
+CANONICAL_EVENT_SHA = canonical_event_digest()
+
+
+def write_headless_runner(directory: Path, fixture_sha: str,
+                          cycles: int = 168537600,
+                          budget_cycles: int = 168537600,
+                          instructions: int = 19000000,
+                          frame_epoch: int = 599,
+                          frame_state: str = "valid",
+                          null_frame_epoch: bool = False,
+                          semantic_state: str = "absent",
+                          termination: str = "timeout",
+                          sleep: float = 0.01,
+                          marker: Optional[Path] = None,
+                          status: str = "TIMEOUT",
+                          reason: str = "cycle-budget",
+                          bios_provider: str = "none",
+                          profile_version: int = 16,
+                          timeline_sha: Optional[str] = None,
+                          payload: Optional[str] = None) -> Path:
+    marker_code = ""
+    if marker is not None:
+        marker_code = "open(%r, 'w').write('launched')\n" % str(marker)
+    document = {
+        "schema": "gamebloke.result/1",
+        "status": status,
+        "reason": reason,
+        "termination": termination,
+        "fixture": {"ran": True, "rom_sha256": fixture_sha},
+        "phase10": {"frame": {
+                        "state": frame_state,
+                        "epoch": None if null_frame_epoch
+                        else str(frame_epoch)},
+                    "raster": {"frame_epoch": str(frame_epoch)},
+                    "profile_version": profile_version},
+        "semantic": {"state": semantic_state, "case_id": "0"},
+        "time": {"cycles": str(cycles), "budget_cycles": str(budget_cycles),
+                 "instructions": str(instructions),
+                 "bus_cycles": "1", "internal_cycles": "1",
+                 "wait_cycles": "1"},
+        "claim": {"bios_provider": bios_provider,
+                  "input_timeline": {
+                      "kind": "script",
+                      "sha256": timeline_sha or CANONICAL_EVENT_SHA}},
+    }
+    text = payload if payload is not None else json.dumps(document)
+    script = directory / "headless-runner.py"
+    script.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys, time\n"
+        "time.sleep(%r)\n" % sleep +
+        marker_code +
+        "sys.stdout.write(%r)\n" % text +
+        "sys.stdout.flush()\n")
+    script.chmod(0o755)
+    return script
+
+
+def headless_argv(tmp: Path, runner: Path, build: Path, fixture: Path,
+                  profile: Path, work: Path, output: Path,
+                  runs: int = 1, frames: int = 600,
+                  time_bound: int = 30) -> List[str]:
+    return ["headless", "--runner", str(runner), "--build-dir", str(build),
+            "--fixture", str(fixture), "--profile", str(profile),
+            "--frames", str(frames), "--runs", str(runs),
+            "--work", str(work), "--output", str(output),
+            "--time-bound", str(time_bound)]
+
+
+class HeadlessTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-headless-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def _inputs(self, **stub: Any) -> Dict[str, Any]:
+        fixture = self.tmp / "fixture.bin"
+        fixture.write_bytes(b"fixture bytes")
+        fixture_sha = sha256_file(fixture)
+        runner = write_headless_runner(self.tmp, fixture_sha, **stub)
+        build = write_build_dir(self.tmp / "build")
+        profile = ROOT / "profiles" / "agb.json"
+        work = self.tmp / "work"
+        output = self.tmp / "receipt.json"
+        return {"fixture": fixture, "fixture_sha": fixture_sha,
+                "runner": runner, "build": build, "profile": profile,
+                "work": work, "output": output}
+
+    def _run(self, inputs: Dict[str, Any], **kwargs: Any) -> Tuple[int, str, str]:
+        return run_gate(headless_argv(
+            self.tmp, inputs["runner"], inputs["build"], inputs["fixture"],
+            inputs["profile"], inputs["work"], inputs["output"], **kwargs))
+
+    def test_valid_receipt_and_summary(self) -> None:
+        inputs = self._inputs(marker=self.tmp / "launched")
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.count(gate.SUMMARY_HEADER), 1)
+        self.assertIn("mode: headless", out)
+        self.assertIn("result: PASS", out)
+        self.assertIn("fixture_id: rkanoid-fast-smoke", out)
+        self.assertIn("fixture_sha256: %s" % inputs["fixture_sha"], out)
+        self.assertIn("profile: profiles/agb.json", out)
+        self.assertTrue((self.tmp / "launched").exists())
+        receipt = json.loads(inputs["output"].read_text())
+        self.assertEqual(receipt["schema"], "gamebloke.phase72-headroom/1")
+        self.assertEqual(receipt["status"], "measured")
+        self.assertEqual(len(receipt["runs"]), 1)
+        run = receipt["runs"][0]
+        for key in ("elapsed_ns", "cycles", "instructions", "frame_epoch",
+                    "semantic_state", "termination", "guest_fps",
+                    "realtime_ratio"):
+            self.assertIn(key, run)
+        self.assertGreater(run["elapsed_ns"], 0)
+        self.assertEqual(receipt["binding"]["fixture"]["sha256"],
+                         inputs["fixture_sha"])
+        self.assertEqual(receipt["binding"]["profile"]["profile"],
+                         "profiles/agb.json")
+        self.assertTrue(receipt["binding"]["host"]["machine"])
+        self.assertEqual(receipt["binding"]["schedule"]["label"],
+                         "start=5:3,a=8:2,right=10:2")
+        self.assertIn("input_script", receipt["binding"])
+        self.assertIsNone(receipt["error"])
+        partial = json.loads((inputs["work"] / "headless.json").read_text())
+        self.assertEqual(partial["result"], "pass")
+
+    def test_input_script_is_canonical(self) -> None:
+        inputs = self._inputs()
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, _out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 0, err)
+        script = inputs["work"] / "input-script.txt"
+        self.assertEqual(script.read_text(), CANONICAL_SCRIPT)
+        self.assertEqual(sha256_file(script), CANONICAL_SCRIPT_SHA)
+        receipt = json.loads(inputs["output"].read_text())
+        schedule = receipt["binding"]["schedule"]
+        self.assertEqual(schedule["events"], list(CANONICAL_EVENTS))
+        self.assertEqual(schedule["digest"], CANONICAL_SCRIPT_SHA)
+        self.assertEqual(receipt["binding"]["input_script"]["sha256"],
+                         CANONICAL_SCRIPT_SHA)
+
+    def test_event_digest_matches_the_real_runner(self) -> None:
+        # The real runner reported this digest for the pinned events; the
+        # script-file digest is a different value, so a comparison against the
+        # file digest would refuse every real run.
+        self.assertEqual(
+            gate.headroom_event_digest(),
+            "a7a83f87f4ed4e022ed063056f746d28b0e2fc81426ad3e27ef78be644735e30")
+        self.assertNotEqual(gate.headroom_event_digest(),
+                            gate.headroom_events_sha256())
+
+    def test_timeline_file_digest_refused(self) -> None:
+        inputs = self._inputs(timeline_sha=CANONICAL_SCRIPT_SHA)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: input-script-mismatch", out)
+        self.assertIn("input-script-mismatch", err)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_unbounded_raster_epoch_refused(self) -> None:
+        # A digit string beyond the bounded grammar must refuse, not raise
+        # Python's int-conversion ValueError.
+        inputs = self._inputs(frame_epoch=10 ** 20)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: headless-malformed", out)
+        self.assertIn("headless-malformed", err)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_missing_script_timeline_refused(self) -> None:
+        # A runner that reports no script timeline must not produce a receipt
+        # asserting the canonical schedule.
+        inputs = self._inputs()
+        document = {
+            "schema": "gamebloke.result/1",
+            "status": "TIMEOUT",
+            "reason": "cycle-budget",
+            "termination": "timeout",
+            "fixture": {"ran": True, "rom_sha256": inputs["fixture_sha"]},
+            "phase10": {"frame": {"state": "valid", "epoch": "599"},
+                        "raster": {"frame_epoch": "599"},
+                        "profile_version": 16},
+            "semantic": {"state": "absent", "case_id": "0"},
+            "time": {"cycles": "168537600", "budget_cycles": "168537600",
+                     "instructions": "19000000", "bus_cycles": "1",
+                     "internal_cycles": "1", "wait_cycles": "1"},
+            "claim": {"bios_provider": "none",
+                      "input_timeline": {"kind": "none"}},
+        }
+        inputs["runner"] = write_headless_runner(
+            self.tmp, inputs["fixture_sha"], payload=json.dumps(document))
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: input-script-mismatch", out)
+        self.assertIn("input-script-mismatch", err)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_incomplete_capture_at_frame_boundary_accepted(self) -> None:
+        # A run that ends exactly on the budget reports a null capture-state
+        # epoch; the raster epoch is still present and proves the workload.
+        inputs = self._inputs(frame_state="incomplete",
+                              null_frame_epoch=True,
+                              cycles=168537600, budget_cycles=168537600)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 0, err)
+        receipt = json.loads(inputs["output"].read_text())
+        self.assertEqual(receipt["runs"][0]["frame_epoch"], 599)
+
+    def test_incomplete_capture_before_budget_refused(self) -> None:
+        inputs = self._inputs(frame_state="incomplete",
+                              null_frame_epoch=True,
+                              cycles=1000, budget_cycles=168537600)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: headless-refused", out)
+        self.assertIn("headless-refused", err)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_stop_refused_writes_no_receipt(self) -> None:
+        inputs = self._inputs(status="STOP", reason="named-stop",
+                              marker=self.tmp / "launched")
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("result: REFUSED", out)
+        self.assertTrue((self.tmp / "launched").exists())
+        self.assertFalse(inputs["output"].exists())
+        self.assertIn("refused", err)
+
+    def test_malformed_result_refused(self) -> None:
+        inputs = self._inputs(payload="not json")
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, _err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("result: REFUSED", out)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_fixture_digest_mismatch_refuses_before_launch(self) -> None:
+        inputs = self._inputs(marker=self.tmp / "launched")
+        with Patched(PINNED_FIXTURE_SHA256="0" * 64):
+            code, out, _err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: fixture-digest-mismatch", out)
+        self.assertFalse((self.tmp / "launched").exists())
+        self.assertFalse(inputs["output"].exists())
+
+    def test_non_default_frames_refused_before_launch(self) -> None:
+        inputs = self._inputs(marker=self.tmp / "launched")
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, _err = self._run(inputs, runs=1, frames=300)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: frames-invalid", out)
+        self.assertFalse((self.tmp / "launched").exists())
+        self.assertFalse(inputs["output"].exists())
+
+    def test_profile_load_failure_refuses_before_launch(self) -> None:
+        inputs = self._inputs(marker=self.tmp / "launched")
+        bad = write_profile(self.tmp, id="")
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, _err = run_gate(headless_argv(
+                self.tmp, inputs["runner"], inputs["build"],
+                inputs["fixture"], bad, inputs["work"], inputs["output"],
+                runs=1))
+        self.assertEqual(code, 2)
+        self.assertIn("reason: profile-malformed", out)
+        self.assertFalse((self.tmp / "launched").exists())
+        self.assertFalse(inputs["output"].exists())
+
+    def test_reported_profile_mismatch_refused(self) -> None:
+        inputs = self._inputs(bios_provider="hle:cpuset,halt")
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("result: REFUSED", out)
+        self.assertIn("profile-binding-mismatch", err)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_short_cycle_budget_refused(self) -> None:
+        inputs = self._inputs(budget_cycles=100)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("result: REFUSED", out)
+        self.assertIn("frame-budget-mismatch", err)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_inconsistent_frame_epoch_refused(self) -> None:
+        inputs = self._inputs(frame_epoch=0)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("result: REFUSED", out)
+        self.assertIn("frame-epoch-mismatch", err)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_claim_ceiling_keys(self) -> None:
+        inputs = self._inputs()
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, _out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 0, err)
+        receipt = json.loads(inputs["output"].read_text())
+        ceiling = receipt["ceiling"]
+        self.assertIsNone(ceiling["threshold"])
+        self.assertIsNone(ceiling["speed_verdict"])
+        for key in ("real_time_claim", "audio_quality_claim",
+                    "presentation_claim", "compatibility_claim"):
+            self.assertIs(ceiling[key], False)
+        for key in ("threshold", "speed_verdict", "real_time",
+                    "real_time_claim", "audio_quality", "audio_quality_claim",
+                    "presentation", "presentation_claim", "compatibility",
+                    "compatibility_claim"):
+            self.assertNotIn(key, receipt)
+        ids = {item["id"] for item in receipt["not_measured"]}
+        self.assertEqual(ids, {"deck", "other-hosts", "commercial-titles",
+                               "audio-content", "subjective-playability",
+                               "no-speed-verdict"})
+
+
+class HeadroomValidateTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-headroom-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        fixture = self.tmp / "fixture.bin"
+        fixture.write_bytes(b"fixture bytes")
+        self.fixture_sha = sha256_file(fixture)
+        runner = write_headless_runner(self.tmp, self.fixture_sha)
+        build = write_build_dir(self.tmp / "build")
+        profile = ROOT / "profiles" / "agb.json"
+        self.work = self.tmp / "work"
+        self.output = self.tmp / "receipt.json"
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, _out, err = run_gate(headless_argv(
+                self.tmp, runner, build, fixture, profile, self.work,
+                self.output, runs=3))
+        self.assertEqual(code, 0, err)
+        self.receipt = json.loads(self.output.read_text())
+
+    def _validate(self, receipt: Dict[str, Any]) -> Tuple[int, str, str]:
+        path = self.tmp / "mutated.json"
+        path.write_text(json.dumps(receipt))
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            return run_gate(["validate-headroom", "--receipt", str(path)])
+
+    def _mutated(self) -> Dict[str, Any]:
+        return json.loads(json.dumps(self.receipt))
+
+    def test_valid_receipt_accepted(self) -> None:
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, out, err = run_gate(
+                ["validate-headroom", "--receipt", str(self.output)])
+        self.assertEqual(code, 0, err)
+        self.assertIn("headroom: valid", out)
+
+    def test_missing_build_binding_refused(self) -> None:
+        receipt = self._mutated()
+        del receipt["binding"]["build"]
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("receipt-malformed", err)
+
+    def test_changed_fixture_digest_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["binding"]["fixture"]["sha256"] = "0" * 64
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("fixture-digest-mismatch", err)
+
+    def test_changed_profile_version_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["binding"]["profile"]["profile_version"] += 1
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("profile-binding-mismatch", err)
+
+    def test_changed_input_script_digest_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["binding"]["input_script"]["sha256"] = "0" * 64
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("input-script-mismatch", err)
+
+    def test_changed_reported_binding_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["runs"][0]["reported_bios_provider"] = "hle:cpuset"
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("profile-binding-mismatch", err)
+
+    def test_short_observed_budget_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["runs"][0]["budget_cycles"] = 100
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("frame-budget-mismatch", err)
+
+    def test_inconsistent_frame_epoch_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["runs"][0]["frame_epoch"] = 0
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("frame-epoch-mismatch", err)
+
+    def test_negative_guest_work_refused(self) -> None:
+        for key, value in (("instructions", -5), ("frame_epoch", -1)):
+            receipt = self._mutated()
+            receipt["runs"][0][key] = value
+            code, _out, err = self._validate(receipt)
+            self.assertEqual(code, 2, key)
+            self.assertEqual(err.count("refused"), 1, key)
+            self.assertIn("run-malformed", err, key)
+
+    def test_huge_integer_refused_without_traceback(self) -> None:
+        receipt = self._mutated()
+        receipt["runs"][0]["cycles"] = 10 ** 400
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("receipt-malformed", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_run_disagreement_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["runs"][1]["semantic_state"] = "different"
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("run-disagreement", err)
+
+    def test_recomputed_stat_mismatch_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["stats"]["guest_fps"]["max"] += 1.0
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("stat-mismatch", err)
+
+    def test_inconsistent_meets_finish_line_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["headroom"]["meets_finish_line"] = \
+            not receipt["headroom"]["meets_finish_line"]
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("headroom-mismatch", err)
+
+    def test_claim_key_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["speed_verdict"] = "fast"
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("receipt-claim-violated", err)
+
+    def test_private_path_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["binding"]["host"]["system"] = "private/host"
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("receipt-path-escape", err)
+
+    def test_non_v1_schema_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["schema"] = "gamebloke.phase72-headroom/2"
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count("refused"), 1)
+        self.assertIn("receipt-schema-mismatch", err)
+
+    def test_private_receipt_path_refused(self) -> None:
+        private = self.tmp / "private"
+        private.mkdir()
+        path = private / "receipt.json"
+        path.write_text(json.dumps(self.receipt))
+        code, _out, err = run_gate(
+            ["validate-headroom", "--receipt", str(path)])
+        self.assertEqual(code, 2)
+        self.assertIn("private-path", err)
+
+    def test_different_load_condition_accepted(self) -> None:
+        receipt = self._mutated()
+        receipt["binding"]["load_condition"] = (
+            "loaded host; one concurrent build was running")
+        code, out, err = self._validate(receipt)
+        self.assertEqual(code, 0, err)
+        self.assertIn("headroom: valid", out)
+
+    def test_empty_load_condition_refused(self) -> None:
+        receipt = self._mutated()
+        receipt["binding"]["load_condition"] = ""
+        code, _out, err = self._validate(receipt)
+        self.assertEqual(code, 2)
+        self.assertIn("receipt-malformed", err)
+
+
+def package_sums(package: Path) -> Dict[str, str]:
+    sums: Dict[str, str] = {}
+    for line in (package / "SHA256SUMS").read_text().splitlines():
+        digest, name = line.split("  ", 1)
+        sums[name] = digest
+    return sums
+
+
+def result_block(package: Path, frames: int = 600,
+                 wall_ns: int = 10_000_000_000,
+                 audio_status: str = "available",
+                 underrun: Optional[int] = 0,
+                 occupancy: Optional[int] = 87,
+                 finish_line_met: Optional[str] = None,
+                 result: str = "PASS",
+                 **overrides: Any) -> str:
+    sums = package_sums(package)
+    fps_milli, guest_fps, realtime_ratio = gate.derive_rates(frames, wall_ns)
+    if finish_line_met is None:
+        finish_line_met = gate.finish_line_decision(
+            audio_status, underrun, guest_fps)
+    values: Dict[str, Any] = {
+        "result": result,
+        "kit_sha256": sums["deck-qualification.py"],
+        "core_sha256": sums["gamebloke_libretro.so"],
+        "core_version": "0.3.0+test",
+        "fixture_id": gate.PINNED_FIXTURE_ID,
+        "fixture_sha256": sums["rkanoid-fast-smoke.gba"],
+        "profile": gate.EXPECTED_PROFILE,
+        "hle_services": ",".join(gate.EXPECTED_HLE_SERVICES),
+        "schedule": gate.EXPECTED_SCHEDULE,
+        "frames": frames,
+        "wall_ns": wall_ns,
+        "fps_milli": fps_milli,
+        "guest_fps": guest_fps,
+        "realtime_ratio": realtime_ratio,
+        "audio_status": audio_status,
+        "audio_underrun_likely": ("null" if underrun is None else underrun),
+        "audio_occupancy_min": ("null" if occupancy is None else occupancy),
+        "finish_line": gate.FINISH_LINE,
+        "finish_line_met": finish_line_met,
+        "retroarch_version": "1.19.0",
+        "deck_model": "Jupiter",
+        "steamos_version": "3.5.0",
+        "time_bound_s": 600,
+    }
+    values.update(overrides)
+    lines = [gate.SUMMARY_HEADER, "mode: deck"]
+    for key in gate.DECK_SUMMARY_FIELDS:
+        lines.append("%s: %s" % (key, values[key]))
+    lines.append(gate.SUMMARY_FOOTER)
+    return "\n".join(lines) + "\n"
+
+
+def replace_field(block: str, key: str, value: Any) -> str:
+    lines = block.splitlines()
+    out: List[str] = []
+    for line in lines:
+        if line.startswith(key + ": "):
+            if value is None:
+                continue
+            out.append("%s: %s" % (key, value))
+        else:
+            out.append(line)
+    return "\n".join(out) + "\n"
+
+
+def swap_fields(block: str, first: str, second: str) -> str:
+    lines = block.splitlines()
+    ia = next(i for i, line in enumerate(lines)
+              if line.startswith(first + ": "))
+    ib = next(i for i, line in enumerate(lines)
+              if line.startswith(second + ": "))
+    lines[ia], lines[ib] = lines[ib], lines[ia]
+    return "\n".join(lines) + "\n"
+
+
+class DeckResultTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-result-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        (self.package, self.core, self.fixture, self.fixture_sha,
+         self.core_sha) = make_package(self.tmp)
+        self.block_path = self.tmp / "block.txt"
+
+    def _write_block(self, text: str) -> Path:
+        self.block_path.write_text(text)
+        return self.block_path
+
+    def _validate(self, text: str) -> Tuple[int, str, str]:
+        path = self._write_block(text)
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            return run_gate(["validate-result", "--block", str(path),
+                             "--package", str(self.package)])
+
+    def _assert_refused(self, text: str, reason: str) -> None:
+        code, _out, err = self._validate(text)
+        self.assertEqual(code, 2, err)
+        self.assertEqual(err.count("refused"), 1, err)
+        self.assertIn(reason, err)
+
+    def test_complete_block_accepted(self) -> None:
+        code, out, err = self._validate(result_block(self.package))
+        self.assertEqual(code, 0, err)
+        self.assertIn("result: valid", out)
+
+    def test_missing_field_refused(self) -> None:
+        block = replace_field(result_block(self.package), "guest_fps", None)
+        self._assert_refused(block, "result-field-missing")
+
+    def test_extra_field_refused(self) -> None:
+        block = result_block(self.package).replace(
+            gate.SUMMARY_FOOTER, "extra: value\n" + gate.SUMMARY_FOOTER)
+        self._assert_refused(block, "result-field-unknown")
+
+    def test_out_of_order_field_refused(self) -> None:
+        block = swap_fields(result_block(self.package), "frames", "wall_ns")
+        self._assert_refused(block, "result-field-order")
+
+    def test_malformed_number_refused(self) -> None:
+        block = replace_field(result_block(self.package), "frames", "abc")
+        self._assert_refused(block, "result-malformed")
+
+    def test_missing_value_refused(self) -> None:
+        block = replace_field(result_block(self.package), "retroarch_version",
+                              "")
+        self._assert_refused(block, "result-source-missing")
+
+    def test_malformed_digest_refused(self) -> None:
+        block = replace_field(result_block(self.package), "kit_sha256", "xyz")
+        self._assert_refused(block, "result-malformed")
+
+    def test_digest_absent_from_manifest_refused(self) -> None:
+        block = replace_field(result_block(self.package), "kit_sha256",
+                              "a" * 64)
+        self._assert_refused(block, "result-digest-mismatch")
+
+    def test_extra_package_file_refused(self) -> None:
+        (self.package / "extra.txt").write_text("x")
+        self._assert_refused(result_block(self.package), "package-allowlist")
+
+    def test_missing_manifest_entry_refused(self) -> None:
+        block = result_block(self.package)
+        sums = self.package / "SHA256SUMS"
+        lines = [line for line in sums.read_text().splitlines()
+                 if not line.endswith("  gamebloke_libretro.so")]
+        sums.write_text("\n".join(lines) + "\n")
+        self._assert_refused(block, "package-allowlist")
+
+    def test_available_null_underrun_refused(self) -> None:
+        block = result_block(self.package, audio_status="available",
+                             underrun=None, occupancy=None)
+        self._assert_refused(block, "audio-status-inconsistent")
+
+    def test_inactive_numeric_underrun_refused(self) -> None:
+        block = result_block(self.package, audio_status="inactive",
+                             underrun=0, occupancy=87)
+        self._assert_refused(block, "audio-status-inconsistent")
+
+    def test_unavailable_numeric_occupancy_refused(self) -> None:
+        block = result_block(self.package, audio_status="unavailable",
+                             underrun=None, occupancy=87)
+        self._assert_refused(block, "audio-status-inconsistent")
+
+    def test_inactive_audio_is_unmeasured(self) -> None:
+        code, out, err = self._validate(result_block(
+            self.package, audio_status="inactive", underrun=None,
+            occupancy=None))
+        self.assertEqual(code, 0, err)
+        self.assertIn("finish_line_met=unmeasured", out)
+
+    def test_unavailable_audio_is_unmeasured(self) -> None:
+        code, out, err = self._validate(result_block(
+            self.package, audio_status="unavailable", underrun=None,
+            occupancy=None))
+        self.assertEqual(code, 0, err)
+        self.assertIn("finish_line_met=unmeasured", out)
+
+    def test_fps_milli_mismatch_refused(self) -> None:
+        block = replace_field(result_block(self.package), "fps_milli",
+                              "60001")
+        self._assert_refused(block, "result-rate-mismatch")
+
+    def test_guest_fps_mismatch_refused(self) -> None:
+        block = replace_field(result_block(self.package), "guest_fps",
+                              "60.001")
+        self._assert_refused(block, "result-rate-mismatch")
+
+    def test_realtime_ratio_mismatch_refused(self) -> None:
+        block = replace_field(result_block(self.package), "realtime_ratio",
+                              "1.004")
+        self._assert_refused(block, "result-rate-mismatch")
+
+    def test_available_zero_underrun_at_finish_line_is_yes(self) -> None:
+        code, out, err = self._validate(result_block(self.package))
+        self.assertEqual(code, 0, err)
+        self.assertIn("finish_line_met=yes", out)
+
+    def test_available_zero_underrun_below_finish_line_is_no(self) -> None:
+        code, out, err = self._validate(result_block(
+            self.package, wall_ns=11_000_000_000))
+        self.assertEqual(code, 0, err)
+        self.assertIn("finish_line_met=no", out)
+
+    def test_available_with_underruns_above_finish_line_is_no(self) -> None:
+        code, out, err = self._validate(result_block(
+            self.package, underrun=3))
+        self.assertEqual(code, 0, err)
+        self.assertIn("finish_line_met=no", out)
+
+    def test_recorded_finish_line_disagreement_refused(self) -> None:
+        block = replace_field(result_block(self.package), "finish_line_met",
+                              "no")
+        self._assert_refused(block, "finish-line-mismatch")
+
+    def test_underrun_above_finish_line_cannot_claim_yes(self) -> None:
+        block = result_block(self.package, underrun=3,
+                             finish_line_met="yes")
+        self._assert_refused(block, "finish-line-mismatch")
+
+    def test_core_version_mismatch_refused(self) -> None:
+        block = replace_field(result_block(self.package), "core_version",
+                              "0.2.9")
+        self._assert_refused(block, "core-version-mismatch")
+
+    def test_fixture_id_mismatch_refused(self) -> None:
+        block = replace_field(result_block(self.package), "fixture_id",
+                              "other")
+        self._assert_refused(block, "fixture-binding-invalid")
+
+    def test_profile_mismatch_refused(self) -> None:
+        block = replace_field(result_block(self.package), "profile", "agb")
+        self._assert_refused(block, "profile-binding-mismatch")
+
+    def test_schedule_mismatch_refused(self) -> None:
+        block = replace_field(result_block(self.package), "schedule",
+                              "start=5:3")
+        self._assert_refused(block, "schedule-mismatch")
+
+    def test_finish_line_constant_mismatch_refused(self) -> None:
+        block = replace_field(result_block(self.package), "finish_line",
+                              "60.00-fps-no-underrun")
+        self._assert_refused(block, "finish-line-mismatch")
+
+    def test_frames_below_minimum_refused(self) -> None:
+        block = replace_field(result_block(self.package), "frames", "599")
+        self._assert_refused(block, "result-malformed")
+
+    def test_time_bound_below_minimum_refused(self) -> None:
+        block = replace_field(result_block(self.package), "time_bound_s",
+                              "599")
+        self._assert_refused(block, "result-malformed")
+
+    def test_claim_key_refused(self) -> None:
+        block = result_block(self.package).replace(
+            gate.SUMMARY_FOOTER, "speed_verdict: fast\n" + gate.SUMMARY_FOOTER)
+        self._assert_refused(block, "result-claim-violated")
+
+    def test_private_path_refused(self) -> None:
+        # Split so the tracked tree carries no literal home path while the
+        # validator still sees one.
+        block = replace_field(result_block(self.package), "deck_model",
+                              "/home" + "/deck")
+        self._assert_refused(block, "path-escape")
+
+    def test_private_block_path_refused(self) -> None:
+        private = self.tmp / "private"
+        private.mkdir()
+        path = private / "block.txt"
+        path.write_text(result_block(self.package))
+        code, _out, err = run_gate(
+            ["validate-result", "--block", str(path), "--package",
+             str(self.package)])
+        self.assertEqual(code, 2)
+        self.assertIn("private-path", err)
+
+    def test_private_package_path_refused(self) -> None:
+        private = self.tmp / "private"
+        private.mkdir()
+        path = self._write_block(result_block(self.package))
+        code, _out, err = run_gate(
+            ["validate-result", "--block", str(path), "--package",
+             str(private)])
+        self.assertEqual(code, 2)
+        self.assertIn("private-path", err)
+
+    def test_refused_result_block_refused(self) -> None:
+        block = result_block(self.package, result="REFUSED")
+        self._assert_refused(block, "result-not-pass")
+
+    def test_missing_header_refused(self) -> None:
+        block = result_block(self.package).replace(
+            gate.SUMMARY_HEADER + "\n", "")
+        self._assert_refused(block, "result-delimiter-mismatch")
+
+    def test_wrong_mode_refused(self) -> None:
+        block = result_block(self.package).replace(
+            "mode: deck", "mode: headless")
+        self._assert_refused(block, "result-mode-mismatch")
+
+    def _record(self, existing: Optional[str] = None) -> Path:
+        record = self.tmp / "record.md"
+        content = "## Deck result (verbatim)\n\n```text\n"
+        if existing is not None:
+            content += existing
+        content += "```\n\n## What it does not show\n\n- commercial titles\n"
+        record.write_text(content)
+        return record
+
+    def _record_run(self, block_text: str,
+                    record: Path) -> Tuple[int, str, str]:
+        path = self._write_block(block_text)
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            return run_gate(["record-result", "--block", str(path),
+                             "--record", str(record),
+                             "--package", str(self.package)])
+
+    def _recorded_block(self, record: Path) -> str:
+        lines = record.read_text().splitlines()
+        start = lines.index("```text") + 1
+        end = lines.index("```", start)
+        return "\n".join(lines[start:end]) + "\n"
+
+    def test_record_result_is_byte_verbatim(self) -> None:
+        block_text = result_block(self.package)
+        record = self._record()
+        code, _out, err = self._record_run(block_text, record)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self._recorded_block(record), block_text)
+        self.assertIn("### Parsed result", record.read_text())
+
+    def test_record_result_second_read_equals_block(self) -> None:
+        block_text = result_block(self.package)
+        record = self._record()
+        self._record_run(block_text, record)
+        self.assertEqual(self._recorded_block(record), block_text)
+
+    def test_record_result_refuses_different_existing_block(self) -> None:
+        first = result_block(self.package)
+        second = result_block(self.package, wall_ns=11_000_000_000)
+        record = self._record(existing=first)
+        code, _out, err = self._record_run(second, record)
+        self.assertEqual(code, 2)
+        self.assertIn("record-conflict", err)
+
+    def test_record_result_refuses_private_path(self) -> None:
+        block = replace_field(result_block(self.package), "deck_model",
+                              "/home" + "/deck")
+        record = self._record()
+        before = record.read_text()
+        code, _out, err = self._record_run(block, record)
+        self.assertEqual(code, 2)
+        self.assertIn("path-escape", err)
+        self.assertEqual(record.read_text(), before)
+
+    def test_record_result_refuses_digest_absent_from_package(self) -> None:
+        block = replace_field(result_block(self.package), "kit_sha256",
+                              "a" * 64)
+        record = self._record()
+        before = record.read_text()
+        code, _out, err = self._record_run(block, record)
+        self.assertEqual(code, 2)
+        self.assertIn("result-digest-mismatch", err)
+        self.assertEqual(record.read_text(), before)
+
+    def test_record_result_refuses_claim_key(self) -> None:
+        block = result_block(self.package).replace(
+            gate.SUMMARY_FOOTER, "speed_verdict: fast\n" + gate.SUMMARY_FOOTER)
+        record = self._record()
+        before = record.read_text()
+        code, _out, err = self._record_run(block, record)
+        self.assertEqual(code, 2)
+        self.assertIn("result-claim-violated", err)
+        self.assertEqual(record.read_text(), before)
+
+    def test_record_result_refuses_missing_section(self) -> None:
+        record = self.tmp / "no-section.md"
+        record.write_text("# Record\n\nNo result section.\n")
+        code, _out, err = self._record_run(result_block(self.package), record)
+        self.assertEqual(code, 2)
+        self.assertIn("record-section-missing", err)
+
+    def test_record_result_refuses_unclosed_parsed_fence(self) -> None:
+        record = self.tmp / "unclosed-parsed.md"
+        record.write_text(
+            "## Deck result (verbatim)\n\n```text\n```\n\n"
+            "### Parsed result\n\n```json\n{\"status\": \"accepted\"}\n"
+            "## What it does not show\n\n- commercial titles\n")
+        before = record.read_text()
+        code, _out, err = self._record_run(result_block(self.package), record)
+        self.assertEqual(code, 2)
+        self.assertIn("record-parsed-unclosed", err)
+        self.assertEqual(record.read_text(), before)
+        self.assertIn("## What it does not show", record.read_text())
+
+    def test_record_result_refuses_unclosed_parsed_fence_before_later_fence(
+            self) -> None:
+        # The json block is unclosed, but a later section has its own closing
+        # fence. A forward scan would bind to that later fence and delete the
+        # section between; the heading guard must refuse instead.
+        record = self.tmp / "unclosed-parsed-later.md"
+        record.write_text(
+            "## Deck result (verbatim)\n\n```text\n```\n\n"
+            "### Parsed result\n\n```json\n{\"status\": \"accepted\"}\n"
+            "## What it does not show\n\n- commercial titles\n\n"
+            "```sh\necho hi\n```\n")
+        before = record.read_text()
+        code, _out, err = self._record_run(result_block(self.package), record)
+        self.assertEqual(code, 2)
+        self.assertIn("record-parsed-unclosed", err)
+        self.assertEqual(record.read_text(), before)
+        self.assertIn("## What it does not show", record.read_text())
+        self.assertIn("echo hi", record.read_text())
+
+    def test_record_result_refuses_parsed_heading_without_fence(self) -> None:
+        # The heading has no fence of its own, but a later section does. A
+        # forward fence scan would bind to the later fence and delete every
+        # tracked line between the heading and that section.
+        record = self.tmp / "parsed-no-fence.md"
+        record.write_text(
+            "## Deck result (verbatim)\n\n```text\n```\n\n"
+            "### Parsed result\n\n"
+            "## What it does not show\n\n```sh\necho hi\n```\n")
+        before = record.read_text()
+        code, _out, err = self._record_run(result_block(self.package), record)
+        self.assertEqual(code, 2)
+        self.assertIn("record-parsed-malformed", err)
+        self.assertEqual(record.read_text(), before)
+        self.assertIn("## What it does not show", record.read_text())
+        self.assertIn("echo hi", record.read_text())
+
+
+class CoreVersionTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-core-version-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def test_version_read_from_the_exact_module(self) -> None:
+        core = build_stub_core(self.tmp / "gamebloke_libretro.so")
+        self.assertEqual(gate.core_library_version(core), "0.3.0+test")
+
+    def test_version_mismatch_refused(self) -> None:
+        core = build_stub_core(self.tmp / "gamebloke_libretro.so", "9.9.9")
+        with self.assertRaises(gate.KitError) as caught:
+            gate.core_library_version(core)
+        self.assertEqual(caught.exception.code, "core-version-mismatch")
+
+    def test_unreadable_module_refused(self) -> None:
+        core = self.tmp / "not-a-library.so"
+        core.write_bytes(b"not a shared object")
+        with self.assertRaises(gate.KitError) as caught:
+            gate.core_library_version(core)
+        self.assertEqual(caught.exception.code, "core-version-unreadable")
+
+
+class ConfigIsolationTest(unittest.TestCase):
+    def test_core_options_and_config_writes_stay_in_work(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "work"
+            work.mkdir()
+            config = gate.write_retroarch_config(work)
+            text = config.read_text()
+            self.assertTrue((work / "config").is_dir())
+            self.assertTrue((work / "playlists").is_dir())
+        self.assertIn('config_save_on_exit = "false"', text)
+        self.assertIn('core_options_path = "%s"' % (work / "core-options.cfg"),
+                      text)
+        self.assertIn('rgui_config_directory = "%s"' % (work / "config"), text)
+        self.assertIn('playlist_directory = "%s"' % (work / "playlists"), text)
+        self.assertIn('content_history_path = "%s"' %
+                      (work / "playlists" / "content_history.lpl"), text)
+
+    def test_driver_name_injection_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "work"
+            work.mkdir()
+            with self.assertRaises(gate.KitError) as caught:
+                gate.write_retroarch_config(
+                    work, video_driver='null"\ngamebloke_hle = "agb')
+            self.assertEqual(caught.exception.code, "driver-invalid")
+            self.assertFalse((work / "retroarch.cfg").exists())
+
+    def test_work_path_injection_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / 'work"bad'
+            work.mkdir()
+            with self.assertRaises(gate.KitError) as caught:
+                gate.write_retroarch_config(work)
+            self.assertEqual(caught.exception.code, "config-invalid")
+            self.assertFalse((work / "retroarch.cfg").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

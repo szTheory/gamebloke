@@ -1030,6 +1030,7 @@ gates.phase70.measure.unit gate,perf,unit
 gates.phase70.proof.unit gate,unit
 gates.phase71.instructions.unit gate,unit
 gates.phase71.wording.unit gate,records,unit
+gates.phase72.deck-kit.unit gate,unit
 gates.python.nc.broken_arm control,gate
 gates.python.nc.broken_compare control,gate
 gates.python.nc.broken_compare_guard control,gate

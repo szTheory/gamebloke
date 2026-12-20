@@ -549,13 +549,28 @@ if(GBL_LANE STREQUAL "ci")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase71.instructions.unit PROPERTIES TIMEOUT 60)
 
+  # Phase 72 Deck kit: hermetic self-check, package, lane-script, package-alone
+  # stub-launch, refusal, and rehearsal controls. No build tree, runner,
+  # fixture, Docker, or network; the one stub launch binds loopback only.
+  gbl_add_test(
+    NAME gates.phase72.deck-kit.unit
+    LABELS gate unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_deck_qualification
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  # 54 s observed locally on 2026-12-19 (stub launches and bounded waits);
+  # 1.5x observed is 81 s, so 120 s bounds a hang with headroom for load.
+  set_tests_properties(gates.phase72.deck-kit.unit PROPERTIES TIMEOUT 120)
+
   # Phase 44 trace record and options unit tests: hermetic, no private evidence, no Docker, no speed check.
+  # 44.2 s observed locally on 2026-12-19; the previous 45 s cap timed out under
+  # host load at ~1.0x. 1.5x observed is 66 s; 90 s leaves headroom for a
+  # loaded host while still bounding a hang (docs/verify.md).
   gbl_add_test(
     NAME gates.phase44.trace.unit
     LABELS gate unit
     COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase44_trace
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
-  set_tests_properties(gates.phase44.trace.unit PROPERTIES TIMEOUT 45)
+  set_tests_properties(gates.phase44.trace.unit PROPERTIES TIMEOUT 90)
 
   # Phase 57 feedback bundle gate: hermetic over synthetic inputs in the build
   # tree. It drives the real script and asserts the allowlist, every refusal

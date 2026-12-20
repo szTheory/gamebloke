@@ -1,0 +1,3195 @@
+#!/usr/bin/env python3
+"""Phase 72 self-validating Deck qualification kit.
+
+One executable path with five subcommands:
+
+* ``self-check`` validates the Mac-side inputs (runner, fixture digest, profile,
+  build flags, and the pinned Phase 70 video/PCM outputs) before printing one
+  summary block. It never launches RetroArch.
+* ``build-core`` builds the Linux x86-64 libretro module through the pinned
+  ``scripts/linux-lane.sh`` ``retain-module`` mode and records the ``file``
+  architecture.
+* ``package`` copies exactly the kit script, the core, the ``.gba`` fixture, the
+  two renamed notices, and a ``SHA256SUMS`` manifest.
+* ``deck`` runs from the package directory alone, refuses a run it cannot
+  verify, launches RetroArch on loopback, sends Start/A/Right over Remote
+  RetroPad, and prints one summary block.
+* ``rehearse`` parses a canned telemetry log with the same session parser and
+  renderer, without launching RetroArch.
+
+The module imports only the Python standard library at module scope. The
+repository gates in ``tests/gates`` are imported lazily inside ``self-check``
+only, so the ``deck`` path runs from the package directory alone. The embedded
+constants are the Deck binding: they are asserted against the tracked profile by
+``tests/gates/test_deck_qualification.py``, never read from the repository by
+the deck path.
+
+The kit is diagnostic and qualification evidence. It makes no compatibility,
+accuracy, or presentation claim beyond the one measured Deck session.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import hashlib
+import json
+import math
+import os
+import platform
+import re
+import shutil
+import signal
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+# --- Embedded Deck constants ------------------------------------------------
+#
+# The tracked profile profiles/agb-hle.json is the authority. A repository-side
+# unit test reads that file and asserts every constant below still matches it.
+PINNED_FIXTURE_ID = "rkanoid-fast-smoke"
+PINNED_FIXTURE_SHA256 = (
+    "b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48")
+EXPECTED_PROFILE = "agb-hle"
+EXPECTED_PROFILE_ID = "agb"
+EXPECTED_PROFILE_VERSION = 8
+EXPECTED_BIOS_PROVIDER = (
+    "hle:cpuset,cpufastset,halt,intrwait,vblankintrwait,irq,div,sqrt,"
+    "lz77uncompvram,registerramreset,haltcnt,rluncompvram,rluncompwram,"
+    "lz77uncompwram,huffuncomp")
+EXPECTED_HLE_SERVICES = (
+    "cpuset",
+    "cpufastset",
+    "halt",
+    "intrwait",
+    "vblankintrwait",
+    "irq",
+    "div",
+    "sqrt",
+    "lz77uncompvram",
+    "registerramreset",
+    "haltcnt",
+    "rluncompvram",
+    "rluncompwram",
+    "lz77uncompwram",
+    "huffuncomp",
+)
+EXPECTED_SCHEDULE = "start=5:3,a=8:2,right=10:2"
+EXPECTED_CORE_VERSION = "0.3.0"
+
+# The Phase 70 pinned 20-frame expected outputs. Their source is
+# tests/gates/homebrew_rkanoid.cmake; test_deck_qualification.py reads that file
+# and asserts these two values still match.
+EXPECTED_FRAMES = 20
+EXPECTED_AUDIO_CYCLES = 5616640
+EXPECTED_VIDEO_SHA256 = (
+    "d019495a08497d0bd61e6b510b09a9b7558bb4e80641e8bcc740717df8cf78ac")
+EXPECTED_PCM_SHA256 = (
+    "9bb2b6bbcd4f1973592a2dc602fa9da25af47645f2f8370df8ed160cb3ec8852")
+
+# The one summary field order shared by deck, rehearse, and Plan 03's
+# validate-result.
+DECK_SUMMARY_FIELDS = (
+    "result",
+    "kit_sha256",
+    "core_sha256",
+    "core_version",
+    "fixture_id",
+    "fixture_sha256",
+    "profile",
+    "hle_services",
+    "schedule",
+    "frames",
+    "wall_ns",
+    "fps_milli",
+    "guest_fps",
+    "realtime_ratio",
+    "audio_status",
+    "audio_underrun_likely",
+    "audio_occupancy_min",
+    "finish_line",
+    "finish_line_met",
+    "retroarch_version",
+    "deck_model",
+    "steamos_version",
+    "time_bound_s",
+)
+
+CONTROL_SUMMARY_FIELDS = DECK_SUMMARY_FIELDS + ("video_driver",
+                                                 "input_driver", "audio_driver",
+                                                 "session_source")
+
+FINISH_LINE = "59.73-fps-no-underrun"
+FINISH_LINE_FPS = 59.73
+FRAME_CYCLES = 280896
+REALTIME_CYCLES_PER_SECOND = 16777216
+
+SUMMARY_HEADER = "===== DECK QUALIFICATION SUMMARY ====="
+SUMMARY_FOOTER = "====================================="
+
+DECK_MIN_FRAMES = 600
+DECK_DEFAULT_FRAMES = 600
+DECK_DEFAULT_TIME_BOUND = 600
+SELF_CHECK_DEFAULT_TIME_BOUND = 180
+
+# --- Headless headroom constants -------------------------------------------
+#
+# The headless replay is the same scripted-play workload the Deck session uses,
+# measured on this development Mac. It records a characterization receipt; it
+# never turns the finish line into a threshold or a speed verdict.
+HEADROOM_SCHEMA = "gamebloke.phase72-headroom/1"
+HEADLESS_DEFAULT_FRAMES = 600
+HEADLESS_DEFAULT_RUNS = 3
+HEADLESS_MIN_RUNS = 1
+HEADLESS_MAX_RUNS = 12
+HEADLESS_DEFAULT_TIME_BOUND = 300
+HEADROOM_FINISH_LINE_RATIO = 1.2
+HEADROOM_SCHEDULE_LABEL = "start=5:3,a=8:2,right=10:2"
+# The Phase 69 Start/A/Right schedule as cycle-based input events: a neutral
+# start, Start at run 5, A at run 8, Right at run 10, and a release at run 12.
+HEADROOM_EVENTS = (
+    "0 0",
+    "1404480 8",
+    "2247168 1",
+    "2808960 16",
+    "3360672 0",
+)
+# The runner hashes the parsed events with this domain prefix; see
+# gbl_runner_input_timeline_digest in runner/run.c.
+HEADROOM_EVENTS_DOMAIN = b"gamebloke-input-timeline-1"
+HEADLESS_LOAD_CONDITION = (
+    "otherwise-idle development Mac; one measurement session; "
+    "no concurrent build or test process")
+HEADROOM_CEILING = {
+    "kind": "characterization",
+    "speed_verdict": None,
+    "threshold": None,
+    "real_time_claim": False,
+    "audio_quality_claim": False,
+    "presentation_claim": False,
+    "compatibility_claim": False,
+}
+HEADROOM_NOT_MEASURED = (
+    {"id": "deck",
+     "reason": "the owner Deck is a different host; this receipt is not a "
+               "Deck measurement"},
+    {"id": "other-hosts",
+     "reason": "one development Mac arm64 host; arm64 and x86_64 numbers are "
+               "never pooled"},
+    {"id": "commercial-titles",
+     "reason": "only the bundled MIT-licensed rkanoid fixture is measured"},
+    {"id": "audio-content",
+     "reason": "audio content and audio quality are not measured"},
+    {"id": "subjective-playability",
+     "reason": "the input is scripted; no human play session or feel is "
+               "claimed"},
+    {"id": "no-speed-verdict",
+     "reason": "no threshold or speed verdict; the finish line is a recorded "
+               "observation"},
+)
+HEADROOM_RECEIPT_LIMIT = 4 * 1024 * 1024
+CREATED_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+# Receipt key sets. The validator refuses any key outside these sets.
+HEADROOM_TOP_KEYS = frozenset((
+    "schema", "status", "created_utc", "binding", "runs", "stats",
+    "headroom", "ceiling", "not_measured", "error"))
+HEADROOM_BINDING_KEYS = frozenset((
+    "host", "build", "fixture", "profile", "fast_path", "schedule",
+    "input_script", "load_condition", "runner_sha256"))
+HEADROOM_HOST_KEYS = frozenset(("system", "release", "machine", "cpu_model"))
+HEADROOM_BUILD_KEYS = frozenset((
+    "type", "compiler_id", "compiler_version", "c_flags", "c_flags_release"))
+HEADROOM_FIXTURE_KEYS = frozenset((
+    "id", "sha256", "bytes", "frames", "budget_cycles"))
+HEADROOM_PROFILE_KEYS = frozenset((
+    "profile", "id", "profile_version", "bios_provider"))
+HEADROOM_FAST_PATH_KEYS = frozenset(("cpu_path", "hle_services"))
+HEADROOM_SCHEDULE_KEYS = frozenset(("label", "events", "digest"))
+HEADROOM_INPUT_SCRIPT_KEYS = frozenset(("sha256", "lines"))
+HEADROOM_RUN_KEYS = frozenset((
+    "elapsed_ns", "cycles", "instructions", "frame_epoch", "semantic_state",
+    "termination", "guest_fps", "realtime_ratio", "budget_cycles",
+    "reported_bios_provider", "reported_contract_version"))
+HEADROOM_STATS_KEYS = frozenset(("guest_fps", "realtime_ratio"))
+HEADROOM_STAT_KEYS = frozenset(("min", "median", "max", "spread"))
+HEADROOM_HEADROOM_KEYS = frozenset((
+    "median_realtime_ratio", "finish_line_ratio", "meets_finish_line"))
+HEADROOM_CEILING_KEYS = frozenset(HEADROOM_CEILING)
+HEADROOM_NOT_MEASURED_KEYS = frozenset(("id", "reason"))
+
+
+# Remote RetroPad is the libretro joypad protocol, not the GBA key mask.
+RETRO_DEVICE_JOYPAD = 1
+RETRO_DEVICE_ID_JOYPAD_B = 0
+REMOTE_RETROPAD_PORT = 55400
+COMMAND_INTERFACE_PORT = 55355
+RETRO_PAD_ORDER = (
+    ("start", 3),
+    ("a", 8),
+    ("right", 7),
+)
+
+RESULT_LIMIT = 4 * 1024 * 1024
+LOG_LIMIT = 16 * 1024 * 1024
+MAX_INTEGER = 10 ** 15
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+SHA256SUMS_RE = re.compile(r"^([0-9a-f]{64})  (.+)$")
+DRIVER_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+TELEMETRY_PREFIX = "Gamebloke telemetry"
+TELEMETRY_ORDER = (
+    "schema",
+    "kind",
+    "window_frames",
+    "session_frames",
+    "window_wall_ns",
+    "session_wall_ns",
+    "run_mean_ns",
+    "fps_milli",
+    "audio_sink",
+    "audio_offered",
+    "audio_accepted",
+    "audio_shortfall",
+    "audio_dropped",
+    "audio_status",
+    "audio_underrun_likely",
+    "audio_occupancy_min",
+)
+SESSION_KEYS = (
+    "schema",
+    "kind",
+    "session_frames",
+    "session_wall_ns",
+    "run_mean_ns",
+    "fps_milli",
+    "audio_sink",
+    "audio_offered",
+    "audio_accepted",
+    "audio_shortfall",
+    "audio_dropped",
+    "audio_status",
+    "audio_underrun_likely",
+    "audio_occupancy_min",
+)
+WINDOW_KEYS = (
+    "schema",
+    "kind",
+    "window_frames",
+    "window_wall_ns",
+    "run_mean_ns",
+    "fps_milli",
+    "audio_sink",
+    "audio_offered",
+    "audio_accepted",
+    "audio_shortfall",
+    "audio_dropped",
+    "audio_status",
+    "audio_underrun_likely",
+    "audio_occupancy_min",
+)
+AUDIO_STATUSES = ("available", "inactive", "unavailable")
+
+# The repository root and the kit's own path. Computed at import without
+# reading any file; the deck path never uses ROOT.
+ROOT = Path(__file__).resolve().parents[1]
+KIT_PATH = Path(__file__).resolve()
+
+# A bounded amount of state shared with the signal handler.
+_SUMMARY_EMITTED = False
+_ACTIVE_PROCESS: Optional[subprocess.Popen] = None
+
+
+class KitError(Exception):
+    """A stable lowercase-hyphenated refusal code and a human-readable detail."""
+
+    def __init__(self, code: str, detail: str):
+        super().__init__("%s: %s" % (code, detail))
+        self.code = code
+        self.detail = detail
+
+
+def refuse(code: str, detail: str) -> None:
+    raise KitError(code, detail)
+
+
+# --- Generic helpers --------------------------------------------------------
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    temp = path.with_name(path.name + ".tmp-%d" % os.getpid())
+    try:
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, path)
+        except BaseException:
+            try:
+                temp.unlink()
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        refuse("output-unwritable",
+               "%s: %s" % (path.name, exc.__class__.__name__))
+
+
+def atomic_write_json(path: Path, value: Dict[str, Any]) -> None:
+    payload = (json.dumps(value, indent=2, sort_keys=True,
+                          allow_nan=False) + "\n").encode("utf-8")
+    atomic_write_bytes(path, payload)
+
+
+def lstat_regular(path: Path, label: str) -> os.stat_result:
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        refuse(label + "-missing", "%s: %s" % (label, exc.__class__.__name__))
+    if stat.S_ISLNK(info.st_mode):
+        refuse(label + "-symlink", "%s must not be a symlink" % label)
+    if not stat.S_ISREG(info.st_mode):
+        refuse(label + "-not-regular", "%s must be a regular file" % label)
+    return info
+
+
+def lstat_directory(path: Path, label: str) -> os.stat_result:
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        refuse(label + "-missing", "%s: %s" % (label, exc.__class__.__name__))
+    if stat.S_ISLNK(info.st_mode):
+        refuse(label + "-symlink", "%s must not be a symlink" % label)
+    if not stat.S_ISDIR(info.st_mode):
+        refuse(label + "-not-directory", "%s must be a directory" % label)
+    return info
+
+
+# macOS maps /tmp, /var, and /etc to /private/...; that leading component is
+# the system root, not an owner private directory. Strip it before scanning a
+# resolved path so /tmp stays usable while a deeper "private" component is
+# still refused.
+_SYSTEM_PRIVATE_ROOTS = (Path("/private/tmp"), Path("/private/var"),
+                         Path("/private/etc"))
+
+
+def _resolved_parts(resolved: Path) -> Tuple[str, ...]:
+    for root in _SYSTEM_PRIVATE_ROOTS:
+        try:
+            return resolved.relative_to(root).parts
+        except ValueError:
+            continue
+    return resolved.parts
+
+
+def check_private(path: Path, label: str) -> None:
+    # Keep the lexical check on the argument as given.
+    for part in Path(path).parts:
+        if part == "private":
+            refuse("private-path", "%s contains a private path component" % label)
+    # Resolve symlinked parents so a link cannot smuggle the path into a
+    # private target. The literal argument may be clean while its target is
+    # not.
+    try:
+        resolved = Path(path).resolve()
+    except OSError:
+        resolved = Path(path).absolute()
+    try:
+        resolved.relative_to((ROOT / "private").resolve())
+    except ValueError:
+        pass
+    else:
+        refuse("private-path",
+               "%s resolves under the project's private tree" % label)
+    if "private" in _resolved_parts(resolved):
+        refuse("private-path",
+               "%s resolves through a private path component" % label)
+
+
+def ensure_work_dir(work: Path) -> None:
+    check_private(work, "work")
+    if work.exists():
+        lstat_directory(work, "work")
+    else:
+        try:
+            work.mkdir(parents=True)
+        except OSError as exc:
+            refuse("work-unwritable", "work: %s" % exc.__class__.__name__)
+
+
+def is_loopback_available() -> bool:
+    # Linux names the loopback interface "lo"; macOS names it "lo0". Both are
+    # the loopback the command interface and Remote RetroPad use.
+    try:
+        names = [name for _, name in socket.if_nameindex()]
+    except OSError:
+        return False
+    return any(name == "lo" or name.startswith("lo") for name in names)
+
+
+def is_hex64(text: Any) -> bool:
+    return isinstance(text, str) and SHA256_RE.match(text) is not None
+
+
+def read_text_bounded(path: Path, limit: int, label: str) -> str:
+    lstat_regular(path, label)
+    if path.stat().st_size > limit:
+        refuse(label + "-too-large", "%s exceeds %d bytes" % (label, limit))
+    with open(path, "r", encoding="utf-8", errors="replace") as handle:
+        return handle.read()
+
+
+def read_sha256sums(path: Path) -> Dict[str, str]:
+    if not path.exists():
+        refuse("kit-manifest-missing", "SHA256SUMS is missing")
+    lstat_regular(path, "sha256sums")
+    text = read_text_bounded(path, 1024 * 1024, "sha256sums")
+    entries: Dict[str, str] = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        match = SHA256SUMS_RE.match(line)
+        if match is None:
+            refuse("kit-manifest-malformed",
+                   "SHA256SUMS line is not '<hex>  <name>'")
+        digest, name = match.group(1), match.group(2)
+        if name in entries:
+            refuse("kit-manifest-malformed", "SHA256SUMS names %s twice" % name)
+        entries[name] = digest
+    return entries
+
+
+def emit_summary(mode: str, fields: Dict[str, Any]) -> None:
+    """Print exactly one summary block for this process."""
+    global _SUMMARY_EMITTED
+    if _SUMMARY_EMITTED:
+        return
+    _SUMMARY_EMITTED = True
+    print(SUMMARY_HEADER)
+    print("mode: %s" % mode)
+    if mode == "deck":
+        order = DECK_SUMMARY_FIELDS
+    elif mode == "deck-control":
+        order = CONTROL_SUMMARY_FIELDS
+    elif mode == "headless":
+        order = HEADLESS_SUMMARY_FIELDS
+    else:
+        order = SELF_CHECK_FIELDS
+    for key in order:
+        value = fields.get(key, "")
+        if key == "result":
+            value = str(value).upper()
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        print("%s: %s" % (key, value))
+        if key == "result" and fields.get("reason"):
+            print("reason: %s" % fields["reason"])
+    print(SUMMARY_FOOTER)
+
+
+SELF_CHECK_FIELDS = (
+    "result",
+    "runner_sha256",
+    "fixture_sha256",
+    "profile_sha256",
+    "profile_id",
+    "profile_version",
+    "bios_provider",
+    "build_type",
+    "compiler_id",
+    "compiler_version",
+    "expected_output_matched",
+    "time_bound_s",
+)
+
+HEADLESS_SUMMARY_FIELDS = (
+    "result",
+    "runs",
+    "guest_fps_min",
+    "guest_fps_median",
+    "guest_fps_max",
+    "realtime_ratio_min",
+    "realtime_ratio_median",
+    "realtime_ratio_max",
+    "meets_finish_line",
+    "host_system",
+    "host_machine",
+    "host_cpu_model",
+    "build_type",
+    "compiler_id",
+    "compiler_version",
+    "fixture_id",
+    "fixture_sha256",
+    "profile",
+    "profile_version",
+    "schedule",
+    "input_script_sha256",
+    "time_bound_s",
+)
+
+
+def progress(step: int, total: int, name: str) -> None:
+    print("progress: %d/%d %s" % (step, total, name), flush=True)
+
+
+def print_refusal(exc: KitError) -> None:
+    print("deck-qualification: refused %s: %s" % (exc.code, exc.detail),
+          file=sys.stderr, flush=True)
+
+
+def convert_gate_error(exc: Exception) -> None:
+    code = getattr(exc, "code", "internal-error")
+    detail = getattr(exc, "detail", str(exc))
+    refuse(code, detail)
+
+
+# --- Lazy repository imports (self-check only) ------------------------------
+
+
+def _add_repo_gates_path() -> None:
+    gates = str(ROOT / "tests" / "gates")
+    if gates not in sys.path:
+        sys.path.insert(0, gates)
+
+
+def load_expected_bindings(profile: str) -> Tuple[Dict[str, Any],
+                                                  Dict[str, Any]]:
+    _add_repo_gates_path()
+    try:
+        import phase70_measure
+    except Exception as exc:  # pragma: no cover - import failure is fatal
+        refuse("gate-import-failed", "phase70_measure: %s" %
+               exc.__class__.__name__)
+    try:
+        return phase70_measure.expected_bindings(profile)
+    except Exception as exc:
+        convert_gate_error(exc)
+
+
+def load_build_binding(build_dir: Path) -> Dict[str, str]:
+    _add_repo_gates_path()
+    try:
+        import phase70_measure
+    except Exception as exc:  # pragma: no cover - import failure is fatal
+        refuse("gate-import-failed", "phase70_measure: %s" %
+               exc.__class__.__name__)
+    try:
+        return phase70_measure.build_binding(build_dir, "build")
+    except Exception as exc:
+        convert_gate_error(exc)
+
+
+def parse_fixture_spec(text: str) -> Dict[str, Any]:
+    _add_repo_gates_path()
+    try:
+        import phase70_proof
+    except Exception as exc:  # pragma: no cover - import failure is fatal
+        refuse("gate-import-failed", "phase70_proof: %s" %
+               exc.__class__.__name__)
+    try:
+        return phase70_proof.parse_fixture_spec(text)
+    except Exception as exc:
+        convert_gate_error(exc)
+
+
+def extract_sample(document: Dict[str, Any], label: str,
+                   fixture_sha256: str) -> Dict[str, Any]:
+    _add_repo_gates_path()
+    try:
+        import phase70_proof
+    except Exception as exc:  # pragma: no cover - import failure is fatal
+        refuse("gate-import-failed", "phase70_proof: %s" %
+               exc.__class__.__name__)
+    try:
+        return phase70_proof.extract_sample(document, label, fixture_sha256)
+    except Exception as exc:
+        convert_gate_error(exc)
+
+
+def strict_json_bytes(raw: bytes, limit: int, label: str) -> Any:
+    _add_repo_gates_path()
+    try:
+        from phase35_benchmark import BenchError, strict_json_bytes as strict
+    except Exception as exc:  # pragma: no cover - import failure is fatal
+        refuse("gate-import-failed", "phase35_benchmark: %s" %
+               exc.__class__.__name__)
+    try:
+        return strict(raw, limit, label)
+    except BenchError as exc:
+        convert_gate_error(exc)
+
+
+# --- Headless helpers (lazy repository imports) -----------------------------
+
+
+def load_measure_module() -> Any:
+    _add_repo_gates_path()
+    try:
+        import phase70_measure
+    except Exception as exc:  # pragma: no cover - import failure is fatal
+        refuse("gate-import-failed", "phase70_measure: %s" %
+               exc.__class__.__name__)
+    return phase70_measure
+
+
+def headless_extract_sample(document: Dict[str, Any], label: str,
+                            fixture_sha256: str) -> Dict[str, Any]:
+    module = load_measure_module()
+    try:
+        return module.extract_sample(document, label, fixture_sha256)
+    except Exception as exc:
+        convert_gate_error(exc)
+
+
+def observation_stats(cycles: int,
+                      samples: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    module = load_measure_module()
+    try:
+        return module.observation_stats(cycles, samples)
+    except Exception as exc:
+        convert_gate_error(exc)
+
+
+def headroom_stats(values: Sequence[float]) -> Dict[str, float]:
+    module = load_measure_module()
+    try:
+        return module.stats(values)
+    except Exception as exc:
+        convert_gate_error(exc)
+
+
+def check_claim_keys(receipt: Dict[str, Any]) -> None:
+    module = load_measure_module()
+    try:
+        module.check_claims(receipt)
+    except Exception as exc:
+        convert_gate_error(exc)
+
+
+def scan_receipt_paths(value: Any) -> None:
+    module = load_measure_module()
+    try:
+        module.scan_receipt_paths(value)
+    except Exception as exc:
+        convert_gate_error(exc)
+
+
+def resolve_cli_path(value: str) -> Path:
+    """Resolve a CLI path against the repository root when it is relative."""
+    path = Path(value)
+    if not path.is_absolute():
+        path = ROOT / path
+    return path
+
+
+def headroom_events_text() -> str:
+    return "\n".join(HEADROOM_EVENTS) + "\n"
+
+
+def headroom_events_sha256() -> str:
+    return hashlib.sha256(headroom_events_text().encode("utf-8")).hexdigest()
+
+
+def headroom_event_digest() -> str:
+    """The digest the runner reports over the parsed input events.
+
+    This mirrors gbl_runner_input_timeline_digest (runner/run.c): the
+    domain-separated prefix followed by a little-endian <QH> cycle/pressed-mask
+    pair for each event. The runner's claim.input_timeline.sha256 is this
+    value, not the SHA-256 of the input-script file text.
+    """
+    digest = hashlib.sha256()
+    digest.update(HEADROOM_EVENTS_DOMAIN)
+    for event in HEADROOM_EVENTS:
+        cycle_text, mask_text = event.split()
+        digest.update(struct.pack("<QH", int(cycle_text), int(mask_text)))
+    return digest.hexdigest()
+
+
+def now_utc() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def read_cpu_model() -> str:
+    """Read only the CPU model; never the host name, user, or a home path."""
+    system = platform.system()
+    if system == "Darwin":
+        try:
+            completed = subprocess.run(
+                ["sysctl", "-n", "machdep.cpu.brand_string"],
+                capture_output=True, text=True, timeout=10.0, check=False)
+            if completed.returncode == 0 and completed.stdout.strip():
+                return completed.stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return "unknown"
+    if system == "Linux":
+        try:
+            with open("/proc/cpuinfo", "r", encoding="utf-8",
+                      errors="replace") as handle:
+                for line in handle:
+                    if line.startswith("model name"):
+                        value = line.split(":", 1)[1].strip()
+                        if value:
+                            return value
+        except OSError:
+            pass
+    return "unknown"
+
+
+def headroom_host() -> Dict[str, str]:
+    return {
+        "system": platform.system() or "unknown",
+        "release": platform.release() or "unknown",
+        "machine": platform.machine() or "unknown",
+        "cpu_model": read_cpu_model(),
+    }
+
+
+def check_reported_headless_binding(sample: Dict[str, Any],
+                                    expected: Dict[str, Any],
+                                    label: str) -> None:
+    """Refuse a run whose observed profile binding is not the bound one."""
+    if sample["reported_bios_provider"] != expected["bios_provider"]:
+        refuse("profile-binding-mismatch",
+               "%s: the runner reported a different bios_provider" % label)
+    contract = expected.get("contract_version", expected["profile_version"])
+    if sample["reported_contract_version"] != contract:
+        refuse("profile-binding-mismatch",
+               "%s: the runner reported a different contract version" % label)
+
+
+def parse_raster_epoch(phase10: Dict[str, Any], label: str) -> Optional[int]:
+    """Return phase10.raster.frame_epoch, which is present on every run.
+
+    phase10.frame.epoch is null when the runner ends exactly on a frame
+    boundary, so it cannot be the only observed-workload check.
+    """
+    raster = phase10.get("raster")
+    if not isinstance(raster, dict):
+        return None
+    raw = raster.get("frame_epoch")
+    if isinstance(raw, bool):
+        refuse("headless-malformed",
+               "%s: phase10.raster.frame_epoch is not an integer" % label)
+    if isinstance(raw, int):
+        return checked_epoch(raw, label)
+    if isinstance(raw, str) and re.fullmatch(r"[0-9]{1,16}", raw) is not None:
+        return checked_epoch(int(raw, 10), label)
+    refuse("headless-malformed",
+           "%s: phase10.raster.frame_epoch is not an integer" % label)
+
+
+def checked_epoch(value: int, label: str) -> int:
+    """Bound an observed frame epoch before any arithmetic or formatting."""
+    if value < 0 or value > MAX_INTEGER:
+        refuse("headless-malformed",
+               "%s: phase10.raster.frame_epoch is out of range" % label)
+    return value
+
+
+def run_headless_replay(runner: Path, fixture: Path, frames: int,
+                        script: Path, label: str, fixture_sha256: str,
+                        time_bound: int, profile: Path,
+                        expected_binding: Dict[str, Any]) -> Dict[str, Any]:
+    """Run one fresh-process bounded replay and return its measured sample."""
+    global _ACTIVE_PROCESS
+    argv = [str(runner), "--rom", str(fixture), "--frames", str(frames),
+            "--input-script", str(script), "--profile", str(profile)]
+    began = time.monotonic_ns()
+    completed: Optional[subprocess.Popen] = None
+    try:
+        _ACTIVE_PROCESS = subprocess.Popen(
+            argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        completed = _ACTIVE_PROCESS
+        stdout, _stderr = _ACTIVE_PROCESS.communicate(timeout=time_bound)
+    except subprocess.TimeoutExpired:
+        if _ACTIVE_PROCESS is not None:
+            _ACTIVE_PROCESS.kill()
+        refuse("headless-timeout",
+               "%s: the runner exceeded %ds" % (label, time_bound))
+    except OSError as exc:
+        refuse("headless-launch-failed",
+               "%s: %s" % (label, exc.__class__.__name__))
+    finally:
+        _ACTIVE_PROCESS = None
+    ended = time.monotonic_ns()
+    if completed is None:
+        refuse("headless-launch-failed", "%s: runner did not start" % label)
+    if completed.returncode not in (0, 1):
+        refuse("headless-exit", "%s: runner exit %d" %
+               (label, completed.returncode))
+    if ended <= began:
+        refuse("headless-malformed",
+               "%s: elapsed time is not positive" % label)
+    try:
+        document = strict_json_bytes(stdout, RESULT_LIMIT, label)
+    except KitError:
+        raise
+    if not isinstance(document, dict):
+        refuse("headless-malformed",
+               "%s: output is not one JSON object" % label)
+    phase10 = document.get("phase10")
+    if not isinstance(phase10, dict):
+        refuse("headless-malformed", "%s: phase10 is not an object" % label)
+    frame = phase10.get("frame")
+    if not isinstance(frame, dict):
+        refuse("headless-malformed",
+               "%s: phase10.frame is not an object" % label)
+    raster_epoch = parse_raster_epoch(phase10, label)
+    # A run that ends exactly on the frame budget reports a null capture-state
+    # epoch. The raster epoch is always present, so use it for the observed
+    # workload and fill the frame epoch the sample extractor reads.
+    if frame.get("epoch") is None and raster_epoch is not None:
+        frame["epoch"] = str(raster_epoch)
+    sample = headless_extract_sample(document, label, fixture_sha256)
+    check_reported_headless_binding(sample, expected_binding, label)
+    time_block = document.get("time")
+    if not isinstance(time_block, dict):
+        refuse("headless-malformed", "%s: time is not an object" % label)
+    budget_raw = time_block.get("budget_cycles")
+    if not isinstance(budget_raw, str) or \
+            re.fullmatch(r"(0x[0-9a-fA-F]{1,16}|[0-9]{1,16})",
+                         budget_raw) is None:
+        refuse("headless-malformed",
+               "%s: time.budget_cycles is not an integer string" % label)
+    budget_cycles = (int(budget_raw, 16) if budget_raw.startswith("0x")
+                     else int(budget_raw, 10))
+    if budget_cycles != frames * FRAME_CYCLES:
+        refuse("frame-budget-mismatch",
+               "%s: the runner's cycle budget is not %d frames" %
+               (label, frames))
+    observed_epoch = (raster_epoch if raster_epoch is not None
+                      else sample["frame_epoch"])
+    if observed_epoch != frames - 1:
+        refuse("frame-epoch-mismatch",
+               "%s: the runner's frame epoch is not consistent with %d frames" %
+               (label, frames))
+    frame_state = frame.get("state")
+    if frame_state == "incomplete":
+        if sample["cycles"] < budget_cycles:
+            refuse("headless-refused",
+                   "%s: the capture is incomplete before the frame budget" %
+                   label)
+    elif frame_state != "valid":
+        refuse("headless-refused",
+               "%s: phase10.frame.state is not valid" % label)
+    claim = document.get("claim")
+    timeline = claim.get("input_timeline") if isinstance(claim, dict) else None
+    if not isinstance(timeline, dict) or timeline.get("kind") != "script":
+        refuse("input-script-mismatch",
+               "%s: the runner did not report the scripted input timeline" %
+               label)
+    if timeline.get("sha256") != headroom_event_digest():
+        refuse("input-script-mismatch",
+               "%s: the runner reports a different input-event digest" %
+               label)
+    elapsed_ns = ended - began
+    cycles = sample["cycles"]
+    return {
+        "elapsed_ns": elapsed_ns,
+        "cycles": cycles,
+        "instructions": sample["instructions"],
+        "frame_epoch": sample["frame_epoch"],
+        "semantic_state": sample["semantic_state"],
+        "termination": sample["termination"],
+        "guest_fps": cycles / FRAME_CYCLES / (elapsed_ns / 1e9),
+        "realtime_ratio": (
+            cycles / REALTIME_CYCLES_PER_SECOND / (elapsed_ns / 1e9)),
+        "budget_cycles": budget_cycles,
+        "reported_bios_provider": sample["reported_bios_provider"],
+        "reported_contract_version": sample["reported_contract_version"],
+    }
+
+
+def headroom_statistics(
+        runs: Sequence[Dict[str, Any]]) -> Tuple[Dict[str, Any],
+                                                 Dict[str, Any]]:
+    if not runs:
+        refuse("observation-empty", "no runs to summarize")
+    stats = {
+        "guest_fps": headroom_stats([run["guest_fps"] for run in runs]),
+        "realtime_ratio": headroom_stats(
+            [run["realtime_ratio"] for run in runs]),
+    }
+    median = stats["realtime_ratio"]["median"]
+    headroom = {
+        "median_realtime_ratio": median,
+        "finish_line_ratio": HEADROOM_FINISH_LINE_RATIO,
+        "meets_finish_line": median >= HEADROOM_FINISH_LINE_RATIO,
+    }
+    return stats, headroom
+
+
+def build_headroom_receipt(runner_sha256: str, host: Dict[str, str],
+                           build: Dict[str, str],
+                           fixture: Dict[str, Any],
+                           profile: Dict[str, Any],
+                           fast_path: Dict[str, Any], script_sha: str,
+                           runs: Sequence[Dict[str, Any]],
+                           stats: Dict[str, Any],
+                           headroom: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "schema": HEADROOM_SCHEMA,
+        "status": "measured",
+        "created_utc": now_utc(),
+        "binding": {
+            "host": host,
+            "build": build,
+            "fixture": fixture,
+            "profile": profile,
+            "fast_path": fast_path,
+            "schedule": {
+                "label": HEADROOM_SCHEDULE_LABEL,
+                "events": list(HEADROOM_EVENTS),
+                "digest": script_sha,
+            },
+            "input_script": {
+                "sha256": script_sha,
+                "lines": len(HEADROOM_EVENTS),
+            },
+            "load_condition": HEADLESS_LOAD_CONDITION,
+            "runner_sha256": runner_sha256,
+        },
+        "runs": list(runs),
+        "stats": stats,
+        "headroom": headroom,
+        "ceiling": dict(HEADROOM_CEILING),
+        "not_measured": [dict(item) for item in HEADROOM_NOT_MEASURED],
+        "error": None,
+    }
+
+
+# --- Headroom receipt validation --------------------------------------------
+
+
+def check_keys(node: Any, allowed: frozenset, where: str) -> None:
+    if not isinstance(node, dict):
+        refuse("receipt-malformed",
+               "%s is not an object" % (where or "receipt"))
+    for key in sorted(node):
+        if key not in allowed:
+            refuse("receipt-malformed", "unknown key %s%s" % (where, key))
+
+
+def need(parent: Any, key: str, kind: Any, where: str) -> Any:
+    name = where + key
+    if not isinstance(parent, dict) or key not in parent:
+        refuse("receipt-malformed", "missing key %s" % name)
+    value = parent[key]
+    if kind == "number":
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            refuse("receipt-malformed", "key %s has the wrong type" % name)
+        if isinstance(value, int) and abs(value) > MAX_INTEGER:
+            refuse("receipt-malformed", "key %s is out of range" % name)
+        if isinstance(value, float) and not math.isfinite(value):
+            refuse("receipt-malformed", "key %s is not finite" % name)
+    elif kind == "hex":
+        if not is_hex64(value):
+            refuse("receipt-malformed",
+                   "key %s is not a lowercase SHA-256 digest" % name)
+    elif kind == "str-or-null":
+        if value is not None and not isinstance(value, str):
+            refuse("receipt-malformed", "key %s has the wrong type" % name)
+    elif kind is bool:
+        if not isinstance(value, bool):
+            refuse("receipt-malformed", "key %s has the wrong type" % name)
+    elif kind is int:
+        if isinstance(value, bool) or not isinstance(value, int):
+            refuse("receipt-malformed", "key %s has the wrong type" % name)
+        if abs(value) > MAX_INTEGER:
+            refuse("receipt-malformed", "key %s is out of range" % name)
+    elif not isinstance(value, kind):
+        refuse("receipt-malformed", "key %s has the wrong type" % name)
+    return value
+
+
+def check_stat_object(value: Any, where: str) -> None:
+    check_keys(value, HEADROOM_STAT_KEYS, where)
+    for key in sorted(HEADROOM_STAT_KEYS):
+        number = need(value, key, "number", where)
+        if not math.isfinite(float(number)) or number < 0:
+            refuse("receipt-malformed",
+                   "%s%s is not a finite nonnegative number" % (where, key))
+
+
+def validate_headroom_receipt(receipt: Any) -> Dict[str, Any]:
+    """Check one headless receipt; raise KitError on any refusal."""
+    if not isinstance(receipt, dict):
+        refuse("receipt-malformed", "receipt is not an object")
+    if receipt.get("schema") != HEADROOM_SCHEMA:
+        refuse("receipt-schema-mismatch",
+               "schema is not %s" % HEADROOM_SCHEMA)
+    scan_receipt_paths(receipt)
+    check_claim_keys(receipt)
+    check_keys(receipt, HEADROOM_TOP_KEYS, "")
+    if need(receipt, "status", str, "") != "measured":
+        refuse("receipt-not-measured", "status is not measured")
+    created = need(receipt, "created_utc", str, "")
+    if CREATED_UTC_RE.match(created) is None:
+        refuse("receipt-malformed", "created_utc is not a UTC timestamp")
+
+    binding = need(receipt, "binding", dict, "")
+    check_keys(binding, HEADROOM_BINDING_KEYS, "binding.")
+    host = need(binding, "host", dict, "binding.")
+    check_keys(host, HEADROOM_HOST_KEYS, "binding.host.")
+    for key in sorted(HEADROOM_HOST_KEYS):
+        if not need(host, key, str, "binding.host."):
+            refuse("receipt-malformed", "binding.host.%s is empty" % key)
+    build = need(binding, "build", dict, "binding.")
+    check_keys(build, HEADROOM_BUILD_KEYS, "binding.build.")
+    for key in sorted(HEADROOM_BUILD_KEYS):
+        need(build, key, str, "binding.build.")
+    need(binding, "runner_sha256", "hex", "binding.")
+    condition = need(binding, "load_condition", str, "binding.")
+    if not condition:
+        refuse("receipt-malformed", "binding.load_condition is empty")
+
+    fixture = need(binding, "fixture", dict, "binding.")
+    check_keys(fixture, HEADROOM_FIXTURE_KEYS, "binding.fixture.")
+    if need(fixture, "id", str, "binding.fixture.") != PINNED_FIXTURE_ID:
+        refuse("fixture-binding-invalid", "fixture id is not the pinned id")
+    if need(fixture, "sha256", "hex", "binding.fixture.") != \
+            PINNED_FIXTURE_SHA256:
+        refuse("fixture-digest-mismatch",
+               "fixture SHA-256 differs from the pinned digest")
+    if need(fixture, "bytes", int, "binding.fixture.") <= 0:
+        refuse("fixture-binding-invalid", "fixture bytes is not positive")
+    frames = need(fixture, "frames", int, "binding.fixture.")
+    if frames != HEADLESS_DEFAULT_FRAMES:
+        refuse("fixture-binding-invalid",
+               "fixture frames is not %d" % HEADLESS_DEFAULT_FRAMES)
+    if need(fixture, "budget_cycles", int, "binding.fixture.") != \
+            frames * FRAME_CYCLES:
+        refuse("fixture-binding-invalid",
+               "fixture budget_cycles is not frames * %d" % FRAME_CYCLES)
+
+    profile = need(binding, "profile", dict, "binding.")
+    check_keys(profile, HEADROOM_PROFILE_KEYS | {"contract_version"},
+               "binding.profile.")
+    profile_path = need(profile, "profile", str, "binding.profile.")
+    if not profile_path:
+        refuse("receipt-malformed", "binding.profile.profile is empty")
+    if Path(profile_path).is_absolute():
+        refuse("receipt-malformed",
+               "binding.profile.profile is not repository-relative")
+    expected_binding, expected_fast = load_expected_bindings(profile_path)
+    if profile != expected_binding:
+        refuse("profile-binding-mismatch",
+               "binding.profile differs from the tracked profile")
+    fast_path = need(binding, "fast_path", dict, "binding.")
+    check_keys(fast_path, HEADROOM_FAST_PATH_KEYS, "binding.fast_path.")
+    if fast_path != expected_fast:
+        refuse("profile-binding-mismatch",
+               "binding.fast_path differs from the tracked profile")
+
+    schedule = need(binding, "schedule", dict, "binding.")
+    check_keys(schedule, HEADROOM_SCHEDULE_KEYS, "binding.schedule.")
+    if need(schedule, "label", str, "binding.schedule.") != \
+            HEADROOM_SCHEDULE_LABEL:
+        refuse("schedule-mismatch", "binding.schedule.label is not canonical")
+    events = need(schedule, "events", list, "binding.schedule.")
+    if events != list(HEADROOM_EVENTS):
+        refuse("schedule-mismatch",
+               "binding.schedule.events is not the canonical list")
+    if need(schedule, "digest", "hex", "binding.schedule.") != \
+            headroom_events_sha256():
+        refuse("schedule-mismatch",
+               "binding.schedule.digest does not match the canonical events")
+
+    script = need(binding, "input_script", dict, "binding.")
+    check_keys(script, HEADROOM_INPUT_SCRIPT_KEYS, "binding.input_script.")
+    if need(script, "sha256", "hex", "binding.input_script.") != \
+            headroom_events_sha256():
+        refuse("input-script-mismatch",
+               "binding.input_script.sha256 does not match the canonical "
+               "script")
+    if need(script, "lines", int, "binding.input_script.") != \
+            len(HEADROOM_EVENTS):
+        refuse("input-script-mismatch",
+               "binding.input_script.lines does not match the canonical "
+               "script")
+
+    runs = need(receipt, "runs", list, "")
+    if not HEADLESS_MIN_RUNS <= len(runs) <= HEADLESS_MAX_RUNS:
+        refuse("run-count-invalid",
+               "runs is outside %d..%d" %
+               (HEADLESS_MIN_RUNS, HEADLESS_MAX_RUNS))
+    guest_work = []
+    for index, run in enumerate(runs):
+        where = "runs[%d]." % index
+        check_keys(run, HEADROOM_RUN_KEYS, where)
+        elapsed = need(run, "elapsed_ns", int, where)
+        if elapsed <= 0:
+            refuse("run-malformed", "%selapsed_ns is not positive" % where)
+        cycles = need(run, "cycles", int, where)
+        instructions = need(run, "instructions", int, where)
+        frame_epoch = need(run, "frame_epoch", int, where)
+        if cycles < 0 or instructions < 0 or frame_epoch < 0:
+            refuse("run-malformed", "%sguest-work counters are negative" % where)
+        budget_cycles = need(run, "budget_cycles", int, where)
+        if budget_cycles != frames * FRAME_CYCLES:
+            refuse("frame-budget-mismatch",
+                   "%sbudget_cycles is not frames * %d" %
+                   (where, FRAME_CYCLES))
+        if frame_epoch != frames - 1:
+            refuse("frame-epoch-mismatch",
+                   "%sframe_epoch is not consistent with the frame budget" %
+                   where)
+        semantic = need(run, "semantic_state", str, where)
+        if not semantic:
+            refuse("run-malformed", "%ssemantic_state is empty" % where)
+        termination = need(run, "termination", str, where)
+        if termination != "timeout":
+            refuse("run-malformed", "%stermination is not timeout" % where)
+        guest_fps = need(run, "guest_fps", "number", where)
+        ratio = need(run, "realtime_ratio", "number", where)
+        reported_provider = need(run, "reported_bios_provider", str, where)
+        reported_contract = need(run, "reported_contract_version", int, where)
+        check_reported_headless_binding(
+            {"reported_bios_provider": reported_provider,
+             "reported_contract_version": reported_contract},
+            expected_binding, where)
+        expected_fps = cycles / FRAME_CYCLES / (elapsed / 1e9)
+        expected_ratio = cycles / REALTIME_CYCLES_PER_SECOND / (elapsed / 1e9)
+        if guest_fps != expected_fps or ratio != expected_ratio:
+            refuse("sample-mismatch",
+                   "%sguest_fps or realtime_ratio does not match cycles and "
+                   "elapsed_ns" % where)
+        guest_work.append(
+            (cycles, instructions, frame_epoch, semantic, termination))
+    if len(set(guest_work)) != 1:
+        refuse("run-disagreement",
+               "runs do not agree on the guest-work counters")
+
+    stats = need(receipt, "stats", dict, "")
+    check_keys(stats, HEADROOM_STATS_KEYS, "stats.")
+    expected_stats = {
+        "guest_fps": headroom_stats([run["guest_fps"] for run in runs]),
+        "realtime_ratio": headroom_stats(
+            [run["realtime_ratio"] for run in runs]),
+    }
+    for name in sorted(HEADROOM_STATS_KEYS):
+        check_stat_object(stats[name], "stats.%s." % name)
+        if stats[name] != expected_stats[name]:
+            refuse("stat-mismatch",
+                   "stats.%s does not match the samples" % name)
+
+    headroom = need(receipt, "headroom", dict, "")
+    check_keys(headroom, HEADROOM_HEADROOM_KEYS, "headroom.")
+    median = need(headroom, "median_realtime_ratio", "number", "headroom.")
+    finish = need(headroom, "finish_line_ratio", "number", "headroom.")
+    meets = need(headroom, "meets_finish_line", bool, "headroom.")
+    if median != expected_stats["realtime_ratio"]["median"]:
+        refuse("headroom-mismatch",
+               "headroom.median_realtime_ratio is not the median sample ratio")
+    if finish != HEADROOM_FINISH_LINE_RATIO:
+        refuse("headroom-mismatch",
+               "headroom.finish_line_ratio is not %s" %
+               HEADROOM_FINISH_LINE_RATIO)
+    if meets != (median >= HEADROOM_FINISH_LINE_RATIO):
+        refuse("headroom-mismatch",
+               "headroom.meets_finish_line is inconsistent with the median "
+               "ratio")
+
+    ceiling = need(receipt, "ceiling", dict, "")
+    check_keys(ceiling, HEADROOM_CEILING_KEYS, "ceiling.")
+    if ceiling != HEADROOM_CEILING:
+        refuse("receipt-ceiling-violated",
+               "ceiling differs from the pinned ceiling")
+
+    not_measured = need(receipt, "not_measured", list, "")
+    if not_measured != [dict(item) for item in HEADROOM_NOT_MEASURED]:
+        refuse("receipt-not-measured-mismatch",
+               "not_measured does not match the recorded limits")
+    for index, item in enumerate(not_measured):
+        check_keys(item, HEADROOM_NOT_MEASURED_KEYS,
+                   "not_measured[%d]." % index)
+
+    if need(receipt, "error", "str-or-null", "") is not None:
+        refuse("receipt-malformed", "error is not null")
+    return receipt
+
+
+# --- Self-check -------------------------------------------------------------
+
+
+def run_expected_output(runner: Path, fixture: Path, work: Path,
+                        fixture_sha256: str,
+                        timeout: float) -> Dict[str, Any]:
+    """Run the 20-frame expected-output check and return the validated sample."""
+    spec = parse_fixture_spec(
+        "id=%s,path=%s,frames=%d,audio-cycles=%d" %
+        (PINNED_FIXTURE_ID, fixture, EXPECTED_FRAMES, EXPECTED_AUDIO_CYCLES))
+    video_path = work / "expected-output.raw"
+    pcm_path = work / "expected-output.pcm"
+    for path in (video_path, pcm_path):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            refuse("scratch-unsafe", "%s: %s" % (path.name,
+                                                 exc.__class__.__name__))
+    argv = [str(runner), "--rom", str(fixture),
+            "--cycles", str(spec["budget_cycles"]),
+            "--video-output", str(video_path),
+            "--audio-output", str(pcm_path),
+            "--audio-cycles", str(spec["audio_cycles"])]
+    global _ACTIVE_PROCESS
+    completed: Optional[subprocess.Popen] = None
+    try:
+        _ACTIVE_PROCESS = subprocess.Popen(
+            argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        completed = _ACTIVE_PROCESS
+        stdout, _stderr = _ACTIVE_PROCESS.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if _ACTIVE_PROCESS is not None:
+            _ACTIVE_PROCESS.kill()
+        refuse("expected-output-timeout",
+               "the runner exceeded %.0fs" % timeout)
+    except OSError as exc:
+        refuse("expected-output-launch-failed", exc.__class__.__name__)
+    finally:
+        _ACTIVE_PROCESS = None
+    if completed is None:
+        refuse("expected-output-launch-failed", "runner did not start")
+    if completed.returncode not in (0, 1):
+        refuse("expected-output-exit", "runner exit %d" % completed.returncode)
+    try:
+        document = strict_json_bytes(stdout, RESULT_LIMIT, "expected output")
+    except KitError:
+        raise
+    if not isinstance(document, dict):
+        refuse("expected-output-malformed", "output is not one JSON object")
+    if document.get("status") != "TIMEOUT":
+        refuse("expected-output-status", "status is %r" %
+               (document.get("status"),))
+    if document.get("reason") != "cycle-budget":
+        refuse("expected-output-reason", "reason is %r" %
+               (document.get("reason"),))
+    return extract_sample(document, "expected-output", fixture_sha256)
+
+
+def self_check_command(args: argparse.Namespace) -> int:
+    work = Path(args.work)
+    ensure_work_dir(work)
+    state: Dict[str, Any] = {
+        "schema": "gamebloke.deck-kit/1",
+        "mode": "self-check",
+        "result": "incomplete",
+        "step": "start",
+        "time_bound_s": args.time_bound,
+    }
+    partial_path = work / "self-check.json"
+    total = 6
+    deadline = time.monotonic() + max(1, args.time_bound)
+
+    def write_partial(step: str) -> None:
+        state["step"] = step
+        try:
+            atomic_write_json(partial_path, state)
+        except KitError:
+            refuse("work-unwritable", "the work directory is not writable")
+
+    def handler(signum: int, _frame: Any) -> None:
+        state["result"] = "incomplete"
+        state["reason"] = "interrupted"
+        try:
+            atomic_write_json(partial_path, state)
+        except KitError:
+            pass
+        if _ACTIVE_PROCESS is not None:
+            try:
+                _ACTIVE_PROCESS.kill()
+            except OSError:
+                pass
+        emit_summary("self-check", state)
+        raise SystemExit(128 + signum)
+
+    previous = {}
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        try:
+            previous[signum] = signal.signal(signum, handler)
+        except (ValueError, OSError):
+            pass
+    try:
+        write_partial("validate-runner")
+        progress(1, total, "validate runner")
+        runner = Path(args.runner)
+        lstat_regular(runner, "runner")
+        check_private(runner, "runner")
+        state["runner_sha256"] = sha256_file(runner)
+        write_partial("validate-runner")
+
+        progress(2, total, "validate fixture")
+        fixture = Path(args.fixture)
+        lstat_regular(fixture, "fixture")
+        check_private(fixture, "fixture")
+        fixture_sha256 = sha256_file(fixture)
+        if fixture_sha256 != PINNED_FIXTURE_SHA256:
+            refuse("fixture-digest-mismatch",
+                   "fixture SHA-256 differs from the pinned digest")
+        state["fixture_sha256"] = fixture_sha256
+        write_partial("validate-fixture")
+
+        progress(3, total, "load profile")
+        profile = resolve_cli_path(args.profile)
+        lstat_regular(profile, "profile")
+        check_private(profile, "profile")
+        binding, _fast_path = load_expected_bindings(str(profile))
+        state["profile_sha256"] = sha256_file(profile)
+        state["profile_id"] = binding["id"]
+        state["profile_version"] = binding["profile_version"]
+        state["bios_provider"] = binding["bios_provider"]
+        write_partial("load-profile")
+
+        progress(4, total, "read build")
+        build = load_build_binding(Path(args.build_dir))
+        state["build_type"] = build["type"]
+        state["compiler_id"] = build["compiler_id"]
+        state["compiler_version"] = build["compiler_version"]
+        write_partial("read-build")
+
+        progress(5, total, "run expected-output check")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            refuse("time-bound-exceeded",
+                   "the self-check reached its %ds bound before the runner" %
+                   args.time_bound)
+        sample = run_expected_output(runner, fixture, work, fixture_sha256,
+                                     remaining)
+        matched = (sample["video_sha256"] == EXPECTED_VIDEO_SHA256 and
+                   sample["pcm_sha256"] == EXPECTED_PCM_SHA256)
+        if not matched:
+            refuse("expected-output-mismatch",
+                   "the 20-frame video or PCM hash differs from the pinned "
+                   "Phase 70 output")
+        state["expected_output_matched"] = True
+        write_partial("run-expected-output-check")
+
+        progress(6, total, "write result")
+        state["result"] = "pass"
+        state["step"] = "write-result"
+        atomic_write_json(partial_path, state)
+        emit_summary("self-check", state)
+        return 0
+    except KitError as exc:
+        state["result"] = "refused"
+        state["reason"] = exc.code
+        try:
+            atomic_write_json(partial_path, state)
+        except KitError:
+            pass
+        print_refusal(exc)
+        emit_summary("self-check", state)
+        return 2
+    finally:
+        for signum, prior in previous.items():
+            try:
+                signal.signal(signum, prior)
+            except (ValueError, OSError):
+                pass
+
+
+# --- Headless headroom ------------------------------------------------------
+
+
+def headless_command(args: argparse.Namespace) -> int:
+    global _ACTIVE_PROCESS
+    work = resolve_cli_path(args.work)
+    output = resolve_cli_path(args.output)
+    ensure_work_dir(work)
+    check_private(output, "output")
+    state: Dict[str, Any] = {
+        "schema": "gamebloke.phase72-headless/1",
+        "mode": "headless",
+        "result": "incomplete",
+        "step": "start",
+        "time_bound_s": args.time_bound,
+    }
+    partial_path = work / "headless.json"
+    total = 8
+
+    def write_partial(step: str) -> None:
+        state["step"] = step
+        try:
+            atomic_write_json(partial_path, state)
+        except KitError:
+            refuse("work-unwritable", "the work directory is not writable")
+
+    def handler(signum: int, _frame: Any) -> None:
+        state["result"] = "incomplete"
+        state["reason"] = "interrupted"
+        try:
+            atomic_write_json(partial_path, state)
+        except KitError:
+            pass
+        if _ACTIVE_PROCESS is not None:
+            try:
+                _ACTIVE_PROCESS.kill()
+            except OSError:
+                pass
+        emit_summary("headless", state)
+        raise SystemExit(128 + signum)
+
+    previous = {}
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        try:
+            previous[signum] = signal.signal(signum, handler)
+        except (ValueError, OSError):
+            pass
+    try:
+        if args.runs < HEADLESS_MIN_RUNS or args.runs > HEADLESS_MAX_RUNS:
+            refuse("runs-invalid", "runs is outside %d..%d" %
+                   (HEADLESS_MIN_RUNS, HEADLESS_MAX_RUNS))
+        if args.frames < 1:
+            refuse("frames-invalid", "frames must be positive")
+        if args.frames != HEADLESS_DEFAULT_FRAMES:
+            refuse("frames-invalid",
+                   "frames must be %d for the pinned receipt" %
+                   HEADLESS_DEFAULT_FRAMES)
+        if args.time_bound < 1:
+            refuse("time-bound-invalid", "the time bound must be positive")
+
+        progress(1, total, "validate runner")
+        runner = resolve_cli_path(args.runner)
+        lstat_regular(runner, "runner")
+        check_private(runner, "runner")
+        runner_sha256 = sha256_file(runner)
+        state["runner_sha256"] = runner_sha256
+        write_partial("validate-runner")
+
+        progress(2, total, "validate fixture")
+        fixture = resolve_cli_path(args.fixture)
+        lstat_regular(fixture, "fixture")
+        check_private(fixture, "fixture")
+        fixture_sha256 = sha256_file(fixture)
+        if fixture_sha256 != PINNED_FIXTURE_SHA256:
+            refuse("fixture-digest-mismatch",
+                   "fixture SHA-256 differs from the pinned digest")
+        fixture_bytes = fixture.stat().st_size
+        state["fixture_id"] = PINNED_FIXTURE_ID
+        state["fixture_sha256"] = fixture_sha256
+        write_partial("validate-fixture")
+
+        progress(3, total, "load profile")
+        profile = resolve_cli_path(args.profile)
+        lstat_regular(profile, "profile")
+        check_private(profile, "profile")
+        binding, fast_path = load_expected_bindings(str(profile))
+        try:
+            relative_profile = profile.resolve().relative_to(ROOT.resolve())
+        except ValueError:
+            refuse("profile-not-tracked",
+                   "the profile is outside the tracked repository")
+        binding["profile"] = relative_profile.as_posix()
+        state["profile"] = binding["profile"]
+        state["profile_version"] = binding["profile_version"]
+        write_partial("load-profile")
+
+        progress(4, total, "read build")
+        build_dir = resolve_cli_path(args.build_dir)
+        lstat_directory(build_dir, "build")
+        build = load_build_binding(build_dir)
+        state["build_type"] = build["type"]
+        state["compiler_id"] = build["compiler_id"]
+        state["compiler_version"] = build["compiler_version"]
+        write_partial("read-build")
+
+        progress(5, total, "write input script")
+        script_path = work / "input-script.txt"
+        script_bytes = headroom_events_text().encode("utf-8")
+        atomic_write_bytes(script_path, script_bytes)
+        script_sha = hashlib.sha256(script_bytes).hexdigest()
+        if script_sha != headroom_events_sha256():
+            refuse("input-script-mismatch",
+                   "the generated input script digest drifted")
+        state["schedule"] = HEADROOM_SCHEDULE_LABEL
+        state["input_script_sha256"] = script_sha
+        write_partial("write-input-script")
+
+        progress(6, total, "run headless replay")
+        runs = []
+        for index in range(args.runs):
+            runs.append(run_headless_replay(
+                runner, fixture, args.frames, script_path,
+                "run-%d" % (index + 1), fixture_sha256, args.time_bound,
+                profile, binding))
+        stats, headroom = headroom_statistics(runs)
+        state["runs"] = len(runs)
+        state["guest_fps_min"] = "%.3f" % stats["guest_fps"]["min"]
+        state["guest_fps_median"] = "%.3f" % stats["guest_fps"]["median"]
+        state["guest_fps_max"] = "%.3f" % stats["guest_fps"]["max"]
+        state["realtime_ratio_min"] = "%.3f" % \
+            stats["realtime_ratio"]["min"]
+        state["realtime_ratio_median"] = "%.3f" % \
+            stats["realtime_ratio"]["median"]
+        state["realtime_ratio_max"] = "%.3f" % \
+            stats["realtime_ratio"]["max"]
+        state["meets_finish_line"] = headroom["meets_finish_line"]
+        write_partial("run-headless-replay")
+
+        host = headroom_host()
+        state["host_system"] = host["system"]
+        state["host_machine"] = host["machine"]
+        state["host_cpu_model"] = host["cpu_model"]
+
+        fixture_binding = {
+            "id": PINNED_FIXTURE_ID,
+            "sha256": fixture_sha256,
+            "bytes": fixture_bytes,
+            "frames": args.frames,
+            "budget_cycles": args.frames * FRAME_CYCLES,
+        }
+        receipt = build_headroom_receipt(
+            runner_sha256, host, build, fixture_binding, binding, fast_path,
+            script_sha, runs, stats, headroom)
+
+        progress(7, total, "validate receipt")
+        validate_headroom_receipt(receipt)
+        write_partial("validate-receipt")
+
+        progress(8, total, "write receipt")
+        if not output.parent.is_dir():
+            refuse("output-unwritable", "the output directory is missing")
+        try:
+            atomic_write_json(output, receipt)
+        except OSError as exc:
+            refuse("output-unwritable", exc.__class__.__name__)
+        state["result"] = "pass"
+        state["step"] = "write-receipt"
+        atomic_write_json(partial_path, state)
+        emit_summary("headless", state)
+        return 0
+    except KitError as exc:
+        state["result"] = "refused"
+        state["reason"] = exc.code
+        try:
+            atomic_write_json(partial_path, state)
+        except KitError:
+            pass
+        print_refusal(exc)
+        emit_summary("headless", state)
+        return 2
+    finally:
+        for signum, prior in previous.items():
+            try:
+                signal.signal(signum, prior)
+            except (ValueError, OSError):
+                pass
+
+
+def validate_headroom_command(args: argparse.Namespace) -> int:
+    receipt_path = resolve_cli_path(args.receipt)
+    check_private(receipt_path, "receipt")
+    lstat_regular(receipt_path, "receipt")
+    if receipt_path.stat().st_size > HEADROOM_RECEIPT_LIMIT:
+        refuse("receipt-too-large",
+               "the receipt exceeds %d bytes" % HEADROOM_RECEIPT_LIMIT)
+    with open(receipt_path, "rb") as handle:
+        raw = handle.read()
+    receipt = strict_json_bytes(raw, HEADROOM_RECEIPT_LIMIT, "receipt")
+    validate_headroom_receipt(receipt)
+    ratio = receipt["stats"]["realtime_ratio"]["median"]
+    meets = receipt["headroom"]["meets_finish_line"]
+    print("headroom: valid runs=%d realtime_ratio_median=%.3f "
+          "meets_finish_line=%s" %
+          (len(receipt["runs"]), ratio, "true" if meets else "false"))
+    return 0
+
+
+# --- Build core -------------------------------------------------------------
+
+
+def resolve_platform_image(docker: str, image: str) -> str:
+    """Return the pinned index's linux/amd64 child manifest reference."""
+    try:
+        completed = subprocess.run(
+            [docker, "buildx", "imagetools", "inspect", image,
+             "--format", "{{json .}}"],
+            capture_output=True, text=True, timeout=120.0, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        refuse("image-unavailable", "%s" % exc.__class__.__name__)
+    if completed.returncode != 0:
+        tail = (completed.stderr or completed.stdout or "").strip().splitlines()
+        refuse("image-unavailable",
+               "cannot inspect the pinned image: %s" %
+               (tail[-1] if tail else "unknown"))
+    try:
+        document = json.loads(completed.stdout)
+        manifests = document["manifest"]["manifests"]
+    except (ValueError, KeyError, TypeError):
+        refuse("image-unavailable", "the pinned image index is not readable")
+    for entry in manifests:
+        platform = entry.get("platform") or {}
+        if platform.get("os") == "linux" and \
+                platform.get("architecture") == "amd64":
+            digest = entry.get("digest")
+            if not is_hex64((digest or "").replace("sha256:", "")):
+                refuse("image-unavailable",
+                       "the amd64 child digest is not a SHA-256")
+            name = image.split("@", 1)[0]
+            return "%s@%s" % (name, digest)
+    refuse("image-unavailable", "the pinned image has no linux/amd64 manifest")
+
+
+def build_core_command(args: argparse.Namespace) -> int:
+    # linux-lane.sh requires an absolute output directory, and the plan's
+    # command passes a repository-relative one. The private-path guard runs on
+    # the argument as given: on macOS /tmp resolves to /private/tmp, which is
+    # not the owner's private tree.
+    out_arg = Path(args.out)
+    check_private(out_arg, "out")
+    out = out_arg.resolve()
+    if out.exists():
+        refuse("output-not-empty", "the output directory must not exist")
+    try:
+        out.mkdir(parents=True)
+    except OSError as exc:
+        refuse("output-unwritable", exc.__class__.__name__)
+    docker = shutil.which("docker")
+    if docker is None:
+        refuse("docker-missing", "docker is not on PATH")
+    image = "ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c"
+    platform_image = resolve_platform_image(docker, image)
+    try:
+        inspect = subprocess.run(
+            [docker, "image", "inspect", platform_image],
+            capture_output=True, text=True, timeout=120.0, check=False)
+        if inspect.returncode != 0:
+            pull = subprocess.run(
+                [docker, "pull", "--platform", "linux/amd64", platform_image],
+                capture_output=True, text=True, timeout=1800.0, check=False)
+            if pull.returncode != 0:
+                refuse("image-unavailable", "the amd64 image cannot be pulled")
+        probe = subprocess.run(
+            [docker, "run", "--rm", "--platform", "linux/amd64",
+             platform_image, "uname", "-m"],
+            capture_output=True, text=True, timeout=600.0, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        refuse("image-unavailable", "%s" % exc.__class__.__name__)
+    if probe.returncode != 0 or probe.stdout.strip() != "x86_64":
+        refuse("qemu-unavailable",
+               "linux/amd64 emulation did not report x86_64")
+    lane = ROOT / "scripts" / "linux-lane.sh"
+    lstat_regular(lane, "linux-lane")
+    # The lane refuses an output directory inside the repository, so build in
+    # a task-owned temporary directory and copy the module into the caller's
+    # requested output afterwards.
+    staging = Path(tempfile.mkdtemp(prefix="gamebloke-phase72-core-"))
+    try:
+        try:
+            completed = subprocess.run(
+                ["sh", str(lane), "retain-module", str(staging), "gcc"],
+                capture_output=True, text=True, timeout=3600.0, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            refuse("build-core-failed", "%s" % exc.__class__.__name__)
+        if completed.returncode != 0:
+            tail = (completed.stderr or completed.stdout or "").strip() \
+                .splitlines()
+            for line in tail[-10:]:
+                print(line, file=sys.stderr, flush=True)
+            refuse("build-core-failed", tail[-1] if tail else "lane failed")
+        staged_module = staging / "gamebloke_libretro.so"
+        lstat_regular(staged_module, "module")
+        try:
+            shutil.copyfile(staged_module, out / "gamebloke_libretro.so")
+        except OSError as exc:
+            refuse("output-unwritable", exc.__class__.__name__)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    module = out / "gamebloke_libretro.so"
+    lstat_regular(module, "module")
+    try:
+        file_run = subprocess.run(
+            ["file", str(module)], capture_output=True, text=True,
+            timeout=30.0, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        refuse("file-unavailable", "%s" % exc.__class__.__name__)
+    line = file_run.stdout.strip()
+    if "ELF 64-bit LSB shared object, x86-64" not in line:
+        refuse("core-arch-mismatch",
+               "the module is not ELF 64-bit LSB shared object, x86-64")
+    atomic_write_bytes(out / "core-arch.txt", (line + "\n").encode("utf-8"))
+    print(line)
+    return 0
+
+
+# --- Package ----------------------------------------------------------------
+
+
+def package_sources(core: Path, fixture: Path) -> List[Tuple[Path, str]]:
+    return [
+        (KIT_PATH, "deck-qualification.py"),
+        (core, "gamebloke_libretro.so"),
+        (fixture, "rkanoid-fast-smoke.gba"),
+        (ROOT / "tests" / "fixtures" / "rkanoid-homebrew-NOTICE.md",
+         "rkanoid-fast-smoke-NOTICE.md"),
+        (ROOT / "tests" / "fixtures" / "rkanoid-MIT-LICENSE.txt",
+         "rkanoid-fast-smoke-LICENSE.txt"),
+    ]
+
+
+def package_command(args: argparse.Namespace) -> int:
+    core = Path(args.core)
+    fixture = Path(args.fixture)
+    out = Path(args.out)
+    lstat_regular(core, "core")
+    lstat_regular(fixture, "fixture")
+    check_private(core, "core")
+    check_private(fixture, "fixture")
+    fixture_sha256 = sha256_file(fixture)
+    if fixture_sha256 != PINNED_FIXTURE_SHA256:
+        refuse("fixture-digest-mismatch",
+               "fixture SHA-256 differs from the pinned digest")
+    check_private(out, "out")
+    if out.exists():
+        lstat_directory(out, "out")
+        try:
+            if any(out.iterdir()):
+                refuse("output-not-empty",
+                       "the output directory must be empty")
+        except OSError as exc:
+            refuse("output-unwritable", exc.__class__.__name__)
+    else:
+        try:
+            out.mkdir(parents=True)
+        except OSError as exc:
+            refuse("output-unwritable", exc.__class__.__name__)
+    sources = package_sources(core, fixture)
+    for source, _name in sources:
+        lstat_regular(source, "package-source")
+        check_private(source, "package-source")
+    entries: List[str] = []
+    for source, name in sources:
+        destination = out / name
+        try:
+            shutil.copyfile(source, destination)
+        except OSError as exc:
+            refuse("output-unwritable", "%s: %s" %
+                   (name, exc.__class__.__name__))
+        entries.append("%s  %s" % (sha256_file(destination), name))
+    atomic_write_bytes(out / "SHA256SUMS",
+                       ("\n".join(entries) + "\n").encode("utf-8"))
+    print("deck-qualification: packaged %d files in %s" %
+          (len(entries), out.name))
+    return 0
+
+
+# --- Telemetry parsing ------------------------------------------------------
+
+
+def parse_integer(value: str, label: str, low: int = 0,
+                  high: int = MAX_INTEGER) -> int:
+    if re.fullmatch(r"[0-9]+", value) is None:
+        refuse("telemetry-malformed", "%s is not a decimal integer" % label)
+    number = int(value, 10)
+    if not low <= number <= high:
+        refuse("telemetry-malformed", "%s is outside %d..%d" %
+               (label, low, high))
+    return number
+
+
+def parse_telemetry_line(line: str) -> Dict[str, Any]:
+    if not line.startswith(TELEMETRY_PREFIX):
+        refuse("telemetry-malformed", "line does not start with %s" %
+               TELEMETRY_PREFIX)
+    tokens = line[len(TELEMETRY_PREFIX):].split()
+    if not tokens:
+        refuse("telemetry-malformed", "telemetry line has no fields")
+    keys: List[str] = []
+    values: Dict[str, str] = {}
+    for token in tokens:
+        if "=" not in token:
+            refuse("telemetry-malformed", "field %r has no '='" % token)
+        key, value = token.split("=", 1)
+        if key not in TELEMETRY_ORDER:
+            refuse("telemetry-malformed", "unknown field %r" % key)
+        if key in values:
+            refuse("telemetry-malformed", "field %r is duplicated" % key)
+        keys.append(key)
+        values[key] = value
+    if "kind" not in values:
+        refuse("telemetry-malformed", "kind is missing")
+    kind = values["kind"]
+    expected = SESSION_KEYS if kind == "session" else WINDOW_KEYS
+    if tuple(keys) != expected:
+        refuse("telemetry-malformed",
+               "fields are not the documented %s order" % kind)
+    if values["schema"] != "1":
+        refuse("telemetry-malformed", "schema is not 1")
+    frames_key = "session_frames" if kind == "session" else "window_frames"
+    wall_key = "session_wall_ns" if kind == "session" else "window_wall_ns"
+    frames = parse_integer(values[frames_key], frames_key, 1, MAX_INTEGER)
+    wall_ns = parse_integer(values[wall_key], wall_key, 1, MAX_INTEGER)
+    run_mean_ns = parse_integer(values["run_mean_ns"], "run_mean_ns", 1,
+                                MAX_INTEGER)
+    fps_milli = parse_integer(values["fps_milli"], "fps_milli", 0,
+                              MAX_INTEGER)
+    offered = parse_integer(values["audio_offered"], "audio_offered")
+    accepted = parse_integer(values["audio_accepted"], "audio_accepted")
+    shortfall = parse_integer(values["audio_shortfall"], "audio_shortfall")
+    dropped = parse_integer(values["audio_dropped"], "audio_dropped")
+    if shortfall != max(0, offered - accepted):
+        refuse("telemetry-malformed",
+               "audio_shortfall is not offered minus accepted")
+    if values["audio_sink"] not in ("batch", "single", "none"):
+        refuse("telemetry-malformed", "audio_sink is not batch, single, or none")
+    status = values["audio_status"]
+    if status not in AUDIO_STATUSES:
+        refuse("telemetry-malformed",
+               "audio_status is not available, inactive, or unavailable")
+    underrun_value = values["audio_underrun_likely"]
+    occupancy_value = values["audio_occupancy_min"]
+    if underrun_value == "null":
+        underrun = None
+    else:
+        underrun = parse_integer(underrun_value, "audio_underrun_likely")
+    if occupancy_value == "null":
+        occupancy = None
+    else:
+        occupancy = parse_integer(occupancy_value, "audio_occupancy_min", 0, 100)
+    if status == "available":
+        if underrun is None or occupancy is None:
+            refuse("audio-status-inconsistent",
+                   "available audio must carry numeric underrun and occupancy")
+    else:
+        if underrun is not None or occupancy is not None:
+            refuse("audio-status-inconsistent",
+                   "%s audio must carry null underrun and occupancy" % status)
+    return {
+        "kind": kind,
+        "frames": frames,
+        "wall_ns": wall_ns,
+        "run_mean_ns": run_mean_ns,
+        "fps_milli": fps_milli,
+        "audio_status": status,
+        "audio_underrun_likely": underrun,
+        "audio_occupancy_min": occupancy,
+    }
+
+
+def derive_rates(frames: int, wall_ns: int) -> Tuple[int, str, str]:
+    fps_milli = frames * 1000000 // max(1, wall_ns // 1000000)
+    guest_fps = frames * 1_000_000_000.0 / wall_ns
+    realtime_ratio = (
+        (frames * FRAME_CYCLES / float(REALTIME_CYCLES_PER_SECOND)) /
+        (wall_ns / 1_000_000_000.0))
+    return fps_milli, "%.3f" % guest_fps, "%.3f" % realtime_ratio
+
+
+def finish_line_decision(status: str, underrun: Optional[int],
+                         guest_fps_text: str) -> str:
+    if status != "available":
+        return "unmeasured"
+    if underrun is None:
+        return "unmeasured"
+    if underrun > 0:
+        return "no"
+    if float(guest_fps_text) >= FINISH_LINE_FPS:
+        return "yes"
+    return "no"
+
+
+LIBRETRO_LOG_PREFIX = "[libretro INFO] "
+
+
+def strip_retroarch_prefix(line: str) -> str:
+    """Drop the frontend's log prefix so the core's line is recognisable."""
+    if line.startswith(LIBRETRO_LOG_PREFIX):
+        return line[len(LIBRETRO_LOG_PREFIX):]
+    return line
+
+
+def find_telemetry_lines(text: str) -> List[str]:
+    lines = []
+    for line in text.splitlines():
+        stripped = strip_retroarch_prefix(line)
+        if stripped.startswith(TELEMETRY_PREFIX):
+            lines.append(stripped)
+    return lines
+
+
+def telemetry_stream(startup_log: Optional[Path],
+                     file_log: Optional[Path]) -> Tuple[str, str]:
+    """Pick the stream that carries telemetry, never merging both.
+
+    The configured file log is preferred; the captured stdout is the fallback
+    (RetroArch may log to stdout and leave the file empty). Reading only one
+    stream means a line written to both is never counted twice.
+    """
+    for path in (file_log, startup_log):
+        if path is None:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if find_telemetry_lines(text):
+            return text, str(path)
+    return "", ""
+
+
+def single_session_line(text: str) -> Dict[str, Any]:
+    sessions = []
+    for line in find_telemetry_lines(text):
+        parsed = parse_telemetry_line(line)
+        if parsed["kind"] == "session":
+            sessions.append(parsed)
+    if not sessions:
+        refuse("session-line-missing", "no kind=session telemetry line")
+    if len(sessions) > 1:
+        refuse("session-line-multiple", "more than one kind=session line")
+    return sessions[0]
+
+
+def read_log_text(path: Path) -> str:
+    lstat_regular(path, "log")
+    if path.stat().st_size > LOG_LIMIT:
+        refuse("log-too-large", "log exceeds %d bytes" % LOG_LIMIT)
+    with open(path, "r", encoding="utf-8", errors="replace") as handle:
+        return handle.read()
+
+
+class _RetroSystemInfo(ctypes.Structure):
+    _fields_ = [
+        ("library_name", ctypes.c_char_p),
+        ("library_version", ctypes.c_char_p),
+        ("valid_extensions", ctypes.c_char_p),
+        ("need_fullpath", ctypes.c_bool),
+        ("block_extract", ctypes.c_bool),
+    ]
+
+
+def core_library_version(core: Path) -> str:
+    """Read library_version from the exact module the digest covers.
+
+    The frontend does not log a '[Core] Version:' line on every build, so the
+    version is taken from the module itself: load it and ask libretro. The
+    digest check has already bound these exact bytes before this runs.
+    """
+    try:
+        library = ctypes.CDLL(str(core))
+        info = _RetroSystemInfo()
+        entry = library.retro_get_system_info
+        entry.argtypes = [ctypes.POINTER(_RetroSystemInfo)]
+        entry.restype = None
+        entry(ctypes.byref(info))
+    except (OSError, AttributeError):
+        refuse("core-version-unreadable",
+               "the core module does not expose retro_get_system_info")
+    raw = info.library_version
+    if not raw:
+        refuse("core-version-unreadable",
+               "the core reports no library version")
+    value = raw.decode("utf-8", "replace").strip()
+    if not value.startswith(EXPECTED_CORE_VERSION):
+        refuse("core-version-mismatch",
+               "core version does not start with %s" % EXPECTED_CORE_VERSION)
+    return value
+
+
+def log_core_version(text: str) -> str:
+    match = re.search(r'\[Core\] Version: "([^"]+)"', text)
+    if match is None:
+        refuse("core-version-missing", "the RetroArch log has no core version")
+    value = match.group(1).strip()
+    if not value.startswith(EXPECTED_CORE_VERSION):
+        refuse("core-version-mismatch",
+               "core version does not start with %s" % EXPECTED_CORE_VERSION)
+    return value
+
+
+def log_retroarch_version(text: str) -> str:
+    match = re.search(r"\[INFO\] Version: ([^\r\n]+)", text)
+    if match is None:
+        return "unknown"
+    return match.group(1).strip()
+
+
+def deck_model() -> str:
+    path = Path("/sys/devices/virtual/dmi/id/product_name")
+    try:
+        if path.is_file() and not path.is_symlink():
+            return path.read_text(encoding="utf-8", errors="replace").strip() \
+                or "unknown"
+    except OSError:
+        pass
+    return "unknown"
+
+
+def steamos_version() -> str:
+    path = Path("/etc/os-release")
+    try:
+        if not path.is_file() or path.is_symlink():
+            return "unknown"
+        for line in path.read_text(encoding="utf-8",
+                                   errors="replace").splitlines():
+            if line.startswith("VERSION_ID="):
+                value = line.split("=", 1)[1].strip().strip('"').strip("'")
+                return value or "unknown"
+    except OSError:
+        pass
+    return "unknown"
+
+
+def session_fields(session: Dict[str, Any], kit_sha: str, core_sha: str,
+                   core_version: str, fixture_sha: str, retroarch: str,
+                   model: str, steamos: str, time_bound: int,
+                   result: str = "pass") -> Dict[str, Any]:
+    fps_milli, guest_fps, realtime_ratio = derive_rates(
+        session["frames"], session["wall_ns"])
+    if fps_milli != session["fps_milli"]:
+        refuse("fps-mismatch",
+               "the session fps_milli disagrees with frames and wall_ns")
+    decision = finish_line_decision(
+        session["audio_status"], session["audio_underrun_likely"], guest_fps)
+    return {
+        "result": result,
+        "kit_sha256": kit_sha,
+        "core_sha256": core_sha,
+        "core_version": core_version,
+        "fixture_id": PINNED_FIXTURE_ID,
+        "fixture_sha256": fixture_sha,
+        "profile": EXPECTED_PROFILE,
+        "hle_services": ",".join(EXPECTED_HLE_SERVICES),
+        "schedule": EXPECTED_SCHEDULE,
+        "frames": session["frames"],
+        "wall_ns": session["wall_ns"],
+        "fps_milli": fps_milli,
+        "guest_fps": guest_fps,
+        "realtime_ratio": realtime_ratio,
+        "audio_status": session["audio_status"],
+        "audio_underrun_likely": (
+            "null" if session["audio_underrun_likely"] is None
+            else session["audio_underrun_likely"]),
+        "audio_occupancy_min": (
+            "null" if session["audio_occupancy_min"] is None
+            else session["audio_occupancy_min"]),
+        "finish_line": FINISH_LINE,
+        "finish_line_met": decision,
+        "retroarch_version": retroarch,
+        "deck_model": model,
+        "steamos_version": steamos,
+        "time_bound_s": time_bound,
+    }
+
+
+# --- Deck run ---------------------------------------------------------------
+
+
+def require_binding_constants() -> None:
+    constants = (
+        ("PINNED_FIXTURE_ID", PINNED_FIXTURE_ID),
+        ("PINNED_FIXTURE_SHA256", PINNED_FIXTURE_SHA256),
+        ("EXPECTED_PROFILE", EXPECTED_PROFILE),
+        ("EXPECTED_PROFILE_ID", EXPECTED_PROFILE_ID),
+        ("EXPECTED_BIOS_PROVIDER", EXPECTED_BIOS_PROVIDER),
+        ("EXPECTED_HLE_SERVICES", EXPECTED_HLE_SERVICES),
+        ("EXPECTED_SCHEDULE", EXPECTED_SCHEDULE),
+        ("EXPECTED_CORE_VERSION", EXPECTED_CORE_VERSION),
+    )
+    for name, value in constants:
+        if not value:
+            refuse("binding-constant-empty", "%s is empty" % name)
+
+
+def write_retroarch_config(work: Path, video_driver: Optional[str] = None,
+                           input_driver: Optional[str] = None,
+                           audio_driver: Optional[str] = None) -> Path:
+    directories = {
+        "savefile_directory": work / "saves",
+        "savestate_directory": work / "states",
+        "system_directory": work / "system",
+        "screenshot_directory": work / "screenshots",
+        "cache_directory": work / "cache",
+    }
+    # The frontend also writes into these; create them here so the isolation
+    # guarantee never depends on RetroArch creating a directory or falling
+    # back to a host default.
+    for directory in list(directories.values()) + [work / "config",
+                                                   work / "playlists"]:
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            refuse("work-unwritable", "%s: %s" %
+                   (directory.name, exc.__class__.__name__))
+    log_path = work / "retroarch.log"
+
+    def quoted(key: str, value: Any) -> str:
+        text = str(value)
+        if any(ord(char) < 0x20 or char in ('"', "\\") for char in text):
+            refuse("config-invalid",
+                   "%s contains an unsupported character" % key)
+        return '%s = "%s"' % (key, text)
+
+    for name, driver in (("video_driver", video_driver),
+                         ("input_driver", input_driver),
+                         ("audio_driver", audio_driver)):
+        if driver is not None and DRIVER_RE.match(driver) is None:
+            refuse("driver-invalid", "%s is not a plain driver name" % name)
+    lines = [
+        quoted("log_to_file", "true"),
+        quoted("log_path", log_path),
+        quoted("log_verbosity", "true"),
+        quoted("network_cmd_enable", "true"),
+        quoted("network_cmd_port", COMMAND_INTERFACE_PORT),
+        quoted("network_remote_enable", "true"),
+        quoted("network_remote_base_port", REMOTE_RETROPAD_PORT),
+        quoted("config_save_on_exit", "false"),
+        quoted("core_options_path", work / "core-options.cfg"),
+        quoted("rgui_config_directory", work / "config"),
+        quoted("playlist_directory", work / "playlists"),
+        quoted("content_history_path",
+               work / "playlists" / "content_history.lpl"),
+        quoted("content_favorites_path",
+               work / "playlists" / "content_favorites.lpl"),
+        quoted("content_image_history_path",
+               work / "playlists" / "content_image_history.lpl"),
+        quoted("content_music_history_path",
+               work / "playlists" / "content_music_history.lpl"),
+        quoted("content_video_history_path",
+               work / "playlists" / "content_video_history.lpl"),
+        quoted("audio_mute", "false"),
+        quoted("gamebloke_hle", EXPECTED_PROFILE),
+    ]
+    if video_driver is not None:
+        lines.append(quoted("video_driver", video_driver))
+    if input_driver is not None:
+        lines.append(quoted("input_driver", input_driver))
+    if audio_driver is not None:
+        lines.append(quoted("audio_driver", audio_driver))
+    for key in sorted(directories):
+        lines.append(quoted(key, directories[key]))
+    config = work / "retroarch.cfg"
+    atomic_write_bytes(config, ("\n".join(lines) + "\n").encode("utf-8"))
+    return config
+
+
+def startup_log_tail(path: Path, limit: int = 8) -> str:
+    """The last few non-empty startup lines, joined for a refusal detail."""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return "no startup output"
+    tail = [line.strip() for line in lines if line.strip()][-limit:]
+    return " | ".join(tail)[:800] if tail else "no startup output"
+
+
+def connect_command(deadline: float,
+                    process: Optional[subprocess.Popen] = None,
+                    startup_log: Optional[Path] = None,
+                    file_log: Optional[Path] = None) -> socket.socket:
+    """Prove the network command interface is ready.
+
+    RetroArch services this interface over UDP: a TCP connection never
+    succeeds, and a UDP send alone proves nothing because delivery is
+    fire-and-forget. Readiness is therefore a bounded VERSION request that
+    must receive a reply from the same socket. A process that exits before
+    answering is reported separately: an early exit is a frontend failure,
+    not a network timeout.
+    """
+    def exited() -> None:
+        code = process.poll() if process is not None else None
+        if code is None:
+            return
+        detail = "retroarch exited with status %s" % code
+        if startup_log is not None:
+            detail += "; stdout: " + startup_log_tail(startup_log)
+        if file_log is not None:
+            detail += "; log %s: %s" % (file_log, startup_log_tail(file_log))
+        refuse("retroarch-exited-early", detail)
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.bind(("127.0.0.1", 0))
+        sock.settimeout(0.25)
+        while time.monotonic() < deadline:
+            exited()
+            try:
+                sock.sendto(b"VERSION", ("127.0.0.1", COMMAND_INTERFACE_PORT))
+                sock.recvfrom(2048)
+                return sock
+            except OSError:
+                time.sleep(0.05)
+        exited()
+    except OSError:
+        pass
+    sock.close()
+    refuse("command-interface-unreachable",
+           "127.0.0.1:%d did not answer a VERSION request" %
+           COMMAND_INTERFACE_PORT)
+
+
+def stop_active_process(grace: float = 10.0) -> None:
+    """Stop the frontend the kit launched, waiting for its graceful unload.
+
+    A frontend that ignores QUIT still unloads the core on SIGTERM and writes
+    the session line; the kit owns this process, so stopping it is safe.
+    """
+    global _ACTIVE_PROCESS
+    process = _ACTIVE_PROCESS
+    if process is None:
+        return
+    try:
+        process.terminate()
+        process.wait(timeout=grace)
+    except (OSError, subprocess.TimeoutExpired):
+        try:
+            process.kill()
+            process.wait(timeout=5.0)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    _ACTIVE_PROCESS = None
+
+
+def send_remote_pad() -> None:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        for _name, joypad_id in RETRO_PAD_ORDER:
+            # RetroArch's remote_message is {int port, device, index, id;
+            # uint16_t state} = 20 bytes on the wire; the button state is
+            # latched, so every press needs its matching release.
+            packet = struct.pack("<iiiiH2x", 0, RETRO_DEVICE_JOYPAD, 0,
+                                 joypad_id, 1)
+            sock.sendto(packet, ("127.0.0.1", REMOTE_RETROPAD_PORT))
+            time.sleep(0.02)
+            packet = struct.pack("<iiiiH2x", 0, RETRO_DEVICE_JOYPAD, 0,
+                                 joypad_id, 0)
+            sock.sendto(packet, ("127.0.0.1", REMOTE_RETROPAD_PORT))
+            time.sleep(0.02)
+    finally:
+        sock.close()
+
+
+def wait_for_window(startup_log: Optional[Path], file_log: Optional[Path],
+                    frames: int, deadline: float) -> None:
+    total = 0
+    while time.monotonic() < deadline:
+        text, _source = telemetry_stream(startup_log, file_log)
+        total = 0
+        for line in find_telemetry_lines(text):
+            try:
+                parsed = parse_telemetry_line(line)
+            except KitError:
+                continue
+            if parsed["kind"] == "window":
+                total += parsed["frames"]
+            elif parsed["kind"] == "session" and parsed["frames"] >= frames:
+                # A session line that already reports the target is proof the
+                # workload ran, even when the window lines are not present.
+                return
+        if total >= frames:
+            return
+        time.sleep(0.05)
+    refuse("frame-target-unreached",
+           "the telemetry recorded %d of %d frames before the deadline" %
+           (total, frames))
+
+
+def synthesize_session(startup_log: Optional[Path],
+                       file_log: Optional[Path]) -> str:
+    """Build a session line from window telemetry when the core never unloads.
+
+    Control runs only. An offscreen frontend may never process QUIT, so the
+    core never writes its own session line. The window lines carry the same
+    primitives, and summing them keeps the observation honest; the control
+    block records `session_source: windows`.
+    """
+    frames = wall_ns = offered = accepted = shortfall = dropped = 0
+    last_tokens: Optional[Dict[str, str]] = None
+    text, _source = telemetry_stream(startup_log, file_log)
+    for line in find_telemetry_lines(text):
+        try:
+            parsed = parse_telemetry_line(line)
+        except KitError:
+            continue
+        if parsed["kind"] != "window":
+            continue
+        tokens = {}
+        for token in line[len(TELEMETRY_PREFIX):].split():
+            key, value = token.split("=", 1)
+            tokens[key] = value
+        last_tokens = tokens
+        frames += parsed["frames"]
+        wall_ns += parsed["wall_ns"]
+        offered += int(tokens["audio_offered"])
+        accepted += int(tokens["audio_accepted"])
+        shortfall += int(tokens["audio_shortfall"])
+        dropped += int(tokens["audio_dropped"])
+    if last_tokens is None or frames < 1 or wall_ns < 1:
+        refuse("session-line-missing",
+               "no session line and no window telemetry to summarize")
+    fps_milli = frames * 1000000 // max(1, wall_ns // 1000000)
+    values = {
+        "schema": "1",
+        "kind": "session",
+        "session_frames": str(frames),
+        "session_wall_ns": str(wall_ns),
+        "run_mean_ns": last_tokens["run_mean_ns"],
+        "fps_milli": str(fps_milli),
+        "audio_sink": last_tokens["audio_sink"],
+        "audio_offered": str(offered),
+        "audio_accepted": str(accepted),
+        "audio_shortfall": str(shortfall),
+        "audio_dropped": str(dropped),
+        "audio_status": last_tokens["audio_status"],
+        "audio_underrun_likely": last_tokens["audio_underrun_likely"],
+        "audio_occupancy_min": last_tokens["audio_occupancy_min"],
+    }
+    return TELEMETRY_PREFIX + " " + " ".join(
+        "%s=%s" % (key, values[key]) for key in SESSION_KEYS)
+
+
+def wait_for_session(startup_log: Optional[Path],
+                     file_log: Optional[Path], deadline: float) -> str:
+    while time.monotonic() < deadline:
+        text, _source = telemetry_stream(startup_log, file_log)
+        sessions = [line for line in find_telemetry_lines(text)
+                    if "kind=session" in line.split()]
+        if len(sessions) > 1:
+            refuse("session-line-multiple", "more than one kind=session line")
+        if sessions:
+            return text
+        time.sleep(0.05)
+    refuse("session-line-missing", "no kind=session telemetry line")
+
+
+def deck_command(args: argparse.Namespace) -> int:
+    global _ACTIVE_PROCESS
+    work = Path(args.work)
+    ensure_work_dir(work)
+    control = bool(getattr(args, "control", False))
+    video_driver = getattr(args, "video_driver", None)
+    input_driver = getattr(args, "input_driver", None)
+    audio_driver = getattr(args, "audio_driver", None)
+    if control:
+        # The offscreen control selects its drivers explicitly: the default
+        # input driver can fail to initialize without a session, and a missing
+        # audio driver exits the process.
+        input_driver = input_driver or "udev"
+        audio_driver = audio_driver or "null"
+    mode = "deck-control" if control else "deck"
+    state: Dict[str, Any] = {
+        "schema": "gamebloke.deck-kit/1",
+        "mode": mode,
+        "result": "incomplete",
+        "step": "start",
+        "time_bound_s": args.time_bound,
+    }
+    if control:
+        state["video_driver"] = video_driver
+        state["input_driver"] = input_driver
+        state["audio_driver"] = audio_driver
+    partial_path = work / "deck.json"
+    total = 10
+
+    def write_partial(step: str) -> None:
+        state["step"] = step
+        try:
+            atomic_write_json(partial_path, state)
+        except KitError:
+            refuse("work-unwritable", "the work directory is not writable")
+
+    def handler(signum: int, _frame: Any) -> None:
+        state["result"] = "incomplete"
+        state["reason"] = "interrupted"
+        try:
+            atomic_write_json(partial_path, state)
+        except KitError:
+            pass
+        if _ACTIVE_PROCESS is not None:
+            try:
+                _ACTIVE_PROCESS.kill()
+            except OSError:
+                pass
+        emit_summary(mode, state)
+        raise SystemExit(128 + signum)
+
+    previous = {}
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        try:
+            previous[signum] = signal.signal(signum, handler)
+        except (ValueError, OSError):
+            pass
+    try:
+        if control and not video_driver:
+            refuse("control-driver-missing",
+                   "--control requires an explicit --video-driver")
+        if video_driver and not control:
+            refuse("control-flag-required",
+                   "--video-driver is only valid with --control")
+        if input_driver and not control:
+            refuse("control-flag-required",
+                   "--input-driver is only valid with --control")
+        if audio_driver and not control:
+            refuse("control-flag-required",
+                   "--audio-driver is only valid with --control")
+        require_binding_constants()
+
+        progress(1, total, "validate kit")
+        kit = Path(KIT_PATH)
+        lstat_regular(kit, "kit")
+        check_private(kit, "kit")
+        kit_sha256 = sha256_file(kit)
+        sums = read_sha256sums(kit.parent / "SHA256SUMS")
+        if sums.get(kit.name) != kit_sha256:
+            refuse("kit-digest-mismatch",
+                   "the kit script digest differs from SHA256SUMS")
+        state["kit_sha256"] = kit_sha256
+        write_partial("validate-kit")
+
+        progress(2, total, "validate core")
+        core = Path(args.core)
+        lstat_regular(core, "core")
+        check_private(core, "core")
+        core_sha256 = sha256_file(core)
+        if core_sha256 != args.expect_core_sha256:
+            refuse("core-digest-mismatch",
+                   "core SHA-256 differs from --expect-core-sha256")
+        if sums.get(core.name) != core_sha256:
+            refuse("core-digest-mismatch",
+                   "core SHA-256 differs from SHA256SUMS")
+        state["core_sha256"] = core_sha256
+        core_version = core_library_version(core)
+        state["core_version"] = core_version
+        write_partial("validate-core")
+
+        progress(3, total, "validate fixture")
+        fixture = Path(args.fixture)
+        lstat_regular(fixture, "fixture")
+        check_private(fixture, "fixture")
+        fixture_sha256 = sha256_file(fixture)
+        if fixture_sha256 != PINNED_FIXTURE_SHA256:
+            refuse("fixture-digest-mismatch",
+                   "fixture SHA-256 differs from the pinned digest")
+        if sums.get(fixture.name) != fixture_sha256:
+            refuse("fixture-digest-mismatch",
+                   "fixture SHA-256 differs from SHA256SUMS")
+        state["fixture_sha256"] = fixture_sha256
+        write_partial("validate-fixture")
+
+        progress(4, total, "validate binding")
+        if args.frames < DECK_MIN_FRAMES:
+            refuse("frames-below-minimum",
+                   "the frame target must be at least %d" % DECK_MIN_FRAMES)
+        if args.time_bound < 1:
+            refuse("time-bound-invalid", "the time bound must be positive")
+        if not control and args.time_bound < DECK_DEFAULT_TIME_BOUND:
+            refuse("time-bound-invalid",
+                   "the time bound must be at least %d seconds for a result "
+                   "run" % DECK_DEFAULT_TIME_BOUND)
+        state["profile"] = EXPECTED_PROFILE
+        state["hle_services"] = ",".join(EXPECTED_HLE_SERVICES)
+        state["schedule"] = EXPECTED_SCHEDULE
+        state["frames"] = args.frames
+        state["time_bound_s"] = args.time_bound
+        write_partial("validate-binding")
+
+        progress(5, total, "write config")
+        if not is_loopback_available():
+            refuse("loopback-unavailable", "no loopback interface is present")
+        config = write_retroarch_config(work, video_driver, input_driver,
+                                        audio_driver)
+        log_path = work / "retroarch.log"
+        write_partial("write-config")
+
+        progress(6, total, "launch retroarch")
+        retroarch = Path(args.retroarch)
+        lstat_regular(retroarch, "retroarch")
+        check_private(retroarch, "retroarch")
+        startup_log = work / "retroarch.stdout.log"
+        file_log = log_path
+        state["startup_log"] = str(startup_log)
+        state["retroarch_log"] = str(file_log)
+        try:
+            with open(startup_log, "ab") as output:
+                _ACTIVE_PROCESS = subprocess.Popen(
+                    [str(retroarch), "--config", str(config),
+                     "--log-file=" + str(log_path), "-L", str(core),
+                     str(fixture)],
+                    stdout=output, stderr=subprocess.STDOUT)
+        except OSError as exc:
+            refuse("retroarch-launch-failed", exc.__class__.__name__)
+        write_partial("launch-retroarch")
+
+        progress(7, total, "connect command interface")
+        deadline = time.monotonic() + min(5.0, max(1.0, args.time_bound))
+        connection = connect_command(deadline, _ACTIVE_PROCESS, startup_log,
+                                     file_log)
+        write_partial("connect-command-interface")
+
+        progress(8, total, "send input")
+        send_remote_pad()
+        write_partial("send-input")
+
+        progress(9, total, "collect telemetry")
+        collect_deadline = time.monotonic() + max(1.0, args.time_bound)
+        wait_for_window(startup_log, file_log, args.frames, collect_deadline)
+        try:
+            # UDP is fire-and-forget; send QUIT more than once.
+            for _attempt in range(3):
+                connection.sendto(b"QUIT",
+                                  ("127.0.0.1", COMMAND_INTERFACE_PORT))
+                time.sleep(0.2)
+        except OSError:
+            pass
+        finally:
+            try:
+                connection.close()
+            except OSError:
+                pass
+        # The core writes its session line while unloading. Wait for the
+        # frontend to exit (bounded) before reading, so a slow unload is not
+        # mistaken for a missing session.
+        if _ACTIVE_PROCESS is not None:
+            try:
+                _ACTIVE_PROCESS.wait(
+                    timeout=min(30.0, max(5.0, float(args.time_bound))))
+            except subprocess.TimeoutExpired:
+                pass
+        session_deadline = time.monotonic() + min(10.0,
+                                                  max(1.0, args.time_bound))
+        session_source = "core"
+        try:
+            text = wait_for_session(startup_log, file_log, session_deadline)
+        except KitError as exc:
+            if exc.code != "session-line-missing":
+                raise
+            # The frontend may ignore QUIT. Stop the process the kit launched;
+            # it unloads the core and writes the session line on the way out.
+            stop_active_process()
+            try:
+                text = wait_for_session(startup_log, file_log,
+                                        time.monotonic() + 10.0)
+            except KitError as second:
+                if second.code != "session-line-missing":
+                    raise
+                if not control:
+                    raise
+                stream_text, _stream_source = telemetry_stream(startup_log,
+                                                               file_log)
+                text = (stream_text + "\n" +
+                        synthesize_session(startup_log, file_log) + "\n")
+                session_source = "windows"
+        session = single_session_line(text)
+        if session["frames"] < args.frames or \
+                session["frames"] < DECK_MIN_FRAMES:
+            refuse("frame-target-unreached",
+                   "the session recorded %d frames, below the %d-frame target" %
+                   (session["frames"], args.frames))
+        retroarch_version = log_retroarch_version(text)
+        fields = session_fields(
+            session, kit_sha256, core_sha256, core_version, fixture_sha256,
+            retroarch_version, deck_model(), steamos_version(),
+            args.time_bound)
+        if control:
+            fields["finish_line"] = "not-assessed"
+            fields["finish_line_met"] = "unmeasured"
+            fields["video_driver"] = video_driver
+            fields["input_driver"] = input_driver
+            fields["audio_driver"] = audio_driver
+            fields["session_source"] = session_source
+        state.update(fields)
+        write_partial("collect-telemetry")
+
+        progress(10, total, "write result")
+        state["result"] = "pass"
+        state["step"] = "write-result"
+        atomic_write_json(partial_path, state)
+        emit_summary(mode, fields)
+        return 0
+    except KitError as exc:
+        state["result"] = "refused"
+        state["reason"] = exc.code
+        try:
+            atomic_write_json(partial_path, state)
+        except KitError:
+            pass
+        print_refusal(exc)
+        emit_summary(mode, state)
+        return 2
+    finally:
+        if _ACTIVE_PROCESS is not None:
+            try:
+                _ACTIVE_PROCESS.terminate()
+                _ACTIVE_PROCESS.wait(timeout=5.0)
+            except (OSError, subprocess.TimeoutExpired):
+                try:
+                    _ACTIVE_PROCESS.kill()
+                except OSError:
+                    pass
+            _ACTIVE_PROCESS = None
+        for signum, prior in previous.items():
+            try:
+                signal.signal(signum, prior)
+            except (ValueError, OSError):
+                pass
+
+
+# --- Rehearse ---------------------------------------------------------------
+
+
+def package_digests(package: Path) -> Tuple[str, str, str]:
+    lstat_directory(package, "package")
+    allowed = {
+        "deck-qualification.py",
+        "gamebloke_libretro.so",
+        "rkanoid-fast-smoke.gba",
+        "rkanoid-fast-smoke-NOTICE.md",
+        "rkanoid-fast-smoke-LICENSE.txt",
+        "SHA256SUMS",
+    }
+    try:
+        present = {entry.name for entry in package.iterdir()}
+    except OSError as exc:
+        refuse("package-unreadable", exc.__class__.__name__)
+    if present != allowed:
+        refuse("package-allowlist",
+               "the package does not contain exactly the allowlisted files")
+    sums = read_sha256sums(package / "SHA256SUMS")
+    if set(sums) != allowed - {"SHA256SUMS"}:
+        refuse("package-allowlist", "SHA256SUMS does not cover the package")
+    for name, digest in sums.items():
+        # An allowlisted name that is a symlink to a file outside the package
+        # would otherwise be read and hashed through the link.
+        lstat_regular(package / name, "package-entry")
+        actual = sha256_file(package / name)
+        if actual != digest:
+            refuse("package-digest-mismatch",
+                   "%s differs from its SHA256SUMS entry" % name)
+    return (sums["deck-qualification.py"], sums["gamebloke_libretro.so"],
+            sums["rkanoid-fast-smoke.gba"])
+
+
+def rehearse_command(args: argparse.Namespace) -> int:
+    log = Path(args.log)
+    check_private(log, "log")
+    text = read_log_text(log)
+    if args.package is not None:
+        package = Path(args.package)
+        check_private(package, "package")
+        kit_sha, core_sha, fixture_sha = package_digests(package)
+    else:
+        kit_sha = core_sha = fixture_sha = "unknown"
+    session = single_session_line(text)
+    core_version = log_core_version(text)
+    retroarch_version = log_retroarch_version(text)
+    fields = session_fields(
+        session, kit_sha, core_sha, core_version, fixture_sha,
+        retroarch_version, "unknown", "unknown", args.time_bound)
+    if args.expect_finish_line is not None and \
+            fields["finish_line_met"] != args.expect_finish_line:
+        refuse("finish-line-mismatch",
+               "the rehearsal decided %s, not %s" %
+               (fields["finish_line_met"], args.expect_finish_line))
+    if args.block is not None:
+        block_path = Path(args.block)
+        check_private(block_path, "block")
+        lines = [SUMMARY_HEADER, "mode: deck"]
+        for key in DECK_SUMMARY_FIELDS:
+            value = fields[key]
+            if key == "result":
+                value = str(value).upper()
+            if isinstance(value, bool):
+                value = "true" if value else "false"
+            lines.append("%s: %s" % (key, value))
+        lines.append(SUMMARY_FOOTER)
+        atomic_write_bytes(block_path,
+                           ("\n".join(lines) + "\n").encode("utf-8"))
+    emit_summary("deck", fields)
+    return 0
+
+
+# --- Result validation and verbatim record ----------------------------------
+
+RESULT_BLOCK_LIMIT = 1024 * 1024
+RECORD_LIMIT = 4 * 1024 * 1024
+DECK_RESULT_HEADING = "## Deck result (verbatim)"
+DECK_PARSED_HEADING = "### Parsed result"
+# Keys that would turn the recorded result into a claim. The block has a fixed
+# field set, so an extra key is already refused; these get a stable claim code.
+BANNED_CLAIM_KEYS = frozenset((
+    "threshold", "speed_verdict", "real_time", "real_time_claim",
+    "audio_quality", "audio_quality_claim", "presentation",
+    "presentation_claim", "compatibility", "compatibility_claim"))
+
+
+def read_bytes_bounded(path: Path, limit: int, label: str) -> bytes:
+    lstat_regular(path, label)
+    if path.stat().st_size > limit:
+        refuse(label + "-too-large", "%s exceeds %d bytes" % (label, limit))
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def decode_utf8(data: bytes, label: str) -> str:
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        refuse(label + "-malformed", "%s is not UTF-8 text" % label)
+
+
+def parse_result_int(value: str, label: str, low: int,
+                     high: int = MAX_INTEGER) -> int:
+    if re.fullmatch(r"[0-9]+", value) is None:
+        refuse("result-malformed", "%s is not a decimal integer" % label)
+    number = int(value, 10)
+    if not low <= number <= high:
+        refuse("result-malformed", "%s is outside %d..%d" %
+               (label, low, high))
+    return number
+
+
+def parse_result_nullable_int(value: str, label: str, low: int,
+                              high: int = MAX_INTEGER) -> Optional[int]:
+    if value == "null":
+        return None
+    return parse_result_int(value, label, low, high)
+
+
+def parse_block_fields(text: str) -> Dict[str, str]:
+    """Parse the summary block shape and field order, without semantics."""
+    lines = text.splitlines()
+    if len(lines) < 3:
+        refuse("result-block-malformed",
+               "the block is shorter than its delimiters and mode line")
+    if lines[0] != SUMMARY_HEADER:
+        refuse("result-delimiter-mismatch",
+               "the block does not start with the summary header")
+    if lines[-1] != SUMMARY_FOOTER:
+        refuse("result-delimiter-mismatch",
+               "the block does not end with the summary footer")
+    if lines[1] != "mode: deck":
+        refuse("result-mode-mismatch",
+               "the block does not declare mode: deck")
+    fields: Dict[str, str] = {}
+    order: List[str] = []
+    for line in lines[2:-1]:
+        if ": " not in line:
+            refuse("result-field-malformed",
+                   "a line is not in 'key: value' form")
+        key, value = line.split(": ", 1)
+        if key in BANNED_CLAIM_KEYS:
+            refuse("result-claim-violated",
+                   "%s is a claim the result record forbids" % key)
+        if key in fields:
+            refuse("result-field-duplicate", "%s appears twice" % key)
+        fields[key] = value
+        order.append(key)
+    expected = list(DECK_SUMMARY_FIELDS)
+    if order != expected:
+        missing = [key for key in expected if key not in fields]
+        extra = [key for key in order if key not in expected]
+        if missing:
+            refuse("result-field-missing", "missing field %s" % missing[0])
+        if extra:
+            refuse("result-field-unknown", "unknown field %s" % extra[0])
+        refuse("result-field-order",
+               "fields are not in DECK_SUMMARY_FIELDS order")
+    return fields
+
+
+def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
+    """Apply every field's named-source rule and recompute the rates."""
+    if fields["result"].upper() != "PASS":
+        refuse("result-not-pass",
+               "result is %r, not PASS" % fields["result"])
+    if fields["fixture_id"] != PINNED_FIXTURE_ID:
+        refuse("fixture-binding-invalid",
+               "fixture_id is not %s" % PINNED_FIXTURE_ID)
+    if fields["profile"] != EXPECTED_PROFILE:
+        refuse("profile-binding-mismatch",
+               "profile is not %s" % EXPECTED_PROFILE)
+    if fields["hle_services"] != ",".join(EXPECTED_HLE_SERVICES):
+        refuse("profile-binding-mismatch",
+               "hle_services is not the embedded agb-hle list")
+    if fields["schedule"] != EXPECTED_SCHEDULE:
+        refuse("schedule-mismatch",
+               "schedule is not %s" % EXPECTED_SCHEDULE)
+    if fields["finish_line"] != FINISH_LINE:
+        refuse("finish-line-mismatch",
+               "finish_line is not %s" % FINISH_LINE)
+    if not fields["core_version"].startswith(EXPECTED_CORE_VERSION):
+        refuse("core-version-mismatch",
+               "core_version does not start with %s" % EXPECTED_CORE_VERSION)
+    for key in ("kit_sha256", "core_sha256", "fixture_sha256"):
+        if not is_hex64(fields[key]):
+            refuse("result-malformed",
+                   "%s is not a lowercase SHA-256 digest" % key)
+    frames = parse_result_int(fields["frames"], "frames", DECK_MIN_FRAMES)
+    wall_ns = parse_result_int(fields["wall_ns"], "wall_ns", 1)
+    recorded_fps_milli = parse_result_int(
+        fields["fps_milli"], "fps_milli", 0)
+    fps_milli, guest_fps, realtime_ratio = derive_rates(frames, wall_ns)
+    if recorded_fps_milli != fps_milli:
+        refuse("result-rate-mismatch",
+               "fps_milli disagrees with frames and wall_ns")
+    if fields["guest_fps"] != guest_fps:
+        refuse("result-rate-mismatch",
+               "guest_fps disagrees with frames and wall_ns")
+    if fields["realtime_ratio"] != realtime_ratio:
+        refuse("result-rate-mismatch",
+               "realtime_ratio disagrees with frames and wall_ns")
+    status = fields["audio_status"]
+    if status not in AUDIO_STATUSES:
+        refuse("result-malformed",
+               "audio_status is not available, inactive, or unavailable")
+    underrun = parse_result_nullable_int(
+        fields["audio_underrun_likely"], "audio_underrun_likely", 0)
+    occupancy = parse_result_nullable_int(
+        fields["audio_occupancy_min"], "audio_occupancy_min", 0, 100)
+    if status == "available":
+        if underrun is None or occupancy is None:
+            refuse("audio-status-inconsistent",
+                   "available audio must carry numeric underrun and "
+                   "occupancy")
+    elif underrun is not None or occupancy is not None:
+        refuse("audio-status-inconsistent",
+               "%s audio must carry null underrun and occupancy" % status)
+    decision = finish_line_decision(status, underrun, guest_fps)
+    if fields["finish_line_met"] != decision:
+        refuse("finish-line-mismatch",
+               "finish_line_met is %r, not the recomputed %r" %
+               (fields["finish_line_met"], decision))
+    time_bound = parse_result_int(fields["time_bound_s"], "time_bound_s", 600)
+    for key in ("retroarch_version", "deck_model", "steamos_version"):
+        if not fields[key]:
+            refuse("result-source-missing", "%s is empty" % key)
+    return {
+        "result": "PASS",
+        "kit_sha256": fields["kit_sha256"],
+        "core_sha256": fields["core_sha256"],
+        "core_version": fields["core_version"],
+        "fixture_id": fields["fixture_id"],
+        "fixture_sha256": fields["fixture_sha256"],
+        "profile": fields["profile"],
+        "hle_services": fields["hle_services"],
+        "schedule": fields["schedule"],
+        "frames": frames,
+        "wall_ns": wall_ns,
+        "fps_milli": fps_milli,
+        "guest_fps": guest_fps,
+        "realtime_ratio": realtime_ratio,
+        "audio_status": status,
+        "audio_underrun_likely": underrun,
+        "audio_occupancy_min": occupancy,
+        "finish_line": FINISH_LINE,
+        "finish_line_met": decision,
+        "retroarch_version": fields["retroarch_version"],
+        "deck_model": fields["deck_model"],
+        "steamos_version": fields["steamos_version"],
+        "time_bound_s": time_bound,
+    }
+
+
+def validate_result_block(text: str, package: Path) -> Dict[str, Any]:
+    result = parse_result_values(parse_block_fields(text))
+    kit_sha, core_sha, fixture_sha = package_digests(package)
+    if result["kit_sha256"] != kit_sha:
+        refuse("result-digest-mismatch",
+               "kit_sha256 differs from the packaged script digest")
+    if result["core_sha256"] != core_sha:
+        refuse("result-digest-mismatch",
+               "core_sha256 differs from the packaged core digest")
+    if result["fixture_sha256"] != fixture_sha:
+        refuse("result-digest-mismatch",
+               "fixture_sha256 differs from the packaged fixture digest")
+    if fixture_sha != PINNED_FIXTURE_SHA256:
+        refuse("fixture-digest-mismatch",
+               "the packaged fixture SHA-256 differs from the pinned digest")
+    scan_receipt_paths(result)
+    return result
+
+
+def validate_result_command(args: argparse.Namespace) -> int:
+    block_path = resolve_cli_path(args.block)
+    check_private(block_path, "block")
+    block_text = decode_utf8(
+        read_bytes_bounded(block_path, RESULT_BLOCK_LIMIT, "block"), "block")
+    package = resolve_cli_path(args.package)
+    check_private(package, "package")
+    result = validate_result_block(block_text, package)
+    print("result: valid finish_line_met=%s guest_fps=%s "
+          "realtime_ratio=%s audio_status=%s" %
+          (result["finish_line_met"], result["guest_fps"],
+           result["realtime_ratio"], result["audio_status"]))
+    return 0
+
+
+def locate_deck_result(text: str) -> Tuple[List[str], int, int]:
+    lines = text.splitlines(keepends=True)
+    heading = None
+    for index, line in enumerate(lines):
+        if line.rstrip("\r\n") == DECK_RESULT_HEADING:
+            heading = index
+            break
+    if heading is None:
+        refuse("record-section-missing",
+               "the record has no %r section" % DECK_RESULT_HEADING)
+    open_index = heading + 1
+    while open_index < len(lines) and not lines[open_index].startswith("```"):
+        open_index += 1
+    if open_index >= len(lines):
+        refuse("record-fence-missing",
+               "the Deck result section has no fenced block")
+    if lines[open_index].rstrip("\r\n") not in ("```text", "```"):
+        refuse("record-fence-malformed",
+               "the Deck result fence is not a text block")
+    close_index = open_index + 1
+    while close_index < len(lines) and \
+            lines[close_index].rstrip("\r\n") != "```":
+        close_index += 1
+    if close_index >= len(lines):
+        refuse("record-fence-unclosed",
+               "the Deck result fence is not closed")
+    return lines, open_index, close_index
+
+
+def extract_deck_result(text: str) -> str:
+    lines, open_index, close_index = locate_deck_result(text)
+    return "".join(lines[open_index + 1:close_index])
+
+
+def render_parsed_result(parsed: Dict[str, Any]) -> List[str]:
+    payload = json.dumps(parsed, indent=2, sort_keys=True, allow_nan=False)
+    return ["### Parsed result\n", "\n", "```json\n", payload + "\n", "```\n"]
+
+
+def strip_parsed_result(lines: List[str], close_index: int) -> List[str]:
+    index = close_index + 1
+    while index < len(lines) and lines[index].strip() == "":
+        index += 1
+    if index >= len(lines) or \
+            lines[index].rstrip("\r\n") != DECK_PARSED_HEADING:
+        return lines
+    # Only blank lines may separate the heading from its fenced block. Scanning
+    # forward for any fence would bind to a later section's fence and delete
+    # every tracked line in between.
+    fence = index + 1
+    while fence < len(lines) and lines[fence].strip() == "":
+        fence += 1
+    if fence >= len(lines) or \
+            lines[fence].rstrip("\r\n") != "```json":
+        refuse("record-parsed-malformed",
+               "the parsed result heading is not followed by a json fence")
+    end = fence + 1
+    while end < len(lines):
+        stripped = lines[end].strip()
+        if stripped == "```":
+            break
+        # A heading before the closing fence means this json block is unclosed:
+        # binding to a later section's fence would delete every line between.
+        if stripped.startswith("#"):
+            refuse("record-parsed-unclosed",
+                   "the parsed result fence is not closed before the next "
+                   "section")
+        end += 1
+    if end >= len(lines):
+        refuse("record-parsed-unclosed",
+               "the parsed result fence is not closed")
+    end += 1
+    return lines[:index] + lines[end:]
+
+
+def replace_deck_result(text: str, block_text: str,
+                        parsed: Dict[str, Any]) -> str:
+    lines, open_index, close_index = locate_deck_result(text)
+    existing = "".join(lines[open_index + 1:close_index])
+    if existing and existing != block_text:
+        refuse("record-conflict",
+               "the record already holds a different Deck result block")
+    lines = strip_parsed_result(lines, close_index)
+    new_lines = lines[:open_index + 1] + [block_text] + lines[close_index:]
+    close_after = open_index + 2
+    new_lines = (new_lines[:close_after + 1] + ["\n"] +
+                 render_parsed_result(parsed) +
+                 new_lines[close_after + 1:])
+    return "".join(new_lines)
+
+
+def record_result_command(args: argparse.Namespace) -> int:
+    block_path = resolve_cli_path(args.block)
+    record_path = resolve_cli_path(args.record)
+    package = resolve_cli_path(args.package)
+    check_private(block_path, "block")
+    check_private(record_path, "record")
+    check_private(package, "package")
+    block_bytes = read_bytes_bounded(block_path, RESULT_BLOCK_LIMIT, "block")
+    block_text = decode_utf8(block_bytes, "block")
+    if not block_text.endswith("\n"):
+        refuse("result-block-malformed",
+               "the block must end with a newline so its fence stays intact")
+    # A claim key must never reach the tracked record, even in a line the
+    # shape parser would otherwise ignore.
+    for line in block_text.splitlines():
+        if ": " in line:
+            key = line.split(": ", 1)[0]
+            if key in BANNED_CLAIM_KEYS:
+                refuse("result-claim-violated",
+                       "%s is a claim the result record forbids" % key)
+    # The record writer runs the same validation as validate-result: field
+    # semantics, path scan, package digests, and the pinned fixture digest.
+    parsed: Dict[str, Any] = validate_result_block(block_text, package)
+    parsed["status"] = "accepted"
+    record_bytes = read_bytes_bounded(record_path, RECORD_LIMIT, "record")
+    record_text = decode_utf8(record_bytes, "record")
+    updated = replace_deck_result(record_text, block_text, parsed)
+    atomic_write_bytes(record_path, updated.encode("utf-8"))
+    written = decode_utf8(
+        read_bytes_bounded(record_path, RECORD_LIMIT, "record"), "record")
+    if extract_deck_result(written) != block_text:
+        refuse("record-write-mismatch",
+               "the written block does not byte-match the input block")
+    print("recorded: %s status=%s" %
+          (record_path.name, parsed.get("status", "unknown")))
+    return 0
+
+
+# --- Parser -----------------------------------------------------------------
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:  # type: ignore[override]
+        refuse("arguments-invalid", message)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = Parser(prog="deck-qualification.py", description=__doc__)
+    sub = parser.add_subparsers(dest="command", parser_class=Parser)
+
+    self_check = sub.add_parser(
+        "self-check", help="validate the Mac-side kit inputs")
+    self_check.add_argument("--runner", required=True)
+    self_check.add_argument("--build-dir", required=True)
+    self_check.add_argument("--fixture", required=True)
+    self_check.add_argument("--profile", required=True)
+    self_check.add_argument("--work", required=True)
+    self_check.add_argument("--time-bound", type=int,
+                            default=SELF_CHECK_DEFAULT_TIME_BOUND)
+
+    build_core = sub.add_parser(
+        "build-core", help="build the Linux x86-64 libretro module")
+    build_core.add_argument("--out", required=True)
+
+    headless = sub.add_parser(
+        "headless", help="measure headless real-time headroom")
+    headless.add_argument("--runner", required=True)
+    headless.add_argument("--build-dir", required=True)
+    headless.add_argument("--fixture", required=True)
+    headless.add_argument("--profile", required=True)
+    headless.add_argument("--frames", type=int,
+                          default=HEADLESS_DEFAULT_FRAMES)
+    headless.add_argument("--runs", type=int, default=HEADLESS_DEFAULT_RUNS)
+    headless.add_argument("--work", required=True)
+    headless.add_argument("--output", required=True)
+    headless.add_argument("--time-bound", type=int,
+                          default=HEADLESS_DEFAULT_TIME_BOUND)
+
+    validate = sub.add_parser(
+        "validate-headroom",
+        help="validate one headless headroom receipt")
+    validate.add_argument("--receipt", required=True)
+
+    validate_result = sub.add_parser(
+        "validate-result",
+        help="validate one returned Deck summary block against the package")
+    validate_result.add_argument("--block", required=True)
+    validate_result.add_argument("--package", required=True)
+
+    record_result = sub.add_parser(
+        "record-result",
+        help="record one returned Deck summary block verbatim")
+    record_result.add_argument("--block", required=True)
+    record_result.add_argument("--record", required=True)
+    record_result.add_argument("--package", required=True)
+
+    package = sub.add_parser(
+        "package", help="copy the Deck package allowlist and SHA256SUMS")
+    package.add_argument("--core", required=True)
+    package.add_argument("--fixture", required=True)
+    package.add_argument("--out", required=True)
+
+    deck = sub.add_parser("deck", help="run the Deck session")
+    deck.add_argument("--core", required=True)
+    deck.add_argument("--expect-core-sha256", required=True)
+    deck.add_argument("--fixture", required=True)
+    deck.add_argument("--work", required=True)
+    deck.add_argument("--retroarch", default="/app/bin/retroarch")
+    deck.add_argument("--frames", type=int, default=DECK_DEFAULT_FRAMES)
+    deck.add_argument("--time-bound", type=int,
+                      default=DECK_DEFAULT_TIME_BOUND)
+    deck.add_argument("--control", action="store_true",
+                      help="startup control run; never a finish-line result")
+    deck.add_argument("--video-driver", default=None,
+                      help="video driver for a --control run")
+    deck.add_argument("--input-driver", default=None,
+                      help="input driver for a --control run (default udev)")
+    deck.add_argument("--audio-driver", default=None,
+                      help="audio driver for a --control run (default null)")
+
+    rehearse = sub.add_parser(
+        "rehearse", help="parse a canned telemetry log without launching")
+    rehearse.add_argument("--log", required=True)
+    rehearse.add_argument("--package", default=None)
+    rehearse.add_argument("--block", default=None)
+    rehearse.add_argument("--expect-finish-line", default=None,
+                          choices=("yes", "no", "unmeasured"))
+    rehearse.add_argument("--time-bound", type=int,
+                          default=DECK_DEFAULT_TIME_BOUND)
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    try:
+        args = build_parser().parse_args(argv)
+        if args.command == "self-check":
+            return self_check_command(args)
+        if args.command == "headless":
+            return headless_command(args)
+        if args.command == "validate-headroom":
+            return validate_headroom_command(args)
+        if args.command == "validate-result":
+            return validate_result_command(args)
+        if args.command == "record-result":
+            return record_result_command(args)
+        if args.command == "build-core":
+            return build_core_command(args)
+        if args.command == "package":
+            return package_command(args)
+        if args.command == "deck":
+            return deck_command(args)
+        if args.command == "rehearse":
+            return rehearse_command(args)
+        refuse("arguments-invalid", "subcommand not available: %s" %
+               (args.command,))
+    except KitError as exc:
+        print_refusal(exc)
+        return 2
+    except BrokenPipeError:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
