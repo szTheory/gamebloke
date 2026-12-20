@@ -266,6 +266,21 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
   set_tests_properties(gates.phase71.wording.unit PROPERTIES TIMEOUT 60)
 endif()
 
+# hygiene-safe: the release-configuration gate reads only tracked text
+# (version.txt, the release-please manifest/config, CMakeLists.txt, the two
+# version markers, and the release-please workflow) and needs no build tree, so
+# it runs in both lanes. It refuses drift between the single version source and
+# everything that repeats it.
+if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
+  find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+  gbl_add_test(
+    NAME gates.release-config.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_release_config
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  set_tests_properties(gates.release-config.unit PROPERTIES TIMEOUT 60)
+endif()
+
 # hygiene-safe: the Phase 46 HLE registry parity gate compares the hand-maintained
 # C table in src/hle_services.h to contracts/hle-services.json (the authority) and
 # needs no build tree, so it runs in both lanes. The `records` label keeps the

@@ -1038,6 +1038,7 @@ gates.python.nc.broken_guard control,gate
 gates.python.nc.broken_validate_schema control,gate
 gates.python.nc.broken_validate_stale control,gate
 gates.python.pos.clean_copy gate,positive
+gates.release-config.unit gate,records,unit
 hle.determinism determinism,gate,integration
 hle.libretro-session gate,hle,integration,libretro
 hle.libretro-session-controls control,hle,libretro
