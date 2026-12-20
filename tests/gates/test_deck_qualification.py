@@ -2079,10 +2079,6 @@ class DeckResultTest(unittest.TestCase):
         self.assertIn("## What it does not show", record.read_text())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class CoreVersionTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="deck-core-version-"))
@@ -2122,3 +2118,7 @@ class ConfigIsolationTest(unittest.TestCase):
         self.assertIn('playlist_directory = "%s"' % (work / "playlists"), text)
         self.assertIn('content_history_path = "%s"' %
                       (work / "playlists" / "content_history.lpl"), text)
+
+
+if __name__ == "__main__":
+    unittest.main()
