@@ -792,11 +792,19 @@ def parse_raster_epoch(phase10: Dict[str, Any], label: str) -> Optional[int]:
         refuse("headless-malformed",
                "%s: phase10.raster.frame_epoch is not an integer" % label)
     if isinstance(raw, int):
-        return raw
-    if isinstance(raw, str) and re.fullmatch(r"[0-9]+", raw) is not None:
-        return int(raw, 10)
+        return checked_epoch(raw, label)
+    if isinstance(raw, str) and re.fullmatch(r"[0-9]{1,16}", raw) is not None:
+        return checked_epoch(int(raw, 10), label)
     refuse("headless-malformed",
            "%s: phase10.raster.frame_epoch is not an integer" % label)
+
+
+def checked_epoch(value: int, label: str) -> int:
+    """Bound an observed frame epoch before any arithmetic or formatting."""
+    if value < 0 or value > MAX_INTEGER:
+        refuse("headless-malformed",
+               "%s: phase10.raster.frame_epoch is out of range" % label)
+    return value
 
 
 def run_headless_replay(runner: Path, fixture: Path, frames: int,
@@ -860,7 +868,8 @@ def run_headless_replay(runner: Path, fixture: Path, frames: int,
         refuse("headless-malformed", "%s: time is not an object" % label)
     budget_raw = time_block.get("budget_cycles")
     if not isinstance(budget_raw, str) or \
-            re.fullmatch(r"(0x[0-9a-fA-F]+|[0-9]+)", budget_raw) is None:
+            re.fullmatch(r"(0x[0-9a-fA-F]{1,16}|[0-9]{1,16})",
+                         budget_raw) is None:
         refuse("headless-malformed",
                "%s: time.budget_cycles is not an integer string" % label)
     budget_cycles = (int(budget_raw, 16) if budget_raw.startswith("0x")
@@ -886,11 +895,14 @@ def run_headless_replay(runner: Path, fixture: Path, frames: int,
                "%s: phase10.frame.state is not valid" % label)
     claim = document.get("claim")
     timeline = claim.get("input_timeline") if isinstance(claim, dict) else None
-    if isinstance(timeline, dict) and timeline.get("kind") == "script":
-        if timeline.get("sha256") != headroom_event_digest():
-            refuse("input-script-mismatch",
-                   "%s: the runner reports a different input-event digest" %
-                   label)
+    if not isinstance(timeline, dict) or timeline.get("kind") != "script":
+        refuse("input-script-mismatch",
+               "%s: the runner did not report the scripted input timeline" %
+               label)
+    if timeline.get("sha256") != headroom_event_digest():
+        refuse("input-script-mismatch",
+               "%s: the runner reports a different input-event digest" %
+               label)
     elapsed_ns = ended - began
     cycles = sample["cycles"]
     return {
@@ -2982,7 +2994,16 @@ def strip_parsed_result(lines: List[str], close_index: int) -> List[str]:
         refuse("record-parsed-malformed",
                "the parsed result heading is not followed by a json fence")
     end = fence + 1
-    while end < len(lines) and lines[end].strip() != "```":
+    while end < len(lines):
+        stripped = lines[end].strip()
+        if stripped == "```":
+            break
+        # A heading before the closing fence means this json block is unclosed:
+        # binding to a later section's fence would delete every line between.
+        if stripped.startswith("#"):
+            refuse("record-parsed-unclosed",
+                   "the parsed result fence is not closed before the next "
+                   "section")
         end += 1
     if end >= len(lines):
         refuse("record-parsed-unclosed",

@@ -1504,6 +1504,46 @@ class HeadlessTest(unittest.TestCase):
         self.assertIn("input-script-mismatch", err)
         self.assertFalse(inputs["output"].exists())
 
+    def test_unbounded_raster_epoch_refused(self) -> None:
+        # A digit string beyond the bounded grammar must refuse, not raise
+        # Python's int-conversion ValueError.
+        inputs = self._inputs(frame_epoch=10 ** 20)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: headless-malformed", out)
+        self.assertIn("headless-malformed", err)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_missing_script_timeline_refused(self) -> None:
+        # A runner that reports no script timeline must not produce a receipt
+        # asserting the canonical schedule.
+        inputs = self._inputs()
+        document = {
+            "schema": "gamebloke.result/1",
+            "status": "TIMEOUT",
+            "reason": "cycle-budget",
+            "termination": "timeout",
+            "fixture": {"ran": True, "rom_sha256": inputs["fixture_sha"]},
+            "phase10": {"frame": {"state": "valid", "epoch": "599"},
+                        "raster": {"frame_epoch": "599"},
+                        "profile_version": 16},
+            "semantic": {"state": "absent", "case_id": "0"},
+            "time": {"cycles": "168537600", "budget_cycles": "168537600",
+                     "instructions": "19000000", "bus_cycles": "1",
+                     "internal_cycles": "1", "wait_cycles": "1"},
+            "claim": {"bios_provider": "none",
+                      "input_timeline": {"kind": "none"}},
+        }
+        inputs["runner"] = write_headless_runner(
+            self.tmp, inputs["fixture_sha"], payload=json.dumps(document))
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs, runs=1)
+        self.assertEqual(code, 2)
+        self.assertIn("reason: input-script-mismatch", out)
+        self.assertIn("input-script-mismatch", err)
+        self.assertFalse(inputs["output"].exists())
+
     def test_incomplete_capture_at_frame_boundary_accepted(self) -> None:
         # A run that ends exactly on the budget reports a null capture-state
         # epoch; the raster epoch is still present and proves the workload.
@@ -2205,6 +2245,25 @@ class DeckResultTest(unittest.TestCase):
         self.assertIn("record-parsed-unclosed", err)
         self.assertEqual(record.read_text(), before)
         self.assertIn("## What it does not show", record.read_text())
+
+    def test_record_result_refuses_unclosed_parsed_fence_before_later_fence(
+            self) -> None:
+        # The json block is unclosed, but a later section has its own closing
+        # fence. A forward scan would bind to that later fence and delete the
+        # section between; the heading guard must refuse instead.
+        record = self.tmp / "unclosed-parsed-later.md"
+        record.write_text(
+            "## Deck result (verbatim)\n\n```text\n```\n\n"
+            "### Parsed result\n\n```json\n{\"status\": \"accepted\"}\n"
+            "## What it does not show\n\n- commercial titles\n\n"
+            "```sh\necho hi\n```\n")
+        before = record.read_text()
+        code, _out, err = self._record_run(result_block(self.package), record)
+        self.assertEqual(code, 2)
+        self.assertIn("record-parsed-unclosed", err)
+        self.assertEqual(record.read_text(), before)
+        self.assertIn("## What it does not show", record.read_text())
+        self.assertIn("echo hi", record.read_text())
 
     def test_record_result_refuses_parsed_heading_without_fence(self) -> None:
         # The heading has no fence of its own, but a later section does. A
