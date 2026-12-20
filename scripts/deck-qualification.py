@@ -2407,6 +2407,11 @@ def telemetry_stream(startup_log: Optional[Path],
             if exc.code == "log-missing":
                 continue
             raise
+        except OSError:
+            # A stream that cannot be stat-ed or opened is treated like a
+            # missing one: try the other stream, and let the session-line
+            # refusal name the real failure if neither carries telemetry.
+            continue
         if find_telemetry_lines(text):
             return text, str(path)
     return "", ""
@@ -2733,10 +2738,14 @@ def write_core_options(path: Path, qualification: str) -> None:
 
 
 def startup_log_tail(path: Path, limit: int = 8) -> str:
-    """The last few non-empty startup lines, joined for a refusal detail."""
+    """The last few non-empty startup lines, joined for a refusal detail.
+
+    The read is bounded by ``LOG_LIMIT`` like every other log read, so a
+    runaway startup log cannot turn a refusal detail into an unbounded read.
+    """
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
+        lines = read_text_bounded(path, LOG_LIMIT, "log").splitlines()
+    except (KitError, OSError):
         return "no startup output"
     tail = [line.strip() for line in lines if line.strip()][-limit:]
     return " | ".join(tail)[:800] if tail else "no startup output"
