@@ -3565,6 +3565,24 @@ class DeckResultTest(unittest.TestCase):
         self.assertNotIn(home, output)
         self.assertNotIn("12:34:56", output)
 
+    def test_refusal_detail_redacts_assignment_path(self) -> None:
+        # A path written after ``=`` must be reduced to its basename too.
+        path = "/" + "Users/owner/retroarch.log"
+        redacted = gate.redact_refusal_detail(
+            "log_path=%s is unreadable" % path)
+        self.assertNotIn(path, redacted)
+        self.assertNotIn("Users/owner", redacted)
+        self.assertIn("retroarch.log", redacted)
+
+    def test_assignment_form_result_path_refused(self) -> None:
+        windows = "C:" + "\\Users\\owner\\rom.gba"
+        for token in ("--rom=private/owner-roms/x.gba",
+                      "log_path=" + "~" + "/x",
+                      "--core=" + windows):
+            with self.subTest(token=token):
+                block = result_block(self.package, deck_model=token)
+                self._assert_refused(block, "result-path")
+
     def test_missing_field_refused(self) -> None:
         block = replace_field(result_block(self.package), "guest_fps", None)
         self._assert_refused(block, "result-field-missing")

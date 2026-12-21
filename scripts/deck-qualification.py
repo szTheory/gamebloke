@@ -538,12 +538,17 @@ SYSTEM_PATH_PREFIXES = (
     "~/.claude/gsd-core/",
 )
 # A delimiter-aware tokenizer: whitespace, backticks, quotes, brackets,
-# parentheses, and ``@`` separate tokens. A path with a slash stays one token.
-_PATH_TOKEN_SPLIT = re.compile(r"[\s`\"'\[\](){}@]+")
+# parentheses, ``@``, and the key/value separators ``=``, ``,``, ``;`` separate
+# tokens. A path with a slash stays one token, so ``key=/abs/path`` is split
+# into the key and the path before classification.
+_PATH_TOKEN_SPLIT = re.compile(r"[\s`\"'\[\](){}@=,;]+")
 _PATH_WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
 _PATH_UNC_SHARE = re.compile(r"^\\\\[^\\\s]+\\[^\\\s]+")
 _PATH_PRIVATE = re.compile(r"(?:^|[/\\])private[/\\]")
 _PATH_TRAVERSAL = re.compile(r"(?:^|[/\\])\.\.(?:[/\\]|$)")
+# A path-looking token, anchored on the separators a value can follow.
+_PATH_ABS = re.compile(
+    r"(?:^|[\s=:,;(\[{'\"])(?:/|~(?=[/\\]|$)|\.[/\\]|[A-Za-z]:[\\/])")
 # A raw frontend log line carries a clock time, either after a bracketed level
 # or after the frontend name.
 _TIMESTAMPED_LOG = (
@@ -1081,27 +1086,40 @@ def scan_receipt_paths(value: Any) -> None:
 
 def _classify_result_token(token: str) -> bool:
     """True when a token is a path the record boundary must refuse."""
+    for part in _PATH_TOKEN_SPLIT.split(token):
+        if _classify_result_token_part(part):
+            return True
+    return False
+
+
+def _classify_result_token_part(token: str) -> bool:
     if not token or "$" in token:
         return False
     if _PATH_TRAVERSAL.search(token) or _PATH_PRIVATE.search(token):
         return True
     if _PATH_WINDOWS_DRIVE.match(token) or _PATH_UNC_SHARE.match(token):
         return True
-    if not (token.startswith("/") or token == "~" or token.startswith("~/")):
+    match = _PATH_ABS.search(token)
+    if match is None:
         return False
-    if token in SYSTEM_PATH_EXACT:
+    # ``_PATH_ABS`` may anchor on a leading separator such as ``:``; classify
+    # the path itself, not the key that precedes it.
+    start = match.start() + (1 if match.group(0)[0] in "=:,;([{'\"" else 0)
+    path = token[start:]
+    if path in SYSTEM_PATH_EXACT:
         return False
-    if token.startswith(SYSTEM_PATH_PREFIXES):
+    if path.startswith(SYSTEM_PATH_PREFIXES):
         return False
-    if token.startswith("~"):
+    if path.startswith("~"):
         return True
-    if token.startswith("/"):
-        components = [part for part in token.split("/") if part]
+    if path.startswith("/"):
+        components = [part for part in path.split("/") if part]
         if len(components) < 2:
             # A bare directory mention such as ``/Users/`` is not a file path.
             return False
         return True
-    return False
+    # A Windows drive or relative path reached through a separator.
+    return True
 
 
 def scan_result_paths(text: str) -> None:
@@ -1140,7 +1158,9 @@ def redact_refusal_detail(detail: str) -> str:
         token = match.group(0)
         return _path_basename(token) if _classify_result_token(token) else token
 
-    return re.sub(r"[^\s`\"'\[\](){}@]+", replace, text)
+    # Split on the same key/value separators as the scanner so a
+    # ``log_path=/abs/path`` detail is redacted to ``log_path=<basename>``.
+    return re.sub(r"[^\s`\"'\[\](){}@=,;]+", replace, text)
 
 
 def resolve_cli_path(value: str) -> Path:
