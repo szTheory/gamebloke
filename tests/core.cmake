@@ -198,8 +198,10 @@ if(GBL_LANE STREQUAL "ci")
       "-DCONSUMER=$<TARGET_FILE:libretro_hle_session>"
       "-DFIXTURES=${GBL_FIXTURE_DIR}"
       -P "${CMAKE_SOURCE_DIR}/tests/gates/libretro_hle_session.cmake")
-  # Observed 4.2-4.6 s locally; hosted runners timed out at 5 s. Keep >= 3x
-  # observed headroom (the project rule is 1.5x minimum).
+  # Re-measured 1.56-1.61 s locally after the qualification-reset stage; the
+  # earlier 4.2-4.6 s figure was under parallel load and hosted runners timed
+  # out at 5 s. Keep 15 s: 15 / 1.61 = 9.3x the local observation and 15 / 4.6
+  # = 3.3x the loaded observation, above the 1.5x project minimum.
   set_tests_properties(hle.libretro-session PROPERTIES TIMEOUT 15)
 
   gbl_add_test(

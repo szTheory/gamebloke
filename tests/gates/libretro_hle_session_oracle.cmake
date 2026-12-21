@@ -11,6 +11,8 @@ cmake_minimum_required(VERSION 3.25)
 # skips that rule. Every expectation is itself read with string(JSON).
 
 set(HLE_SESSION_SCHEMA "gamebloke.libretro-hle-session/1")
+set(HLE_SESSION_CANONICAL_DIGEST
+  "a7a83f87f4ed4e022ed063056f746d28b0e2fc81426ad3e27ef78be644735e30")
 
 # Check TYPE:dotted.path specs against a report. NUMBER specs must also be
 # unsigned decimal text so later math() calls cannot misread them. The out
@@ -85,6 +87,60 @@ function(session_compare_string_array out report expectations report_path expect
       return()
     endif()
   endforeach()
+  set(${out} PASS PARENT_SCOPE)
+endfunction()
+
+# Judge the qualification echo and the installed canonical timeline. Active
+# only when the expectations carry a `qualification` value. A missing or
+# unknown session echo is qualification-option-missing; canonical-v1 must echo
+# the pinned digest (timeline-mismatch) and show the canonical mask 0x03ff at
+# the first observable KEYINPUT write, run index 5 (timeline-not-installed when
+# the sampled pad's 0x03fe leaks through); off must echo a null digest.
+function(session_qualification_verdict out report expectations)
+  session_expect_get(expect_qualification "${expectations}" "qualification")
+  if(expect_qualification STREQUAL "__absent__")
+    set(${out} PASS PARENT_SCOPE)
+    return()
+  endif()
+  string(JSON session_qualification ERROR_VARIABLE qualification_error GET
+    "${report}" qualification session qualification)
+  if(NOT qualification_error STREQUAL "NOTFOUND")
+    set(${out} "FAIL qualification-option-missing" PARENT_SCOPE)
+    return()
+  endif()
+  if(NOT session_qualification STREQUAL "off" AND
+     NOT session_qualification STREQUAL "canonical-v1")
+    set(${out} "FAIL qualification-option-missing" PARENT_SCOPE)
+    return()
+  endif()
+  if(NOT session_qualification STREQUAL expect_qualification)
+    set(${out} "FAIL qualification-option-missing" PARENT_SCOPE)
+    return()
+  endif()
+  string(JSON timeline_sha ERROR_VARIABLE digest_error GET
+    "${report}" qualification session input_timeline_sha256)
+  if(NOT digest_error STREQUAL "NOTFOUND")
+    set(${out} "FAIL timeline-mismatch" PARENT_SCOPE)
+    return()
+  endif()
+  if(session_qualification STREQUAL "canonical-v1")
+    if(NOT timeline_sha STREQUAL HLE_SESSION_CANONICAL_DIGEST)
+      set(${out} "FAIL timeline-mismatch" PARENT_SCOPE)
+      return()
+    endif()
+    string(JSON first_write ERROR_VARIABLE keyinput_error GET
+      "${report}" qualification run_keyinput 5)
+    if(NOT keyinput_error STREQUAL "NOTFOUND" OR
+       NOT first_write STREQUAL "0x03ff")
+      set(${out} "FAIL timeline-not-installed" PARENT_SCOPE)
+      return()
+    endif()
+  else()
+    if(NOT timeline_sha STREQUAL "null")
+      set(${out} "FAIL timeline-mismatch" PARENT_SCOPE)
+      return()
+    endif()
+  endif()
   set(${out} PASS PARENT_SCOPE)
 endfunction()
 
@@ -407,6 +463,14 @@ function(session_judge out report expectations)
       set(${out} "FAIL reset-pass-missing" PARENT_SCOPE)
       return()
     endif()
+  endif()
+
+  # --- qualification and the installed timeline -----------------------------
+  session_qualification_verdict(qualification_verdict "${report}"
+    "${expectations}")
+  if(NOT qualification_verdict STREQUAL "PASS")
+    set(${out} "${qualification_verdict}" PARENT_SCOPE)
+    return()
   endif()
 
   # --- save RAM -------------------------------------------------------------

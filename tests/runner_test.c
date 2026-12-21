@@ -21,7 +21,7 @@
 #include <unistd.h>
 
 enum {
-    GBL_RUNNER_TEST_COUNT = 45u,
+    GBL_RUNNER_TEST_COUNT = 46u,
     GBL_RUNNER_TEST_PATH_CAPACITY = 1024u,
     GBL_RUNNER_TEST_WATCHDOG_TICKS = 300u
 };
@@ -5057,8 +5057,41 @@ static bool gbl_test_input_timeline_observations(
            strcmp(empty_digest, first_digest) != 0;
 }
 
-static bool gbl_test_input_timeline_preflight(void)
+/* The adapter's canonical timeline must hash to the same pinned digest through
+ * the real runner. This is the runner side of the adapter/runner parity check;
+ * the HLE session gate asserts the adapter side on the same literal bytes. */
+static bool gbl_test_canonical_timeline_digest(
+    const char *fixture_directory)
 {
+    static const char pinned[] =
+        "a7a83f87f4ed4e022ed063056f746d28b0e2fc81426ad3e27ef78be644735e30";
+    const gbl_input_event events[5] = {
+        { UINT64_C(0), UINT16_C(0) },
+        { UINT64_C(1404480), UINT16_C(8) },
+        { UINT64_C(2247168), UINT16_C(1) },
+        { UINT64_C(2808960), UINT16_C(16) },
+        { UINT64_C(3360672), UINT16_C(0) }
+    };
+    char path[GBL_RUNNER_TEST_PATH_CAPACITY];
+    gbl_runner_result result = { 0 };
+    gbl_runner_status status;
+    bool okay;
+
+    if (!gbl_test_path(path, sizeof path, fixture_directory,
+                       "owned-arm-pass.gba")) {
+        return false;
+    }
+    status = gbl_test_execute_timeline(
+        path, "synthetic-control-pass", UINT64_C(1000), true, events,
+        sizeof events / sizeof events[0], NULL, NULL,
+        (gbl_runner_allocator){ 0 }, &result);
+    okay = status == GBL_RUNNER_PASS && result.has_input_timeline_sha256 &&
+           strcmp(result.input_timeline_sha256, pinned) == 0;
+    gbl_runner_result_dispose(&result);
+    return okay;
+}
+
+static bool gbl_test_input_timeline_preflight(void){
     const gbl_input_event reversed[2] = {
         { UINT64_C(5), UINT16_C(0) },
         { UINT64_C(4), UINT16_C(0) }
@@ -5944,6 +5977,9 @@ static bool gbl_test_execute_all(const char *fixture_directory,
     gbl_test_case(
         gbl_test_input_timeline_observations(fixture_directory),
         "timeline identity is canonical and cycle-zero A state differs from release and absence");
+    gbl_test_case(
+        gbl_test_canonical_timeline_digest(fixture_directory),
+        "canonical five-event timeline hashes to the pinned adapter digest through the runner");
     gbl_test_case(gbl_test_input_timeline_preflight(),
                   "malformed and inconsistent timeline options refuse before allocation or file access");
     gbl_test_case(

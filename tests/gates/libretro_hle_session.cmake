@@ -9,7 +9,7 @@ cmake_minimum_required(VERSION 3.25)
 include("${CMAKE_CURRENT_LIST_DIR}/libretro_hle_session_oracle.cmake")
 
 set(stage admission)
-set(checks_remaining admission hle-pass reset mask0 invalid v0 stale epoch boot-sp input controls)
+set(checks_remaining admission hle-pass reset mask0 invalid v0 stale epoch boot-sp input qualification qualification-off qualification-invalid qualification-v0 qualification-reset controls)
 
 function(session_fail reason)
   list(REMOVE_ITEM checks_remaining "${stage}")
@@ -106,6 +106,14 @@ function(session_input_expect out sha keyinput)
   session_expect(expect "${expect}" mailbox_present true)
   session_expect(expect "${expect}" keyinput "\"${keyinput}\"")
   set(${out} "${expect}" PARENT_SCOPE)
+endfunction()
+
+# Read one run's guest-visible KEYINPUT word from the qualification block.
+function(session_require_keyinput report index expected)
+  session_read(value "${report}" qualification run_keyinput ${index})
+  if(NOT value STREQUAL expected)
+    session_fail("qualification-keyinput-${index}: '${value}'")
+  endif()
 endfunction()
 
 # --- hle-pass ----------------------------------------------------------------
@@ -306,6 +314,181 @@ endif()
 message(STATUS "hle-libretro-session: input frames enabled-none=${input_none_final} enabled-held=${input_held_final} disabled-none=${input_disabled_none_final} disabled-held=${input_disabled_held_final}")
 list(REMOVE_ITEM checks_remaining input)
 
+# --- qualification: the canonical workload replaces the sampled pad ---------
+# Under --hold-a the guest must see Start, A, Right and release rather than the
+# held A. Indices 0-4 are the zeroed IWRAM word; run 6 (index 5) is the first
+# observable KEYINPUT write, at cycle 1320704 (197120 + 4 * 280896). The first
+# Start event is at 1404480, so index 5 still reads mask 0 (0x03ff).
+set(stage qualification)
+session_run(qualification_report qualification owned-hle-input.gba 14
+  --option agb-hle --qualification canonical-v1 --hold-a)
+set(qualification_expect "{}")
+session_expect(qualification_expect "${qualification_expect}" fixture_sha
+  "\"${qualification_report_sha}\"")
+session_expect(qualification_expect "${qualification_expect}" registration
+  "\"v2\"")
+session_expect(qualification_expect "${qualification_expect}" load_accepted true)
+session_expect(qualification_expect "${qualification_expect}" mask
+  "\"0x00007fff\"")
+session_expect(qualification_expect "${qualification_expect}" boot_state
+  "\"applied\"")
+session_expect(qualification_expect "${qualification_expect}" runs 14)
+session_expect(qualification_expect "${qualification_expect}" qualification
+  "\"canonical-v1\"")
+session_require_pass(qualification "${qualification_report}"
+  "${qualification_expect}")
+session_read(qualification_default "${qualification_report}"
+  qualification default)
+if(NOT qualification_default STREQUAL "off")
+  session_fail("qualification-default-wrong: '${qualification_default}'")
+endif()
+session_read(qualification_values "${qualification_report}"
+  qualification values)
+string(JSON qualification_value_count ERROR_VARIABLE qualification_values_error
+  LENGTH "${qualification_report}" qualification values)
+if(NOT qualification_values_error STREQUAL "NOTFOUND" OR
+   NOT qualification_value_count EQUAL 2)
+  session_fail("qualification-values-wrong: '${qualification_values}'")
+endif()
+session_read(qualification_value_0 "${qualification_report}"
+  qualification values 0)
+session_read(qualification_value_1 "${qualification_report}"
+  qualification values 1)
+if(NOT qualification_value_0 STREQUAL "off" OR
+   NOT qualification_value_1 STREQUAL "canonical-v1")
+  session_fail("qualification-values-wrong: '${qualification_values}'")
+endif()
+session_read(qualification_digest "${qualification_report}"
+  qualification session input_timeline_sha256)
+if(NOT qualification_digest STREQUAL
+   "a7a83f87f4ed4e022ed063056f746d28b0e2fc81426ad3e27ef78be644735e30")
+  session_fail("qualification-digest-wrong: '${qualification_digest}'")
+endif()
+session_require_keyinput("${qualification_report}" 0 "0x0000")
+session_require_keyinput("${qualification_report}" 5 "0x03ff")
+session_require_keyinput("${qualification_report}" 6 "0x03f7")
+session_require_keyinput("${qualification_report}" 9 "0x03fe")
+session_require_keyinput("${qualification_report}" 11 "0x03ef")
+session_require_keyinput("${qualification_report}" 13 "0x03ff")
+list(REMOVE_ITEM checks_remaining qualification)
+
+# --- qualification-off: the sampled pad applies when no timeline is installed
+set(stage qualification-off)
+session_run(qualification_off_report qualification-off owned-hle-input.gba 14
+  --qualification off --hold-a)
+set(qualification_off_expect "{}")
+session_expect(qualification_off_expect "${qualification_off_expect}"
+  fixture_sha "\"${qualification_off_report_sha}\"")
+session_expect(qualification_off_expect "${qualification_off_expect}"
+  registration "\"v2\"")
+session_expect(qualification_off_expect "${qualification_off_expect}"
+  load_accepted true)
+session_expect(qualification_off_expect "${qualification_off_expect}" runs 14)
+session_expect(qualification_off_expect "${qualification_off_expect}"
+  qualification "\"off\"")
+session_require_pass(qualification-off "${qualification_off_report}"
+  "${qualification_off_expect}")
+session_read(qualification_off_digest "${qualification_off_report}"
+  qualification session input_timeline_sha256)
+if(NOT qualification_off_digest STREQUAL "null")
+  session_fail("qualification-off-digest-not-null: '${qualification_off_digest}'")
+endif()
+session_require_keyinput("${qualification_off_report}" 0 "0x0000")
+session_require_keyinput("${qualification_off_report}" 5 "0x03fe")
+list(REMOVE_ITEM checks_remaining qualification-off)
+
+# --- qualification-invalid: an unknown value refuses the load ----------------
+set(stage qualification-invalid)
+session_run(qualification_invalid_report qualification-invalid
+  owned-hle-input.gba 14 --qualification bogus)
+set(qualification_invalid_expect "{}")
+session_expect(qualification_invalid_expect "${qualification_invalid_expect}"
+  fixture_sha "\"${qualification_invalid_report_sha}\"")
+session_expect(qualification_invalid_expect "${qualification_invalid_expect}"
+  registration "\"v2\"")
+session_expect(qualification_invalid_expect "${qualification_invalid_expect}"
+  load_accepted false)
+session_expect(qualification_invalid_expect "${qualification_invalid_expect}"
+  runs 0)
+session_require_pass(qualification-invalid "${qualification_invalid_report}"
+  "${qualification_invalid_expect}")
+session_read(qualification_invalid_refusal "${qualification_invalid_report}"
+  load refusal_reason)
+if(NOT qualification_invalid_refusal MATCHES
+   "gamebloke_qualification value is not off or canonical-v1")
+  session_fail("qualification-invalid-refusal-text: '${qualification_invalid_refusal}'")
+endif()
+list(REMOVE_ITEM checks_remaining qualification-invalid)
+
+# --- qualification-v0: the second legacy variable is delivered ---------------
+set(stage qualification-v0)
+session_run(qualification_v0_report qualification-v0 owned-hle-input.gba 8
+  --option-version 0 --option agb-hle --qualification canonical-v1 --hold-a)
+set(qualification_v0_expect "{}")
+session_expect(qualification_v0_expect "${qualification_v0_expect}"
+  fixture_sha "\"${qualification_v0_report_sha}\"")
+session_expect(qualification_v0_expect "${qualification_v0_expect}"
+  registration "\"v0\"")
+session_expect(qualification_v0_expect "${qualification_v0_expect}"
+  load_accepted true)
+session_expect(qualification_v0_expect "${qualification_v0_expect}" runs 8)
+session_expect(qualification_v0_expect "${qualification_v0_expect}"
+  qualification "\"canonical-v1\"")
+session_require_pass(qualification-v0 "${qualification_v0_report}"
+  "${qualification_v0_expect}")
+session_read(qualification_v0_digest "${qualification_v0_report}"
+  qualification session input_timeline_sha256)
+if(NOT qualification_v0_digest STREQUAL
+   "a7a83f87f4ed4e022ed063056f746d28b0e2fc81426ad3e27ef78be644735e30")
+  session_fail("qualification-v0-digest-wrong: '${qualification_v0_digest}'")
+endif()
+session_require_keyinput("${qualification_v0_report}" 5 "0x03ff")
+list(REMOVE_ITEM checks_remaining qualification-v0)
+
+# --- qualification-reset: the canonical timeline is re-installed after reset -
+# The reset path clears the machine's input events. If the adapter did not
+# re-install the canonical timeline, qualification-active retro_run would still
+# suppress the sampled pad, so the guest would read the no-input mask 0x03ff
+# rather than a canonical event. Post-reset run 7 (array index 8) must carry
+# Start (0x03f7): the canonical timeline, not the no-input 0x03ff and not the
+# held-A 0x03fe. The load-time qualification stage cannot catch this regression
+# because it never resets.
+set(stage qualification-reset)
+session_run(qualification_reset_report qualification-reset owned-hle-input.gba 9
+  --option agb-hle --qualification canonical-v1 --hold-a --reset-after 2)
+set(qualification_reset_expect "{}")
+session_expect(qualification_reset_expect "${qualification_reset_expect}"
+  fixture_sha "\"${qualification_reset_report_sha}\"")
+session_expect(qualification_reset_expect "${qualification_reset_expect}"
+  registration "\"v2\"")
+session_expect(qualification_reset_expect "${qualification_reset_expect}"
+  load_accepted true)
+session_expect(qualification_reset_expect "${qualification_reset_expect}" mask
+  "\"0x00007fff\"")
+session_expect(qualification_reset_expect "${qualification_reset_expect}"
+  boot_state "\"applied\"")
+session_expect(qualification_reset_expect "${qualification_reset_expect}"
+  runs 9)
+session_expect(qualification_reset_expect "${qualification_reset_expect}"
+  reset_performed true)
+session_require_pass(qualification-reset "${qualification_reset_report}"
+  "${qualification_reset_expect}")
+session_read(qualification_reset_echo "${qualification_reset_report}"
+  qualification session qualification)
+if(NOT qualification_reset_echo STREQUAL "canonical-v1")
+  session_fail("qualification-reset-echo-wrong: '${qualification_reset_echo}'")
+endif()
+session_read(qualification_reset_digest "${qualification_reset_report}"
+  qualification session input_timeline_sha256)
+if(NOT qualification_reset_digest STREQUAL
+   "a7a83f87f4ed4e022ed063056f746d28b0e2fc81426ad3e27ef78be644735e30")
+  session_fail(
+    "qualification-reset-digest-wrong: '${qualification_reset_digest}'")
+endif()
+session_require_keyinput("${qualification_reset_report}" 7 "0x03ff")
+session_require_keyinput("${qualification_reset_report}" 8 "0x03f7")
+list(REMOVE_ITEM checks_remaining qualification-reset)
+
 # --- controls: one mutation per judge rule --------------------------------
 set(stage controls)
 set(mutated "")
@@ -365,6 +548,25 @@ string(JSON mutated SET "${bootsp_agb_report}" mailbox boot_sp_usr
   "\"0x00000000\"")
 session_require_fail(boot-sp-wrong "${mutated}" "${bootsp_agb_expect}"
   "boot-sp-wrong")
+
+# Qualification judge: the canonical digest and the first observable KEYINPUT
+# write, plus the option echo, each fail for their own stable reason.
+set(qualification_control_expect "${qualification_expect}")
+string(JSON mutated SET "${qualification_report}" qualification session
+  input_timeline_sha256
+  "\"0000000000000000000000000000000000000000000000000000000000000000\"")
+session_require_fail(qualification-timeline-mismatch "${mutated}"
+  "${qualification_control_expect}" "timeline-mismatch")
+
+string(JSON mutated SET "${qualification_report}" qualification session
+  qualification "\"\"")
+session_require_fail(qualification-option-missing "${mutated}"
+  "${qualification_control_expect}" "qualification-option-missing")
+
+string(JSON mutated SET "${qualification_report}" qualification run_keyinput 5
+  "\"0x03fe\"")
+session_require_fail(qualification-not-installed "${mutated}"
+  "${qualification_control_expect}" "timeline-not-installed")
 
 list(REMOVE_ITEM checks_remaining controls)
 list(JOIN checks_remaining "," not_run)

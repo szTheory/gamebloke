@@ -38,6 +38,7 @@ import math
 import os
 import platform
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -47,6 +48,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -94,9 +97,49 @@ EXPECTED_VIDEO_SHA256 = (
 EXPECTED_PCM_SHA256 = (
     "9bb2b6bbcd4f1973592a2dc602fa9da25af47645f2f8370df8ed160cb3ec8852")
 
-# The one summary field order shared by deck, rehearse, and Plan 03's
-# validate-result.
+# The one summary field order shared by the deck qualification path and
+# validate-result. Control and rehearsal have their own observation-only sets so
+# they can never carry a verdict.
 DECK_SUMMARY_FIELDS = (
+    "result",
+    "kit_sha256",
+    "core_sha256",
+    "core_version",
+    "fixture_id",
+    "fixture_sha256",
+    "profile",
+    "hle_services",
+    "schedule",
+    "workload_id",
+    "frames",
+    "wall_ns",
+    "fps_milli",
+    "guest_fps",
+    "realtime_ratio",
+    "input_timeline_sha256",
+    "qualification",
+    "session_source",
+    "pacing",
+    "audio_driver",
+    "measured_frames",
+    "measured_cycles",
+    "measured_wall_ns",
+    "window_ratio",
+    "window_verdict",
+    "decision_rule",
+    "audio_status",
+    "audio_underrun_likely",
+    "audio_occupancy_min",
+    "retroarch_version",
+    "deck_model",
+    "steamos_version",
+    "time_bound_s",
+    "run_nonce",
+    "pacing_options_sha256",
+)
+
+# A control run observes; it can never carry a verdict field.
+CONTROL_SUMMARY_FIELDS = (
     "result",
     "kit_sha256",
     "core_sha256",
@@ -114,20 +157,117 @@ DECK_SUMMARY_FIELDS = (
     "audio_status",
     "audio_underrun_likely",
     "audio_occupancy_min",
-    "finish_line",
-    "finish_line_met",
     "retroarch_version",
     "deck_model",
     "steamos_version",
     "time_bound_s",
+    "video_driver",
+    "input_driver",
+    "audio_driver",
+    "session_source",
 )
 
-CONTROL_SUMMARY_FIELDS = DECK_SUMMARY_FIELDS + ("video_driver",
-                                                 "input_driver", "audio_driver",
-                                                 "session_source")
+# A rehearsal renders observations only, with no verdict-shaped fields.
+REHEARSAL_SUMMARY_FIELDS = (
+    "result",
+    "kit_sha256",
+    "core_sha256",
+    "core_version",
+    "fixture_id",
+    "fixture_sha256",
+    "profile",
+    "hle_services",
+    "schedule",
+    "frames",
+    "wall_ns",
+    "fps_milli",
+    "guest_fps",
+    "realtime_ratio",
+    "audio_status",
+    "audio_underrun_likely",
+    "audio_occupancy_min",
+    "session_source",
+)
 
-FINISH_LINE = "59.73-fps-no-underrun"
-FINISH_LINE_FPS = 59.73
+# The three-run combination block. It carries no single-run verdict field.
+COMBINED_SUMMARY_FIELDS = (
+    "result",
+    "workload_id",
+    "runs",
+    "decision_rule",
+    "verdict",
+    "window_ratio_min",
+    "window_ratio_median",
+    "window_ratio_max",
+    "measured_cycles_min",
+    "measured_cycles_median",
+    "measured_cycles_max",
+    "measured_wall_ns_min",
+    "measured_wall_ns_median",
+    "measured_wall_ns_max",
+    "pacing",
+    "input_timeline_sha256",
+    "qualification",
+)
+
+# The D1 decision rule: an exact integer comparison of accumulated master
+# cycles against CLOCK_MONOTONIC nanoseconds over a measured window.
+DECISION_RULE = "master-cycles-vs-monotonic-window-v1"
+MASTER_CLOCK_HZ = 16_777_216
+WINDOW_FRAMES = 300
+MEASURED_WINDOW_FRAMES = 900
+MEASURED_DISCARD_FRAMES = 300
+MEASURED_MIN_FRAMES = 1200
+COMPARABILITY_FRAMES = 600
+# The pinned public fixture's canonical input timeline digest (Plan 01).
+EXPECTED_INPUT_TIMELINE_SHA256 = (
+    "a7a83f87f4ed4e022ed063056f746d28b0e2fc81426ad3e27ef78be644735e30")
+PACING_LABELS = ("uncapped", "vsync-paced", "audio-paced")
+
+# The pinned performance-relevant frontend options. Numeric values are integers
+# so the config readback and the classifier agree; Plan 03 writes and reads
+# them back.
+PERFORMANCE_OPTIONS = (
+    ("video_vsync", "false"),
+    ("video_hard_sync", "false"),
+    ("video_swap_interval", 0),
+    ("video_frame_delay", 0),
+    ("video_threaded", "false"),
+    ("fastforward_ratio", 0),
+    ("run_ahead_enabled", "false"),
+    ("rewind_enable", "false"),
+    ("savestate_auto_save", "false"),
+    ("audio_sync", "false"),
+    ("audio_rate_control", "false"),
+    ("pause_nonactive", "false"),
+    ("audio_latency", 64),
+)
+PACING_OFF_FLAGS = (
+    "video_vsync",
+    "video_hard_sync",
+    "video_threaded",
+    "run_ahead_enabled",
+    "rewind_enable",
+    "savestate_auto_save",
+    "audio_sync",
+    "audio_rate_control",
+    "pause_nonactive",
+)
+PACING_ZERO_FIELDS = ("video_swap_interval", "video_frame_delay",
+                      "fastforward_ratio")
+WORKLOAD_DOMAIN = "gamebloke-workload-1"
+
+UNMEASURED_MISSING_SESSION = "unmeasured-missing-session"
+UNMEASURED_SHORT_SESSION = "unmeasured-short-session"
+UNMEASURED_CODES = (
+    "unmeasured-missing-session",
+    "unmeasured-short-session",
+    "unmeasured-timeline-mismatch",
+    "unmeasured-option-missing",
+    "unmeasured-pacing",
+    "unmeasured-session-source",
+)
+
 FRAME_CYCLES = 280896
 REALTIME_CYCLES_PER_SECOND = 16777216
 
@@ -135,8 +275,9 @@ SUMMARY_HEADER = "===== DECK QUALIFICATION SUMMARY ====="
 SUMMARY_FOOTER = "====================================="
 
 DECK_MIN_FRAMES = 600
-DECK_DEFAULT_FRAMES = 600
+DECK_DEFAULT_FRAMES = 1200
 DECK_DEFAULT_TIME_BOUND = 600
+DECK_DEFAULT_AUDIO_DRIVER = "pulse"
 SELF_CHECK_DEFAULT_TIME_BOUND = 180
 
 # --- Headless headroom constants -------------------------------------------
@@ -229,8 +370,6 @@ HEADROOM_NOT_MEASURED_KEYS = frozenset(("id", "reason"))
 # Remote RetroPad is the libretro joypad protocol, not the GBA key mask.
 RETRO_DEVICE_JOYPAD = 1
 RETRO_DEVICE_ID_JOYPAD_B = 0
-REMOTE_RETROPAD_PORT = 55400
-COMMAND_INTERFACE_PORT = 55355
 RETRO_PAD_ORDER = (
     ("start", 3),
     ("a", 8),
@@ -239,20 +378,30 @@ RETRO_PAD_ORDER = (
 
 RESULT_LIMIT = 4 * 1024 * 1024
 LOG_LIMIT = 16 * 1024 * 1024
+FIXTURE_LIMIT = 64 * 1024 * 1024
 MAX_INTEGER = 10 ** 15
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SHA256SUMS_RE = re.compile(r"^([0-9a-f]{64})  (.+)$")
+NONCE_RE = re.compile(r"^[0-9a-f]{32}$")
 DRIVER_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+# RetroArch's command_get_status reply: "GET_STATUS PLAYING <system>,<base>,crc32=<hex>".
+# The frontend prints crc32 with %lx, which is not zero-padded, so accept 1..8
+# lowercase hex digits and compare the numeric value.
+GET_STATUS_RE = re.compile(
+    r"^GET_STATUS (PLAYING|PAUSED) ([^,\s]+),([^,]+),crc32=([0-9a-f]{1,8})$")
 TELEMETRY_PREFIX = "Gamebloke telemetry"
 TELEMETRY_ORDER = (
     "schema",
     "kind",
     "window_frames",
+    "window_cycles",
     "session_frames",
     "window_wall_ns",
     "session_wall_ns",
     "run_mean_ns",
     "fps_milli",
+    "input_timeline_sha256",
+    "qualification",
     "audio_sink",
     "audio_offered",
     "audio_accepted",
@@ -269,6 +418,8 @@ SESSION_KEYS = (
     "session_wall_ns",
     "run_mean_ns",
     "fps_milli",
+    "input_timeline_sha256",
+    "qualification",
     "audio_sink",
     "audio_offered",
     "audio_accepted",
@@ -282,6 +433,7 @@ WINDOW_KEYS = (
     "schema",
     "kind",
     "window_frames",
+    "window_cycles",
     "window_wall_ns",
     "run_mean_ns",
     "fps_milli",
@@ -295,6 +447,7 @@ WINDOW_KEYS = (
     "audio_occupancy_min",
 )
 AUDIO_STATUSES = ("available", "inactive", "unavailable")
+QUALIFICATION_VALUES = ("off", "canonical-v1")
 
 # The repository root and the kit's own path. Computed at import without
 # reading any file; the deck path never uses ROOT.
@@ -304,6 +457,9 @@ KIT_PATH = Path(__file__).resolve()
 # A bounded amount of state shared with the signal handler.
 _SUMMARY_EMITTED = False
 _ACTIVE_PROCESS: Optional[subprocess.Popen] = None
+# The frontend's process group id, captured at launch. It stays valid while any
+# member of the group is alive, even after the leader exits and is reaped.
+_ACTIVE_PGID: Optional[int] = None
 
 
 class KitError(Exception):
@@ -429,11 +585,54 @@ def ensure_work_dir(work: Path) -> None:
     check_private(work, "work")
     if work.exists():
         lstat_directory(work, "work")
+        # A reused work directory can carry a previous run's log or session
+        # line, so it is refused rather than cleaned. Mirror
+        # scripts/prepare-retroarch.py's task-root-not-empty refusal.
+        try:
+            if any(work.iterdir()):
+                refuse("work-not-fresh",
+                       "the work directory must be empty")
+        except OSError as exc:
+            refuse("work-unwritable", "work: %s" % exc.__class__.__name__)
     else:
         try:
             work.mkdir(parents=True)
         except OSError as exc:
             refuse("work-unwritable", "work: %s" % exc.__class__.__name__)
+
+
+def write_run_nonce(work: Path) -> str:
+    """Write a fresh per-run nonce under the work directory.
+
+    A pre-existing nonce means this work directory already served a run, so it
+    is refused rather than overwritten. The nonce binds the summary block to
+    this directory and this launch.
+    """
+    path = work / "nonce"
+    if path.exists() or path.is_symlink():
+        refuse("nonce-reused", "the work directory already carries a nonce")
+    nonce = secrets.token_hex(16)
+    atomic_write_bytes(path, nonce.encode("ascii"))
+    return nonce
+
+
+def free_udp_port() -> int:
+    """Return an ephemeral loopback UDP port the kernel just assigned."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+    finally:
+        sock.close()
+
+
+def distinct_udp_ports() -> Tuple[int, int]:
+    """Allocate two distinct ephemeral loopback UDP ports."""
+    command_port = free_udp_port()
+    remote_port = free_udp_port()
+    while remote_port == command_port:
+        remote_port = free_udp_port()
+    return command_port, remote_port
 
 
 def is_loopback_available() -> bool:
@@ -490,6 +689,10 @@ def emit_summary(mode: str, fields: Dict[str, Any]) -> None:
         order = DECK_SUMMARY_FIELDS
     elif mode == "deck-control":
         order = CONTROL_SUMMARY_FIELDS
+    elif mode == "rehearse":
+        order = REHEARSAL_SUMMARY_FIELDS
+    elif mode == "combine":
+        order = COMBINED_SUMMARY_FIELDS
     elif mode == "headless":
         order = HEADLESS_SUMMARY_FIELDS
     else:
@@ -1836,8 +2039,8 @@ def parse_telemetry_line(line: str) -> Dict[str, Any]:
     if tuple(keys) != expected:
         refuse("telemetry-malformed",
                "fields are not the documented %s order" % kind)
-    if values["schema"] != "1":
-        refuse("telemetry-malformed", "schema is not 1")
+    if values["schema"] != "2":
+        refuse("telemetry-malformed", "schema is not 2")
     frames_key = "session_frames" if kind == "session" else "window_frames"
     wall_key = "session_wall_ns" if kind == "session" else "window_wall_ns"
     frames = parse_integer(values[frames_key], frames_key, 1, MAX_INTEGER)
@@ -1846,6 +2049,26 @@ def parse_telemetry_line(line: str) -> Dict[str, Any]:
                                 MAX_INTEGER)
     fps_milli = parse_integer(values["fps_milli"], "fps_milli", 0,
                               MAX_INTEGER)
+    window_cycles: Optional[int] = None
+    if kind != "session":
+        window_cycles = parse_integer(values["window_cycles"], "window_cycles",
+                                      0, MAX_INTEGER)
+    input_timeline_sha256: Optional[str] = None
+    qualification: Optional[str] = None
+    if kind == "session":
+        digest = values["input_timeline_sha256"]
+        if digest == "null":
+            input_timeline_sha256 = None
+        elif SHA256_RE.match(digest) is not None:
+            input_timeline_sha256 = digest
+        else:
+            refuse("telemetry-malformed",
+                   "input_timeline_sha256 is not a lowercase SHA-256 digest "
+                   "or null")
+        qualification = values["qualification"]
+        if qualification not in QUALIFICATION_VALUES:
+            refuse("telemetry-malformed",
+                   "qualification is not off or canonical-v1")
     offered = parse_integer(values["audio_offered"], "audio_offered")
     accepted = parse_integer(values["audio_accepted"], "audio_accepted")
     shortfall = parse_integer(values["audio_shortfall"], "audio_shortfall")
@@ -1881,12 +2104,260 @@ def parse_telemetry_line(line: str) -> Dict[str, Any]:
         "kind": kind,
         "frames": frames,
         "wall_ns": wall_ns,
+        "window_cycles": window_cycles,
         "run_mean_ns": run_mean_ns,
         "fps_milli": fps_milli,
+        "input_timeline_sha256": input_timeline_sha256,
+        "qualification": qualification,
         "audio_status": status,
         "audio_underrun_likely": underrun,
         "audio_occupancy_min": occupancy,
     }
+
+
+def window_ratio(cycles: int, wall_ns: int) -> Fraction:
+    """The exact master-cycles-per-monotonic-second ratio."""
+    return Fraction(cycles * 1_000_000_000, wall_ns * MASTER_CLOCK_HZ)
+
+
+def is_native(cycles: int, wall_ns: int) -> bool:
+    """Exact cross-multiplication: cycles * 1e9 >= wall_ns * master clock."""
+    return cycles * 1_000_000_000 >= wall_ns * MASTER_CLOCK_HZ
+
+
+def _window_dict(windows: Sequence[Dict[str, Any]], label: str,
+                 frames: int, cycles: int, wall_ns: int) -> Dict[str, Any]:
+    return {
+        "label": label,
+        "frames": frames,
+        "cycles": cycles,
+        "wall_ns": wall_ns,
+    }
+
+
+def measured_window(windows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Discard the first 300-frame window and sum the measured remainder."""
+    if len(windows) < 4 or any(window["frames"] != WINDOW_FRAMES
+                               for window in windows):
+        refuse("unmeasured-short-session",
+               "the measured run needs at least four %d-frame windows" %
+               WINDOW_FRAMES)
+    measured = windows[1:]
+    frames = sum(window["frames"] for window in measured)
+    cycles = sum(window["window_cycles"] for window in measured)
+    wall_ns = sum(window["wall_ns"] for window in measured)
+    if frames < MEASURED_WINDOW_FRAMES:
+        refuse("unmeasured-short-session",
+               "the measured window has %d frames, below %d" %
+               (frames, MEASURED_WINDOW_FRAMES))
+    return _window_dict(windows, "measured", frames, cycles, wall_ns)
+
+
+def comparability_window(windows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Sum exactly two 300-frame windows and label the result comparability."""
+    if len(windows) != 2 or any(window["frames"] != WINDOW_FRAMES
+                                for window in windows):
+        refuse("unmeasured-short-session",
+               "the comparability run needs exactly two %d-frame windows" %
+               WINDOW_FRAMES)
+    frames = sum(window["frames"] for window in windows)
+    cycles = sum(window["window_cycles"] for window in windows)
+    wall_ns = sum(window["wall_ns"] for window in windows)
+    if frames != COMPARABILITY_FRAMES:
+        refuse("unmeasured-short-session",
+               "the comparability window has %d frames, not %d" %
+               (frames, COMPARABILITY_FRAMES))
+    return _window_dict(windows, "comparability", frames, cycles, wall_ns)
+
+
+def window_verdict(window: Dict[str, Any]) -> str:
+    """The exact per-run verdict: native or shortfall, never a display string."""
+    if window.get("label") == "comparability":
+        return "comparability"
+    return "native" if is_native(window["cycles"], window["wall_ns"]) \
+        else "shortfall"
+
+
+def window_lines(text: str) -> List[Dict[str, Any]]:
+    """Parse every kind=window line in the selected stream."""
+    windows = []
+    for line in find_telemetry_lines(text):
+        parsed = parse_telemetry_line(line)
+        if parsed["kind"] == "window":
+            windows.append(parsed)
+    return windows
+
+
+def performance_options(audio_driver: str) -> Dict[str, Any]:
+    """The pinned option table with the selected audio driver."""
+    options: Dict[str, Any] = dict(PERFORMANCE_OPTIONS)
+    options["audio_driver"] = audio_driver
+    return options
+
+
+def _option_off(value: Any) -> bool:
+    if isinstance(value, bool):
+        return not value
+    return str(value).strip().lower() in ("false", "0", "0.0", "off")
+
+
+def _option_zero(value: Any) -> bool:
+    if isinstance(value, bool):
+        return not value
+    try:
+        return float(value) == 0.0
+    except (TypeError, ValueError):
+        return False
+
+
+def classify_pacing(options: Dict[str, Any]) -> str:
+    """Classify a run's pacing from its read-back options, exactly."""
+    all_off = all(_option_off(options.get(key, "false"))
+                  for key in PACING_OFF_FLAGS)
+    all_zero = all(_option_zero(options.get(key, 0))
+                   for key in PACING_ZERO_FIELDS)
+    if all_off and all_zero:
+        return "uncapped"
+    if not _option_off(options.get("audio_sync", "false")) or \
+            not _option_off(options.get("audio_rate_control", "false")):
+        return "audio-paced"
+    return "vsync-paced"
+
+
+def _digest_option_value(value: Any) -> str:
+    """Canonical text for a digest field so ``0`` and ``0.0`` hash alike."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    text = str(value).strip()
+    try:
+        number = float(text)
+    except (TypeError, ValueError):
+        return text
+    if number.is_integer():
+        return str(int(number))
+    return repr(number)
+
+
+def pacing_options_digest(options: Dict[str, Any]) -> str:
+    """SHA-256 over the sorted, normalized key=value lines of an option table."""
+    payload = "".join("%s=%s\n" % (key, _digest_option_value(options[key]))
+                      for key in sorted(options))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+CONFIG_LINE_RE = re.compile(r'^([A-Za-z0-9_]+) = "(.*)"$')
+
+
+def _option_value_matches(actual: str, expected: Any) -> bool:
+    """Compare a read-back value with the pinned value, normalizing 0 and 0.0."""
+    if isinstance(expected, bool):
+        return actual.strip().lower() == ("true" if expected else "false")
+    if isinstance(expected, (int, float)):
+        try:
+            return float(actual) == float(expected)
+        except (TypeError, ValueError):
+            return False
+    return actual == str(expected)
+
+
+def read_pacing_options(config_path: Path,
+                        audio_driver: Optional[str]) -> Dict[str, str]:
+    """Read back every performance-relevant option from the generated config.
+
+    Every key in the pinned table must appear exactly once with its pinned
+    value; a missing or different key is ``unmeasured-option-missing``.
+
+    This reads the config file the kit itself just wrote, not the frontend's
+    effective options after launch. It therefore proves the generated file is
+    self-consistent and classifies as uncapped; it does not prove that the
+    frontend or driver honored those values. That observation remains the
+    manual "Real RetroArch option delivery and readback" gate in
+    ``73-VALIDATION.md`` until it is automated.
+    """
+    driver = audio_driver or DECK_DEFAULT_AUDIO_DRIVER
+    text = read_text_bounded(config_path, 1024 * 1024, "config")
+    values: Dict[str, str] = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        match = CONFIG_LINE_RE.match(line)
+        if match is None:
+            refuse("unmeasured-option-missing",
+                   "the config line is not key = \"value\"")
+        key, value = match.group(1), match.group(2)
+        if key in values:
+            refuse("unmeasured-option-missing", "%s appears twice" % key)
+        values[key] = value
+    expected = performance_options(driver)
+    for key, value in expected.items():
+        if key not in values:
+            refuse("unmeasured-option-missing", "%s is missing" % key)
+        if not _option_value_matches(values[key], value):
+            refuse("unmeasured-option-missing",
+                   "%s is %r, not %r" % (key, values[key], value))
+    return {key: values[key] for key in expected}
+
+
+def workload_identity(fixture_sha256: Optional[str] = None) -> str:
+    """The provisional Phase 73 workload identity.
+
+    Phase 74 replaces this with the canonical manifest identity; Phase 73
+    refuses a changed id in ``combine`` and ``validate-result``. The recorded
+    fixture digest may be supplied so a block is recomputed against its own
+    binding rather than the embedded default.
+    """
+    fixture = (fixture_sha256 if fixture_sha256 is not None
+               else PINNED_FIXTURE_SHA256)
+    lines = (
+        "fixture_id=%s" % PINNED_FIXTURE_ID,
+        "fixture_sha256=%s" % fixture,
+        "profile=%s" % EXPECTED_PROFILE,
+        "hle_services=%s" % ",".join(EXPECTED_HLE_SERVICES),
+        "schedule=%s" % EXPECTED_SCHEDULE,
+        "input_timeline_sha256=%s" % EXPECTED_INPUT_TIMELINE_SHA256,
+        "frame_cycles=%d" % FRAME_CYCLES,
+    )
+    digest = hashlib.sha256()
+    digest.update((WORKLOAD_DOMAIN + "\n").encode("utf-8"))
+    digest.update("\n".join(lines).encode("utf-8"))
+    return digest.hexdigest()
+
+
+def combine_runs(runs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Apply the pre-declared three-run rule over exact ratios."""
+    if len(runs) != 3:
+        refuse("runs-invalid", "the combination needs exactly three runs")
+    identities = {run["workload_id"] for run in runs}
+    if len(identities) != 1:
+        refuse("workload-id-mismatch",
+               "the runs do not share one workload_id")
+    for run in runs:
+        if run["pacing"] != "uncapped":
+            refuse("unmeasured-pacing",
+                   "a combined run is not uncapped")
+        # A comparability block produces no verdict and a short block never
+        # reached the measured window, so neither may feed the three-run rule.
+        if run.get("window_verdict") == "comparability" or \
+                run.get("measured_frames", 0) < MEASURED_WINDOW_FRAMES:
+            refuse("runs-invalid",
+                   "a combined run is not a measured window")
+    nonces = {run.get("run_nonce") for run in runs}
+    if len(nonces) != 3:
+        refuse("run-nonce-duplicate",
+               "the three runs do not have distinct nonces")
+    ratios = sorted(window_ratio(run["measured_cycles"],
+                                 run["measured_wall_ns"]) for run in runs)
+    minimum, median, maximum = ratios[0], ratios[1], ratios[2]
+    if minimum >= Fraction(1):
+        verdict = "native"
+    elif median >= Fraction(1) and minimum >= Fraction(99, 100):
+        verdict = "native within 1%"
+    elif maximum < Fraction(99, 100):
+        verdict = "shortfall"
+    else:
+        verdict = "indeterminate"
+    return {"verdict": verdict, "min": minimum, "median": median,
+            "max": maximum}
 
 
 def derive_rates(frames: int, wall_ns: int) -> Tuple[int, str, str]:
@@ -1896,19 +2367,6 @@ def derive_rates(frames: int, wall_ns: int) -> Tuple[int, str, str]:
         (frames * FRAME_CYCLES / float(REALTIME_CYCLES_PER_SECOND)) /
         (wall_ns / 1_000_000_000.0))
     return fps_milli, "%.3f" % guest_fps, "%.3f" % realtime_ratio
-
-
-def finish_line_decision(status: str, underrun: Optional[int],
-                         guest_fps_text: str) -> str:
-    if status != "available":
-        return "unmeasured"
-    if underrun is None:
-        return "unmeasured"
-    if underrun > 0:
-        return "no"
-    if float(guest_fps_text) >= FINISH_LINE_FPS:
-        return "yes"
-    return "no"
 
 
 LIBRETRO_LOG_PREFIX = "[libretro INFO] "
@@ -1942,8 +2400,17 @@ def telemetry_stream(startup_log: Optional[Path],
         if path is None:
             continue
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text = read_text_bounded(path, LOG_LIMIT, "log")
+        except KitError as exc:
+            # A missing stream is the normal "try the other one" case; every
+            # other refusal (symlink, non-regular, oversized) must surface.
+            if exc.code == "log-missing":
+                continue
+            raise
         except OSError:
+            # A stream that cannot be stat-ed or opened is treated like a
+            # missing one: try the other stream, and let the session-line
+            # refusal name the real failure if neither carries telemetry.
             continue
         if find_telemetry_lines(text):
             return text, str(path)
@@ -1957,7 +2424,7 @@ def single_session_line(text: str) -> Dict[str, Any]:
         if parsed["kind"] == "session":
             sessions.append(parsed)
     if not sessions:
-        refuse("session-line-missing", "no kind=session telemetry line")
+        refuse(UNMEASURED_MISSING_SESSION, "no kind=session telemetry line")
     if len(sessions) > 1:
         refuse("session-line-multiple", "more than one kind=session line")
     return sessions[0]
@@ -2053,18 +2520,23 @@ def steamos_version() -> str:
     return "unknown"
 
 
-def session_fields(session: Dict[str, Any], kit_sha: str, core_sha: str,
-                   core_version: str, fixture_sha: str, retroarch: str,
-                   model: str, steamos: str, time_bound: int,
+def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
+                   kit_sha: str, core_sha: str, core_version: str,
+                   fixture_sha: str, retroarch: str, model: str,
+                   steamos: str, time_bound: int, mode: str,
+                   session_source: str, pacing: str, audio_driver: str,
                    result: str = "pass") -> Dict[str, Any]:
+    """Build the observation fields, and the verdict fields for qualification.
+
+    ``mode="qualification"`` requires a core-sourced session that echoes the
+    canonical workload; control and rehearsal observe only.
+    """
     fps_milli, guest_fps, realtime_ratio = derive_rates(
         session["frames"], session["wall_ns"])
     if fps_milli != session["fps_milli"]:
         refuse("fps-mismatch",
                "the session fps_milli disagrees with frames and wall_ns")
-    decision = finish_line_decision(
-        session["audio_status"], session["audio_underrun_likely"], guest_fps)
-    return {
+    fields: Dict[str, Any] = {
         "result": result,
         "kit_sha256": kit_sha,
         "core_sha256": core_sha,
@@ -2086,13 +2558,54 @@ def session_fields(session: Dict[str, Any], kit_sha: str, core_sha: str,
         "audio_occupancy_min": (
             "null" if session["audio_occupancy_min"] is None
             else session["audio_occupancy_min"]),
-        "finish_line": FINISH_LINE,
-        "finish_line_met": decision,
         "retroarch_version": retroarch,
         "deck_model": model,
         "steamos_version": steamos,
         "time_bound_s": time_bound,
+        "session_source": session_source,
+        "audio_driver": audio_driver,
     }
+    if mode == "control":
+        # A control run observes. A synthesized session is accepted here, but
+        # CONTROL_SUMMARY_FIELDS carries no verdict, pacing, measured-window or
+        # qualification field, so it can never reach the verdict.
+        if session_source not in ("core", "windows"):
+            refuse("unmeasured-session-source",
+                   "the control session source is not core or windows")
+        return fields
+    if mode == "rehearsal":
+        # A canned log is observation only and cannot qualify.
+        return fields
+    if mode != "qualification":
+        refuse("mode-invalid", "unknown session mode %r" % mode)
+    if session_source != "core":
+        refuse("unmeasured-session-source",
+               "the qualification session source is not core")
+    qualification = session.get("qualification")
+    digest = session.get("input_timeline_sha256")
+    if qualification != "canonical-v1" or digest is None:
+        refuse("unmeasured-option-missing",
+               "the session did not echo the canonical qualification option")
+    if digest != EXPECTED_INPUT_TIMELINE_SHA256:
+        refuse("unmeasured-timeline-mismatch",
+               "timeline_mismatch: %s is not the pinned digest" % digest)
+    if window is None:
+        refuse("unmeasured-short-session",
+               "the qualification run has no measured window")
+    verdict = window_verdict(window)
+    fields["workload_id"] = workload_identity()
+    fields["input_timeline_sha256"] = digest
+    fields["qualification"] = qualification
+    fields["pacing"] = pacing
+    fields["measured_frames"] = window["frames"]
+    fields["measured_cycles"] = window["cycles"]
+    fields["measured_wall_ns"] = window["wall_ns"]
+    fields["window_ratio"] = "%.6f" % float(
+        window_ratio(window["cycles"], window["wall_ns"]))
+    fields["window_verdict"] = verdict
+    fields["decision_rule"] = DECISION_RULE
+    fields["session_source"] = "core"
+    return fields
 
 
 # --- Deck run ---------------------------------------------------------------
@@ -2116,7 +2629,19 @@ def require_binding_constants() -> None:
 
 def write_retroarch_config(work: Path, video_driver: Optional[str] = None,
                            input_driver: Optional[str] = None,
-                           audio_driver: Optional[str] = None) -> Path:
+                           audio_driver: Optional[str] = None,
+                           command_port: Optional[int] = None,
+                           remote_port: Optional[int] = None) -> Path:
+    if command_port is None:
+        command_port = free_udp_port()
+    if remote_port is None:
+        remote_port = free_udp_port()
+        while remote_port == command_port:
+            remote_port = free_udp_port()
+    for name, port in (("command_port", command_port),
+                       ("remote_port", remote_port)):
+        if isinstance(port, bool) or not 1 <= port <= 65535:
+            refuse("port-invalid", "%s is not a UDP port" % name)
     directories = {
         "savefile_directory": work / "saves",
         "savestate_directory": work / "states",
@@ -2135,6 +2660,10 @@ def write_retroarch_config(work: Path, video_driver: Optional[str] = None,
             refuse("work-unwritable", "%s: %s" %
                    (directory.name, exc.__class__.__name__))
     log_path = work / "retroarch.log"
+    # A deck run records its pacing with a real driver; the control selects
+    # null explicitly. A direct caller gets the deck default so the option
+    # table is always complete and readable.
+    audio_driver = audio_driver or DECK_DEFAULT_AUDIO_DRIVER
 
     def quoted(key: str, value: Any) -> str:
         text = str(value)
@@ -2153,11 +2682,15 @@ def write_retroarch_config(work: Path, video_driver: Optional[str] = None,
         quoted("log_path", log_path),
         quoted("log_verbosity", "true"),
         quoted("network_cmd_enable", "true"),
-        quoted("network_cmd_port", COMMAND_INTERFACE_PORT),
+        quoted("network_cmd_port", command_port),
         quoted("network_remote_enable", "true"),
-        quoted("network_remote_base_port", REMOTE_RETROPAD_PORT),
+        quoted("network_remote_base_port", remote_port),
         quoted("config_save_on_exit", "false"),
         quoted("core_options_path", work / "core-options.cfg"),
+        # global_core_options=true removes the per-core option file from the
+        # resolution path, so the file named by core_options_path is the single
+        # authoritative source for gamebloke_hle and gamebloke_qualification.
+        quoted("global_core_options", "true"),
         quoted("rgui_config_directory", work / "config"),
         quoted("playlist_directory", work / "playlists"),
         quoted("content_history_path",
@@ -2171,14 +2704,15 @@ def write_retroarch_config(work: Path, video_driver: Optional[str] = None,
         quoted("content_video_history_path",
                work / "playlists" / "content_video_history.lpl"),
         quoted("audio_mute", "false"),
-        quoted("gamebloke_hle", EXPECTED_PROFILE),
     ]
+    # Every performance-relevant option is written exactly once from the pinned
+    # table; audio_driver is part of that table, so there is no separate append.
+    for key, value in performance_options(audio_driver).items():
+        lines.append(quoted(key, value))
     if video_driver is not None:
         lines.append(quoted("video_driver", video_driver))
     if input_driver is not None:
         lines.append(quoted("input_driver", input_driver))
-    if audio_driver is not None:
-        lines.append(quoted("audio_driver", audio_driver))
     for key in sorted(directories):
         lines.append(quoted(key, directories[key]))
     config = work / "retroarch.cfg"
@@ -2186,17 +2720,38 @@ def write_retroarch_config(work: Path, video_driver: Optional[str] = None,
     return config
 
 
+def write_core_options(path: Path, qualification: str) -> None:
+    """Write the core-options file named by core_options_path.
+
+    The main config no longer carries gamebloke_hle: the core-options file is
+    the single authoritative source, so the HLE profile and the qualification
+    workload are delivered together and read back from the core's echo.
+    """
+    if qualification not in QUALIFICATION_VALUES:
+        refuse("config-invalid",
+               "qualification is not off or canonical-v1")
+    lines = [
+        'gamebloke_hle = "%s"' % EXPECTED_PROFILE,
+        'gamebloke_qualification = "%s"' % qualification,
+    ]
+    atomic_write_bytes(path, ("\n".join(lines) + "\n").encode("utf-8"))
+
+
 def startup_log_tail(path: Path, limit: int = 8) -> str:
-    """The last few non-empty startup lines, joined for a refusal detail."""
+    """The last few non-empty startup lines, joined for a refusal detail.
+
+    The read is bounded by ``LOG_LIMIT`` like every other log read, so a
+    runaway startup log cannot turn a refusal detail into an unbounded read.
+    """
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
+        lines = read_text_bounded(path, LOG_LIMIT, "log").splitlines()
+    except (KitError, OSError):
         return "no startup output"
     tail = [line.strip() for line in lines if line.strip()][-limit:]
     return " | ".join(tail)[:800] if tail else "no startup output"
 
 
-def connect_command(deadline: float,
+def connect_command(deadline: float, command_port: int,
                     process: Optional[subprocess.Popen] = None,
                     startup_log: Optional[Path] = None,
                     file_log: Optional[Path] = None) -> socket.socket:
@@ -2227,7 +2782,7 @@ def connect_command(deadline: float,
         while time.monotonic() < deadline:
             exited()
             try:
-                sock.sendto(b"VERSION", ("127.0.0.1", COMMAND_INTERFACE_PORT))
+                sock.sendto(b"VERSION", ("127.0.0.1", command_port))
                 sock.recvfrom(2048)
                 return sock
             except OSError:
@@ -2237,33 +2792,88 @@ def connect_command(deadline: float,
         pass
     sock.close()
     refuse("command-interface-unreachable",
-           "127.0.0.1:%d did not answer a VERSION request" %
-           COMMAND_INTERFACE_PORT)
+           "127.0.0.1:%d did not answer a VERSION request" % command_port)
+
+
+def probe_get_status(connection: socket.socket, command_port: int,
+                     fixture_path: Path, deadline: float) -> None:
+    """Prove the frontend loaded this core and this content.
+
+    RetroArch's GET_STATUS reply is ``GET_STATUS PLAYING <system_id>,
+    <basename>,crc32=<hex>``. A PAUSED reply, a different system id, a
+    different basename or a different crc32 means the telemetry that follows
+    cannot be trusted, so the run refuses with ``status-mismatch``. A
+    CONTENTLESS or malformed reply is retried until the deadline, because the
+    content may still be initializing.
+    """
+    fixture_bytes = read_bytes_bounded(fixture_path, FIXTURE_LIMIT, "fixture")
+    expected_crc = zlib.crc32(fixture_bytes) & 0xffffffff
+    expected_basename = fixture_path.name
+    last = "no reply"
+    while time.monotonic() < deadline:
+        try:
+            connection.sendto(b"GET_STATUS", ("127.0.0.1", command_port))
+            reply, _addr = connection.recvfrom(4096)
+        except OSError:
+            last = "no reply"
+            time.sleep(0.05)
+            continue
+        text = reply.decode("utf-8", "replace").strip()
+        match = GET_STATUS_RE.match(text)
+        if match is None:
+            last = "malformed reply"
+            time.sleep(0.05)
+            continue
+        status, system_id, basename, crc = match.groups()
+        if status != "PLAYING":
+            refuse("status-mismatch", "the frontend reports %s" % status)
+        if system_id != "game_boy_advance":
+            refuse("status-mismatch", "the system id is %r" % system_id)
+        if basename != expected_basename:
+            refuse("status-mismatch",
+                   "the content basename is %r" % basename)
+        if int(crc, 16) != expected_crc:
+            refuse("status-mismatch",
+                   "the content crc32 is %s" % crc)
+        return
+    refuse("status-mismatch",
+           "GET_STATUS did not prove the content: %s" % last)
 
 
 def stop_active_process(grace: float = 10.0) -> None:
-    """Stop the frontend the kit launched, waiting for its graceful unload.
+    """Stop the frontend's whole process group, waiting for its unload.
 
     A frontend that ignores QUIT still unloads the core on SIGTERM and writes
-    the session line; the kit owns this process, so stopping it is safe.
+    the session line; the kit owns this process group, so stopping it is safe.
+    The group stop also reaps any helper the frontend spawned, even when the
+    leader has already exited: the captured pgid remains valid while a member
+    is alive.
     """
-    global _ACTIVE_PROCESS
+    global _ACTIVE_PROCESS, _ACTIVE_PGID
     process = _ACTIVE_PROCESS
     if process is None:
         return
+    pgid = _ACTIVE_PGID if _ACTIVE_PGID is not None else process.pid
     try:
-        process.terminate()
+        os.killpg(pgid, signal.SIGTERM)
+    except OSError:
+        pass
+    try:
         process.wait(timeout=grace)
     except (OSError, subprocess.TimeoutExpired):
         try:
-            process.kill()
+            os.killpg(pgid, signal.SIGKILL)
+        except OSError:
+            pass
+        try:
             process.wait(timeout=5.0)
         except (OSError, subprocess.TimeoutExpired):
             pass
     _ACTIVE_PROCESS = None
+    _ACTIVE_PGID = None
 
 
-def send_remote_pad() -> None:
+def send_remote_pad(remote_port: int) -> None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         for _name, joypad_id in RETRO_PAD_ORDER:
@@ -2272,18 +2882,20 @@ def send_remote_pad() -> None:
             # latched, so every press needs its matching release.
             packet = struct.pack("<iiiiH2x", 0, RETRO_DEVICE_JOYPAD, 0,
                                  joypad_id, 1)
-            sock.sendto(packet, ("127.0.0.1", REMOTE_RETROPAD_PORT))
+            sock.sendto(packet, ("127.0.0.1", remote_port))
             time.sleep(0.02)
             packet = struct.pack("<iiiiH2x", 0, RETRO_DEVICE_JOYPAD, 0,
                                  joypad_id, 0)
-            sock.sendto(packet, ("127.0.0.1", REMOTE_RETROPAD_PORT))
+            sock.sendto(packet, ("127.0.0.1", remote_port))
             time.sleep(0.02)
     finally:
         sock.close()
 
 
 def wait_for_window(startup_log: Optional[Path], file_log: Optional[Path],
-                    frames: int, deadline: float) -> None:
+                    frames: int, deadline: float,
+                    process: Optional[subprocess.Popen] = None,
+                    refusal_code: str = "frame-target-unreached") -> None:
     total = 0
     while time.monotonic() < deadline:
         text, _source = telemetry_stream(startup_log, file_log)
@@ -2295,14 +2907,19 @@ def wait_for_window(startup_log: Optional[Path], file_log: Optional[Path],
                 continue
             if parsed["kind"] == "window":
                 total += parsed["frames"]
-            elif parsed["kind"] == "session" and parsed["frames"] >= frames:
-                # A session line that already reports the target is proof the
-                # workload ran, even when the window lines are not present.
+            elif parsed["kind"] == "session":
+                # A session line closes the run: the core wrote it while
+                # unloading, so no further window can arrive. The caller's
+                # session check owns whether the frame target was reached.
                 return
         if total >= frames:
             return
+        if process is not None and process.poll() is not None:
+            # The frontend exited without reaching the target; waiting out the
+            # whole time bound would only delay the refusal.
+            break
         time.sleep(0.05)
-    refuse("frame-target-unreached",
+    refuse(refusal_code,
            "the telemetry recorded %d of %d frames before the deadline" %
            (total, frames))
 
@@ -2316,7 +2933,7 @@ def synthesize_session(startup_log: Optional[Path],
     primitives, and summing them keeps the observation honest; the control
     block records `session_source: windows`.
     """
-    frames = wall_ns = offered = accepted = shortfall = dropped = 0
+    frames = wall_ns = cycles = offered = accepted = shortfall = dropped = 0
     last_tokens: Optional[Dict[str, str]] = None
     text, _source = telemetry_stream(startup_log, file_log)
     for line in find_telemetry_lines(text):
@@ -2332,22 +2949,25 @@ def synthesize_session(startup_log: Optional[Path],
             tokens[key] = value
         last_tokens = tokens
         frames += parsed["frames"]
+        cycles += parsed["window_cycles"]
         wall_ns += parsed["wall_ns"]
         offered += int(tokens["audio_offered"])
         accepted += int(tokens["audio_accepted"])
         shortfall += int(tokens["audio_shortfall"])
         dropped += int(tokens["audio_dropped"])
     if last_tokens is None or frames < 1 or wall_ns < 1:
-        refuse("session-line-missing",
+        refuse(UNMEASURED_MISSING_SESSION,
                "no session line and no window telemetry to summarize")
     fps_milli = frames * 1000000 // max(1, wall_ns // 1000000)
     values = {
-        "schema": "1",
+        "schema": "2",
         "kind": "session",
         "session_frames": str(frames),
         "session_wall_ns": str(wall_ns),
         "run_mean_ns": last_tokens["run_mean_ns"],
         "fps_milli": str(fps_milli),
+        "input_timeline_sha256": "null",
+        "qualification": "off",
         "audio_sink": last_tokens["audio_sink"],
         "audio_offered": str(offered),
         "audio_accepted": str(accepted),
@@ -2362,7 +2982,8 @@ def synthesize_session(startup_log: Optional[Path],
 
 
 def wait_for_session(startup_log: Optional[Path],
-                     file_log: Optional[Path], deadline: float) -> str:
+                     file_log: Optional[Path], deadline: float,
+                     process: Optional[subprocess.Popen] = None) -> str:
     while time.monotonic() < deadline:
         text, _source = telemetry_stream(startup_log, file_log)
         sessions = [line for line in find_telemetry_lines(text)
@@ -2371,14 +2992,20 @@ def wait_for_session(startup_log: Optional[Path],
             refuse("session-line-multiple", "more than one kind=session line")
         if sessions:
             return text
+        if process is not None and process.poll() is not None:
+            # The core writes its session line while unloading, so an exited
+            # frontend with no session line will never produce one.
+            refuse(UNMEASURED_MISSING_SESSION,
+                   "the frontend exited without a kind=session line")
         time.sleep(0.05)
-    refuse("session-line-missing", "no kind=session telemetry line")
+    refuse(UNMEASURED_MISSING_SESSION, "no kind=session telemetry line")
 
 
 def deck_command(args: argparse.Namespace) -> int:
-    global _ACTIVE_PROCESS
+    global _ACTIVE_PROCESS, _ACTIVE_PGID
     work = Path(args.work)
     ensure_work_dir(work)
+    run_nonce = write_run_nonce(work)
     control = bool(getattr(args, "control", False))
     video_driver = getattr(args, "video_driver", None)
     input_driver = getattr(args, "input_driver", None)
@@ -2389,6 +3016,8 @@ def deck_command(args: argparse.Namespace) -> int:
         # audio driver exits the process.
         input_driver = input_driver or "udev"
         audio_driver = audio_driver or "null"
+    else:
+        audio_driver = audio_driver or DECK_DEFAULT_AUDIO_DRIVER
     mode = "deck-control" if control else "deck"
     state: Dict[str, Any] = {
         "schema": "gamebloke.deck-kit/1",
@@ -2396,6 +3025,7 @@ def deck_command(args: argparse.Namespace) -> int:
         "result": "incomplete",
         "step": "start",
         "time_bound_s": args.time_bound,
+        "run_nonce": run_nonce,
     }
     if control:
         state["video_driver"] = video_driver
@@ -2419,8 +3049,10 @@ def deck_command(args: argparse.Namespace) -> int:
         except KitError:
             pass
         if _ACTIVE_PROCESS is not None:
+            pgid = (_ACTIVE_PGID if _ACTIVE_PGID is not None
+                    else _ACTIVE_PROCESS.pid)
             try:
-                _ACTIVE_PROCESS.kill()
+                os.killpg(pgid, signal.SIGTERM)
             except OSError:
                 pass
         emit_summary(mode, state)
@@ -2442,9 +3074,6 @@ def deck_command(args: argparse.Namespace) -> int:
         if input_driver and not control:
             refuse("control-flag-required",
                    "--input-driver is only valid with --control")
-        if audio_driver and not control:
-            refuse("control-flag-required",
-                   "--audio-driver is only valid with --control")
         require_binding_constants()
 
         progress(1, total, "validate kit")
@@ -2509,9 +3138,20 @@ def deck_command(args: argparse.Namespace) -> int:
         progress(5, total, "write config")
         if not is_loopback_available():
             refuse("loopback-unavailable", "no loopback interface is present")
+        command_port, remote_port = distinct_udp_ports()
         config = write_retroarch_config(work, video_driver, input_driver,
-                                        audio_driver)
+                                        audio_driver, command_port,
+                                        remote_port)
+        write_core_options(work / "core-options.cfg", "canonical-v1")
+        readback = read_pacing_options(config, audio_driver)
+        pacing = classify_pacing(readback)
+        if pacing != "uncapped":
+            refuse("unmeasured-pacing",
+                   "the read-back options are %s, not uncapped" % pacing)
+        pacing_digest = pacing_options_digest(readback)
         log_path = work / "retroarch.log"
+        state["command_port"] = command_port
+        state["remote_port"] = remote_port
         write_partial("write-config")
 
         progress(6, total, "launch retroarch")
@@ -2522,35 +3162,54 @@ def deck_command(args: argparse.Namespace) -> int:
         file_log = log_path
         state["startup_log"] = str(startup_log)
         state["retroarch_log"] = str(file_log)
+        # A reused log would let a previous run's session line be read as this
+        # run's result. Both streams are removed before the launch.
+        for stale in (startup_log, file_log):
+            try:
+                stale.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                refuse("work-unwritable",
+                       "%s: %s" % (stale.name, exc.__class__.__name__))
         try:
-            with open(startup_log, "ab") as output:
+            with open(startup_log, "wb") as output:
                 _ACTIVE_PROCESS = subprocess.Popen(
                     [str(retroarch), "--config", str(config),
-                     "--log-file=" + str(log_path), "-L", str(core),
-                     str(fixture)],
-                    stdout=output, stderr=subprocess.STDOUT)
+                     "--log-file=" + str(log_path),
+                     "--max-frames=%d" % args.frames,
+                     "-L", str(core), str(fixture)],
+                    stdout=output, stderr=subprocess.STDOUT,
+                    start_new_session=True)
+                _ACTIVE_PGID = _ACTIVE_PROCESS.pid
         except OSError as exc:
             refuse("retroarch-launch-failed", exc.__class__.__name__)
         write_partial("launch-retroarch")
 
         progress(7, total, "connect command interface")
         deadline = time.monotonic() + min(5.0, max(1.0, args.time_bound))
-        connection = connect_command(deadline, _ACTIVE_PROCESS, startup_log,
-                                     file_log)
+        connection = connect_command(deadline, command_port, _ACTIVE_PROCESS,
+                                     startup_log, file_log)
+        status_deadline = time.monotonic() + min(10.0,
+                                                 max(1.0, args.time_bound))
+        probe_get_status(connection, command_port, fixture, status_deadline)
         write_partial("connect-command-interface")
 
         progress(8, total, "send input")
-        send_remote_pad()
+        send_remote_pad(remote_port)
         write_partial("send-input")
 
         progress(9, total, "collect telemetry")
         collect_deadline = time.monotonic() + max(1.0, args.time_bound)
-        wait_for_window(startup_log, file_log, args.frames, collect_deadline)
+        wait_for_window(
+            startup_log, file_log, args.frames, collect_deadline,
+            process=_ACTIVE_PROCESS,
+            refusal_code=("frame-target-unreached" if control
+                          else UNMEASURED_SHORT_SESSION))
         try:
             # UDP is fire-and-forget; send QUIT more than once.
             for _attempt in range(3):
-                connection.sendto(b"QUIT",
-                                  ("127.0.0.1", COMMAND_INTERFACE_PORT))
+                connection.sendto(b"QUIT", ("127.0.0.1", command_port))
                 time.sleep(0.2)
         except OSError:
             pass
@@ -2572,18 +3231,21 @@ def deck_command(args: argparse.Namespace) -> int:
                                                   max(1.0, args.time_bound))
         session_source = "core"
         try:
-            text = wait_for_session(startup_log, file_log, session_deadline)
+            text = wait_for_session(startup_log, file_log, session_deadline,
+                                    process=_ACTIVE_PROCESS)
         except KitError as exc:
-            if exc.code != "session-line-missing":
+            if exc.code != UNMEASURED_MISSING_SESSION:
                 raise
             # The frontend may ignore QUIT. Stop the process the kit launched;
             # it unloads the core and writes the session line on the way out.
+            stopped = _ACTIVE_PROCESS
             stop_active_process()
             try:
                 text = wait_for_session(startup_log, file_log,
-                                        time.monotonic() + 10.0)
+                                        time.monotonic() + 10.0,
+                                        process=stopped)
             except KitError as second:
-                if second.code != "session-line-missing":
+                if second.code != UNMEASURED_MISSING_SESSION:
                     raise
                 if not control:
                     raise
@@ -2595,21 +3257,35 @@ def deck_command(args: argparse.Namespace) -> int:
         session = single_session_line(text)
         if session["frames"] < args.frames or \
                 session["frames"] < DECK_MIN_FRAMES:
-            refuse("frame-target-unreached",
+            # The control wait keeps its own code; a qualification run that
+            # did not reach the declared workload is unmeasured.
+            refuse("frame-target-unreached" if control
+                   else UNMEASURED_SHORT_SESSION,
                    "the session recorded %d frames, below the %d-frame target" %
                    (session["frames"], args.frames))
+        windows = window_lines(text)
+        if args.frames >= MEASURED_MIN_FRAMES:
+            window = measured_window(windows)
+        elif args.frames == COMPARABILITY_FRAMES:
+            window = comparability_window(windows)
+        else:
+            refuse("frames-invalid",
+                   "frames is not %d or at least %d" %
+                   (COMPARABILITY_FRAMES, MEASURED_MIN_FRAMES))
         retroarch_version = log_retroarch_version(text)
+        resolved_audio_driver = audio_driver or "unknown"
         fields = session_fields(
-            session, kit_sha256, core_sha256, core_version, fixture_sha256,
-            retroarch_version, deck_model(), steamos_version(),
-            args.time_bound)
+            session, window, kit_sha256, core_sha256, core_version,
+            fixture_sha256, retroarch_version, deck_model(), steamos_version(),
+            args.time_bound, "control" if control else "qualification",
+            session_source, pacing, resolved_audio_driver)
+        fields["run_nonce"] = run_nonce
+        if not control:
+            fields["pacing_options_sha256"] = pacing_digest
         if control:
-            fields["finish_line"] = "not-assessed"
-            fields["finish_line_met"] = "unmeasured"
             fields["video_driver"] = video_driver
             fields["input_driver"] = input_driver
-            fields["audio_driver"] = audio_driver
-            fields["session_source"] = session_source
+            fields["audio_driver"] = resolved_audio_driver
         state.update(fields)
         write_partial("collect-telemetry")
 
@@ -2630,16 +3306,7 @@ def deck_command(args: argparse.Namespace) -> int:
         emit_summary(mode, state)
         return 2
     finally:
-        if _ACTIVE_PROCESS is not None:
-            try:
-                _ACTIVE_PROCESS.terminate()
-                _ACTIVE_PROCESS.wait(timeout=5.0)
-            except (OSError, subprocess.TimeoutExpired):
-                try:
-                    _ACTIVE_PROCESS.kill()
-                except OSError:
-                    pass
-            _ACTIVE_PROCESS = None
+        stop_active_process(grace=5.0)
         for signum, prior in previous.items():
             try:
                 signal.signal(signum, prior)
@@ -2696,18 +3363,14 @@ def rehearse_command(args: argparse.Namespace) -> int:
     core_version = log_core_version(text)
     retroarch_version = log_retroarch_version(text)
     fields = session_fields(
-        session, kit_sha, core_sha, core_version, fixture_sha,
-        retroarch_version, "unknown", "unknown", args.time_bound)
-    if args.expect_finish_line is not None and \
-            fields["finish_line_met"] != args.expect_finish_line:
-        refuse("finish-line-mismatch",
-               "the rehearsal decided %s, not %s" %
-               (fields["finish_line_met"], args.expect_finish_line))
+        session, None, kit_sha, core_sha, core_version, fixture_sha,
+        retroarch_version, "unknown", "unknown", args.time_bound,
+        "rehearsal", "log", "unknown", "unknown", result="rehearsal")
     if args.block is not None:
         block_path = Path(args.block)
         check_private(block_path, "block")
-        lines = [SUMMARY_HEADER, "mode: deck"]
-        for key in DECK_SUMMARY_FIELDS:
+        lines = [SUMMARY_HEADER, "mode: rehearse"]
+        for key in REHEARSAL_SUMMARY_FIELDS:
             value = fields[key]
             if key == "result":
                 value = str(value).upper()
@@ -2717,7 +3380,7 @@ def rehearse_command(args: argparse.Namespace) -> int:
         lines.append(SUMMARY_FOOTER)
         atomic_write_bytes(block_path,
                            ("\n".join(lines) + "\n").encode("utf-8"))
-    emit_summary("deck", fields)
+    emit_summary("rehearse", fields)
     return 0
 
 
@@ -2827,9 +3490,6 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
     if fields["schedule"] != EXPECTED_SCHEDULE:
         refuse("schedule-mismatch",
                "schedule is not %s" % EXPECTED_SCHEDULE)
-    if fields["finish_line"] != FINISH_LINE:
-        refuse("finish-line-mismatch",
-               "finish_line is not %s" % FINISH_LINE)
     if not fields["core_version"].startswith(EXPECTED_CORE_VERSION):
         refuse("core-version-mismatch",
                "core_version does not start with %s" % EXPECTED_CORE_VERSION)
@@ -2837,6 +3497,9 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
         if not is_hex64(fields[key]):
             refuse("result-malformed",
                    "%s is not a lowercase SHA-256 digest" % key)
+    if fields["fixture_sha256"] != PINNED_FIXTURE_SHA256:
+        refuse("fixture-binding-invalid",
+               "fixture_sha256 is not the pinned fixture digest")
     frames = parse_result_int(fields["frames"], "frames", DECK_MIN_FRAMES)
     wall_ns = parse_result_int(fields["wall_ns"], "wall_ns", 1)
     recorded_fps_milli = parse_result_int(
@@ -2851,6 +3514,63 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
     if fields["realtime_ratio"] != realtime_ratio:
         refuse("result-rate-mismatch",
                "realtime_ratio disagrees with frames and wall_ns")
+    if fields["input_timeline_sha256"] != EXPECTED_INPUT_TIMELINE_SHA256:
+        refuse("result-timeline-mismatch",
+               "input_timeline_sha256 is not the pinned digest")
+    if fields["qualification"] != "canonical-v1":
+        refuse("result-option-mismatch",
+               "qualification is not canonical-v1")
+    if fields["session_source"] != "core":
+        refuse("result-session-source",
+               "session_source is not core")
+    if fields["pacing"] != "uncapped":
+        refuse("unmeasured-pacing",
+               "pacing is %r, not uncapped" % fields["pacing"])
+    if not fields["audio_driver"]:
+        refuse("result-source-missing", "audio_driver is empty")
+    if not is_hex64(fields["pacing_options_sha256"]):
+        refuse("result-malformed",
+               "pacing_options_sha256 is not a lowercase SHA-256 digest")
+    if fields["pacing_options_sha256"] != pacing_options_digest(
+            performance_options(fields["audio_driver"])):
+        refuse("pacing-options-mismatch",
+               "pacing_options_sha256 is not the digest of the recorded "
+               "options")
+    measured_frames = parse_result_int(
+        fields["measured_frames"], "measured_frames", 0)
+    measured_cycles = parse_result_int(
+        fields["measured_cycles"], "measured_cycles", 0)
+    measured_wall_ns = parse_result_int(
+        fields["measured_wall_ns"], "measured_wall_ns", 1)
+    recorded_verdict = fields["window_verdict"]
+    ratio_text = "%.6f" % float(window_ratio(measured_cycles,
+                                             measured_wall_ns))
+    if recorded_verdict == "comparability":
+        if measured_frames != COMPARABILITY_FRAMES:
+            refuse("result-rate-mismatch",
+                   "a comparability block must measure %d frames" %
+                   COMPARABILITY_FRAMES)
+        verdict = "comparability"
+    else:
+        if measured_frames < MEASURED_WINDOW_FRAMES:
+            refuse("unmeasured-short-session",
+                   "the measured block has %d frames, below %d" %
+                   (measured_frames, MEASURED_WINDOW_FRAMES))
+        verdict = "native" if is_native(measured_cycles, measured_wall_ns) \
+            else "shortfall"
+        if recorded_verdict != verdict:
+            refuse("result-verdict-mismatch",
+                   "window_verdict is %r, not the recomputed %r" %
+                   (recorded_verdict, verdict))
+    if fields["window_ratio"] != ratio_text:
+        refuse("result-rate-mismatch",
+               "window_ratio disagrees with the measured integers")
+    if fields["decision_rule"] != DECISION_RULE:
+        refuse("result-decision-rule",
+               "decision_rule is not %s" % DECISION_RULE)
+    if fields["workload_id"] != workload_identity(fields["fixture_sha256"]):
+        refuse("workload-id-mismatch",
+               "workload_id is not the provisional workload identity")
     status = fields["audio_status"]
     if status not in AUDIO_STATUSES:
         refuse("result-malformed",
@@ -2867,12 +3587,10 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
     elif underrun is not None or occupancy is not None:
         refuse("audio-status-inconsistent",
                "%s audio must carry null underrun and occupancy" % status)
-    decision = finish_line_decision(status, underrun, guest_fps)
-    if fields["finish_line_met"] != decision:
-        refuse("finish-line-mismatch",
-               "finish_line_met is %r, not the recomputed %r" %
-               (fields["finish_line_met"], decision))
     time_bound = parse_result_int(fields["time_bound_s"], "time_bound_s", 600)
+    if NONCE_RE.match(fields["run_nonce"]) is None:
+        refuse("result-malformed",
+               "run_nonce is not 32 lowercase hex characters")
     for key in ("retroarch_version", "deck_model", "steamos_version"):
         if not fields[key]:
             refuse("result-source-missing", "%s is empty" % key)
@@ -2886,20 +3604,32 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
         "profile": fields["profile"],
         "hle_services": fields["hle_services"],
         "schedule": fields["schedule"],
+        "workload_id": fields["workload_id"],
         "frames": frames,
         "wall_ns": wall_ns,
         "fps_milli": fps_milli,
         "guest_fps": guest_fps,
         "realtime_ratio": realtime_ratio,
+        "input_timeline_sha256": fields["input_timeline_sha256"],
+        "qualification": fields["qualification"],
+        "session_source": fields["session_source"],
+        "pacing": fields["pacing"],
+        "audio_driver": fields["audio_driver"],
+        "measured_frames": measured_frames,
+        "measured_cycles": measured_cycles,
+        "measured_wall_ns": measured_wall_ns,
+        "window_ratio": ratio_text,
+        "window_verdict": verdict,
+        "decision_rule": DECISION_RULE,
         "audio_status": status,
         "audio_underrun_likely": underrun,
         "audio_occupancy_min": occupancy,
-        "finish_line": FINISH_LINE,
-        "finish_line_met": decision,
         "retroarch_version": fields["retroarch_version"],
         "deck_model": fields["deck_model"],
         "steamos_version": fields["steamos_version"],
         "time_bound_s": time_bound,
+        "run_nonce": fields["run_nonce"],
+        "pacing_options_sha256": fields["pacing_options_sha256"],
     }
 
 
@@ -2930,10 +3660,49 @@ def validate_result_command(args: argparse.Namespace) -> int:
     package = resolve_cli_path(args.package)
     check_private(package, "package")
     result = validate_result_block(block_text, package)
-    print("result: valid finish_line_met=%s guest_fps=%s "
-          "realtime_ratio=%s audio_status=%s" %
-          (result["finish_line_met"], result["guest_fps"],
+    print("result: valid window_verdict=%s window_ratio=%s "
+          "measured_frames=%s guest_fps=%s realtime_ratio=%s "
+          "audio_status=%s" %
+          (result["window_verdict"], result["window_ratio"],
+           result["measured_frames"], result["guest_fps"],
            result["realtime_ratio"], result["audio_status"]))
+    return 0
+
+
+def combine_command(args: argparse.Namespace) -> int:
+    runs = []
+    for run_text in args.run:
+        path = resolve_cli_path(run_text)
+        check_private(path, "run")
+        block = decode_utf8(
+            read_bytes_bounded(path, RESULT_BLOCK_LIMIT, "run"), "run")
+        runs.append(parse_result_values(parse_block_fields(block)))
+    if len(runs) != 3:
+        refuse("runs-invalid", "combine needs exactly three --run blocks")
+    combined = combine_runs(runs)
+    cycles = sorted(run["measured_cycles"] for run in runs)
+    walls = sorted(run["measured_wall_ns"] for run in runs)
+    first = runs[0]
+    fields = {
+        "result": "PASS",
+        "workload_id": first["workload_id"],
+        "runs": len(runs),
+        "decision_rule": DECISION_RULE,
+        "verdict": combined["verdict"],
+        "window_ratio_min": "%.6f" % float(combined["min"]),
+        "window_ratio_median": "%.6f" % float(combined["median"]),
+        "window_ratio_max": "%.6f" % float(combined["max"]),
+        "measured_cycles_min": cycles[0],
+        "measured_cycles_median": cycles[1],
+        "measured_cycles_max": cycles[2],
+        "measured_wall_ns_min": walls[0],
+        "measured_wall_ns_median": walls[1],
+        "measured_wall_ns_max": walls[2],
+        "pacing": first["pacing"],
+        "input_timeline_sha256": first["input_timeline_sha256"],
+        "qualification": first["qualification"],
+    }
+    emit_summary("combine", fields)
     return 0
 
 
@@ -3124,6 +3893,11 @@ def build_parser() -> argparse.ArgumentParser:
     record_result.add_argument("--record", required=True)
     record_result.add_argument("--package", required=True)
 
+    combine = sub.add_parser(
+        "combine",
+        help="combine exactly three returned Deck run blocks")
+    combine.add_argument("--run", action="append", required=True)
+
     package = sub.add_parser(
         "package", help="copy the Deck package allowlist and SHA256SUMS")
     package.add_argument("--core", required=True)
@@ -3146,15 +3920,14 @@ def build_parser() -> argparse.ArgumentParser:
     deck.add_argument("--input-driver", default=None,
                       help="input driver for a --control run (default udev)")
     deck.add_argument("--audio-driver", default=None,
-                      help="audio driver for a --control run (default null)")
+                      help="audio driver (default pulse for a deck run, null "
+                           "for --control)")
 
     rehearse = sub.add_parser(
         "rehearse", help="parse a canned telemetry log without launching")
     rehearse.add_argument("--log", required=True)
     rehearse.add_argument("--package", default=None)
     rehearse.add_argument("--block", default=None)
-    rehearse.add_argument("--expect-finish-line", default=None,
-                          choices=("yes", "no", "unmeasured"))
     rehearse.add_argument("--time-bound", type=int,
                           default=DECK_DEFAULT_TIME_BOUND)
     return parser
@@ -3173,6 +3946,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return validate_result_command(args)
         if args.command == "record-result":
             return record_result_command(args)
+        if args.command == "combine":
+            return combine_command(args)
         if args.command == "build-core":
             return build_core_command(args)
         if args.command == "package":

@@ -48,6 +48,7 @@
 #define HLE_SESSION_BOOT_SP_OFFSET 0x24u
 #define HLE_SESSION_OPTION_KEY "gamebloke_hle"
 #define HLE_SESSION_PROGRESS_KEY "gamebloke_progress"
+#define HLE_SESSION_QUALIFICATION_KEY "gamebloke_qualification"
 #define HLE_SESSION_PROGRESS_PREFIX "Gamebloke progress"
 #define HLE_SESSION_PROGRESS_LINES_MAX 16u
 #define HLE_SESSION_OPTION_VALUES_MAX 8u
@@ -111,6 +112,7 @@ typedef struct hle_args {
     const char *rom;
     const char *expect_sha;
     const char *option;
+    const char *qualification;
     const char *label;
     unsigned option_version;
     unsigned runs;
@@ -200,11 +202,18 @@ typedef struct hle_report {
 typedef struct hle_state {
     unsigned option_version;
     const char *option_value;
+    const char *qualification_value;
     bool registered_v2;
     bool registered_v0;
     char option_default[64];
     char option_values[HLE_SESSION_OPTION_VALUES_MAX][64];
     unsigned option_value_count;
+    char qualification_default[64];
+    char qualification_values[HLE_SESSION_OPTION_VALUES_MAX][64];
+    unsigned qualification_value_count;
+    bool session_line_seen;
+    char session_qualification[16];
+    char session_timeline_sha256[GBL_SHA256_HEX_CAPACITY];
     bool hle_option_seen;
     unsigned hle_option_mask;
     char hle_option_boot[16];
@@ -295,31 +304,32 @@ static bool hle_label_valid(const char *text)
 /* Returns NULL when valid, otherwise the offending argument name. */
 static const char *hle_parse(int argc, char **argv, hle_args *args)
 {
-    static const char *const names[18] = {
+    static const char *const names[19] = {
         "--module", "--rom", "--expect-sha", "--option", "--option-version",
         "--runs", "--reset-after", "--label", "--hold-a", "--progress",
         "--start-at", "--checkpoint-capture", "--checkpoint-after",
         "--checkpoint-restore", "--checkpoint-no-restore", "--run-offset",
-        "--audio-accept", "--checkpoint-prime"
+        "--audio-accept", "--checkpoint-prime", "--qualification"
     };
-    bool seen[18] = { false };
+    bool seen[19] = { false };
     int index = 1;
     unsigned n;
     uint64_t number = 0u;
 
     memset(args, 0, sizeof(*args));
     args->option = "none";
+    args->qualification = "off";
     args->label = "session";
     args->option_version = 2u;
     args->runs = 4u;
     args->audio_accept = UINT_MAX;
     while (index < argc) {
-        unsigned which = 18u;
+        unsigned which = 19u;
         const char *value;
-        for (n = 0u; n < 18u; ++n) {
+        for (n = 0u; n < 19u; ++n) {
             if (strcmp(argv[index], names[n]) == 0) which = n;
         }
-        if (which == 18u) return "unknown";
+        if (which == 19u) return "unknown";
         if (seen[which]) return names[which];
         seen[which] = true;
         if (which == 8u || which == 9u || which == 14u) {
@@ -408,6 +418,14 @@ static const char *hle_parse(int argc, char **argv, hle_args *args)
                 return names[which];
             }
             args->checkpoint_prime = (unsigned)number;
+            break;
+        case 18:
+            /* The core owns the value vocabulary; a bogus value must reach it
+             * so its refusal is exercised. Only the length is bounded here. */
+            if (value[0] == '\0' || strlen(value) >= 16u) {
+                return names[which];
+            }
+            args->qualification = value;
             break;
         default:
             if (!hle_label_valid(value)) return names[which];
@@ -501,6 +519,28 @@ static bool hle_read_rom(const char *path, uint8_t **bytes_out,
 
 /* ------------------------------------------------------------- callbacks */
 
+/* Copy one space-delimited `key=value` field out of a telemetry line. */
+static bool hle_line_field(const char *line, const char *key, char *out,
+                           size_t capacity)
+{
+    char needle[64];
+    const char *found;
+    size_t length = 0u;
+
+    if (capacity == 0u) return false;
+    (void)snprintf(needle, sizeof(needle), " %s=", key);
+    found = strstr(line, needle);
+    if (found == NULL) return false;
+    found += strlen(needle);
+    while (found[length] != '\0' && found[length] != ' ' &&
+           found[length] != '\n' && length + 1u < capacity) {
+        out[length] = found[length];
+        ++length;
+    }
+    out[length] = '\0';
+    return length != 0u;
+}
+
 static void hle_parse_marker(const char *message)
 {
     unsigned run = 0u;
@@ -593,6 +633,16 @@ static void RETRO_CALLCONV hle_log(enum retro_log_level level,
                      (int)strcspn(message, "\n"), message);
         }
         ++g_state.progress_line_count;
+    }
+    if (strncmp(message, "Gamebloke telemetry", 19) == 0 &&
+        strstr(message, "kind=session") != NULL) {
+        g_state.session_line_seen = true;
+        (void)hle_line_field(message, "input_timeline_sha256",
+                             g_state.session_timeline_sha256,
+                             sizeof(g_state.session_timeline_sha256));
+        (void)hle_line_field(message, "qualification",
+                             g_state.session_qualification,
+                             sizeof(g_state.session_qualification));
     }
     hle_parse_marker(message);
 }
@@ -715,18 +765,22 @@ static int16_t RETRO_CALLCONV hle_input_state(unsigned port, unsigned device,
     return 0;
 }
 
-static void hle_parse_v0_value(const char *text)
+/* Parse one legacy "Description; value|value" row into a default and a bounded
+ * value list. Used for both the HLE option and the qualification option. */
+static void hle_parse_v0_value(const char *text, char default_out[64],
+                               char values[HLE_SESSION_OPTION_VALUES_MAX][64],
+                               unsigned *count_out)
 {
     const char *cursor;
     const char *semicolon;
 
-    g_state.option_value_count = 0u;
-    g_state.option_default[0] = '\0';
+    *count_out = 0u;
+    default_out[0] = '\0';
     if (text == NULL) return;
     semicolon = strchr(text, ';');
     cursor = semicolon == NULL ? text : semicolon + 1;
     while (*cursor != '\0' &&
-           g_state.option_value_count < HLE_SESSION_OPTION_VALUES_MAX) {
+           *count_out < HLE_SESSION_OPTION_VALUES_MAX) {
         const char *bar;
         size_t length;
         while (*cursor == ' ') ++cursor;
@@ -734,16 +788,38 @@ static void hle_parse_v0_value(const char *text)
         length = bar == NULL ? strlen(cursor) : (size_t)(bar - cursor);
         while (length > 0u && cursor[length - 1u] == ' ') --length;
         if (length >= 64u) length = 63u;
-        memcpy(g_state.option_values[g_state.option_value_count], cursor,
-               length);
-        g_state.option_values[g_state.option_value_count][length] = '\0';
-        ++g_state.option_value_count;
+        memcpy(values[*count_out], cursor, length);
+        values[*count_out][length] = '\0';
+        ++*count_out;
         if (bar == NULL) break;
         cursor = bar + 1;
     }
-    if (g_state.option_value_count > 0u) {
-        snprintf(g_state.option_default, sizeof(g_state.option_default), "%s",
-                 g_state.option_values[0]);
+    if (*count_out > 0u) {
+        snprintf(default_out, 64, "%s", values[0]);
+    }
+}
+
+/* Record one v2 definition's default and values into the matching option. */
+static void hle_record_v2_definition(
+    const struct retro_core_option_v2_definition *definition,
+    char default_out[64], char values[HLE_SESSION_OPTION_VALUES_MAX][64],
+    unsigned *count_out)
+{
+    unsigned index;
+
+    *count_out = 0u;
+    default_out[0] = '\0';
+    if (definition->default_value != NULL) {
+        snprintf(default_out, 64, "%s", definition->default_value);
+    }
+    for (index = 0u;
+         index < RETRO_NUM_CORE_OPTION_VALUES_MAX &&
+         definition->values[index].value != NULL &&
+         *count_out < HLE_SESSION_OPTION_VALUES_MAX;
+         ++index) {
+        snprintf(values[*count_out], 64, "%s",
+                 definition->values[index].value);
+        ++*count_out;
     }
 }
 
@@ -771,26 +847,29 @@ static bool RETRO_CALLCONV hle_environment(unsigned command, void *data)
     case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2: {
         const struct retro_core_options_v2 *options =
             (const struct retro_core_options_v2 *)data;
-        const struct retro_core_option_v2_definition *definition;
         unsigned index;
         if (options == NULL || options->definitions == NULL) return false;
-        definition = &options->definitions[0];
         g_state.registered_v2 = true;
         g_state.option_value_count = 0u;
         g_state.option_default[0] = '\0';
-        if (definition->default_value != NULL) {
-            snprintf(g_state.option_default, sizeof(g_state.option_default),
-                     "%s", definition->default_value);
-        }
-        for (index = 0u;
-             index < RETRO_NUM_CORE_OPTION_VALUES_MAX &&
-             definition->values[index].value != NULL &&
-             g_state.option_value_count < HLE_SESSION_OPTION_VALUES_MAX;
-             ++index) {
-            snprintf(g_state.option_values[g_state.option_value_count],
-                     sizeof(g_state.option_values[0]), "%s",
-                     definition->values[index].value);
-            ++g_state.option_value_count;
+        g_state.qualification_value_count = 0u;
+        g_state.qualification_default[0] = '\0';
+        /* Inspect every definition by key: the qualification option is not
+         * definitions[0]. */
+        for (index = 0u; options->definitions[index].key != NULL; ++index) {
+            const struct retro_core_option_v2_definition *definition =
+                &options->definitions[index];
+            if (strcmp(definition->key, HLE_SESSION_OPTION_KEY) == 0) {
+                hle_record_v2_definition(definition, g_state.option_default,
+                                         g_state.option_values,
+                                         &g_state.option_value_count);
+            } else if (strcmp(definition->key,
+                              HLE_SESSION_QUALIFICATION_KEY) == 0) {
+                hle_record_v2_definition(
+                    definition, g_state.qualification_default,
+                    g_state.qualification_values,
+                    &g_state.qualification_value_count);
+            }
         }
         return true;
     }
@@ -801,11 +880,18 @@ static bool RETRO_CALLCONV hle_environment(unsigned command, void *data)
         if (variables == NULL) return false;
         g_state.registered_v0 = true;
         for (index = 0u; variables[index].key != NULL; ++index) {
-            if (strcmp(variables[index].key, HLE_SESSION_OPTION_KEY) != 0) {
-                continue;
+            if (strcmp(variables[index].key, HLE_SESSION_OPTION_KEY) == 0) {
+                hle_parse_v0_value(variables[index].value,
+                                   g_state.option_default,
+                                   g_state.option_values,
+                                   &g_state.option_value_count);
+            } else if (strcmp(variables[index].key,
+                              HLE_SESSION_QUALIFICATION_KEY) == 0) {
+                hle_parse_v0_value(variables[index].value,
+                                   g_state.qualification_default,
+                                   g_state.qualification_values,
+                                   &g_state.qualification_value_count);
             }
-            hle_parse_v0_value(variables[index].value);
-            break;
         }
         return true;
     }
@@ -815,6 +901,10 @@ static bool RETRO_CALLCONV hle_environment(unsigned command, void *data)
         if (g_state.progress &&
             strcmp(variable->key, HLE_SESSION_PROGRESS_KEY) == 0) {
             variable->value = "enabled";
+            return true;
+        }
+        if (strcmp(variable->key, HLE_SESSION_QUALIFICATION_KEY) == 0) {
+            variable->value = g_state.qualification_value;
             return true;
         }
         if (strcmp(variable->key, HLE_SESSION_OPTION_KEY) != 0) return false;
@@ -1200,6 +1290,26 @@ static void hle_print_report(const hle_args *args, const hle_report *report,
         hle_json_string(g_state.option_values[index]);
     }
     printf("]}");
+    printf(",\"qualification\":{\"key\":\"%s\",\"value\":",
+           HLE_SESSION_QUALIFICATION_KEY);
+    hle_json_string(args->qualification);
+    printf(",\"default\":");
+    hle_json_string(g_state.qualification_default);
+    printf(",\"values\":[");
+    for (index = 0u; index < g_state.qualification_value_count; ++index) {
+        if (index != 0u) putchar(',');
+        hle_json_string(g_state.qualification_values[index]);
+    }
+    printf("],\"session\":{\"qualification\":");
+    hle_json_string(g_state.session_qualification);
+    printf(",\"input_timeline_sha256\":");
+    hle_json_string(g_state.session_timeline_sha256);
+    printf("},\"run_keyinput\":[");
+    for (index = 0u; index < report->runs_count; ++index) {
+        if (index != 0u) putchar(',');
+        printf("\"0x%04x\"", (unsigned)report->runs[index].mailbox_keyinput);
+    }
+    printf("]}");
     printf(",\"load\":{\"accepted\":%s,\"refusal_reason\":",
            report->load_accepted ? "true" : "false");
     hle_json_string(report->refusal_reason);
@@ -1328,6 +1438,7 @@ int main(int argc, char **argv)
     memset(&g_state, 0, sizeof(g_state));
     g_state.option_version = args.option_version;
     g_state.option_value = args.option;
+    g_state.qualification_value = args.qualification;
     g_state.hold_a = args.hold_a;
     g_state.progress = args.progress;
     g_state.start_at = args.start_at;

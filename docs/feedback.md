@@ -149,19 +149,23 @@ hides the lines.
 
 Each record is one line that starts with `Gamebloke telemetry` and carries
 `key=value` fields in this fixed order: `schema`, `kind`, `window_frames` or
-`session_frames`, `window_wall_ns` or `session_wall_ns`, `run_mean_ns`,
-`fps_milli`, `audio_sink`, `audio_offered`, `audio_accepted`,
+`session_frames`, `window_cycles` (window only), `window_wall_ns` or
+`session_wall_ns`, `run_mean_ns`, `fps_milli`, `input_timeline_sha256` and
+`qualification` (session only), `audio_sink`, `audio_offered`, `audio_accepted`,
 `audio_shortfall`, `audio_dropped`, `audio_status`, `audio_underrun_likely`,
 `audio_occupancy_min`.
 
 | field | meaning |
 |-------|---------|
-| `schema` | format version, `1` |
+| `schema` | format version, `2` |
 | `kind` | `window` for the 300-frame record, `session` for the closing record |
 | `window_frames`, `session_frames` | completed `retro_run` calls the record covers |
+| `window_cycles` | `master_cycles` the guest advanced in the window; the exact cycle numerator beside the same `CLOCK_MONOTONIC` boundary, not `window_frames * 280896` |
 | `window_wall_ns`, `session_wall_ns` | host wall span since the previous window boundary, or since load (or the last reset or unserialize) for the session |
 | `run_mean_ns` | mean wall span per frame: `window_wall_ns / window_frames` or `session_wall_ns / session_frames` |
 | `fps_milli` | guest frames per second in thousandths: `frames * 1000000 / max(1, wall_ns / 1000000)` |
+| `input_timeline_sha256` | the installed `gamebloke-input-timeline-1` digest, or `null` when `gamebloke_qualification` is `off` |
+| `qualification` | the effective `gamebloke_qualification` value: `off` or `canonical-v1` |
 | `audio_sink` | `batch`, `single` or `none`: the frontend callback the core offered audio to |
 | `audio_offered`, `audio_accepted` | audio frames offered to the frontend and frames it consumed |
 | `audio_shortfall` | `audio_offered - audio_accepted`; cumulative frames offered but not consumed, not the current queue backlog, and never an underrun |
