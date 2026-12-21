@@ -388,6 +388,18 @@ class ConstantsTest(unittest.TestCase):
         self.assertEqual(list(gate.EXPECTED_HLE_SERVICES),
                          profile["hle"]["services"])
 
+    def test_hle_service_bits_match_tracked_header(self) -> None:
+        header = (ROOT / "include" / "gamebloke" / "gamebloke.h").read_text()
+        for name, bit in gate.HLE_SERVICE_BITS:
+            macro = "GBL_HLE_SERVICE_%s (UINT32_C(1) << %d)" % (
+                name.upper(), bit)
+            self.assertIn(macro, header)
+        self.assertEqual(len(gate.HLE_SERVICE_BITS),
+                         len(gate.EXPECTED_HLE_SERVICES))
+        self.assertEqual([name for name, _ in gate.HLE_SERVICE_BITS],
+                         list(gate.EXPECTED_HLE_SERVICES))
+        self.assertEqual(gate.expected_hle_mask(), 32767)
+
     def test_summary_field_order_is_unique(self) -> None:
         self.assertEqual(len(gate.DECK_SUMMARY_FIELDS),
                          len(set(gate.DECK_SUMMARY_FIELDS)))
@@ -924,7 +936,8 @@ class StubLaunchTest(unittest.TestCase):
                         child_pid: Optional[Path] = None,
                         windows: Optional[List[str]] = None,
                         session: Optional[str] = None,
-                        session_before_quit: bool = False) -> Path:
+                        session_before_quit: bool = False,
+                        nonce_capture: Optional[Path] = None) -> Path:
         packets = self.tmp / "packets.txt"
         if fixture is None:
             fixture = self.tmp / "package" / "rkanoid-fast-smoke.gba"
@@ -944,6 +957,11 @@ class StubLaunchTest(unittest.TestCase):
                     "            log.write(%r + '\\n')\n" %
                     (str(commands), name))
 
+        nonce_capture_line = ""
+        if nonce_capture is not None:
+            nonce_capture_line = (
+                "open(%r, 'w').write(os.environ.get("
+                "'GAMEBLOKE_RUN_NONCE', ''))\n" % str(nonce_capture))
         initial_session = ""
         if session_before_quit and session:
             initial_session = "    log.write(session + '\\n')\n"
@@ -998,7 +1016,8 @@ class StubLaunchTest(unittest.TestCase):
             "session = %r\n" % session +
             "nonce = os.environ.get('GAMEBLOKE_RUN_NONCE', '0123456789abcdef0123456789abcdef')\n"
             "if nonce:\n"
-            "    session = session.replace('__RUN_NONCE__', nonce)\n"
+            "    session = session.replace('__RUN_NONCE__', nonce)\n" +
+            nonce_capture_line +
             "with open(log_path, 'a') as log:\n"
             "    log.write('[Core] Version: \"0.3.0+test\"\\n')\n"
             "    log.write('[INFO] Version: 1.19.0\\n')\n"
@@ -1079,6 +1098,14 @@ class StubLaunchTest(unittest.TestCase):
         self.assertEqual(values["qualification"], "canonical-v1")
         self.assertEqual(values["input_timeline_sha256"],
                          gate.EXPECTED_INPUT_TIMELINE_SHA256)
+        self.assertEqual(values["build_id"], "0.3.0+test")
+        self.assertEqual(values["rom_sha256"], values["fixture_sha256"])
+        self.assertEqual(values["hle_mask"], str(gate.expected_hle_mask()))
+        self.assertEqual(values["guest_cycles"],
+                         str(1200 * gate.FRAME_CYCLES))
+        self.assertEqual(values["guest_instructions"],
+                         str((1200 * gate.FRAME_CYCLES) // 2))
+        self.assertEqual(len(values["semantic_digest"]), 64)
         self.assertEqual(values["session_source"], "core")
         self.assertEqual(values["core_version"], "0.3.0+test")
         self.assertEqual(values["retroarch_version"], "1.19.0")
@@ -1090,6 +1117,16 @@ class StubLaunchTest(unittest.TestCase):
             (0, 1, 0, 8, 1), (0, 1, 0, 8, 0),
             (0, 1, 0, 7, 1), (0, 1, 0, 7, 0),
         ])
+
+    def test_run_nonce_reaches_the_child_environment(self) -> None:
+        capture = self.tmp / "child-nonce.txt"
+        code, _out, err, _packets = self._run_deck(
+            True, work_name="work-nonce", nonce_capture=capture)
+        self.assertEqual(code, 0, err)
+        recorded = json.loads(
+            (self.tmp / "work-nonce" / "deck.json").read_text())["run_nonce"]
+        self.assertRegex(recorded, r"^[0-9a-f]{32}$")
+        self.assertEqual(capture.read_text().strip(), recorded)
 
     def test_control_run_is_labeled_and_not_a_result(self) -> None:
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
@@ -1291,7 +1328,8 @@ class StubLaunchTest(unittest.TestCase):
         session = telemetry_line(
             "session", frames=600, wall_ns=10_000_000_000,
             input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
-            qualification="canonical-v1")
+            qualification="canonical-v1", rom_sha256=fixture_sha,
+            run_nonce=NONCE)
         windows = [telemetry_line("window", frames=300,
                                   wall_ns=5_000_000_000)
                    for _ in range(2)]
@@ -1339,7 +1377,8 @@ class StubLaunchTest(unittest.TestCase):
                 "--retroarch", str(stub), "--frames", "600",
                 "--time-bound", "600"]
         with Patched(KIT_PATH=package / "deck-qualification.py",
-                     PINNED_FIXTURE_SHA256=fixture_sha):
+                     PINNED_FIXTURE_SHA256=fixture_sha,
+                     write_run_nonce=lambda work: NONCE):
             code, out, err = run_gate(argv, cwd=package)
         self.assertEqual(code, 0, err)
         self.assertIn("window_verdict: comparability", out)
@@ -1354,7 +1393,8 @@ class StubLaunchTest(unittest.TestCase):
         session = telemetry_line(
             "session", frames=1200, wall_ns=21_000_000_000,
             input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
-            qualification="canonical-v1")
+            qualification="canonical-v1", rom_sha256=fixture_sha,
+            run_nonce=NONCE)
         windows = [telemetry_line("window", frames=300,
                                   wall_ns=5_000_000_000)
                    for _ in range(4)]
@@ -1402,7 +1442,8 @@ class StubLaunchTest(unittest.TestCase):
                 "--retroarch", str(stub), "--frames", "1200",
                 "--time-bound", "600"]
         with Patched(KIT_PATH=package / "deck-qualification.py",
-                     PINNED_FIXTURE_SHA256=fixture_sha):
+                     PINNED_FIXTURE_SHA256=fixture_sha,
+                     write_run_nonce=lambda work: NONCE):
             code, out, err = run_gate(argv, cwd=package)
         self.assertEqual(code, 0, err)
         self.assertIn("window_verdict: native", out)
@@ -2237,7 +2278,7 @@ class RehearseTest(unittest.TestCase):
         control = gate.session_fields(
             session, None, "k" * 64, "c" * 64, "0.3.0+test", "f" * 64,
             "1.19.0", "Jupiter", "3.5.0", 600, "control", "windows",
-            "uncapped", "null")
+            "uncapped", "null", None)
         self.assertEqual(control["session_source"], "windows")
         for key in ("window_verdict", "pacing", "measured_frames",
                     "measured_cycles", "measured_wall_ns", "window_ratio",
@@ -2248,8 +2289,86 @@ class RehearseTest(unittest.TestCase):
             gate.session_fields(
                 session, None, "k" * 64, "c" * 64, "0.3.0+test", "f" * 64,
                 "1.19.0", "Jupiter", "3.5.0", 600, "qualification",
-                "windows", "uncapped", "pulse")
+                "windows", "uncapped", "pulse", None)
         self.assertEqual(caught.exception.code, "unmeasured-session-source")
+
+
+NONCE = "0123456789abcdef0123456789abcdef"
+QUALIFICATION_WINDOW = {
+    "label": "measured",
+    "frames": 900,
+    "cycles": 900 * gate.FRAME_CYCLES,
+    "wall_ns": 15_000_000_000,
+}
+
+
+class SessionBindingTest(unittest.TestCase):
+    """The qualification branch refuses each observed-versus-expected mismatch."""
+
+    def _session(self, **overrides: Any) -> Dict[str, Any]:
+        session = gate.parse_telemetry_line(telemetry_line(
+            "session", frames=1200, wall_ns=20_000_000_000,
+            input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
+            qualification="canonical-v1", build_id="0.3.0+test",
+            rom_sha256="f" * 64, hle_mask=gate.expected_hle_mask(),
+            run_nonce=NONCE, guest_cycles=1200 * gate.FRAME_CYCLES,
+            guest_instructions=1000000, semantic_digest="d" * 64))
+        session.update(overrides)
+        return session
+
+    def _qualify(self, session: Dict[str, Any],
+                 run_nonce: Optional[str] = NONCE) -> Dict[str, Any]:
+        return gate.session_fields(
+            session, dict(QUALIFICATION_WINDOW), "k" * 64, "c" * 64,
+            "0.3.0+test", "f" * 64, "1.19.0", "Jupiter", "3.5.0", 600,
+            "qualification", "core", "uncapped", "pulse", run_nonce)
+
+    def _assert_refused(self, session: Dict[str, Any], code: str,
+                        run_nonce: Optional[str] = NONCE) -> None:
+        with self.assertRaises(gate.KitError) as caught:
+            self._qualify(session, run_nonce)
+        self.assertEqual(caught.exception.code, code)
+
+    def test_binding_fields_reach_the_summary(self) -> None:
+        fields = self._qualify(self._session())
+        self.assertEqual(fields["build_id"], "0.3.0+test")
+        self.assertEqual(fields["rom_sha256"], "f" * 64)
+        self.assertEqual(fields["hle_mask"], gate.expected_hle_mask())
+        self.assertEqual(fields["guest_cycles"], 1200 * gate.FRAME_CYCLES)
+        self.assertEqual(fields["guest_instructions"], 1000000)
+        self.assertEqual(fields["semantic_digest"], "d" * 64)
+
+    def test_build_id_mismatch_refused(self) -> None:
+        self._assert_refused(self._session(build_id="other-build"),
+                             "build-id-mismatch")
+
+    def test_rom_digest_mismatch_refused(self) -> None:
+        self._assert_refused(self._session(rom_sha256="e" * 64),
+                             "rom-digest-mismatch")
+
+    def test_hle_mask_mismatch_refused(self) -> None:
+        self._assert_refused(self._session(hle_mask=0), "hle-mask-mismatch")
+
+    def test_nonce_mismatch_refused(self) -> None:
+        self._assert_refused(self._session(), "nonce-mismatch",
+                             run_nonce="f" * 32)
+
+    def test_missing_guest_cycles_refused(self) -> None:
+        self._assert_refused(self._session(guest_cycles=None),
+                             "guest-work-inconsistent")
+
+    def test_guest_cycles_out_of_range_refused(self) -> None:
+        self._assert_refused(self._session(guest_cycles=1),
+                             "guest-work-inconsistent")
+
+    def test_guest_instructions_above_cycles_refused(self) -> None:
+        self._assert_refused(
+            self._session(guest_instructions=1200 * gate.FRAME_CYCLES + 1),
+            "guest-work-inconsistent")
+
+    def test_missing_semantic_digest_refused(self) -> None:
+        self._assert_refused(self._session(semantic_digest=None),
+                             "semantic-digest-missing")
 
 
 CANONICAL_EVENTS = ("0 0", "1404480 8", "2247168 1", "2808960 16", "3360672 0")
@@ -2826,6 +2945,12 @@ def result_block(package: Path, frames: int = 1200,
         "realtime_ratio": realtime_ratio,
         "input_timeline_sha256": gate.EXPECTED_INPUT_TIMELINE_SHA256,
         "qualification": "canonical-v1",
+        "build_id": "0.3.0+test",
+        "rom_sha256": sums["rkanoid-fast-smoke.gba"],
+        "hle_mask": gate.expected_hle_mask(),
+        "guest_cycles": frames * gate.FRAME_CYCLES,
+        "guest_instructions": 1000000,
+        "semantic_digest": "c" * 64,
         "session_source": "core",
         "pacing": pacing,
         "audio_driver": audio_driver,

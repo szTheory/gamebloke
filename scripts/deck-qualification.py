@@ -84,6 +84,34 @@ EXPECTED_HLE_SERVICES = (
     "lz77uncompwram",
     "huffuncomp",
 )
+# The HLE service bit table, pinned to include/gamebloke/gamebloke.h. The gate
+# asserts this table against the tracked header; do not infer the mask from the
+# service-list order alone.
+HLE_SERVICE_BITS = (
+    ("cpuset", 0),
+    ("cpufastset", 1),
+    ("halt", 2),
+    ("intrwait", 3),
+    ("vblankintrwait", 4),
+    ("irq", 5),
+    ("div", 6),
+    ("sqrt", 7),
+    ("lz77uncompvram", 8),
+    ("registerramreset", 9),
+    ("haltcnt", 10),
+    ("rluncompvram", 11),
+    ("rluncompwram", 12),
+    ("lz77uncompwram", 13),
+    ("huffuncomp", 14),
+)
+
+
+def expected_hle_mask() -> int:
+    """The profile-derived HLE mask: the sum of the expected service bits."""
+    bits = dict(HLE_SERVICE_BITS)
+    return sum(1 << bits[name] for name in EXPECTED_HLE_SERVICES)
+
+
 EXPECTED_SCHEDULE = "start=5:3,a=8:2,right=10:2"
 EXPECTED_CORE_VERSION = "0.3.0"
 
@@ -118,6 +146,12 @@ DECK_SUMMARY_FIELDS = (
     "realtime_ratio",
     "input_timeline_sha256",
     "qualification",
+    "build_id",
+    "rom_sha256",
+    "hle_mask",
+    "guest_cycles",
+    "guest_instructions",
+    "semantic_digest",
     "session_source",
     "pacing",
     "audio_driver",
@@ -2586,6 +2620,7 @@ def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
                    fixture_sha: str, retroarch: str, model: str,
                    steamos: str, time_bound: int, mode: str,
                    session_source: str, pacing: str, audio_driver: str,
+                   run_nonce: Optional[str],
                    result: str = "pass") -> Dict[str, Any]:
     """Build the observation fields, and the verdict fields for qualification.
 
@@ -2650,6 +2685,31 @@ def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
     if digest != EXPECTED_INPUT_TIMELINE_SHA256:
         refuse("unmeasured-timeline-mismatch",
                "timeline_mismatch: %s is not the pinned digest" % digest)
+    if session.get("build_id") != core_version:
+        refuse("build-id-mismatch",
+               "the session build id differs from the module library_version")
+    if session.get("rom_sha256") != fixture_sha:
+        refuse("rom-digest-mismatch",
+               "the session ROM digest differs from the pinned fixture digest")
+    if session.get("hle_mask") != expected_hle_mask():
+        refuse("hle-mask-mismatch",
+               "the session HLE mask differs from the profile-derived mask")
+    if session.get("run_nonce") != run_nonce:
+        refuse("nonce-mismatch",
+               "the session nonce differs from this run's nonce")
+    guest_cycles = session.get("guest_cycles")
+    guest_instructions = session.get("guest_instructions")
+    session_frames = session["frames"]
+    if (guest_cycles is None or
+            not (session_frames - 1) * FRAME_CYCLES <= guest_cycles
+            <= session_frames * FRAME_CYCLES or
+            guest_instructions is None or guest_instructions <= 0 or
+            guest_instructions > guest_cycles):
+        refuse("guest-work-inconsistent",
+               "the session guest-work counters are missing or inconsistent")
+    if session.get("semantic_digest") is None:
+        refuse("semantic-digest-missing",
+               "the session did not report a semantic digest")
     if window is None:
         refuse("unmeasured-short-session",
                "the qualification run has no measured window")
@@ -2657,6 +2717,12 @@ def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
     fields["workload_id"] = workload_identity()
     fields["input_timeline_sha256"] = digest
     fields["qualification"] = qualification
+    fields["build_id"] = session["build_id"]
+    fields["rom_sha256"] = session["rom_sha256"]
+    fields["hle_mask"] = session["hle_mask"]
+    fields["guest_cycles"] = guest_cycles
+    fields["guest_instructions"] = guest_instructions
+    fields["semantic_digest"] = session["semantic_digest"]
     fields["pacing"] = pacing
     fields["measured_frames"] = window["frames"]
     fields["measured_cycles"] = window["cycles"]
@@ -3248,7 +3314,8 @@ def deck_command(args: argparse.Namespace) -> int:
                      "--max-frames=%d" % args.frames,
                      "-L", str(core), str(fixture)],
                     stdout=output, stderr=subprocess.STDOUT,
-                    start_new_session=True)
+                    start_new_session=True,
+                    env=dict(os.environ, GAMEBLOKE_RUN_NONCE=run_nonce))
                 _ACTIVE_PGID = _ACTIVE_PROCESS.pid
         except OSError as exc:
             refuse("retroarch-launch-failed", exc.__class__.__name__)
@@ -3346,7 +3413,7 @@ def deck_command(args: argparse.Namespace) -> int:
             session, window, kit_sha256, core_sha256, core_version,
             fixture_sha256, retroarch_version, deck_model(), steamos_version(),
             args.time_bound, "control" if control else "qualification",
-            session_source, pacing, resolved_audio_driver)
+            session_source, pacing, resolved_audio_driver, run_nonce)
         fields["run_nonce"] = run_nonce
         if not control:
             fields["pacing_options_sha256"] = pacing_digest
@@ -3433,7 +3500,7 @@ def rehearse_command(args: argparse.Namespace) -> int:
     fields = session_fields(
         session, None, kit_sha, core_sha, core_version, fixture_sha,
         retroarch_version, "unknown", "unknown", args.time_bound,
-        "rehearsal", "log", "unknown", "unknown", result="rehearsal")
+        "rehearsal", "log", "unknown", "unknown", None, result="rehearsal")
     if args.block is not None:
         block_path = Path(args.block)
         check_private(block_path, "block")
@@ -3588,6 +3655,18 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
     if fields["qualification"] != "canonical-v1":
         refuse("result-option-mismatch",
                "qualification is not canonical-v1")
+    if fields["build_id"] != fields["core_version"]:
+        refuse("build-id-mismatch",
+               "build_id is not the recorded core_version")
+    if fields["rom_sha256"] != fields["fixture_sha256"]:
+        refuse("rom-digest-mismatch",
+               "rom_sha256 is not the recorded fixture digest")
+    if fields["hle_mask"] != str(expected_hle_mask()):
+        refuse("hle-mask-mismatch",
+               "hle_mask is not the profile-derived mask")
+    if not is_hex64(fields["semantic_digest"]):
+        refuse("result-malformed",
+               "semantic_digest is not a lowercase SHA-256 digest")
     if fields["session_source"] != "core":
         refuse("result-session-source",
                "session_source is not core")
@@ -3610,6 +3689,12 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
         fields["measured_cycles"], "measured_cycles", 0)
     measured_wall_ns = parse_result_int(
         fields["measured_wall_ns"], "measured_wall_ns", 1)
+    guest_cycles = parse_result_int(fields["guest_cycles"], "guest_cycles", 0)
+    guest_instructions = parse_result_int(
+        fields["guest_instructions"], "guest_instructions", 1)
+    if guest_cycles < measured_cycles:
+        refuse("guest-work-inconsistent",
+               "guest_cycles is below the measured cycle total")
     recorded_verdict = fields["window_verdict"]
     ratio_text = "%.6f" % float(window_ratio(measured_cycles,
                                              measured_wall_ns))
@@ -3680,6 +3765,12 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
         "realtime_ratio": realtime_ratio,
         "input_timeline_sha256": fields["input_timeline_sha256"],
         "qualification": fields["qualification"],
+        "build_id": fields["build_id"],
+        "rom_sha256": fields["rom_sha256"],
+        "hle_mask": fields["hle_mask"],
+        "guest_cycles": guest_cycles,
+        "guest_instructions": guest_instructions,
+        "semantic_digest": fields["semantic_digest"],
         "session_source": fields["session_source"],
         "pacing": fields["pacing"],
         "audio_driver": fields["audio_driver"],
