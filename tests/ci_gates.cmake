@@ -556,6 +556,17 @@ if(GBL_LANE STREQUAL "ci")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase69.profile.unit PROPERTIES TIMEOUT 60)
 
+  # Phase 75 attribution profile: hermetic two-capture subtraction, cluster,
+  # build-identity, pinned-fixture, path, and dominance controls.
+  gbl_add_test(
+    NAME gates.phase75.profile.unit
+    LABELS gate unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase75_profile
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  # 0.03 s observed locally on 2026-12-21; 1.5x observed is 0.05 s, so 60 s
+  # bounds a hang with headroom for load.
+  set_tests_properties(gates.phase75.profile.unit PROPERTIES TIMEOUT 60)
+
   # Phase 70 ABBA speed receipt: hermetic schema, guest-work, revision-pin,
   # ceiling, path, and recomputed-statistic controls.
   gbl_add_test(

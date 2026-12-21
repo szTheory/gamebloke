@@ -35,6 +35,7 @@ GBL_LINUX_IMAGE=${GBL_LINUX_IMAGE:-ubuntu:26.04@sha256:6a06111c3b0a8600feadb270a
 usage() {
     echo "linux-lane: usage: linux-lane.sh <workflow-preset|compile|runner-audio> [gcc|clang]" >&2
     echo "linux-lane:        linux-lane.sh retain-module <out-dir> [gcc|clang]" >&2
+    echo "linux-lane:        linux-lane.sh profile-attribution <out-dir> [gcc|clang]" >&2
     exit 2
 }
 
@@ -44,7 +45,7 @@ case "$preset" in
     '' | *[!a-z0-9_-]*) usage ;;
 esac
 out_dir=
-if [ "$preset" = retain-module ]; then
+if [ "$preset" = retain-module ] || [ "$preset" = profile-attribution ]; then
     [ "$#" -ge 2 ] && [ "$#" -le 3 ] || usage
     out_dir=$2
     if [ "$#" -eq 3 ]; then
@@ -69,41 +70,43 @@ case "$compiler" in
 esac
 case "$preset" in
     ci | compile | runner-audio | retain-module) packages="$packages python3" ;;
+    profile-attribution) packages="$packages python3 valgrind" ;;
 esac
 
 root=$(cd "$(dirname "$0")/.." && pwd -P) || exit 1
 
-# retain-module mounts only the caller's new empty output directory at /out.
+# retain-module and profile-attribution mount only the caller's new empty
+# output directory at /out.
 platform_args=
 image_ref=$GBL_LINUX_IMAGE
-if [ "$preset" = retain-module ]; then
+if [ "$preset" = retain-module ] || [ "$preset" = profile-attribution ]; then
     case "$out_dir" in
         /*) ;;
         *) echo "linux-lane: retain-module output directory must be absolute" >&2; exit 2 ;;
     esac
     case "$out_dir" in
-        *[!A-Za-z0-9._/-]*) echo "linux-lane: retain-module output directory has an unsupported character" >&2; exit 2 ;;
+        *[!A-Za-z0-9._/-]*) echo "linux-lane: $preset output directory has an unsupported character" >&2; exit 2 ;;
     esac
     [ -d "$out_dir" ] || {
-        echo "linux-lane: retain-module output directory is missing" >&2
+        echo "linux-lane: $preset output directory is missing" >&2
         exit 2
     }
     # Resolve symlinks before the guard so a link cannot point the read-write
     # mount at the checkout or its private/ tree.
     out_dir=$(cd "$out_dir" && pwd -P) || {
-        echo "linux-lane: retain-module output directory is not readable" >&2
+        echo "linux-lane: $preset output directory is not readable" >&2
         exit 2
     }
     case "$out_dir" in
-        *[!A-Za-z0-9._/-]*) echo "linux-lane: retain-module output directory has an unsupported character" >&2; exit 2 ;;
+        *[!A-Za-z0-9._/-]*) echo "linux-lane: $preset output directory has an unsupported character" >&2; exit 2 ;;
     esac
     if [ -n "$(ls -A "$out_dir" 2>/dev/null)" ]; then
-        echo "linux-lane: retain-module output directory must be empty" >&2
+        echo "linux-lane: $preset output directory must be empty" >&2
         exit 2
     fi
     case "$out_dir" in
         "$root"|"$root"/*)
-            echo "linux-lane: retain-module output directory is not allowed" >&2
+            echo "linux-lane: $preset output directory is not allowed" >&2
             exit 2
             ;;
     esac
@@ -120,12 +123,12 @@ if [ "$preset" = retain-module ]; then
     esac
     case "/$private_rel/" in
         *"/private/"*)
-            echo "linux-lane: retain-module output directory is not allowed" >&2
+            echo "linux-lane: $preset output directory is not allowed" >&2
             exit 2
             ;;
     esac
     command -v python3 >/dev/null 2>&1 || {
-        echo "linux-lane: retain-module needs python3 to resolve the image" >&2
+        echo "linux-lane: $preset needs python3 to resolve the image" >&2
         exit 1
     }
     amd64_digest=$(docker buildx imagetools inspect "$GBL_LINUX_IMAGE" \
@@ -173,7 +176,7 @@ tar -C "$root" -cf "$snapshot/untracked.tar" --null -T "$snapshot/untracked.list
 tar -C "$snapshot/source" -xf "$snapshot/untracked.tar"
 
 out_mount=
-if [ "$preset" = retain-module ]; then
+if [ "$preset" = retain-module ] || [ "$preset" = profile-attribution ]; then
     out_mount="-v $out_dir:/out"
 fi
 if ! docker image inspect "$image_ref" >/dev/null 2>&1; then
@@ -230,9 +233,54 @@ elif [ "$GBL_PRESET" = retain-module ]; then
     cmake --preset ci
     cmake --build --preset ci --target gamebloke_libretro --parallel 2
     cp build/ci/gamebloke_libretro.so /out/
+elif [ "$GBL_PRESET" = profile-attribution ]; then
+    echo "linux-lane: configure and build the attribution profile"
+    [ "$(uname -m)" = x86_64 ] || {
+        echo "linux-lane: profile-attribution requires x86_64" >&2
+        exit 1
+    }
+    sh scripts/fetch-toolchain.sh --host linux-x64 --root build/toolchains
+    cmake --preset profile-attribution
+    cmake --build --preset profile-attribution --target libretro_session \
+        gamebloke_libretro rkanoid_witness gamebloke-run \
+        gbl_owned_instruction_images --parallel 2
+    cmake -DBIN=build/profile-attribution \
+        -DMANIFEST=tests/fixtures/manifest.json \
+        -DTOOLCHAIN_ROOT="$PWD/build/toolchains/arm-none-eabi/linux-x64-15.2.1-1.1" \
+        -DRETAIN_ARTIFACT_DIR="$PWD/build/rkanoid-retain" \
+        -P tests/gates/rkanoid_witness.cmake
+    python3 -B tests/gates/phase75_profile.py run \
+        --consumer build/profile-attribution/libretro_session \
+        --module build/profile-attribution/gamebloke_libretro.so \
+        --rom build/rkanoid-retain/rkanoid-fast-smoke.bin \
+        --facts tests/witness/rkanoid-witness-facts.txt \
+        --build-dir build/profile-attribution \
+        --label rkanoid-fast-smoke \
+        --fixture-sha256 b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48 \
+        --runner-image ubuntu-26.04-linux-amd64 \
+        --output build/profile-attribution/75-PROFILE.json
+    python3 -B tests/gates/phase75_profile.py run \
+        --consumer build/profile-attribution/gamebloke-run \
+        --rom build/profile-attribution/generated/fixtures/owned-halt-loop.gba \
+        --profile profiles/agb-hle.json \
+        --build-dir build/profile-attribution \
+        --label owned-halt-loop \
+        --fixture-sha256 fe9e44216a4cb4ec84adcd8987451cb31025b6cd8ed3b3d1592650ac503cacbe \
+        --runner-image ubuntu-26.04-linux-amd64 \
+        --output build/profile-attribution/75-PROFILE-HALT.json
 else
     cmake --workflow --preset "$GBL_PRESET"
 fi
 echo "linux-lane: workflow wall seconds $(($(date +%s) - workflow_started))"
 ')
+set +e
 docker start --attach "$container_id"
+status=$?
+set -e
+if [ "$preset" = profile-attribution ] && [ "$status" -eq 0 ]; then
+    docker cp "$container_id:/work/build/profile-attribution/75-PROFILE.json" \
+        "$out_dir/"
+    docker cp "$container_id:/work/build/profile-attribution/75-PROFILE-HALT.json" \
+        "$out_dir/"
+fi
+exit "$status"

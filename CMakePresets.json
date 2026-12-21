@@ -70,6 +70,14 @@
       }
     },
     {
+      "name": "profile-attribution",
+      "inherits": "profile",
+      "binaryDir": "${sourceDir}/build/profile-attribution",
+      "cacheVariables": {
+        "CMAKE_C_FLAGS_RELEASE": "-O3 -DNDEBUG -g -fno-inline"
+      }
+    },
+    {
       "name": "diagnostics-thumb",
       "inherits": "diagnostics",
       "cacheVariables": {
@@ -99,6 +107,10 @@
     {
       "name": "profile",
       "configurePreset": "profile"
+    },
+    {
+      "name": "profile-attribution",
+      "configurePreset": "profile-attribution"
     },
     {
       "name": "diagnostics-thumb",
