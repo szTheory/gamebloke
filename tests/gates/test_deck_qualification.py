@@ -1711,9 +1711,10 @@ class StubLaunchTest(unittest.TestCase):
         startup = work / "retroarch.stdout.log"
         self.assertTrue(startup.exists())
         self.assertIn("Cannot open video driver", (work / "retroarch.log").read_text())
-        # The refusal detail on stderr carries the configured file log tail,
-        # which is where RetroArch writes when its stdout is empty.
-        self.assertIn("Cannot open video driver", _err)
+        # The refusal detail on stderr is redacted: the raw log tail never
+        # reaches stderr, while the log file itself still holds it.
+        self.assertIn("retroarch-exited-early", _err)
+        self.assertNotIn("Cannot open video driver", _err)
 
     def test_unreachable_command_interface_refuses(self) -> None:
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
@@ -3526,6 +3527,41 @@ class DeckResultTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("result: valid", out)
 
+    def test_posix_absolute_result_path_refused(self) -> None:
+        # A home-directory token and a temporary-directory token both refuse.
+        home = "/" + "Users/owner/rom.gba"
+        for token in (home, "/tmp/evidence.json"):
+            with self.subTest(token=token):
+                block = result_block(self.package, deck_model=token)
+                self._assert_refused(block, "result-path")
+
+    def test_windows_drive_result_path_refused(self) -> None:
+        token = "C:" + "\\Users\\owner\\rom.gba"
+        block = result_block(self.package, deck_model=token)
+        self._assert_refused(block, "result-path")
+
+    def test_system_prefix_result_path_passes(self) -> None:
+        block = result_block(self.package, deck_model="/proc/pressure/cpu")
+        code, out, err = self._validate(block)
+        self.assertEqual(code, 0, err)
+        self.assertIn("result: valid", out)
+
+    def test_non_pinned_rom_digest_refused(self) -> None:
+        block = result_block(self.package, rom_sha256="deadbeef" * 8)
+        self._assert_refused(block, "rom-digest-mismatch")
+
+    def test_refusal_detail_redacts_paths_and_log_tails(self) -> None:
+        home = "/" + "Users/owner/retroarch.log"
+        detail = "; log %s: [INFO] 12:34:56 loaded core" % home
+        exc = gate.KitError("retroarch-exited-early", detail)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            gate.print_refusal(exc)
+        output = err.getvalue()
+        self.assertIn("retroarch-exited-early", output)
+        self.assertNotIn(home, output)
+        self.assertNotIn("12:34:56", output)
+
     def test_missing_field_refused(self) -> None:
         block = replace_field(result_block(self.package), "guest_fps", None)
         self._assert_refused(block, "result-field-missing")
@@ -3690,7 +3726,7 @@ class DeckResultTest(unittest.TestCase):
         # validator still sees one.
         block = replace_field(result_block(self.package), "deck_model",
                               "/home" + "/deck")
-        self._assert_refused(block, "path-escape")
+        self._assert_refused(block, "result-path")
 
     def test_private_block_path_refused(self) -> None:
         private = self.tmp / "private"
@@ -3779,7 +3815,7 @@ class DeckResultTest(unittest.TestCase):
         before = record.read_text()
         code, _out, err = self._record_run(block, record)
         self.assertEqual(code, 2)
-        self.assertIn("path-escape", err)
+        self.assertIn("result-path", err)
         self.assertEqual(record.read_text(), before)
 
     def test_record_result_refuses_digest_absent_from_package(self) -> None:

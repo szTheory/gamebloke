@@ -522,6 +522,34 @@ DRIVER_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 PSI_RE = re.compile(r"^[0-9]+\.[0-9]{2}$")
 THREE_DECIMAL_RE = re.compile(r"^[0-9]+\.[0-9]{3}$")
 DECIMAL_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?$")
+# The record-boundary path rule. The exact root token is the only absolute
+# token that is always safe; ``/`` is never a prefix, so a startswith rule
+# cannot exempt every absolute path.
+SYSTEM_PATH_EXACT = ("/",)
+SYSTEM_PATH_PREFIXES = (
+    "/proc/",
+    "/sys/",
+    "/run/host/",
+    "/etc/",
+    "/.flatpak-info",
+    "/dev/",
+    "/usr/",
+    "/lib/",
+    "~/.claude/gsd-core/",
+)
+# A delimiter-aware tokenizer: whitespace, backticks, quotes, brackets,
+# parentheses, and ``@`` separate tokens. A path with a slash stays one token.
+_PATH_TOKEN_SPLIT = re.compile(r"[\s`\"'\[\](){}@]+")
+_PATH_WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
+_PATH_UNC_SHARE = re.compile(r"^\\\\[^\\\s]+\\[^\\\s]+")
+_PATH_PRIVATE = re.compile(r"(?:^|[/\\])private[/\\]")
+_PATH_TRAVERSAL = re.compile(r"(?:^|[/\\])\.\.(?:[/\\]|$)")
+# A raw frontend log line carries a clock time, either after a bracketed level
+# or after the frontend name.
+_TIMESTAMPED_LOG = (
+    re.compile(r"\[[^\]]{1,40}\]\s+\d{1,2}:\d{2}:\d{2}"),
+    re.compile(r"\b(?:RetroArch|retroarch)\b[^\n]{0,80}\b\d{1,2}:\d{2}:\d{2}\b"),
+)
 # RetroArch's command_get_status reply: "GET_STATUS PLAYING <system>,<base>,crc32=<hex>".
 # The frontend prints crc32 with %lx, which is not zero-padded, so accept 1..8
 # lowercase hex digits and compare the numeric value.
@@ -909,7 +937,8 @@ def progress(step: int, total: int, name: str) -> None:
 
 
 def print_refusal(exc: KitError) -> None:
-    print("deck-qualification: refused %s: %s" % (exc.code, exc.detail),
+    print("deck-qualification: refused %s: %s" %
+          (exc.code, redact_refusal_detail(exc.detail)),
           file=sys.stderr, flush=True)
 
 
@@ -1048,6 +1077,70 @@ def scan_receipt_paths(value: Any) -> None:
         module.scan_receipt_paths(value)
     except Exception as exc:
         convert_gate_error(exc)
+
+
+def _classify_result_token(token: str) -> bool:
+    """True when a token is a path the record boundary must refuse."""
+    if not token or "$" in token:
+        return False
+    if _PATH_TRAVERSAL.search(token) or _PATH_PRIVATE.search(token):
+        return True
+    if _PATH_WINDOWS_DRIVE.match(token) or _PATH_UNC_SHARE.match(token):
+        return True
+    if not (token.startswith("/") or token == "~" or token.startswith("~/")):
+        return False
+    if token in SYSTEM_PATH_EXACT:
+        return False
+    if token.startswith(SYSTEM_PATH_PREFIXES):
+        return False
+    if token.startswith("~"):
+        return True
+    if token.startswith("/"):
+        components = [part for part in token.split("/") if part]
+        if len(components) < 2:
+            # A bare directory mention such as ``/Users/`` is not a file path.
+            return False
+        return True
+    return False
+
+
+def scan_result_paths(text: str) -> None:
+    """Refuse a path-like token before a returned block reaches a record."""
+    for line in text.splitlines():
+        for token in _PATH_TOKEN_SPLIT.split(line):
+            if _classify_result_token(token):
+                refuse("result-path",
+                       "the result block contains a path-like token: "
+                       "<redacted-path>")
+
+
+def _path_basename(token: str) -> str:
+    trimmed = token.rstrip("/\\")
+    for separator in ("/", "\\"):
+        if separator in trimmed:
+            trimmed = trimmed.rsplit(separator, 1)[-1]
+    return trimmed or "redacted"
+
+
+def redact_refusal_detail(detail: str) -> str:
+    """Redact paths and raw log tails from a refusal detail before printing.
+
+    A refusal built with an absolute log path or a raw log tail must never copy
+    that content into public CI logs. Timestamped log lines are dropped, the
+    ``stdout:`` and ``log ...:`` tail segments are replaced with a marker, and
+    every remaining non-exempt path token is reduced to its basename.
+    """
+    kept = [line for line in detail.splitlines()
+            if not any(pattern.search(line) for pattern in _TIMESTAMPED_LOG)]
+    text = "\n".join(kept)
+    text = re.sub(r"\bstdout:\s*.*", "stdout: redacted", text)
+    text = re.sub(r"\blog [^:\n]*:\s*.*", "log: redacted", text)
+
+    def replace(match: "re.Match[str]") -> str:
+        token = match.group(0)
+        return _path_basename(token) if _classify_result_token(token) else token
+
+    return re.sub(r"[^\s`\"'\[\](){}@]+", replace, text)
 
 
 def resolve_cli_path(value: str) -> Path:
@@ -3454,7 +3547,8 @@ def connect_command(deadline: float, command_port: int,
         if startup_log is not None:
             detail += "; stdout: " + startup_log_tail(startup_log)
         if file_log is not None:
-            detail += "; log %s: %s" % (file_log, startup_log_tail(file_log))
+            detail += "; log %s: %s" % (file_log.name,
+                                        startup_log_tail(file_log))
         refuse("retroarch-exited-early", detail)
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -4255,9 +4349,12 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
     if fields["build_id"] != fields["core_version"]:
         refuse("build-id-mismatch",
                "build_id is not the recorded core_version")
-    if fields["rom_sha256"] != fields["fixture_sha256"]:
+    if not is_hex64(fields["rom_sha256"]):
+        refuse("result-malformed",
+               "rom_sha256 is not a lowercase SHA-256 digest")
+    if fields["rom_sha256"] != PINNED_FIXTURE_SHA256:
         refuse("rom-digest-mismatch",
-               "rom_sha256 is not the recorded fixture digest")
+               "rom_sha256 is not the pinned fixture digest")
     if fields["hle_mask"] != str(expected_hle_mask()):
         refuse("hle-mask-mismatch",
                "hle_mask is not the profile-derived mask")
@@ -4452,6 +4549,7 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
 
 def validate_result_block(text: str, package: Path) -> Dict[str, Any]:
     result = parse_result_values(parse_block_fields(text))
+    scan_result_paths(text)
     kit_sha, core_sha, fixture_sha = package_digests(package)
     if result["kit_sha256"] != kit_sha:
         refuse("result-digest-mismatch",
@@ -4465,7 +4563,6 @@ def validate_result_block(text: str, package: Path) -> Dict[str, Any]:
     if fixture_sha != PINNED_FIXTURE_SHA256:
         refuse("fixture-digest-mismatch",
                "the packaged fixture SHA-256 differs from the pinned digest")
-    scan_receipt_paths(result)
     return result
 
 
@@ -4659,6 +4756,9 @@ def record_result_command(args: argparse.Namespace) -> int:
             if key in BANNED_CLAIM_KEYS:
                 refuse("result-claim-violated",
                        "%s is a claim the result record forbids" % key)
+    # A path-like token must never reach the tracked record, even if the block
+    # is otherwise well formed.
+    scan_result_paths(block_text)
     # The record writer runs the same validation as validate-result: field
     # semantics, path scan, package digests, and the pinned fixture digest.
     parsed: Dict[str, Any] = validate_result_block(block_text, package)
