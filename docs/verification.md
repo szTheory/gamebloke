@@ -1578,6 +1578,27 @@ The line does not show audible output, frontend pacing, presentation, or a
 frame rate on another host. It counts guest frames and host spans at the
 Libretro callback boundary.
 
+## Audio evidence controls
+
+KIT-07 requires a non-silent control whose PCM digest varies, a positive
+control where the underrun counter fires, and a null-audio negative control.
+Audio continuity is never inferred from a silent fixture.
+
+| Control | Test | Lane | What it proves |
+|---------|------|------|----------------|
+| Non-silent PCM digest | `libretro.frontend.audio` | `local-libretro` | The captured PCM is non-silent; its 64-bit FNV-1a digest is nonzero, stable across a recomputation of the same run, and different for a different frame count; a null-audio run yields a different digest. |
+| Positive underrun | `libretro.audio-status.available` | `ci` | The session line reports `available` with `audio_underrun_likely` 1 and `audio_occupancy_min` 10 when the frontend reports a low buffer. |
+| Null-audio negative (inactive) | `libretro.audio-status.inactive` | `ci` | A registered but never-active status reports `inactive` with `null` underrun and occupancy. |
+| Null-audio negative (unavailable) | `libretro.audio-status.unavailable` | `ci` | An unoffered status reports `unavailable` with `null` underrun and occupancy. |
+
+The non-silent fixture is `libretro-audio-diagnostic`, whose manifest marks it
+`permitted_use: ["local-only"]`. It must not be registered in public CI, and
+its generated image is never committed. The PCM digest is a test-only FNV-1a
+over the captured left/right samples, distinct from the production runner's
+SHA-256 artifact digest. These controls prove callback-boundary sample identity
+and status reporting; they do not establish audible quality, presentation, or
+frontend pacing.
+
 ## Golden Sun stop attribution
 
 Phase 44 attributes the first stop of one owner-supplied Golden Sun file under
