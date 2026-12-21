@@ -219,6 +219,20 @@ The wall span is measured once per window boundary, not per frame, and includes
 any time the frontend spent between calls. The lines are log-only: the core
 never paints telemetry on screen.
 
+The summary block also carries the measured host record: `host_os_id`,
+`host_os_version`, and `kernel_release` (the host OS from
+`/run/host/os-release`, not the Flatpak runtime's `/etc/os-release`), the
+`psi_cpu_some_avg10`, `load_norm_min`/`load_norm_median`/`load_norm_max`/
+`load_norm_spread`, and `kit_cpu_wall` signals, the `session_mode`,
+`power_source`, and `refresh_hz` observations, the `flatpak_ref` and
+`flatpak_commit` identity, and the read-back `audio_latency`. PSI and refresh
+record `unavailable` when they cannot be measured; power source and session
+mode record `unknown` when they cannot be matched. A qualification run that
+fails the idle threshold is refused as `unmeasured-host-contended`, never
+recorded as a `no` verdict. `steamos_version` is replaced by
+`host_os_id`/`host_os_version`/`kernel_release`, so archived Phase 72 blocks no
+longer validate against the new field order.
+
 ## Residual risk
 
 Redaction recognizes the shapes above, not intent. A log you choose can still

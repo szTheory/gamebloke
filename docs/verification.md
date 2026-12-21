@@ -1168,6 +1168,40 @@ evidence. DECK-03 is deferred with the load condition and the exact resume
 command in `72-HEADROOM-DEFERRED.md`; no headless receipt or record exists and
 none is claimed.
 
+### Host record and idle refusal (Phase 74, KIT-03)
+
+The kit measures the host before launch and records it in every mode. The
+record carries `psi_cpu_some_avg10`, `load_norm_min`, `load_norm_median`,
+`load_norm_max`, `load_norm_spread`, `kit_cpu_wall`, `session_mode`,
+`power_source`, `refresh_hz`, `host_os_id`, `host_os_version`,
+`kernel_release`, `flatpak_ref`, and `flatpak_commit`, plus `audio_latency`.
+
+- PSI comes from `/proc/pressure/cpu` `some avg10`, printed to two decimals. A
+  missing file, a missing `some` line, or a malformed value is recorded as
+  `unavailable`, never as zero pressure.
+- Load is five retained normalized samples (load1 divided by the CPU count) at
+  one-second intervals, after discarding a warm-up sample; min, median, max,
+  and spread are printed to three decimals.
+- `kit_cpu_wall` is the kit process's `ru_utime + ru_stime` delta over the
+  monotonic wall delta, printed to three decimals.
+- `session_mode` is `gaming`, `desktop`, or `unknown`; `power_source` is `ac`,
+  `battery`, or `unknown`; `refresh_hz` is the RetroArch monitor line or
+  `unavailable`.
+- `host_os_id` and `host_os_version` come from `/run/host/os-release`, and
+  `kernel_release` from `platform.release()`. The Flatpak runtime's
+  `/etc/os-release` is not the host OS.
+- `steamos_version` is replaced by `host_os_id`, `host_os_version`, and
+  `kernel_release`; archived Phase 72 blocks no longer validate against the new
+  field order.
+
+The pre-declared idle threshold is normalized load at most 1.0, PSI at most 5%
+or `unavailable`, and CPU/wall at most 0.25. The comparison uses the raw sample,
+not the printed string, so a value above a threshold cannot pass by rounding. A
+qualification run that fails any threshold is refused as
+`unmeasured-host-contended` with the recorded samples and no result line; a
+control run records the host block but does not gate. This phase's proof is
+hermetic; the Deck run belongs to Phase 78.
+
 ### Claim ceiling (Phase 72)
 
 The results describe one scripted session, one fixture, one build, and one
