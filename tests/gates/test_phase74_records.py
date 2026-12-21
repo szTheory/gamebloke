@@ -100,6 +100,7 @@ class ScanTest(unittest.TestCase):
         for token in ("--rom:private/owner-roms/x.gba",
                       "note:private/x",
                       "note:../x",
+                      "--rom=>/" + "Users/owner/rom.gba",
                       "output ->/" + "Users/owner/rom.gba",
                       "|/" + "Users/owner/rom.gba|",
                       "</" + "Users/owner/rom.gba>"):

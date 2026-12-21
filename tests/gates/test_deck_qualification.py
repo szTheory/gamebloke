@@ -3637,6 +3637,7 @@ class DeckResultTest(unittest.TestCase):
         for token in ("--rom:private/owner-roms/x.gba",
                       "note:private/x",
                       "note:../x",
+                      "--rom=>/" + "Users/owner/x.gba",
                       "output ->/" + "Users/owner/x.gba",
                       "|/" + "Users/owner/x.gba|",
                       "</" + "Users/owner/x.gba>"):

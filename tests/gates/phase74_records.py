@@ -234,10 +234,11 @@ def _classify_path_part(token: str) -> Optional[str]:
         return None
     if _is_reference_uri(token):
         return None
-    # A leading angle bracket or pipe is a Markdown/table delimiter, and ``->``
-    # is an arrow: classify the path after it. A ``<placeholder>/rel`` token
-    # keeps its closing ``>``, which is not a path start.
-    candidate = token.lstrip("<|")
+    # A leading angle bracket or pipe is a Markdown/table/redirect delimiter,
+    # and ``->`` is an arrow: classify the path after it. A
+    # ``<placeholder>/rel`` token keeps its closing ``>``, which is not a path
+    # start.
+    candidate = token.lstrip("<>|")
     if "->" in candidate:
         candidate = candidate.rsplit("->", 1)[1]
     if measure._TRAVERSAL.search(candidate) or \
