@@ -71,6 +71,9 @@ typedef struct gbl_runner_options {
     uint64_t progress_after_cycle;
     /* Sustained-blank span in guest frames; zero selects the default. */
     uint64_t progress_blank_frames;
+    /* Discard this many guest frames before the measured span starts; zero
+     * measures the whole loop. */
+    uint64_t measure_after_frames;
     /* Both callbacks must be supplied together. Both NULL selects malloc/free. */
     gbl_runner_allocator allocator;
 } gbl_runner_options;
@@ -241,6 +244,12 @@ typedef struct gbl_runner_result {
     uint64_t dma_destination_cycles;
     uint64_t dma_completed_units;
     uint64_t dma_pause_cycles;
+    /* Additive measured-window span. The existing time counters keep their
+     * whole-run meaning; these three describe the discarded-then-measured
+     * window and stay zero when the loop never measured. */
+    uint64_t measured_cycles;
+    uint64_t measured_wall_ns;
+    uint64_t warmup_frames;
     bool input_timeline_present;
     bool has_input_timeline_sha256;
     char input_timeline_sha256[GBL_SHA256_HEX_CAPACITY];

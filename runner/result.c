@@ -2162,11 +2162,16 @@ bool gbl_runner_write_json(FILE *output, const gbl_runner_result *result)
                        "\",\"dma_destination_cycles\":\"%" PRIu64
                        "\",\"dma_completed_units\":\"%" PRIu64
                        "\",\"dma_pause_cycles\":\"%" PRIu64
+                       "\",\"measured_cycles\":\"%" PRIu64
+                       "\",\"measured_wall_ns\":\"%" PRIu64
+                       "\",\"warmup_frames\":\"%" PRIu64
                        "\"},\"timer0\":{\"if_request\":",
                 result->bus_cycles, result->internal_cycles,
                 result->wait_cycles, result->dma_startup_cycles,
                 result->dma_source_cycles, result->dma_destination_cycles,
-                result->dma_completed_units, result->dma_pause_cycles) < 0) {
+                result->dma_completed_units, result->dma_pause_cycles,
+                result->measured_cycles, result->measured_wall_ns,
+                result->warmup_frames) < 0) {
         return false;
     }
     if (result->has_timer0_if_request) {

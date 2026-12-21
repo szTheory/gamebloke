@@ -141,7 +141,8 @@ static void print_usage(FILE *out)
           "[--trace-capacity INTEGER] [--trace-output PATH] "
           "[--capture-swi-context] [--video-output PATH] "
           "[--audio-output PATH [--audio-cycles N]] "
-          "[--progress-after-cycle N [--progress-blank-frames N]]\n",
+          "[--progress-after-cycle N [--progress-blank-frames N]] "
+          "[--measure-after-frames N]\n",
           out);
 }
 
@@ -676,6 +677,7 @@ static bool parse_options(int argc, char **argv, gbl_runner_options *options,
     bool seen_audio_output = false;
     bool seen_audio_cycles = false;
     bool seen_input_script = false;
+    bool seen_measure_after_frames = false;
     uint64_t bound = 0u;
     int index = 1;
 
@@ -784,6 +786,14 @@ static bool parse_options(int argc, char **argv, gbl_runner_options *options,
                 options->progress_blank_frames == 0u) {
                 return false;
             }
+        } else if (strcmp(flag, "--measure-after-frames") == 0) {
+            if (seen_measure_after_frames || index + 1 >= argc ||
+                !parse_decimal_u64(argv[++index],
+                                   &options->measure_after_frames) ||
+                options->measure_after_frames == 0u) {
+                return false;
+            }
+            seen_measure_after_frames = true;
         } else if (strcmp(flag, "--input-script") == 0) {
             if (seen_input_script || index + 1 >= argc) return false;
             value = argv[++index];
@@ -822,6 +832,19 @@ static bool parse_options(int argc, char **argv, gbl_runner_options *options,
          options->video_output_path != NULL ||
          options->audio_output_path != NULL)) {
         return false;
+    }
+    /* A discard at or past the budget leaves no measured frame, so it is a
+     * usage error rather than a zero-length span. The division form avoids an
+     * overflowing multiply on an operator-supplied count. */
+    if (options->measure_after_frames != 0u) {
+        const uint64_t frame_budget =
+            options->cycle_budget / GBL_RUNNER_FRAME_CYCLES;
+
+        if (options->measure_after_frames > frame_budget ||
+            (options->measure_after_frames == frame_budget &&
+             options->cycle_budget % GBL_RUNNER_FRAME_CYCLES == 0u)) {
+            return false;
+        }
     }
     return true;
 }
@@ -862,6 +885,9 @@ int main(int argc, char **argv)
               "                         report bounded guest and frame progress after cycle N\n"
               "  --progress-blank-frames N\n"
               "                         sustained-blank span in guest frames (default 300)\n"
+              "  --measure-after-frames N\n"
+              "                         discard N guest frames, then measure the rest of\n"
+              "                         the loop (must be below the frame budget)\n"
               "  --version              print the gamebloke-run version\n"
               "  --help                 print this help\n"
               "\n"
