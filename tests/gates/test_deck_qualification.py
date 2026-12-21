@@ -56,6 +56,9 @@ FAST_HOST: Dict[str, Any] = {
     "load_norm_median": "0.200",
     "load_norm_max": "0.300",
     "load_norm_spread": "0.200",
+    "scaling_governor": "schedutil",
+    "scaling_cur_freq_mhz": "1600",
+    "power_profile": "balanced",
     "_psi_raw": 1.0,
     "_load_max_raw": 0.300,
 }
@@ -2757,6 +2760,67 @@ class HostConditionTest(unittest.TestCase):
             self.assertRegex(host[key], r"^[0-9]+\.[0-9]{3}$")
         self.assertEqual(host["load_norm_max"], "0.123")
 
+    def _write_powerprofilesctl(self, value: str) -> Path:
+        command = self.tmp / "bin" / "powerprofilesctl"
+        command.parent.mkdir(parents=True, exist_ok=True)
+        command.write_text("#!/bin/sh\nprintf '%s\\n'\n" % value)
+        command.chmod(0o755)
+        return command
+
+    def test_scaling_probes_present_round_trip(self) -> None:
+        self._write(
+            "sys/devices/system/cpu/cpu0/cpufreq/scaling_governor",
+            "schedutil\n")
+        self._write(
+            "sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq",
+            "1600000\n")
+        command = self._write_powerprofilesctl("performance")
+        host = gate.host_record(
+            samples=[], root=self.tmp, powerprofilesctl=str(command))
+        self.assertEqual(host["scaling_governor"], "schedutil")
+        self.assertEqual(host["scaling_cur_freq_mhz"], "1600")
+        self.assertEqual(host["power_profile"], "performance")
+
+    def test_scaling_probes_absent_are_unavailable_not_zero(self) -> None:
+        host = gate.host_record(
+            samples=[], root=self.tmp, powerprofilesctl=str(
+                self.tmp / "bin" / "absent-powerprofilesctl"))
+        for key in ("scaling_governor", "scaling_cur_freq_mhz",
+                    "power_profile"):
+            self.assertEqual(host[key], "unavailable")
+            self.assertNotEqual(host[key], "0")
+
+    def test_scaling_cur_freq_malformed_is_unavailable(self) -> None:
+        self._write(
+            "sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", "abc\n")
+        self.assertEqual(gate.read_scaling_cur_freq_mhz(self.tmp),
+                         "unavailable")
+
+    def test_idle_thresholds_match_module_constants(self) -> None:
+        # The thresholds are pinned here so a change to the raw-comparison
+        # constants fails this gate rather than silently moving the bar.
+        self.assertEqual(gate.IDLE_PSI_MAX, 5.0)
+        self.assertEqual(gate.IDLE_LOAD_MAX, 1.0)
+        self.assertEqual(gate.IDLE_KIT_CPU_WALL_MAX, 0.25)
+        self.assertEqual(
+            gate.idle_verdict(gate.IDLE_PSI_MAX, gate.IDLE_LOAD_MAX,
+                              gate.IDLE_KIT_CPU_WALL_MAX),
+            "measured")
+        self.assertEqual(
+            gate.idle_verdict(gate.IDLE_PSI_MAX + 0.001,
+                              gate.IDLE_LOAD_MAX,
+                              gate.IDLE_KIT_CPU_WALL_MAX),
+            "unmeasured-host-contended")
+        self.assertEqual(
+            gate.idle_verdict(gate.IDLE_PSI_MAX,
+                              gate.IDLE_LOAD_MAX + 0.001,
+                              gate.IDLE_KIT_CPU_WALL_MAX),
+            "unmeasured-host-contended")
+        self.assertEqual(
+            gate.idle_verdict(gate.IDLE_PSI_MAX, gate.IDLE_LOAD_MAX,
+                              gate.IDLE_KIT_CPU_WALL_MAX + 0.001),
+            "unmeasured-host-contended")
+
 
 NONCE = "0123456789abcdef0123456789abcdef"
 QUALIFICATION_WINDOW = {
@@ -3725,6 +3789,9 @@ def result_block(package: Path, frames: int = 1200,
         "refresh_hz": "60.00",
         "flatpak_ref": "org.libretro.RetroArch/x86_64/stable",
         "flatpak_commit": "deadbeef",
+        "scaling_governor": "schedutil",
+        "scaling_cur_freq_mhz": "1600",
+        "power_profile": "balanced",
         "time_bound_s": 600,
         "run_nonce": run_nonce,
         "pacing_options_sha256": pacing_options_sha256,

@@ -147,6 +147,12 @@ HOST_RECORD_FIELDS = (
     "refresh_hz",
     "flatpak_ref",
     "flatpak_commit",
+    # The CPU frequency, governor, and power profile are measured host state
+    # added in Phase 75 (PROF-03). An absent probe records ``unavailable``,
+    # never a fabricated zero.
+    "scaling_governor",
+    "scaling_cur_freq_mhz",
+    "power_profile",
 )
 
 # The one summary field order shared by the deck qualification path and
@@ -391,6 +397,11 @@ HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 UNMEASURED_MISSING_SESSION = "unmeasured-missing-session"
 UNMEASURED_SHORT_SESSION = "unmeasured-short-session"
 UNMEASURED_HOST_CONTENDED = "unmeasured-host-contended"
+# The pre-declared idle thresholds. ``idle_verdict`` compares the raw sample
+# against these, so a value above a threshold cannot pass by formatting.
+IDLE_PSI_MAX = 5.0
+IDLE_LOAD_MAX = 1.0
+IDLE_KIT_CPU_WALL_MAX = 0.25
 UNMEASURED_CODES = (
     "unmeasured-missing-session",
     "unmeasured-short-session",
@@ -3560,13 +3571,89 @@ def host_condition(root: Path = Path("/"),
     return host
 
 
-def host_record(samples: Optional[Sequence[float]] = None) -> Dict[str, Any]:
+def read_scaling_governor(root: Path = Path("/")) -> str:
+    """The first readable ``cpu0`` cpufreq governor line, or ``unavailable``.
+
+    A missing, symlinked, or unreadable file is ``unavailable``, never a
+    fabricated value. The first non-empty line is the recorded governor.
+    """
+    path = Path(root) / "sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
+    try:
+        if not path.is_file() or path.is_symlink():
+            return "unavailable"
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "unavailable"
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped:
+            return stripped
+    return "unavailable"
+
+
+def read_scaling_cur_freq_mhz(root: Path = Path("/")) -> str:
+    """The ``cpu0`` current frequency in integer MHz, or ``unavailable``.
+
+    The kernel reports ``scaling_cur_freq`` in kHz. A missing, unreadable, or
+    malformed value is ``unavailable``, never a fabricated zero.
+    """
+    path = Path(root) / "sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"
+    try:
+        if not path.is_file() or path.is_symlink():
+            return "unavailable"
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "unavailable"
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            khz = int(stripped, 10)
+        except ValueError:
+            return "unavailable"
+        if khz < 0:
+            return "unavailable"
+        return str(khz // 1000)
+    return "unavailable"
+
+
+def read_power_profile(executable: Optional[str] = None) -> str:
+    """The ``powerprofilesctl get`` value, or ``unavailable``.
+
+    ``executable`` is a test seam; production resolves ``powerprofilesctl`` on
+    ``PATH``. An absent command, a non-zero exit, or empty output is
+    ``unavailable``, never a fabricated value.
+    """
+    command = executable if executable is not None else shutil.which(
+        "powerprofilesctl")
+    if not command:
+        return "unavailable"
+    try:
+        completed = subprocess.run(
+            [command, "get"], capture_output=True, text=True, timeout=5.0,
+            check=False)
+    except (OSError, subprocess.SubprocessError):
+        return "unavailable"
+    if completed.returncode != 0:
+        return "unavailable"
+    text = completed.stdout.strip()
+    if not text:
+        return "unavailable"
+    return text.splitlines()[0].strip() or "unavailable"
+
+
+def host_record(samples: Optional[Sequence[float]] = None,
+                root: Path = Path("/"),
+                powerprofilesctl: Optional[str] = None) -> Dict[str, Any]:
     """The full pre-launch host block: probes, load samples, and defaults.
 
     ``refresh_hz`` and ``kit_cpu_wall`` are filled after the run: the refresh
     value is parsed from the log and the CPU/wall ratio spans the measured run.
+    The governor, current frequency, and power profile are measured here; an
+    absent probe records ``unavailable`` rather than a fabricated zero.
     """
-    host = host_condition(samples=samples)
+    host = host_condition(root=root, samples=samples)
     host.update(host_os_release())
     host.update(flatpak_identity())
     host["kernel_release"] = kernel_release()
@@ -3574,6 +3661,9 @@ def host_record(samples: Optional[Sequence[float]] = None) -> Dict[str, Any]:
     host["power_source"] = power_source()
     host["refresh_hz"] = "unavailable"
     host["kit_cpu_wall"] = "unavailable"
+    host["scaling_governor"] = read_scaling_governor(root)
+    host["scaling_cur_freq_mhz"] = read_scaling_cur_freq_mhz(root)
+    host["power_profile"] = read_power_profile(powerprofilesctl)
     return host
 
 
@@ -3585,11 +3675,11 @@ def idle_verdict(psi_raw: Optional[float], load_max_raw: Optional[float],
     may not. A raw value above a threshold fails even when its formatted string
     would round down.
     """
-    if psi_raw is not None and psi_raw > 5.0:
+    if psi_raw is not None and psi_raw > IDLE_PSI_MAX:
         return UNMEASURED_HOST_CONTENDED
-    if load_max_raw is None or load_max_raw > 1.0:
+    if load_max_raw is None or load_max_raw > IDLE_LOAD_MAX:
         return UNMEASURED_HOST_CONTENDED
-    if kit_cpu_wall is None or kit_cpu_wall > 0.25:
+    if kit_cpu_wall is None or kit_cpu_wall > IDLE_KIT_CPU_WALL_MAX:
         return UNMEASURED_HOST_CONTENDED
     return "measured"
 
