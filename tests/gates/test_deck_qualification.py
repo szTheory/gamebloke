@@ -43,6 +43,10 @@ PINNED_PCM = (
     "9bb2b6bbcd4f1973592a2dc602fa9da25af47645f2f8370df8ed160cb3ec8852")
 PINNED_FIXTURE = (
     "b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48")
+# The canonical workload id the tracked contracts/workload-manifest.txt
+# recomputes. Pinned so an accidental manifest edit fails this gate.
+EXPECTED_WORKLOAD_ID = (
+    "683951ad3a7ff4b25d4e4d46daae02c4c4e12a15c9a09b63652c65f6cf5b6d6f")
 
 
 def load_gate():
@@ -189,8 +193,14 @@ void retro_get_system_info(struct retro_system_info *info) {
 """
 
 
-def build_stub_core(path: Path, version: str = "0.3.0+test") -> Path:
-    """Compile a minimal libretro module so the version path is real."""
+def build_stub_core(path: Path, version: Optional[str] = None) -> Path:
+    """Compile a minimal libretro module so the version path is real.
+
+    The default version is the manifest build id: a real deck run's module
+    version equals the manifest build id the session line echoes.
+    """
+    if version is None:
+        version = gate.manifest_values()["build_id"]
     source = path.with_suffix(".c")
     source.write_text(STUB_CORE_SOURCE % version)
     cc = os.environ.get("CC", "cc")
@@ -244,8 +254,9 @@ def deck_session_line(fixture_sha256: str,
     return telemetry_line(
         "session", frames=1200, wall_ns=20_000_000_000,
         input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
-        qualification="canonical-v1", rom_sha256=fixture_sha256,
-        run_nonce=run_nonce)
+        qualification="canonical-v1",
+        build_id=gate.manifest_values()["build_id"],
+        rom_sha256=fixture_sha256, run_nonce=run_nonce)
 
 
 _UNSET = object()
@@ -399,6 +410,21 @@ class ConstantsTest(unittest.TestCase):
         self.assertEqual([name for name, _ in gate.HLE_SERVICE_BITS],
                          list(gate.EXPECTED_HLE_SERVICES))
         self.assertEqual(gate.expected_hle_mask(), 32767)
+
+    def test_tracked_manifest_matches_embedded_binding(self) -> None:
+        values = gate.manifest_values()
+        self.assertEqual(values["fixture_id"], gate.PINNED_FIXTURE_ID)
+        self.assertEqual(values["fixture_sha256"],
+                         gate.PINNED_FIXTURE_SHA256)
+        self.assertEqual(values["profile"], gate.EXPECTED_PROFILE)
+        self.assertEqual(values["hle_services"],
+                         ",".join(gate.EXPECTED_HLE_SERVICES))
+        self.assertEqual(values["hle_mask"], str(gate.expected_hle_mask()))
+        self.assertEqual(values["schedule"], gate.EXPECTED_SCHEDULE)
+        self.assertEqual(values["input_timeline_sha256"],
+                         gate.EXPECTED_INPUT_TIMELINE_SHA256)
+        self.assertEqual(values["frame_cycles"], str(gate.FRAME_CYCLES))
+        self.assertRegex(values["build_id"], r"^0\.3\.0\+g[0-9a-f]+\.s[0-9a-f]+$")
 
     def test_summary_field_order_is_unique(self) -> None:
         self.assertEqual(len(gate.DECK_SUMMARY_FIELDS),
@@ -1098,7 +1124,8 @@ class StubLaunchTest(unittest.TestCase):
         self.assertEqual(values["qualification"], "canonical-v1")
         self.assertEqual(values["input_timeline_sha256"],
                          gate.EXPECTED_INPUT_TIMELINE_SHA256)
-        self.assertEqual(values["build_id"], "0.3.0+test")
+        self.assertEqual(values["build_id"],
+                         gate.manifest_values()["build_id"])
         self.assertEqual(values["rom_sha256"], values["fixture_sha256"])
         self.assertEqual(values["hle_mask"], str(gate.expected_hle_mask()))
         self.assertEqual(values["guest_cycles"],
@@ -1107,7 +1134,8 @@ class StubLaunchTest(unittest.TestCase):
                          str((1200 * gate.FRAME_CYCLES) // 2))
         self.assertEqual(len(values["semantic_digest"]), 64)
         self.assertEqual(values["session_source"], "core")
-        self.assertEqual(values["core_version"], "0.3.0+test")
+        self.assertEqual(values["core_version"],
+                         gate.manifest_values()["build_id"])
         self.assertEqual(values["retroarch_version"], "1.19.0")
         self.assertTrue(packets.exists())
         records = [struct.unpack("<iiiiH2x", bytes.fromhex(line))
@@ -1328,8 +1356,9 @@ class StubLaunchTest(unittest.TestCase):
         session = telemetry_line(
             "session", frames=600, wall_ns=10_000_000_000,
             input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
-            qualification="canonical-v1", rom_sha256=fixture_sha,
-            run_nonce=NONCE)
+            qualification="canonical-v1",
+            build_id=gate.manifest_values()["build_id"],
+            rom_sha256=fixture_sha, run_nonce=NONCE)
         windows = [telemetry_line("window", frames=300,
                                   wall_ns=5_000_000_000)
                    for _ in range(2)]
@@ -1393,8 +1422,9 @@ class StubLaunchTest(unittest.TestCase):
         session = telemetry_line(
             "session", frames=1200, wall_ns=21_000_000_000,
             input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
-            qualification="canonical-v1", rom_sha256=fixture_sha,
-            run_nonce=NONCE)
+            qualification="canonical-v1",
+            build_id=gate.manifest_values()["build_id"],
+            rom_sha256=fixture_sha, run_nonce=NONCE)
         windows = [telemetry_line("window", frames=300,
                                   wall_ns=5_000_000_000)
                    for _ in range(4)]
@@ -1934,19 +1964,47 @@ class PacingTest(unittest.TestCase):
 
 
 class WorkloadIdentityTest(unittest.TestCase):
-    def test_stable_and_hex64(self) -> None:
-        self.assertEqual(gate.workload_identity(), gate.workload_identity())
+    def test_manifest_recomputes_the_pinned_id(self) -> None:
+        self.assertEqual(gate.workload_identity(), EXPECTED_WORKLOAD_ID)
         self.assertRegex(gate.workload_identity(), r"^[0-9a-f]{64}$")
 
-    def test_changes_with_schedule(self) -> None:
-        base = gate.workload_identity()
-        with Patched(EXPECTED_SCHEDULE="start=5:3"):
-            self.assertNotEqual(base, gate.workload_identity())
+    def test_manifest_parses_in_key_order(self) -> None:
+        values = gate.manifest_values()
+        self.assertEqual(tuple(values), gate.MANIFEST_KEYS)
 
-    def test_changes_with_digest(self) -> None:
-        base = gate.workload_identity()
-        with Patched(EXPECTED_INPUT_TIMELINE_SHA256="0" * 64):
-            self.assertNotEqual(base, gate.workload_identity())
+    def test_one_line_change_changes_the_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copied = Path(tmp) / "workload-manifest.txt"
+            text = (ROOT / "contracts" / "workload-manifest.txt").read_text()
+            copied.write_text(text.replace("frame_cycles=280896",
+                                           "frame_cycles=280897"))
+            with Patched(manifest_path=lambda: copied):
+                self.assertNotEqual(gate.workload_identity(),
+                                    EXPECTED_WORKLOAD_ID)
+
+    def test_reordered_key_refused(self) -> None:
+        lines = (ROOT / "contracts" / "workload-manifest.txt").read_text(
+        ).splitlines()
+        lines[0], lines[1] = lines[1], lines[0]
+        with self.assertRaises(gate.KitError) as caught:
+            gate.parse_manifest("\n".join(lines))
+        self.assertEqual(caught.exception.code, "manifest-order")
+
+    def test_duplicated_key_refused(self) -> None:
+        text = (ROOT / "contracts" / "workload-manifest.txt").read_text()
+        lines = text.splitlines()
+        lines.insert(1, lines[0])
+        with self.assertRaises(gate.KitError) as caught:
+            gate.parse_manifest("\n".join(lines))
+        self.assertEqual(caught.exception.code, "manifest-malformed")
+
+    def test_missing_manifest_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_kit = Path(tmp) / "scripts" / "deck-qualification.py"
+            with Patched(KIT_PATH=missing_kit):
+                with self.assertRaises(gate.KitError) as caught:
+                    gate.workload_identity()
+        self.assertEqual(caught.exception.code, "manifest-missing")
 
 
 def run_nonce(index: int) -> str:
@@ -2309,7 +2367,8 @@ class SessionBindingTest(unittest.TestCase):
         session = gate.parse_telemetry_line(telemetry_line(
             "session", frames=1200, wall_ns=20_000_000_000,
             input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
-            qualification="canonical-v1", build_id="0.3.0+test",
+            qualification="canonical-v1",
+            build_id=gate.manifest_values()["build_id"],
             rom_sha256="f" * 64, hle_mask=gate.expected_hle_mask(),
             run_nonce=NONCE, guest_cycles=1200 * gate.FRAME_CYCLES,
             guest_instructions=1000000, semantic_digest="d" * 64))
@@ -2317,21 +2376,26 @@ class SessionBindingTest(unittest.TestCase):
         return session
 
     def _qualify(self, session: Dict[str, Any],
-                 run_nonce: Optional[str] = NONCE) -> Dict[str, Any]:
+                 run_nonce: Optional[str] = NONCE,
+                 core_version: Optional[str] = None) -> Dict[str, Any]:
+        if core_version is None:
+            core_version = gate.manifest_values()["build_id"]
         return gate.session_fields(
             session, dict(QUALIFICATION_WINDOW), "k" * 64, "c" * 64,
-            "0.3.0+test", "f" * 64, "1.19.0", "Jupiter", "3.5.0", 600,
+            core_version, "f" * 64, "1.19.0", "Jupiter", "3.5.0", 600,
             "qualification", "core", "uncapped", "pulse", run_nonce)
 
     def _assert_refused(self, session: Dict[str, Any], code: str,
-                        run_nonce: Optional[str] = NONCE) -> None:
+                        run_nonce: Optional[str] = NONCE,
+                        core_version: Optional[str] = None) -> None:
         with self.assertRaises(gate.KitError) as caught:
-            self._qualify(session, run_nonce)
+            self._qualify(session, run_nonce, core_version)
         self.assertEqual(caught.exception.code, code)
 
     def test_binding_fields_reach_the_summary(self) -> None:
         fields = self._qualify(self._session())
-        self.assertEqual(fields["build_id"], "0.3.0+test")
+        self.assertEqual(fields["build_id"],
+                         gate.manifest_values()["build_id"])
         self.assertEqual(fields["rom_sha256"], "f" * 64)
         self.assertEqual(fields["hle_mask"], gate.expected_hle_mask())
         self.assertEqual(fields["guest_cycles"], 1200 * gate.FRAME_CYCLES)
@@ -2341,6 +2405,14 @@ class SessionBindingTest(unittest.TestCase):
     def test_build_id_mismatch_refused(self) -> None:
         self._assert_refused(self._session(build_id="other-build"),
                              "build-id-mismatch")
+
+    def test_build_id_equal_to_core_version_but_not_manifest_refused(self) -> None:
+        # The module's self-reported version is not enough: the session must
+        # bind to the canonical manifest build id.
+        manifest_id = gate.manifest_values()["build_id"]
+        self.assertNotEqual("0.3.0+test", manifest_id)
+        self._assert_refused(self._session(build_id="0.3.0+test"),
+                             "build-id-mismatch", core_version="0.3.0+test")
 
     def test_rom_digest_mismatch_refused(self) -> None:
         self._assert_refused(self._session(rom_sha256="e" * 64),
@@ -2937,7 +3009,7 @@ def result_block(package: Path, frames: int = 1200,
         "profile": gate.EXPECTED_PROFILE,
         "hle_services": ",".join(gate.EXPECTED_HLE_SERVICES),
         "schedule": gate.EXPECTED_SCHEDULE,
-        "workload_id": gate.workload_identity(sums["rkanoid-fast-smoke.gba"]),
+        "workload_id": gate.workload_identity(),
         "frames": frames,
         "wall_ns": wall_ns,
         "fps_milli": fps_milli,
@@ -3370,7 +3442,8 @@ class CoreVersionTest(unittest.TestCase):
 
     def test_version_read_from_the_exact_module(self) -> None:
         core = build_stub_core(self.tmp / "gamebloke_libretro.so")
-        self.assertEqual(gate.core_library_version(core), "0.3.0+test")
+        self.assertEqual(gate.core_library_version(core),
+                         gate.manifest_values()["build_id"])
 
     def test_version_mismatch_refused(self) -> None:
         core = build_stub_core(self.tmp / "gamebloke_libretro.so", "9.9.9")
@@ -3441,9 +3514,9 @@ class CombineFixtureBindingTest(unittest.TestCase):
         paths = []
         for index in range(3):
             block = result_block(self.package, run_nonce=run_nonce(index))
+            # The workload id stays canonical; the recorded fixture digest is
+            # the foreign value the kit must refuse.
             block = replace_field(block, "fixture_sha256", foreign)
-            block = replace_field(block, "workload_id",
-                                  gate.workload_identity(foreign))
             path = self.tmp / ("run%d.txt" % index)
             path.write_text(block)
             paths.append(path)

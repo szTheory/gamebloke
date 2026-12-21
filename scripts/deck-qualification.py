@@ -290,6 +290,21 @@ PACING_OFF_FLAGS = (
 PACING_ZERO_FIELDS = ("video_swap_interval", "video_frame_delay",
                       "fastforward_ratio")
 WORKLOAD_DOMAIN = "gamebloke-workload-1"
+# The canonical workload identity inputs. The tracked
+# contracts/workload-manifest.txt (or the copy packaged beside this kit) is the
+# authority; these keys and their order are the strict parse contract.
+MANIFEST_KEYS = (
+    "fixture_id",
+    "fixture_sha256",
+    "profile",
+    "hle_services",
+    "hle_mask",
+    "schedule",
+    "input_timeline_sha256",
+    "frame_cycles",
+    "build_id",
+)
+MANIFEST_LIMIT = 64 * 1024
 
 UNMEASURED_MISSING_SESSION = "unmeasured-missing-session"
 UNMEASURED_SHORT_SESSION = "unmeasured-short-session"
@@ -2393,25 +2408,74 @@ def read_pacing_options(config_path: Path,
     return {key: values[key] for key in expected}
 
 
-def workload_identity(fixture_sha256: Optional[str] = None) -> str:
-    """The provisional Phase 73 workload identity.
+def manifest_path() -> Path:
+    """The tracked manifest beside the kit or in ``contracts/``.
 
-    Phase 74 replaces this with the canonical manifest identity; Phase 73
-    refuses a changed id in ``combine`` and ``validate-result``. The recorded
-    fixture digest may be supplied so a block is recomputed against its own
-    binding rather than the embedded default.
+    The package path is checked first so a packaged kit reads its own copy; a
+    repository checkout falls through to ``contracts/workload-manifest.txt``.
+    A missing, symlinked, or non-regular candidate is not the manifest.
     """
-    fixture = (fixture_sha256 if fixture_sha256 is not None
-               else PINNED_FIXTURE_SHA256)
-    lines = (
-        "fixture_id=%s" % PINNED_FIXTURE_ID,
-        "fixture_sha256=%s" % fixture,
-        "profile=%s" % EXPECTED_PROFILE,
-        "hle_services=%s" % ",".join(EXPECTED_HLE_SERVICES),
-        "schedule=%s" % EXPECTED_SCHEDULE,
-        "input_timeline_sha256=%s" % EXPECTED_INPUT_TIMELINE_SHA256,
-        "frame_cycles=%d" % FRAME_CYCLES,
+    candidates = (
+        KIT_PATH.parent / "workload-manifest.txt",
+        KIT_PATH.parent.parent / "contracts" / "workload-manifest.txt",
     )
+    for candidate in candidates:
+        try:
+            info = candidate.lstat()
+        except OSError:
+            continue
+        if stat.S_ISLNK(info.st_mode):
+            continue
+        if stat.S_ISREG(info.st_mode):
+            return candidate
+    refuse("manifest-missing",
+           "no workload manifest beside the kit or in contracts/")
+
+
+def parse_manifest(text: str) -> Dict[str, str]:
+    """Parse the canonical ``key=value`` manifest strictly.
+
+    Each line splits on the first ``=`` so a value may contain one (the
+    ``schedule`` line does). Blank lines, duplicate keys, unknown keys, and any
+    order other than ``MANIFEST_KEYS`` are refused.
+    """
+    values: Dict[str, str] = {}
+    order: List[str] = []
+    for line in text.splitlines():
+        if not line:
+            refuse("manifest-malformed", "the manifest has a blank line")
+        if "=" not in line:
+            refuse("manifest-malformed",
+                   "a manifest line is not key=value")
+        key, value = line.split("=", 1)
+        if key in values:
+            refuse("manifest-malformed", "%s appears twice" % key)
+        if key not in MANIFEST_KEYS:
+            refuse("manifest-malformed", "unknown manifest key %s" % key)
+        values[key] = value
+        order.append(key)
+    if tuple(order) != MANIFEST_KEYS:
+        refuse("manifest-order",
+               "the manifest keys are not the documented order")
+    return values
+
+
+def manifest_values() -> Dict[str, str]:
+    """Read and parse the tracked (or packaged) manifest once."""
+    path = manifest_path()
+    text = read_text_bounded(path, MANIFEST_LIMIT, "manifest")
+    return parse_manifest(text)
+
+
+def workload_identity() -> str:
+    """The canonical ``workload_id`` computed from the tracked manifest.
+
+    The manifest is the auditable identity: the domain and the newline-joined
+    ``key=value`` lines in ``MANIFEST_KEYS`` order are hashed, so a changed line
+    changes the id and a reordered or duplicated key refuses.
+    """
+    values = manifest_values()
+    lines = ["%s=%s" % (key, values[key]) for key in MANIFEST_KEYS]
     digest = hashlib.sha256()
     digest.update((WORKLOAD_DOMAIN + "\n").encode("utf-8"))
     digest.update("\n".join(lines).encode("utf-8"))
@@ -2685,9 +2749,10 @@ def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
     if digest != EXPECTED_INPUT_TIMELINE_SHA256:
         refuse("unmeasured-timeline-mismatch",
                "timeline_mismatch: %s is not the pinned digest" % digest)
-    if session.get("build_id") != core_version:
+    manifest = manifest_values()
+    if session.get("build_id") != manifest["build_id"]:
         refuse("build-id-mismatch",
-               "the session build id differs from the module library_version")
+               "the session build id differs from the manifest build id")
     if session.get("rom_sha256") != fixture_sha:
         refuse("rom-digest-mismatch",
                "the session ROM digest differs from the pinned fixture digest")
@@ -3721,9 +3786,9 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
     if fields["decision_rule"] != DECISION_RULE:
         refuse("result-decision-rule",
                "decision_rule is not %s" % DECISION_RULE)
-    if fields["workload_id"] != workload_identity(fields["fixture_sha256"]):
+    if fields["workload_id"] != workload_identity():
         refuse("workload-id-mismatch",
-               "workload_id is not the provisional workload identity")
+               "workload_id is not the canonical manifest identity")
     status = fields["audio_status"]
     if status not in AUDIO_STATUSES:
         refuse("result-malformed",
