@@ -1892,6 +1892,32 @@ class StubLaunchTest(unittest.TestCase):
         self.assertIn("unmeasured-pacing", err)
         self.assertNotIn("result: PASS", out)
 
+    def test_observation_only_vsync_records_no_verdict(self) -> None:
+        # The qualification run supports the verdict; the observation run must
+        # record the same host-independent workload id and audio counters but
+        # no verdict field.
+        code, out, err, _packets = self._run_deck(True, work_name="work-qual")
+        self.assertEqual(code, 0, err)
+        qualification = summary_values(out)
+        self.assertEqual(qualification["window_verdict"], "native")
+        paced = tuple(
+            (key, "true" if key == "video_vsync" else value)
+            for key, value in gate.PERFORMANCE_OPTIONS)
+        code, out, err, _packets = self._run_deck(
+            True, work_name="work-observe", argv_extra=["--observation-only"],
+            patched={"PERFORMANCE_OPTIONS": paced})
+        self.assertEqual(code, 0, err)
+        values = summary_values(out)
+        self.assertEqual(tuple(values),
+                         ("mode",) + gate.OBSERVATION_SUMMARY_FIELDS)
+        self.assertEqual(values["pacing"], "vsync-paced")
+        self.assertEqual(values["workload_id"], qualification["workload_id"])
+        self.assertEqual(values["audio_sink"], "batch")
+        self.assertEqual(values["audio_offered"], "3000")
+        self.assertEqual(values["audio_accepted"], "3000")
+        for key in ("window_verdict", "decision_rule", "qualification"):
+            self.assertNotIn(key, values)
+
     def test_missing_qualification_echo_refuses_option_missing(self) -> None:
         session = telemetry_line(
             "session", frames=1200, wall_ns=20_000_000_000,
@@ -2082,6 +2108,41 @@ class WindowDecisionTest(unittest.TestCase):
         with self.assertRaises(gate.KitError) as caught:
             gate.comparability_window(self._windows(count=3))
         self.assertEqual(caught.exception.code, "unmeasured-short-session")
+
+    def _audio_windows(self) -> List[Dict[str, Any]]:
+        offered = (100, 200, 300, 400)
+        return [gate.parse_telemetry_line(
+            telemetry_line("window", frames=300, wall_ns=5_000_000_000,
+                           offered=value, accepted=value, dropped=0))
+                for value in offered]
+
+    def test_parse_telemetry_line_returns_audio_counters(self) -> None:
+        parsed = gate.parse_telemetry_line(
+            telemetry_line("window", frames=300, offered=10, accepted=7,
+                           dropped=2))
+        self.assertEqual(parsed["audio_offered"], 10)
+        self.assertEqual(parsed["audio_accepted"], 7)
+        self.assertEqual(parsed["audio_shortfall"], 3)
+        self.assertEqual(parsed["audio_dropped"], 2)
+        self.assertEqual(parsed["audio_sink"], "batch")
+
+    def test_measured_window_sums_audio_over_the_measured_windows(self) -> None:
+        window = gate.measured_window(self._audio_windows())
+        # The first 300-frame window is discarded, so the measured total is
+        # windows 2-4 only and differs from the session total.
+        self.assertEqual(window["audio_offered"], 900)
+        self.assertEqual(window["audio_accepted"], 900)
+        self.assertEqual(window["audio_shortfall"], 0)
+        self.assertEqual(window["audio_dropped"], 0)
+        self.assertEqual(window["audio_sink"], "batch")
+        self.assertNotEqual(window["audio_offered"], 1000)
+
+    def test_comparability_window_sums_audio_over_both_windows(self) -> None:
+        window = gate.comparability_window(self._audio_windows()[:2])
+        self.assertEqual(window["audio_offered"], 300)
+        self.assertEqual(window["audio_accepted"], 300)
+        self.assertEqual(window["audio_shortfall"], 0)
+        self.assertEqual(window["audio_sink"], "batch")
 
 
 class PacingTest(unittest.TestCase):
@@ -2696,6 +2757,11 @@ QUALIFICATION_WINDOW = {
     "frames": 900,
     "cycles": 900 * gate.FRAME_CYCLES,
     "wall_ns": 15_000_000_000,
+    "audio_sink": "batch",
+    "audio_offered": 3000,
+    "audio_accepted": 3000,
+    "audio_shortfall": 0,
+    "audio_dropped": 0,
 }
 
 
@@ -3365,6 +3431,11 @@ def result_block(package: Path, frames: int = 1200,
         "session_source": "core",
         "pacing": pacing,
         "audio_driver": audio_driver,
+        "audio_sink": "batch",
+        "audio_offered": 3000,
+        "audio_accepted": 3000,
+        "audio_shortfall": 0,
+        "audio_dropped": 0,
         "audio_latency": 64,
         "measured_frames": measured_frames,
         "measured_cycles": measured_cycles,

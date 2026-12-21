@@ -179,6 +179,13 @@ DECK_SUMMARY_FIELDS = (
     "session_source",
     "pacing",
     "audio_driver",
+    # The four counters and the sink are measured-window totals in a
+    # qualification record, so the record states which run supports the claim.
+    "audio_sink",
+    "audio_offered",
+    "audio_accepted",
+    "audio_shortfall",
+    "audio_dropped",
     "audio_latency",
     "measured_frames",
     "measured_cycles",
@@ -216,6 +223,12 @@ CONTROL_SUMMARY_FIELDS = (
     "audio_status",
     "audio_underrun_likely",
     "audio_occupancy_min",
+    # A control records the session totals it observed; it carries no verdict.
+    "audio_sink",
+    "audio_offered",
+    "audio_accepted",
+    "audio_shortfall",
+    "audio_dropped",
     "retroarch_version",
     "deck_model",
 ) + HOST_RECORD_FIELDS + (
@@ -246,9 +259,21 @@ REHEARSAL_SUMMARY_FIELDS = (
     "audio_status",
     "audio_underrun_likely",
     "audio_occupancy_min",
+    "audio_sink",
+    "audio_offered",
+    "audio_accepted",
+    "audio_shortfall",
+    "audio_dropped",
 ) + HOST_RECORD_FIELDS + (
     "session_source",
 )
+
+# An observation-only run records the same host-independent identity and the
+# measured-window audio evidence but can never carry a verdict: it is the deck
+# field set minus the three verdict-shaped fields.
+OBSERVATION_SUMMARY_FIELDS = tuple(
+    key for key in DECK_SUMMARY_FIELDS
+    if key not in ("window_verdict", "decision_rule", "qualification"))
 
 # The three-run combination block. It carries no single-run verdict field.
 COMBINED_SUMMARY_FIELDS = (
@@ -814,6 +839,8 @@ def emit_summary(mode: str, fields: Dict[str, Any]) -> None:
     print("mode: %s" % mode)
     if mode == "deck":
         order = DECK_SUMMARY_FIELDS
+    elif mode == "deck-observation":
+        order = OBSERVATION_SUMMARY_FIELDS
     elif mode == "deck-control":
         order = CONTROL_SUMMARY_FIELDS
     elif mode == "rehearse":
@@ -2284,6 +2311,11 @@ def parse_telemetry_line(line: str) -> Dict[str, Any]:
         "guest_cycles": guest_cycles,
         "guest_instructions": guest_instructions,
         "semantic_digest": semantic_digest,
+        "audio_sink": values["audio_sink"],
+        "audio_offered": offered,
+        "audio_accepted": accepted,
+        "audio_shortfall": shortfall,
+        "audio_dropped": dropped,
         "audio_status": status,
         "audio_underrun_likely": underrun,
         "audio_occupancy_min": occupancy,
@@ -2302,11 +2334,22 @@ def is_native(cycles: int, wall_ns: int) -> bool:
 
 def _window_dict(windows: Sequence[Dict[str, Any]], label: str,
                  frames: int, cycles: int, wall_ns: int) -> Dict[str, Any]:
+    """Sum the four audio counters over the same windows as the frame totals.
+
+    The audio counters are measured-window totals, never the session totals;
+    the sink is the one every selected window reported.
+    """
+    audio_sink = windows[-1]["audio_sink"] if windows else "none"
     return {
         "label": label,
         "frames": frames,
         "cycles": cycles,
         "wall_ns": wall_ns,
+        "audio_sink": audio_sink,
+        "audio_offered": sum(window["audio_offered"] for window in windows),
+        "audio_accepted": sum(window["audio_accepted"] for window in windows),
+        "audio_shortfall": sum(window["audio_shortfall"] for window in windows),
+        "audio_dropped": sum(window["audio_dropped"] for window in windows),
     }
 
 
@@ -2325,7 +2368,7 @@ def measured_window(windows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         refuse("unmeasured-short-session",
                "the measured window has %d frames, below %d" %
                (frames, MEASURED_WINDOW_FRAMES))
-    return _window_dict(windows, "measured", frames, cycles, wall_ns)
+    return _window_dict(measured, "measured", frames, cycles, wall_ns)
 
 
 def comparability_window(windows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
@@ -3099,6 +3142,16 @@ def idle_verdict(psi_raw: Optional[float], load_max_raw: Optional[float],
     return "measured"
 
 
+def _copy_session_audio(fields: Dict[str, Any],
+                        session: Dict[str, Any]) -> None:
+    """Copy the session-total audio counters into a control/rehearsal block."""
+    fields["audio_sink"] = session.get("audio_sink", "none")
+    fields["audio_offered"] = session.get("audio_offered", 0)
+    fields["audio_accepted"] = session.get("audio_accepted", 0)
+    fields["audio_shortfall"] = session.get("audio_shortfall", 0)
+    fields["audio_dropped"] = session.get("audio_dropped", 0)
+
+
 def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
                    kit_sha: str, core_sha: str, core_version: str,
                    fixture_sha: str, retroarch: str, model: str,
@@ -3152,15 +3205,18 @@ def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
     if mode == "control":
         # A control run observes. A synthesized session is accepted here, but
         # CONTROL_SUMMARY_FIELDS carries no verdict, pacing, measured-window or
-        # qualification field, so it can never reach the verdict.
+        # qualification field, so it can never reach the verdict. Its audio
+        # counters are the session totals the line reported.
         if session_source not in ("core", "windows"):
             refuse("unmeasured-session-source",
                    "the control session source is not core or windows")
+        _copy_session_audio(fields, session)
         return fields
     if mode == "rehearsal":
         # A canned log is observation only and cannot qualify.
+        _copy_session_audio(fields, session)
         return fields
-    if mode != "qualification":
+    if mode not in ("qualification", "observation"):
         refuse("mode-invalid", "unknown session mode %r" % mode)
     if session_source != "core":
         refuse("unmeasured-session-source",
@@ -3201,11 +3257,9 @@ def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
                "the session did not report a semantic digest")
     if window is None:
         refuse("unmeasured-short-session",
-               "the qualification run has no measured window")
-    verdict = window_verdict(window)
+               "the run has no measured window")
     fields["workload_id"] = workload_identity()
     fields["input_timeline_sha256"] = digest
-    fields["qualification"] = qualification
     fields["build_id"] = session["build_id"]
     fields["rom_sha256"] = session["rom_sha256"]
     fields["hle_mask"] = session["hle_mask"]
@@ -3218,9 +3272,21 @@ def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
     fields["measured_wall_ns"] = window["wall_ns"]
     fields["window_ratio"] = "%.6f" % float(
         window_ratio(window["cycles"], window["wall_ns"]))
-    fields["window_verdict"] = verdict
-    fields["decision_rule"] = DECISION_RULE
+    # The audio counters are the measured-window totals, never the session
+    # totals the session line carries.
+    fields["audio_sink"] = window["audio_sink"]
+    fields["audio_offered"] = window["audio_offered"]
+    fields["audio_accepted"] = window["audio_accepted"]
+    fields["audio_shortfall"] = window["audio_shortfall"]
+    fields["audio_dropped"] = window["audio_dropped"]
     fields["session_source"] = "core"
+    if mode == "observation":
+        # An observation-only run records the identity and the audio evidence
+        # but never a qualification label or a verdict.
+        return fields
+    fields["qualification"] = qualification
+    fields["window_verdict"] = window_verdict(window)
+    fields["decision_rule"] = DECISION_RULE
     return fields
 
 
@@ -3630,6 +3696,7 @@ def deck_command(args: argparse.Namespace) -> int:
     ensure_work_dir(work)
     run_nonce = write_run_nonce(work)
     control = bool(getattr(args, "control", False))
+    observation_only = bool(getattr(args, "observation_only", False))
     video_driver = getattr(args, "video_driver", None)
     input_driver = getattr(args, "input_driver", None)
     audio_driver = getattr(args, "audio_driver", None)
@@ -3641,7 +3708,12 @@ def deck_command(args: argparse.Namespace) -> int:
         audio_driver = audio_driver or "null"
     else:
         audio_driver = audio_driver or DECK_DEFAULT_AUDIO_DRIVER
-    mode = "deck-control" if control else "deck"
+    if control:
+        mode = "deck-control"
+    elif observation_only:
+        mode = "deck-observation"
+    else:
+        mode = "deck"
     state: Dict[str, Any] = {
         "schema": "gamebloke.deck-kit/1",
         "mode": mode,
@@ -3691,6 +3763,9 @@ def deck_command(args: argparse.Namespace) -> int:
         if control and not video_driver:
             refuse("control-driver-missing",
                    "--control requires an explicit --video-driver")
+        if control and observation_only:
+            refuse("arguments-invalid",
+                   "--observation-only cannot be combined with --control")
         if video_driver and not control:
             refuse("control-flag-required",
                    "--video-driver is only valid with --control")
@@ -3768,7 +3843,7 @@ def deck_command(args: argparse.Namespace) -> int:
         write_core_options(work / "core-options.cfg", "canonical-v1")
         readback = read_pacing_options(config, audio_driver)
         pacing = classify_pacing(readback)
-        if pacing != "uncapped":
+        if pacing != "uncapped" and not observation_only:
             refuse("unmeasured-pacing",
                    "the read-back options are %s, not uncapped" % pacing)
         pacing_digest = pacing_options_digest(readback)
@@ -3911,7 +3986,7 @@ def deck_command(args: argparse.Namespace) -> int:
         host["refresh_hz"] = refresh_hz(text)
         verdict = idle_verdict(host.get("_psi_raw"), host.get("_load_max_raw"),
                                kit_cpu_wall)
-        if not control and verdict != "measured":
+        if not control and not observation_only and verdict != "measured":
             # A contaminated host is unmeasured, never a verdict. The recorded
             # samples travel in the refusal so the refusal is auditable.
             refuse(UNMEASURED_HOST_CONTENDED,
@@ -3919,12 +3994,18 @@ def deck_command(args: argparse.Namespace) -> int:
                    (host["psi_cpu_some_avg10"], host["load_norm_max"],
                     host["kit_cpu_wall"]))
         resolved_audio_driver = audio_driver or "unknown"
+        if control:
+            session_mode = "control"
+        elif observation_only:
+            session_mode = "observation"
+        else:
+            session_mode = "qualification"
         fields = session_fields(
             session, window, kit_sha256, core_sha256, core_version,
             fixture_sha256, retroarch_version, deck_model(), host,
             readback.get("audio_latency", "unavailable"), args.time_bound,
-            "control" if control else "qualification",
-            session_source, pacing, resolved_audio_driver, run_nonce)
+            session_mode, session_source, pacing, resolved_audio_driver,
+            run_nonce)
         fields["run_nonce"] = run_nonce
         if not control:
             fields["pacing_options_sha256"] = pacing_digest
@@ -4256,6 +4337,22 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
     elif underrun is not None or occupancy is not None:
         refuse("audio-status-inconsistent",
                "%s audio must carry null underrun and occupancy" % status)
+    if fields["audio_sink"] not in ("batch", "single", "none"):
+        refuse("result-malformed",
+               "audio_sink is not batch, single, or none")
+    audio_offered = parse_result_int(fields["audio_offered"], "audio_offered", 0)
+    audio_accepted = parse_result_int(
+        fields["audio_accepted"], "audio_accepted", 0)
+    audio_shortfall = parse_result_int(
+        fields["audio_shortfall"], "audio_shortfall", 0)
+    audio_dropped = parse_result_int(
+        fields["audio_dropped"], "audio_dropped", 0)
+    if audio_accepted > audio_offered:
+        refuse("result-malformed",
+               "audio_accepted exceeds audio_offered")
+    if audio_shortfall != audio_offered - audio_accepted:
+        refuse("result-malformed",
+               "audio_shortfall is not offered minus accepted")
     time_bound = parse_result_int(fields["time_bound_s"], "time_bound_s", 600)
     if NONCE_RE.match(fields["run_nonce"]) is None:
         refuse("result-malformed",
@@ -4316,6 +4413,11 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
         "session_source": fields["session_source"],
         "pacing": fields["pacing"],
         "audio_driver": fields["audio_driver"],
+        "audio_sink": fields["audio_sink"],
+        "audio_offered": audio_offered,
+        "audio_accepted": audio_accepted,
+        "audio_shortfall": audio_shortfall,
+        "audio_dropped": audio_dropped,
         "audio_latency": audio_latency,
         "measured_frames": measured_frames,
         "measured_cycles": measured_cycles,
@@ -4667,6 +4769,9 @@ def build_parser() -> argparse.ArgumentParser:
                       default=DECK_DEFAULT_TIME_BOUND)
     deck.add_argument("--control", action="store_true",
                       help="startup control run; never a finish-line result")
+    deck.add_argument("--observation-only", action="store_true",
+                      help="record audio evidence for a vsync- or audio-paced "
+                           "run; never emits a verdict")
     deck.add_argument("--video-driver", default=None,
                       help="video driver for a --control run")
     deck.add_argument("--input-driver", default=None,
