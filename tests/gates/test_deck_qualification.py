@@ -3659,7 +3659,7 @@ class DeckResultTest(unittest.TestCase):
     def test_file_uri_result_path_refused(self) -> None:
         # A local file URI carries a host path and still refuses.
         block = result_block(self.package,
-                             deck_model="file://" + "/Users/owner/x.gba")
+                             deck_model="file:///" + "Users/owner/x.gba")
         self._assert_refused(block, "result-path")
 
     def test_refusal_detail_preserves_urls(self) -> None:
