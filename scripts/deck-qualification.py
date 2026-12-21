@@ -9,8 +9,9 @@ One executable path with five subcommands:
 * ``build-core`` builds the Linux x86-64 libretro module through the pinned
   ``scripts/linux-lane.sh`` ``retain-module`` mode and records the ``file``
   architecture.
-* ``package`` copies exactly the kit script, the core, the ``.gba`` fixture, the
-  two renamed notices, and a ``SHA256SUMS`` manifest.
+* ``package`` copies exactly the kit script, the canonical
+  ``workload-manifest.txt``, the core, the ``.gba`` fixture, the two renamed
+  notices, and a ``SHA256SUMS`` manifest.
 * ``deck`` runs from the package directory alone, refuses a run it cannot
   verify, launches RetroArch on loopback, sends Start/A/Right over Remote
   RetroPad, and prints one summary block.
@@ -38,6 +39,7 @@ import math
 import os
 import platform
 import re
+import resource
 import secrets
 import shutil
 import signal
@@ -84,6 +86,34 @@ EXPECTED_HLE_SERVICES = (
     "lz77uncompwram",
     "huffuncomp",
 )
+# The HLE service bit table, pinned to include/gamebloke/gamebloke.h. The gate
+# asserts this table against the tracked header; do not infer the mask from the
+# service-list order alone.
+HLE_SERVICE_BITS = (
+    ("cpuset", 0),
+    ("cpufastset", 1),
+    ("halt", 2),
+    ("intrwait", 3),
+    ("vblankintrwait", 4),
+    ("irq", 5),
+    ("div", 6),
+    ("sqrt", 7),
+    ("lz77uncompvram", 8),
+    ("registerramreset", 9),
+    ("haltcnt", 10),
+    ("rluncompvram", 11),
+    ("rluncompwram", 12),
+    ("lz77uncompwram", 13),
+    ("huffuncomp", 14),
+)
+
+
+def expected_hle_mask() -> int:
+    """The profile-derived HLE mask: the sum of the expected service bits."""
+    bits = dict(HLE_SERVICE_BITS)
+    return sum(1 << bits[name] for name in EXPECTED_HLE_SERVICES)
+
+
 EXPECTED_SCHEDULE = "start=5:3,a=8:2,right=10:2"
 EXPECTED_CORE_VERSION = "0.3.0"
 
@@ -96,6 +126,28 @@ EXPECTED_VIDEO_SHA256 = (
     "d019495a08497d0bd61e6b510b09a9b7558bb4e80641e8bcc740717df8cf78ac")
 EXPECTED_PCM_SHA256 = (
     "9bb2b6bbcd4f1973592a2dc602fa9da25af47645f2f8370df8ed160cb3ec8852")
+
+# The measured host block, in summary order. It replaces the runtime-scoped
+# ``steamos_version`` with host-scoped fields: the host OS from
+# ``/run/host/os-release``, the kernel, the measured PSI/load/CPU-wall signals,
+# the session mode, the power source, the refresh rate, and the Flatpak identity.
+# Every mode records it, so a rehearsal or control still says what the host was.
+HOST_RECORD_FIELDS = (
+    "host_os_id",
+    "host_os_version",
+    "kernel_release",
+    "psi_cpu_some_avg10",
+    "load_norm_min",
+    "load_norm_median",
+    "load_norm_max",
+    "load_norm_spread",
+    "kit_cpu_wall",
+    "session_mode",
+    "power_source",
+    "refresh_hz",
+    "flatpak_ref",
+    "flatpak_commit",
+)
 
 # The one summary field order shared by the deck qualification path and
 # validate-result. Control and rehearsal have their own observation-only sets so
@@ -118,9 +170,23 @@ DECK_SUMMARY_FIELDS = (
     "realtime_ratio",
     "input_timeline_sha256",
     "qualification",
+    "build_id",
+    "rom_sha256",
+    "hle_mask",
+    "guest_cycles",
+    "guest_instructions",
+    "semantic_digest",
     "session_source",
     "pacing",
     "audio_driver",
+    # The four counters and the sink are measured-window totals in a
+    # qualification record, so the record states which run supports the claim.
+    "audio_sink",
+    "audio_offered",
+    "audio_accepted",
+    "audio_shortfall",
+    "audio_dropped",
+    "audio_latency",
     "measured_frames",
     "measured_cycles",
     "measured_wall_ns",
@@ -132,7 +198,7 @@ DECK_SUMMARY_FIELDS = (
     "audio_occupancy_min",
     "retroarch_version",
     "deck_model",
-    "steamos_version",
+) + HOST_RECORD_FIELDS + (
     "time_bound_s",
     "run_nonce",
     "pacing_options_sha256",
@@ -157,13 +223,20 @@ CONTROL_SUMMARY_FIELDS = (
     "audio_status",
     "audio_underrun_likely",
     "audio_occupancy_min",
+    # A control records the session totals it observed; it carries no verdict.
+    "audio_sink",
+    "audio_offered",
+    "audio_accepted",
+    "audio_shortfall",
+    "audio_dropped",
     "retroarch_version",
     "deck_model",
-    "steamos_version",
+) + HOST_RECORD_FIELDS + (
     "time_bound_s",
     "video_driver",
     "input_driver",
     "audio_driver",
+    "audio_latency",
     "session_source",
 )
 
@@ -186,8 +259,21 @@ REHEARSAL_SUMMARY_FIELDS = (
     "audio_status",
     "audio_underrun_likely",
     "audio_occupancy_min",
+    "audio_sink",
+    "audio_offered",
+    "audio_accepted",
+    "audio_shortfall",
+    "audio_dropped",
+) + HOST_RECORD_FIELDS + (
     "session_source",
 )
+
+# An observation-only run records the same host-independent identity and the
+# measured-window audio evidence but can never carry a verdict: it is the deck
+# field set minus the three verdict-shaped fields.
+OBSERVATION_SUMMARY_FIELDS = tuple(
+    key for key in DECK_SUMMARY_FIELDS
+    if key not in ("window_verdict", "decision_rule", "qualification"))
 
 # The three-run combination block. It carries no single-run verdict field.
 COMBINED_SUMMARY_FIELDS = (
@@ -256,9 +342,55 @@ PACING_OFF_FLAGS = (
 PACING_ZERO_FIELDS = ("video_swap_interval", "video_frame_delay",
                       "fastforward_ratio")
 WORKLOAD_DOMAIN = "gamebloke-workload-1"
+# The canonical workload identity inputs. The tracked
+# contracts/workload-manifest.txt (or the copy packaged beside this kit) is the
+# authority; these keys and their order are the strict parse contract.
+MANIFEST_KEYS = (
+    "fixture_id",
+    "fixture_sha256",
+    "profile",
+    "hle_services",
+    "hle_mask",
+    "schedule",
+    "input_timeline_sha256",
+    "frame_cycles",
+    "build_id",
+)
+MANIFEST_LIMIT = 64 * 1024
+
+# The durable build recipe. The tracked contracts/build-recipe.txt is written by
+# scripts/write-build-recipe.py from a clean tree and verified here; the key
+# order is the strict parse contract.
+RECIPE_DOMAIN = "gamebloke-build-recipe-1"
+RECIPE_KEYS = (
+    "recipe_domain",
+    "source_revision",
+    "source_state",
+    "dirty_diff_sha256",
+    "host_class",
+    "build_type",
+    "compiler_id",
+    "compiler_version",
+    "c_flags",
+    "c_flags_release",
+    "image_index_digest",
+    "kit_sha256",
+    "build_id",
+    "rebuild_command",
+)
+RECIPE_LIMIT = 64 * 1024
+REBUILD_COMMAND = (
+    "cmake --preset ci && cmake --build --preset ci --target "
+    "gamebloke_libretro gamebloke-run")
+RECIPE_BUILD_ID_RE = re.compile(r"^[^+]+\+g([0-9a-f]{12})\.s[0-9a-f]{12}$")
+LANE_IMAGE_RE = re.compile(r"GBL_LINUX_IMAGE=[^\n]*@sha256:([0-9a-f]{64})")
+RECIPE_IMAGE_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 UNMEASURED_MISSING_SESSION = "unmeasured-missing-session"
 UNMEASURED_SHORT_SESSION = "unmeasured-short-session"
+UNMEASURED_HOST_CONTENDED = "unmeasured-host-contended"
 UNMEASURED_CODES = (
     "unmeasured-missing-session",
     "unmeasured-short-session",
@@ -266,6 +398,7 @@ UNMEASURED_CODES = (
     "unmeasured-option-missing",
     "unmeasured-pacing",
     "unmeasured-session-source",
+    "unmeasured-host-contended",
 )
 
 FRAME_CYCLES = 280896
@@ -384,6 +517,56 @@ SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SHA256SUMS_RE = re.compile(r"^([0-9a-f]{64})  (.+)$")
 NONCE_RE = re.compile(r"^[0-9a-f]{32}$")
 DRIVER_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+# The recorded host numbers are fixed-precision strings. The idle verdict itself
+# compares the raw sample, never these formatted strings.
+PSI_RE = re.compile(r"^[0-9]+\.[0-9]{2}$")
+THREE_DECIMAL_RE = re.compile(r"^[0-9]+\.[0-9]{3}$")
+DECIMAL_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?$")
+# The record-boundary path rule. The exact root token is the only absolute
+# token that is always safe; ``/`` is never a prefix, so a startswith rule
+# cannot exempt every absolute path.
+SYSTEM_PATH_EXACT = ("/",)
+SYSTEM_PATH_PREFIXES = (
+    "/proc/",
+    "/sys/",
+    "/run/host/",
+    "/etc/",
+    "/.flatpak-info",
+    "/dev/",
+    "/usr/",
+    "/lib/",
+    "~/.claude/gsd-core/",
+)
+# A delimiter-aware tokenizer: whitespace, backticks, quotes, brackets,
+# parentheses, ``@``, and the key/value separators ``=``, ``,``, ``;`` separate
+# tokens. A path with a slash stays one token, so ``key=/abs/path`` is split
+# into the key and the path before classification.
+_PATH_TOKEN_SPLIT = re.compile(r"[\s`\"'\[\](){}@=,;]+")
+_PATH_WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
+_PATH_UNC_SHARE = re.compile(r"^\\\\[^\\\s]+\\[^\\\s]+")
+_PATH_PRIVATE = re.compile(r"(?:^|[/\\])private[/\\]")
+_PATH_TRAVERSAL = re.compile(r"(?:^|[/\\])\.\.(?:[/\\]|$)")
+# A path-looking token, anchored on the separators a value can follow. The pipe
+# separator is included so ``|/abs|`` cannot smuggle a path past the classifier;
+# angle brackets are handled as delimiters in ``_classify_result_path`` because a
+# ``<placeholder>/rel`` token is not a host path.
+_PATH_ABS = re.compile(
+    r"(?:^|[\s=:,;(\[{'\"|])(?:/|~(?=[/\\]|$)|\.[/\\]|[A-Za-z]:[\\/])")
+# A recognized URI scheme. ``file://`` is not exempt (a local file URI carries
+# a host path), but every other scheme is a reference, not a private path.
+_PATH_URI = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://")
+# Reference schemes that cite something external. Anything else (``file``,
+# ``vscode``, ``cursor``, a bare drive letter) may carry a local path.
+_REFERENCE_SCHEMES = frozenset((
+    "http", "https", "git", "ssh", "sftp", "ftp", "ftps", "irc", "ircs",
+    "news", "nntp", "svn", "hg", "bzr", "gemini", "gopher", "telnet",
+))
+# A raw frontend log line carries a clock time, either after a bracketed level
+# or after the frontend name.
+_TIMESTAMPED_LOG = (
+    re.compile(r"\[[^\]]{1,40}\]\s+\d{1,2}:\d{2}:\d{2}"),
+    re.compile(r"\b(?:RetroArch|retroarch)\b[^\n]{0,80}\b\d{1,2}:\d{2}:\d{2}\b"),
+)
 # RetroArch's command_get_status reply: "GET_STATUS PLAYING <system>,<base>,crc32=<hex>".
 # The frontend prints crc32 with %lx, which is not zero-padded, so accept 1..8
 # lowercase hex digits and compare the numeric value.
@@ -402,6 +585,13 @@ TELEMETRY_ORDER = (
     "fps_milli",
     "input_timeline_sha256",
     "qualification",
+    "build_id",
+    "rom_sha256",
+    "hle_mask",
+    "run_nonce",
+    "guest_cycles",
+    "guest_instructions",
+    "semantic_digest",
     "audio_sink",
     "audio_offered",
     "audio_accepted",
@@ -420,6 +610,13 @@ SESSION_KEYS = (
     "fps_milli",
     "input_timeline_sha256",
     "qualification",
+    "build_id",
+    "rom_sha256",
+    "hle_mask",
+    "run_nonce",
+    "guest_cycles",
+    "guest_instructions",
+    "semantic_digest",
     "audio_sink",
     "audio_offered",
     "audio_accepted",
@@ -687,6 +884,8 @@ def emit_summary(mode: str, fields: Dict[str, Any]) -> None:
     print("mode: %s" % mode)
     if mode == "deck":
         order = DECK_SUMMARY_FIELDS
+    elif mode == "deck-observation":
+        order = OBSERVATION_SUMMARY_FIELDS
     elif mode == "deck-control":
         order = CONTROL_SUMMARY_FIELDS
     elif mode == "rehearse":
@@ -755,7 +954,8 @@ def progress(step: int, total: int, name: str) -> None:
 
 
 def print_refusal(exc: KitError) -> None:
-    print("deck-qualification: refused %s: %s" % (exc.code, exc.detail),
+    print("deck-qualification: refused %s: %s" %
+          (exc.code, redact_refusal_detail(exc.detail)),
           file=sys.stderr, flush=True)
 
 
@@ -894,6 +1094,129 @@ def scan_receipt_paths(value: Any) -> None:
         module.scan_receipt_paths(value)
     except Exception as exc:
         convert_gate_error(exc)
+
+
+def _classify_result_token(token: str) -> bool:
+    """True when a token is a path the record boundary must refuse."""
+    for part in _PATH_TOKEN_SPLIT.split(token):
+        if _classify_result_token_part(part):
+            return True
+    return False
+
+
+def _is_reference_uri(token: str) -> bool:
+    """True for a reference URL, never for a local path in disguise.
+
+    Only a known reference scheme with a non-empty authority is exempt:
+    ``https://host/...`` is a citation, while ``file://``, ``vscode://file/...``,
+    a bare drive form, and an empty-authority ``https:///abs`` all carry a
+    local path and must stay classifiable.
+    """
+    match = _PATH_URI.match(token)
+    if match is None:
+        return False
+    if match.group(1).lower() not in _REFERENCE_SCHEMES:
+        return False
+    # An empty authority (``scheme:///abs``) means the "host" is empty and the
+    # rest is an absolute local path.
+    return not token[match.end():].startswith("/")
+
+
+def _classify_result_token_part(token: str) -> bool:
+    if not token or "$" in token:
+        return False
+    if _PATH_WINDOWS_DRIVE.match(token) or _PATH_UNC_SHARE.match(token):
+        return True
+    if _is_reference_uri(token):
+        return False
+    # A colon-separated value (``note:private/x``) must be classified after the
+    # colon too. The drive check above ran on the unsplit token, so ``C:\...``
+    # is still caught before this split. Splitting at the first colon keeps a
+    # URI in the tail intact for the exemption above.
+    if ":" in token:
+        head, tail = token.split(":", 1)
+        return (_classify_result_path(head) or _classify_result_path(tail))
+    return _classify_result_path(token)
+
+
+def _classify_result_path(token: str) -> bool:
+    if not token or "$" in token:
+        return False
+    if _is_reference_uri(token):
+        return False
+    # A leading angle bracket or pipe is a Markdown/table/redirect delimiter,
+    # and ``->`` is an arrow: classify the path after it. A
+    # ``<placeholder>/rel`` token keeps its closing ``>``, which is not a path
+    # start.
+    candidate = token.lstrip("<>|")
+    if "->" in candidate:
+        candidate = candidate.rsplit("->", 1)[1]
+    if _PATH_TRAVERSAL.search(candidate) or _PATH_PRIVATE.search(candidate):
+        return True
+    if _PATH_WINDOWS_DRIVE.match(candidate) or _PATH_UNC_SHARE.match(candidate):
+        return True
+    match = _PATH_ABS.search(candidate)
+    if match is None:
+        return False
+    # ``_PATH_ABS`` may anchor on a leading separator such as ``:``; classify
+    # the path itself, not the key that precedes it.
+    start = match.start() + (1 if match.group(0)[0] in "=:,;([{'\"|" else 0)
+    path = candidate[start:]
+    if path in SYSTEM_PATH_EXACT:
+        return False
+    if path.startswith(SYSTEM_PATH_PREFIXES):
+        return False
+    if path.startswith("~"):
+        return True
+    if path.startswith("/"):
+        components = [part for part in path.split("/") if part]
+        if len(components) < 2:
+            # A bare directory mention such as ``/Users/`` is not a file path.
+            return False
+        return True
+    # A Windows drive or relative path reached through a separator.
+    return True
+
+
+def scan_result_paths(text: str) -> None:
+    """Refuse a path-like token before a returned block reaches a record."""
+    for line in text.splitlines():
+        for token in _PATH_TOKEN_SPLIT.split(line):
+            if _classify_result_token(token):
+                refuse("result-path",
+                       "the result block contains a path-like token: "
+                       "<redacted-path>")
+
+
+def _path_basename(token: str) -> str:
+    trimmed = token.rstrip("/\\")
+    for separator in ("/", "\\"):
+        if separator in trimmed:
+            trimmed = trimmed.rsplit(separator, 1)[-1]
+    return trimmed or "redacted"
+
+
+def redact_refusal_detail(detail: str) -> str:
+    """Redact paths and raw log tails from a refusal detail before printing.
+
+    A refusal built with an absolute log path or a raw log tail must never copy
+    that content into public CI logs. Timestamped log lines are dropped, the
+    ``stdout:`` and ``log ...:`` tail segments are replaced with a marker, and
+    every remaining non-exempt path token is reduced to its basename.
+    """
+    kept = [line for line in detail.splitlines()
+            if not any(pattern.search(line) for pattern in _TIMESTAMPED_LOG)]
+    text = "\n".join(kept)
+    text = re.sub(r"\bstdout:\s*.*", "stdout: redacted", text)
+    text = re.sub(r"\blog [^:\n]*:\s*.*", "log: redacted", text)
+
+    def replace(match: "re.Match[str]") -> str:
+        token = match.group(0)
+        return _path_basename(token) if _classify_result_token(token) else token
+
+    # Split on the same key/value separators as the scanner so a
+    # ``log_path=/abs/path`` detail is redacted to ``log_path=<basename>``.
+    return re.sub(r"[^\s`\"'\[\](){}@=,;]+", replace, text)
 
 
 def resolve_cli_path(value: str) -> Path:
@@ -1944,6 +2267,7 @@ def build_core_command(args: argparse.Namespace) -> int:
 def package_sources(core: Path, fixture: Path) -> List[Tuple[Path, str]]:
     return [
         (KIT_PATH, "deck-qualification.py"),
+        (manifest_path(), "workload-manifest.txt"),
         (core, "gamebloke_libretro.so"),
         (fixture, "rkanoid-fast-smoke.gba"),
         (ROOT / "tests" / "fixtures" / "rkanoid-homebrew-NOTICE.md",
@@ -2013,6 +2337,24 @@ def parse_integer(value: str, label: str, low: int = 0,
     return number
 
 
+def _parse_sha256_or_null(value: str, label: str) -> Optional[str]:
+    if value == "null":
+        return None
+    if SHA256_RE.match(value) is None:
+        refuse("telemetry-malformed",
+               "%s is not a lowercase SHA-256 digest or null" % label)
+    return value
+
+
+def _parse_nonce_or_null(value: str) -> Optional[str]:
+    if value == "null":
+        return None
+    if NONCE_RE.match(value) is None:
+        refuse("telemetry-malformed",
+               "run_nonce is not 32 lowercase hex characters or null")
+    return value
+
+
 def parse_telemetry_line(line: str) -> Dict[str, Any]:
     if not line.startswith(TELEMETRY_PREFIX):
         refuse("telemetry-malformed", "line does not start with %s" %
@@ -2055,6 +2397,13 @@ def parse_telemetry_line(line: str) -> Dict[str, Any]:
                                       0, MAX_INTEGER)
     input_timeline_sha256: Optional[str] = None
     qualification: Optional[str] = None
+    build_id: Optional[str] = None
+    rom_sha256: Optional[str] = None
+    hle_mask: Optional[int] = None
+    run_nonce: Optional[str] = None
+    guest_cycles: Optional[int] = None
+    guest_instructions: Optional[int] = None
+    semantic_digest: Optional[str] = None
     if kind == "session":
         digest = values["input_timeline_sha256"]
         if digest == "null":
@@ -2069,6 +2418,21 @@ def parse_telemetry_line(line: str) -> Dict[str, Any]:
         if qualification not in QUALIFICATION_VALUES:
             refuse("telemetry-malformed",
                    "qualification is not off or canonical-v1")
+        build_id = values["build_id"]
+        if not build_id:
+            refuse("telemetry-malformed", "build_id is empty")
+        rom_sha256 = _parse_sha256_or_null(values["rom_sha256"], "rom_sha256")
+        semantic_digest = _parse_sha256_or_null(values["semantic_digest"],
+                                                "semantic_digest")
+        if values["hle_mask"] != "null":
+            hle_mask = parse_integer(values["hle_mask"], "hle_mask", 0, 32767)
+        run_nonce = _parse_nonce_or_null(values["run_nonce"])
+        if values["guest_cycles"] != "null":
+            guest_cycles = parse_integer(values["guest_cycles"],
+                                         "guest_cycles")
+        if values["guest_instructions"] != "null":
+            guest_instructions = parse_integer(values["guest_instructions"],
+                                               "guest_instructions")
     offered = parse_integer(values["audio_offered"], "audio_offered")
     accepted = parse_integer(values["audio_accepted"], "audio_accepted")
     shortfall = parse_integer(values["audio_shortfall"], "audio_shortfall")
@@ -2109,6 +2473,18 @@ def parse_telemetry_line(line: str) -> Dict[str, Any]:
         "fps_milli": fps_milli,
         "input_timeline_sha256": input_timeline_sha256,
         "qualification": qualification,
+        "build_id": build_id,
+        "rom_sha256": rom_sha256,
+        "hle_mask": hle_mask,
+        "run_nonce": run_nonce,
+        "guest_cycles": guest_cycles,
+        "guest_instructions": guest_instructions,
+        "semantic_digest": semantic_digest,
+        "audio_sink": values["audio_sink"],
+        "audio_offered": offered,
+        "audio_accepted": accepted,
+        "audio_shortfall": shortfall,
+        "audio_dropped": dropped,
         "audio_status": status,
         "audio_underrun_likely": underrun,
         "audio_occupancy_min": occupancy,
@@ -2127,11 +2503,22 @@ def is_native(cycles: int, wall_ns: int) -> bool:
 
 def _window_dict(windows: Sequence[Dict[str, Any]], label: str,
                  frames: int, cycles: int, wall_ns: int) -> Dict[str, Any]:
+    """Sum the four audio counters over the same windows as the frame totals.
+
+    The audio counters are measured-window totals, never the session totals;
+    the sink is the one every selected window reported.
+    """
+    audio_sink = windows[-1]["audio_sink"] if windows else "none"
     return {
         "label": label,
         "frames": frames,
         "cycles": cycles,
         "wall_ns": wall_ns,
+        "audio_sink": audio_sink,
+        "audio_offered": sum(window["audio_offered"] for window in windows),
+        "audio_accepted": sum(window["audio_accepted"] for window in windows),
+        "audio_shortfall": sum(window["audio_shortfall"] for window in windows),
+        "audio_dropped": sum(window["audio_dropped"] for window in windows),
     }
 
 
@@ -2150,7 +2537,7 @@ def measured_window(windows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         refuse("unmeasured-short-session",
                "the measured window has %d frames, below %d" %
                (frames, MEASURED_WINDOW_FRAMES))
-    return _window_dict(windows, "measured", frames, cycles, wall_ns)
+    return _window_dict(measured, "measured", frames, cycles, wall_ns)
 
 
 def comparability_window(windows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
@@ -2298,29 +2685,227 @@ def read_pacing_options(config_path: Path,
     return {key: values[key] for key in expected}
 
 
-def workload_identity(fixture_sha256: Optional[str] = None) -> str:
-    """The provisional Phase 73 workload identity.
+def manifest_path() -> Path:
+    """The tracked manifest beside the kit or in ``contracts/``.
 
-    Phase 74 replaces this with the canonical manifest identity; Phase 73
-    refuses a changed id in ``combine`` and ``validate-result``. The recorded
-    fixture digest may be supplied so a block is recomputed against its own
-    binding rather than the embedded default.
+    The package path is checked first so a packaged kit reads its own copy; a
+    repository checkout falls through to ``contracts/workload-manifest.txt``.
+    A missing, symlinked, or non-regular candidate is not the manifest.
     """
-    fixture = (fixture_sha256 if fixture_sha256 is not None
-               else PINNED_FIXTURE_SHA256)
-    lines = (
-        "fixture_id=%s" % PINNED_FIXTURE_ID,
-        "fixture_sha256=%s" % fixture,
-        "profile=%s" % EXPECTED_PROFILE,
-        "hle_services=%s" % ",".join(EXPECTED_HLE_SERVICES),
-        "schedule=%s" % EXPECTED_SCHEDULE,
-        "input_timeline_sha256=%s" % EXPECTED_INPUT_TIMELINE_SHA256,
-        "frame_cycles=%d" % FRAME_CYCLES,
+    candidates = (
+        KIT_PATH.parent / "workload-manifest.txt",
+        KIT_PATH.parent.parent / "contracts" / "workload-manifest.txt",
     )
+    for candidate in candidates:
+        try:
+            info = candidate.lstat()
+        except OSError:
+            continue
+        if stat.S_ISLNK(info.st_mode):
+            continue
+        if stat.S_ISREG(info.st_mode):
+            return candidate
+    refuse("manifest-missing",
+           "no workload manifest beside the kit or in contracts/")
+
+
+def parse_manifest(text: str) -> Dict[str, str]:
+    """Parse the canonical ``key=value`` manifest strictly.
+
+    Each line splits on the first ``=`` so a value may contain one (the
+    ``schedule`` line does). Blank lines, duplicate keys, unknown keys, and any
+    order other than ``MANIFEST_KEYS`` are refused.
+    """
+    values: Dict[str, str] = {}
+    order: List[str] = []
+    for line in text.splitlines():
+        if not line:
+            refuse("manifest-malformed", "the manifest has a blank line")
+        if "=" not in line:
+            refuse("manifest-malformed",
+                   "a manifest line is not key=value")
+        key, value = line.split("=", 1)
+        if key in values:
+            refuse("manifest-malformed", "%s appears twice" % key)
+        if key not in MANIFEST_KEYS:
+            refuse("manifest-malformed", "unknown manifest key %s" % key)
+        values[key] = value
+        order.append(key)
+    if tuple(order) != MANIFEST_KEYS:
+        refuse("manifest-order",
+               "the manifest keys are not the documented order")
+    return values
+
+
+def manifest_values() -> Dict[str, str]:
+    """Read and parse the tracked (or packaged) manifest once."""
+    path = manifest_path()
+    text = read_text_bounded(path, MANIFEST_LIMIT, "manifest")
+    return parse_manifest(text)
+
+
+def workload_identity_from_values(values: Dict[str, str]) -> str:
+    """Hash parsed manifest values with the canonical domain and layout."""
+    lines = ["%s=%s" % (key, values[key]) for key in MANIFEST_KEYS]
     digest = hashlib.sha256()
     digest.update((WORKLOAD_DOMAIN + "\n").encode("utf-8"))
     digest.update("\n".join(lines).encode("utf-8"))
     return digest.hexdigest()
+
+
+def workload_identity() -> str:
+    """The canonical ``workload_id`` computed from the tracked manifest.
+
+    The manifest is the auditable identity: the domain and the newline-joined
+    ``key=value`` lines in ``MANIFEST_KEYS`` order are hashed, so a changed line
+    changes the id and a reordered or duplicated key refuses.
+    """
+    return workload_identity_from_values(manifest_values())
+
+
+# The source revision embedded in a build id. The manifest records the
+# source-only identity ``<version>+g<12hex>.s<12hex>``. The running core's
+# ``library_version`` is compiler-specific, so its fingerprint suffix may
+# differ; only the revision segment binds the core to the manifest.
+BUILD_ID_REVISION_RE = re.compile(r"\+g([0-9a-f]{12})\.s[0-9a-f]{12}$")
+
+
+def build_id_revision(value: str) -> str:
+    """The 12-hex source revision embedded in a build id.
+
+    A missing or malformed value refuses ``build-id-mismatch``: the block or
+    session cannot be bound to the manifest.
+    """
+    match = BUILD_ID_REVISION_RE.search(value or "")
+    if match is None:
+        refuse("build-id-mismatch",
+               "the build id does not embed g<12hex>.s<12hex>")
+    return match.group(1)
+
+
+def parse_recipe(text: str) -> Dict[str, str]:
+    """Parse the tracked ``key=value`` build recipe strictly.
+
+    Each line splits on the first ``=`` so a value may contain one (the rebuild
+    command does). Blank lines, duplicate keys, unknown keys, and any order
+    other than ``RECIPE_KEYS`` are refused.
+    """
+    values: Dict[str, str] = {}
+    order: List[str] = []
+    for line in text.splitlines():
+        if not line:
+            refuse("recipe-malformed", "the recipe has a blank line")
+        if "=" not in line:
+            refuse("recipe-malformed", "a recipe line is not key=value")
+        key, value = line.split("=", 1)
+        if key in values:
+            refuse("recipe-malformed", "%s appears twice" % key)
+        if key not in RECIPE_KEYS:
+            refuse("recipe-malformed", "unknown recipe key %s" % key)
+        values[key] = value
+        order.append(key)
+    if tuple(order) != RECIPE_KEYS:
+        refuse("recipe-order", "the recipe keys are not the documented order")
+    return values
+
+
+def _git_bytes(source_root: Path, args: Sequence[str],
+               label: str) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(
+            ["git", "-C", str(source_root)] + list(args),
+            capture_output=True, timeout=60.0, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        refuse(label, "git %s failed (%s)" %
+               (args[0], exc.__class__.__name__))
+
+
+def verify_recipe(recipe_path: Path, source_root: Path,
+                  manifest_path_override: Optional[Path] = None) -> Dict[str, str]:
+    """Verify one tracked recipe against the checkout and its manifest.
+
+    The recipe is a claim about a build; every field that can go stale is
+    re-derived here. The revision must be a commit, the image digest must match
+    ``scripts/linux-lane.sh``, the kit hash must match the recorded revision's
+    blob, the build id must embed that revision, and the rebuild command must be
+    the canonical command. The manifest build id must agree with the recipe.
+    """
+    text = read_text_bounded(recipe_path, RECIPE_LIMIT, "recipe")
+    values = parse_recipe(text)
+    if values["recipe_domain"] != RECIPE_DOMAIN:
+        refuse("recipe-domain",
+               "recipe_domain is %r" % values["recipe_domain"])
+    if values["source_state"] != "clean" or values["dirty_diff_sha256"] != "null":
+        refuse("recipe-dirty", "the recipe records a dirty source tree")
+    revision = values["source_revision"]
+    if not HEX40_RE.match(revision):
+        refuse("recipe-revision-missing",
+               "source_revision is not 40 lowercase hex")
+    checked = _git_bytes(source_root,
+                         ["cat-file", "-e", revision + "^{commit}"],
+                         "recipe-revision-missing")
+    if checked.returncode != 0:
+        refuse("recipe-revision-missing",
+               "the source revision is not a commit in this checkout")
+    image = values["image_index_digest"]
+    if not RECIPE_IMAGE_RE.match(image):
+        refuse("recipe-image-stale",
+               "image_index_digest is not sha256:<64 lowercase hex>")
+    lane_path = source_root / "scripts" / "linux-lane.sh"
+    try:
+        lane_text = lane_path.read_text(encoding="utf-8")
+    except OSError:
+        refuse("recipe-image-stale", "scripts/linux-lane.sh is unreadable")
+    lane_match = LANE_IMAGE_RE.search(lane_text)
+    if lane_match is None or ("sha256:" + lane_match.group(1)) != image:
+        refuse("recipe-image-stale",
+               "the recipe image digest differs from scripts/linux-lane.sh")
+    kit = values["kit_sha256"]
+    if not HEX64_RE.match(kit):
+        refuse("recipe-kit-stale", "kit_sha256 is not 64 lowercase hex")
+    shown = _git_bytes(source_root,
+                       ["show", revision + ":scripts/deck-qualification.py"],
+                       "recipe-kit-stale")
+    if shown.returncode != 0:
+        refuse("recipe-kit-stale",
+               "the kit blob is not in the recorded revision")
+    if hashlib.sha256(shown.stdout).hexdigest() != kit:
+        refuse("recipe-kit-stale",
+               "the recipe kit hash differs from the recorded revision")
+    build_id = values["build_id"]
+    if not build_id:
+        refuse("recipe-build-id-missing", "build_id is empty")
+    build_match = RECIPE_BUILD_ID_RE.match(build_id)
+    if build_match is None or not revision.startswith(build_match.group(1)):
+        refuse("recipe-build-id-stale",
+               "the build id revision is not a prefix of source_revision")
+    command = values["rebuild_command"]
+    if not command:
+        refuse("recipe-command-missing", "rebuild_command is empty")
+    if command != REBUILD_COMMAND:
+        refuse("recipe-command-stale",
+               "rebuild_command is not the canonical command")
+    target = manifest_path_override or manifest_path()
+    try:
+        manifest_text = read_text_bounded(target, MANIFEST_LIMIT, "manifest")
+        manifest = parse_manifest(manifest_text)
+    except KitError:
+        refuse("recipe-manifest-mismatch",
+               "the manifest is missing or malformed")
+    if manifest["build_id"] != build_id:
+        refuse("recipe-manifest-mismatch",
+               "the recipe build_id differs from the manifest build_id")
+    return values
+
+
+def verify_recipe_command(args: argparse.Namespace) -> int:
+    recipe = Path(args.recipe)
+    source_root = Path(args.source_root).resolve()
+    manifest = Path(args.manifest) if args.manifest else None
+    values = verify_recipe(recipe, source_root, manifest)
+    print("recipe: valid source_revision=%s build_id=%s" %
+          (values["source_revision"], values["build_id"]))
+    return 0
 
 
 def combine_runs(runs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
@@ -2505,31 +3090,270 @@ def deck_model() -> str:
     return "unknown"
 
 
-def steamos_version() -> str:
-    path = Path("/etc/os-release")
+def read_psi_cpu(root: Path = Path("/")) -> Optional[float]:
+    """The host's PSI ``cpu`` ``some avg10`` value, or ``None``.
+
+    A missing file, a missing ``some`` line, or a malformed value is ``None``,
+    never zero: an absent measurement must not read as idle pressure.
+    """
+    path = Path(root) / "proc/pressure/cpu"
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if not line.startswith("some "):
+            continue
+        for token in line.split()[1:]:
+            if token.startswith("avg10="):
+                try:
+                    return float(token.split("=", 1)[1])
+                except (TypeError, ValueError):
+                    return None
+        return None
+    return None
+
+
+def host_load_samples(retained: int = 5,
+                      interval: float = 1.0) -> List[float]:
+    """Take ``retained + 1`` normalized load samples and discard the first.
+
+    The discarded warm-up sample keeps the retained set from describing the
+    moment the kit started. Each sample is ``load1 / max(1, cpu_count)``.
+    """
+    samples: List[float] = []
+    for index in range(retained + 1):
+        if index:
+            time.sleep(interval)
+        samples.append(os.getloadavg()[0] /
+                       float(max(1, os.cpu_count() or 1)))
+    return samples[1:]
+
+
+def _host_os_release_values(path: Path) -> Dict[str, str]:
+    values: Dict[str, str] = {}
     try:
         if not path.is_file() or path.is_symlink():
-            return "unknown"
-        for line in path.read_text(encoding="utf-8",
-                                   errors="replace").splitlines():
-            if line.startswith("VERSION_ID="):
-                value = line.split("=", 1)[1].strip().strip('"').strip("'")
-                return value or "unknown"
+            return values
+        text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        pass
+        return values
+    for line in text.splitlines():
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip().strip('"').strip("'")
+    return values
+
+
+def host_os_release(path: Path = Path("/run/host/os-release")) -> Dict[str, str]:
+    """The host OS from ``/run/host/os-release``, not the Flatpak runtime.
+
+    Inside the Flatpak, ``/etc/os-release`` describes the runtime. The host's
+    identity crosses through the special ``/run/host/os-release`` mount. An
+    absent or unreadable file records ``unavailable`` for both fields.
+    """
+    values = _host_os_release_values(Path(path))
+    return {
+        "host_os_id": values.get("ID") or "unavailable",
+        "host_os_version": values.get("VERSION_ID") or "unavailable",
+    }
+
+
+def _ini_sections(text: str) -> Dict[str, Dict[str, str]]:
+    sections: Dict[str, Dict[str, str]] = {}
+    current: Optional[Dict[str, str]] = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("[") and stripped.endswith("]"):
+            current = sections.setdefault(stripped[1:-1].strip(), {})
+            continue
+        if current is None or "=" not in stripped:
+            continue
+        key, value = stripped.split("=", 1)
+        current[key.strip()] = value.strip()
+    return sections
+
+
+def flatpak_identity(path: Path = Path("/.flatpak-info")) -> Dict[str, str]:
+    """The running Flatpak app/runtime identity, or ``unavailable``.
+
+    ``flatpak_ref`` is ``name/arch/branch`` from ``[Application]`` and
+    ``[Instance]``; ``flatpak_commit`` is the app commit. This describes the
+    running app, never the host OS.
+    """
+    try:
+        if not Path(path).is_file() or Path(path).is_symlink():
+            return {"flatpak_ref": "unavailable",
+                    "flatpak_commit": "unavailable"}
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {"flatpak_ref": "unavailable",
+                "flatpak_commit": "unavailable"}
+    sections = _ini_sections(text)
+    app = sections.get("Application", {})
+    instance = sections.get("Instance", {})
+    name = app.get("name")
+    arch = instance.get("arch")
+    branch = instance.get("branch")
+    commit = instance.get("app-commit")
+    if not name or not arch or not branch:
+        ref = "unavailable"
+    else:
+        ref = "%s/%s/%s" % (name, arch, branch)
+    return {"flatpak_ref": ref,
+            "flatpak_commit": commit or "unavailable"}
+
+
+def kernel_release() -> str:
+    """The host kernel release; the sandbox shares the host kernel."""
+    return platform.release() or "unavailable"
+
+
+def power_source(root: Path = Path("/")) -> str:
+    """``ac``, ``battery``, or ``unknown`` from the host power supplies."""
+    base = Path(root) / "sys/class/power_supply"
+    try:
+        entries = sorted(base.iterdir())
+    except OSError:
+        return "unknown"
+    battery = False
+    for entry in entries:
+        try:
+            kind = (entry / "type").read_text(
+                encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        if kind == "Battery":
+            battery = True
+            continue
+        if kind in ("Mains", "USB", "USB_C"):
+            try:
+                online = (entry / "online").read_text(
+                    encoding="utf-8", errors="replace").strip()
+            except OSError:
+                continue
+            if online == "1":
+                return "ac"
+    return "battery" if battery else "unknown"
+
+
+def session_mode(env: Optional[Dict[str, str]] = None) -> str:
+    """``gaming``, ``desktop``, or ``unknown`` from the session environment."""
+    values = os.environ if env is None else env
+    desktop = (values.get("XDG_CURRENT_DESKTOP") or "") + " " + \
+        (values.get("DESKTOP_SESSION") or "")
+    if values.get("GAMESCOPE_WAYLAND_DISPLAY") or \
+            "gamescope" in desktop.lower():
+        return "gaming"
+    if (values.get("XDG_CURRENT_DESKTOP") or "").strip() or \
+            (values.get("DESKTOP_SESSION") or "").strip():
+        return "desktop"
     return "unknown"
+
+
+def refresh_hz(text: str) -> str:
+    """The measured monitor rate from the RetroArch log, or ``unavailable``."""
+    match = re.search(
+        r"\[Video\] Average monitor Hz:\s*([0-9]+(?:\.[0-9]+)?)", text)
+    if match is None:
+        return "unavailable"
+    return match.group(1)
+
+
+def host_condition(root: Path = Path("/"),
+                   samples: Optional[Sequence[float]] = None) -> Dict[str, Any]:
+    """The measured host condition block.
+
+    ``samples`` is the retained normalized-load sample set. ``None`` samples the
+    host (five retained samples at one-second intervals); an empty list records
+    ``unavailable`` rather than a fabricated zero. The raw PSI and raw load
+    maximum travel under private keys so the idle verdict can compare the raw
+    sample while the record keeps fixed-precision strings.
+    """
+    psi_raw = read_psi_cpu(root)
+    if samples is None:
+        retained = host_load_samples()
+    else:
+        retained = list(samples)
+    host: Dict[str, Any] = {
+        "psi_cpu_some_avg10": ("unavailable" if psi_raw is None
+                               else "%.2f" % psi_raw),
+        "_psi_raw": psi_raw,
+    }
+    if retained:
+        host["load_norm_min"] = "%.3f" % min(retained)
+        host["load_norm_median"] = "%.3f" % sorted(retained)[len(retained) // 2]
+        host["load_norm_max"] = "%.3f" % max(retained)
+        host["load_norm_spread"] = "%.3f" % (max(retained) - min(retained))
+        host["_load_max_raw"] = max(retained)
+    else:
+        for key in ("load_norm_min", "load_norm_median", "load_norm_max",
+                    "load_norm_spread"):
+            host[key] = "unavailable"
+        host["_load_max_raw"] = None
+    return host
+
+
+def host_record(samples: Optional[Sequence[float]] = None) -> Dict[str, Any]:
+    """The full pre-launch host block: probes, load samples, and defaults.
+
+    ``refresh_hz`` and ``kit_cpu_wall`` are filled after the run: the refresh
+    value is parsed from the log and the CPU/wall ratio spans the measured run.
+    """
+    host = host_condition(samples=samples)
+    host.update(host_os_release())
+    host.update(flatpak_identity())
+    host["kernel_release"] = kernel_release()
+    host["session_mode"] = session_mode()
+    host["power_source"] = power_source()
+    host["refresh_hz"] = "unavailable"
+    host["kit_cpu_wall"] = "unavailable"
+    return host
+
+
+def idle_verdict(psi_raw: Optional[float], load_max_raw: Optional[float],
+                 kit_cpu_wall: Optional[float]) -> str:
+    """``measured`` only when every pre-declared idle threshold holds.
+
+    PSI may be absent (``None``) and still count as measured; load and CPU/wall
+    may not. A raw value above a threshold fails even when its formatted string
+    would round down.
+    """
+    if psi_raw is not None and psi_raw > 5.0:
+        return UNMEASURED_HOST_CONTENDED
+    if load_max_raw is None or load_max_raw > 1.0:
+        return UNMEASURED_HOST_CONTENDED
+    if kit_cpu_wall is None or kit_cpu_wall > 0.25:
+        return UNMEASURED_HOST_CONTENDED
+    return "measured"
+
+
+def _copy_session_audio(fields: Dict[str, Any],
+                        session: Dict[str, Any]) -> None:
+    """Copy the session-total audio counters into a control/rehearsal block."""
+    fields["audio_sink"] = session.get("audio_sink", "none")
+    fields["audio_offered"] = session.get("audio_offered", 0)
+    fields["audio_accepted"] = session.get("audio_accepted", 0)
+    fields["audio_shortfall"] = session.get("audio_shortfall", 0)
+    fields["audio_dropped"] = session.get("audio_dropped", 0)
 
 
 def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
                    kit_sha: str, core_sha: str, core_version: str,
                    fixture_sha: str, retroarch: str, model: str,
-                   steamos: str, time_bound: int, mode: str,
-                   session_source: str, pacing: str, audio_driver: str,
+                   host: Dict[str, Any], audio_latency: Any, time_bound: int,
+                   mode: str, session_source: str, pacing: str,
+                   audio_driver: str, run_nonce: Optional[str],
                    result: str = "pass") -> Dict[str, Any]:
     """Build the observation fields, and the verdict fields for qualification.
 
     ``mode="qualification"`` requires a core-sourced session that echoes the
-    canonical workload; control and rehearsal observe only.
+    canonical workload; control and rehearsal observe only. Every mode carries
+    the measured host block, so a rehearsal or control still says what the host
+    was.
     """
     fps_milli, guest_fps, realtime_ratio = derive_rates(
         session["frames"], session["wall_ns"])
@@ -2560,23 +3384,28 @@ def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
             else session["audio_occupancy_min"]),
         "retroarch_version": retroarch,
         "deck_model": model,
-        "steamos_version": steamos,
+        "audio_latency": audio_latency,
         "time_bound_s": time_bound,
         "session_source": session_source,
         "audio_driver": audio_driver,
     }
+    for key in HOST_RECORD_FIELDS:
+        fields[key] = host.get(key, "unavailable")
     if mode == "control":
         # A control run observes. A synthesized session is accepted here, but
         # CONTROL_SUMMARY_FIELDS carries no verdict, pacing, measured-window or
-        # qualification field, so it can never reach the verdict.
+        # qualification field, so it can never reach the verdict. Its audio
+        # counters are the session totals the line reported.
         if session_source not in ("core", "windows"):
             refuse("unmeasured-session-source",
                    "the control session source is not core or windows")
+        _copy_session_audio(fields, session)
         return fields
     if mode == "rehearsal":
         # A canned log is observation only and cannot qualify.
+        _copy_session_audio(fields, session)
         return fields
-    if mode != "qualification":
+    if mode not in ("qualification", "observation"):
         refuse("mode-invalid", "unknown session mode %r" % mode)
     if session_source != "core":
         refuse("unmeasured-session-source",
@@ -2589,22 +3418,71 @@ def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
     if digest != EXPECTED_INPUT_TIMELINE_SHA256:
         refuse("unmeasured-timeline-mismatch",
                "timeline_mismatch: %s is not the pinned digest" % digest)
+    manifest = manifest_values()
+    # The manifest is the source-only identity authority. The session echoes the
+    # running core's compiler-specific ``library_version``, so bind only the
+    # embedded source revision: a different revision refuses, while a different
+    # compiler fingerprint suffix is accepted and recorded beside workload_id.
+    if build_id_revision(session.get("build_id") or "") != \
+            build_id_revision(manifest["build_id"]):
+        refuse("build-id-mismatch",
+               "the session build id embeds a different source revision")
+    if session.get("rom_sha256") != fixture_sha:
+        refuse("rom-digest-mismatch",
+               "the session ROM digest differs from the pinned fixture digest")
+    if session.get("hle_mask") != expected_hle_mask():
+        refuse("hle-mask-mismatch",
+               "the session HLE mask differs from the profile-derived mask")
+    if session.get("run_nonce") != run_nonce:
+        refuse("nonce-mismatch",
+               "the session nonce differs from this run's nonce")
+    guest_cycles = session.get("guest_cycles")
+    guest_instructions = session.get("guest_instructions")
+    session_frames = session["frames"]
+    if (guest_cycles is None or
+            not (session_frames - 1) * FRAME_CYCLES <= guest_cycles
+            <= session_frames * FRAME_CYCLES or
+            guest_instructions is None or guest_instructions <= 0 or
+            guest_instructions > guest_cycles):
+        refuse("guest-work-inconsistent",
+               "the session guest-work counters are missing or inconsistent")
+    if session.get("semantic_digest") is None:
+        refuse("semantic-digest-missing",
+               "the session did not report a semantic digest")
     if window is None:
         refuse("unmeasured-short-session",
-               "the qualification run has no measured window")
-    verdict = window_verdict(window)
+               "the run has no measured window")
     fields["workload_id"] = workload_identity()
     fields["input_timeline_sha256"] = digest
-    fields["qualification"] = qualification
+    # The core's compiler-specific build id is recorded beside the source-only
+    # workload_id; it is never hashed into the identity.
+    fields["build_id"] = session["build_id"]
+    fields["rom_sha256"] = session["rom_sha256"]
+    fields["hle_mask"] = session["hle_mask"]
+    fields["guest_cycles"] = guest_cycles
+    fields["guest_instructions"] = guest_instructions
+    fields["semantic_digest"] = session["semantic_digest"]
     fields["pacing"] = pacing
     fields["measured_frames"] = window["frames"]
     fields["measured_cycles"] = window["cycles"]
     fields["measured_wall_ns"] = window["wall_ns"]
     fields["window_ratio"] = "%.6f" % float(
         window_ratio(window["cycles"], window["wall_ns"]))
-    fields["window_verdict"] = verdict
-    fields["decision_rule"] = DECISION_RULE
+    # The audio counters are the measured-window totals, never the session
+    # totals the session line carries.
+    fields["audio_sink"] = window["audio_sink"]
+    fields["audio_offered"] = window["audio_offered"]
+    fields["audio_accepted"] = window["audio_accepted"]
+    fields["audio_shortfall"] = window["audio_shortfall"]
+    fields["audio_dropped"] = window["audio_dropped"]
     fields["session_source"] = "core"
+    if mode == "observation":
+        # An observation-only run records the identity and the audio evidence
+        # but never a qualification label or a verdict.
+        return fields
+    fields["qualification"] = qualification
+    fields["window_verdict"] = window_verdict(window)
+    fields["decision_rule"] = DECISION_RULE
     return fields
 
 
@@ -2772,7 +3650,8 @@ def connect_command(deadline: float, command_port: int,
         if startup_log is not None:
             detail += "; stdout: " + startup_log_tail(startup_log)
         if file_log is not None:
-            detail += "; log %s: %s" % (file_log, startup_log_tail(file_log))
+            detail += "; log %s: %s" % (file_log.name,
+                                        startup_log_tail(file_log))
         refuse("retroarch-exited-early", detail)
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -2968,6 +3847,13 @@ def synthesize_session(startup_log: Optional[Path],
         "fps_milli": str(fps_milli),
         "input_timeline_sha256": "null",
         "qualification": "off",
+        "build_id": "null",
+        "rom_sha256": "null",
+        "hle_mask": "null",
+        "run_nonce": "null",
+        "guest_cycles": "null",
+        "guest_instructions": "null",
+        "semantic_digest": "null",
         "audio_sink": last_tokens["audio_sink"],
         "audio_offered": str(offered),
         "audio_accepted": str(accepted),
@@ -3007,6 +3893,7 @@ def deck_command(args: argparse.Namespace) -> int:
     ensure_work_dir(work)
     run_nonce = write_run_nonce(work)
     control = bool(getattr(args, "control", False))
+    observation_only = bool(getattr(args, "observation_only", False))
     video_driver = getattr(args, "video_driver", None)
     input_driver = getattr(args, "input_driver", None)
     audio_driver = getattr(args, "audio_driver", None)
@@ -3018,7 +3905,12 @@ def deck_command(args: argparse.Namespace) -> int:
         audio_driver = audio_driver or "null"
     else:
         audio_driver = audio_driver or DECK_DEFAULT_AUDIO_DRIVER
-    mode = "deck-control" if control else "deck"
+    if control:
+        mode = "deck-control"
+    elif observation_only:
+        mode = "deck-observation"
+    else:
+        mode = "deck"
     state: Dict[str, Any] = {
         "schema": "gamebloke.deck-kit/1",
         "mode": mode,
@@ -3068,6 +3960,9 @@ def deck_command(args: argparse.Namespace) -> int:
         if control and not video_driver:
             refuse("control-driver-missing",
                    "--control requires an explicit --video-driver")
+        if control and observation_only:
+            refuse("arguments-invalid",
+                   "--observation-only cannot be combined with --control")
         if video_driver and not control:
             refuse("control-flag-required",
                    "--video-driver is only valid with --control")
@@ -3145,7 +4040,7 @@ def deck_command(args: argparse.Namespace) -> int:
         write_core_options(work / "core-options.cfg", "canonical-v1")
         readback = read_pacing_options(config, audio_driver)
         pacing = classify_pacing(readback)
-        if pacing != "uncapped":
+        if pacing != "uncapped" and not observation_only:
             refuse("unmeasured-pacing",
                    "the read-back options are %s, not uncapped" % pacing)
         pacing_digest = pacing_options_digest(readback)
@@ -3162,6 +4057,11 @@ def deck_command(args: argparse.Namespace) -> int:
         file_log = log_path
         state["startup_log"] = str(startup_log)
         state["retroarch_log"] = str(file_log)
+        # The host condition is sampled before launch, and the kit CPU/wall
+        # clock starts here so the ratio spans the measured run.
+        host = host_record()
+        kit_cpu_start = resource.getrusage(resource.RUSAGE_SELF)
+        kit_wall_start = time.monotonic()
         # A reused log would let a previous run's session line be read as this
         # run's result. Both streams are removed before the launch.
         for stale in (startup_log, file_log):
@@ -3180,7 +4080,8 @@ def deck_command(args: argparse.Namespace) -> int:
                      "--max-frames=%d" % args.frames,
                      "-L", str(core), str(fixture)],
                     stdout=output, stderr=subprocess.STDOUT,
-                    start_new_session=True)
+                    start_new_session=True,
+                    env=dict(os.environ, GAMEBLOKE_RUN_NONCE=run_nonce))
                 _ACTIVE_PGID = _ACTIVE_PROCESS.pid
         except OSError as exc:
             refuse("retroarch-launch-failed", exc.__class__.__name__)
@@ -3273,12 +4174,35 @@ def deck_command(args: argparse.Namespace) -> int:
                    "frames is not %d or at least %d" %
                    (COMPARABILITY_FRAMES, MEASURED_MIN_FRAMES))
         retroarch_version = log_retroarch_version(text)
+        kit_cpu_end = resource.getrusage(resource.RUSAGE_SELF)
+        kit_cpu_wall = (
+            (kit_cpu_end.ru_utime + kit_cpu_end.ru_stime) -
+            (kit_cpu_start.ru_utime + kit_cpu_start.ru_stime)) / max(
+                1e-9, time.monotonic() - kit_wall_start)
+        host["kit_cpu_wall"] = "%.3f" % kit_cpu_wall
+        host["refresh_hz"] = refresh_hz(text)
+        verdict = idle_verdict(host.get("_psi_raw"), host.get("_load_max_raw"),
+                               kit_cpu_wall)
+        if not control and not observation_only and verdict != "measured":
+            # A contaminated host is unmeasured, never a verdict. The recorded
+            # samples travel in the refusal so the refusal is auditable.
+            refuse(UNMEASURED_HOST_CONTENDED,
+                   "host not idle: psi=%s load_max=%s cpu_wall=%s" %
+                   (host["psi_cpu_some_avg10"], host["load_norm_max"],
+                    host["kit_cpu_wall"]))
         resolved_audio_driver = audio_driver or "unknown"
+        if control:
+            session_mode = "control"
+        elif observation_only:
+            session_mode = "observation"
+        else:
+            session_mode = "qualification"
         fields = session_fields(
             session, window, kit_sha256, core_sha256, core_version,
-            fixture_sha256, retroarch_version, deck_model(), steamos_version(),
-            args.time_bound, "control" if control else "qualification",
-            session_source, pacing, resolved_audio_driver)
+            fixture_sha256, retroarch_version, deck_model(), host,
+            readback.get("audio_latency", "unavailable"), args.time_bound,
+            session_mode, session_source, pacing, resolved_audio_driver,
+            run_nonce)
         fields["run_nonce"] = run_nonce
         if not control:
             fields["pacing_options_sha256"] = pacing_digest
@@ -3321,6 +4245,7 @@ def package_digests(package: Path) -> Tuple[str, str, str]:
     lstat_directory(package, "package")
     allowed = {
         "deck-qualification.py",
+        "workload-manifest.txt",
         "gamebloke_libretro.so",
         "rkanoid-fast-smoke.gba",
         "rkanoid-fast-smoke-NOTICE.md",
@@ -3362,10 +4287,14 @@ def rehearse_command(args: argparse.Namespace) -> int:
     session = single_session_line(text)
     core_version = log_core_version(text)
     retroarch_version = log_retroarch_version(text)
+    # A rehearsal does not launch, so it records the host probes without load
+    # sampling: the load fields stay ``unavailable`` rather than fabricated.
+    host = host_record(samples=[])
+    host["refresh_hz"] = refresh_hz(text)
     fields = session_fields(
         session, None, kit_sha, core_sha, core_version, fixture_sha,
-        retroarch_version, "unknown", "unknown", args.time_bound,
-        "rehearsal", "log", "unknown", "unknown", result="rehearsal")
+        retroarch_version, "unknown", host, "unknown", args.time_bound,
+        "rehearsal", "log", "unknown", "unknown", None, result="rehearsal")
     if args.block is not None:
         block_path = Path(args.block)
         check_private(block_path, "block")
@@ -3520,6 +4449,30 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
     if fields["qualification"] != "canonical-v1":
         refuse("result-option-mismatch",
                "qualification is not canonical-v1")
+    if fields["build_id"] != fields["core_version"]:
+        refuse("build-id-mismatch",
+               "build_id is not the recorded core_version")
+    # Bind the block to the tracked manifest's source-only identity. The core's
+    # ``library_version`` is compiler-specific, so compare the embedded source
+    # revision rather than the whole value: a different revision refuses, while
+    # a different compiler fingerprint suffix is accepted and recorded.
+    manifest = manifest_values()
+    if build_id_revision(fields["build_id"]) != \
+            build_id_revision(manifest["build_id"]):
+        refuse("build-id-mismatch",
+               "the block build_id embeds a different source revision")
+    if not is_hex64(fields["rom_sha256"]):
+        refuse("result-malformed",
+               "rom_sha256 is not a lowercase SHA-256 digest")
+    if fields["rom_sha256"] != PINNED_FIXTURE_SHA256:
+        refuse("rom-digest-mismatch",
+               "rom_sha256 is not the pinned fixture digest")
+    if fields["hle_mask"] != str(expected_hle_mask()):
+        refuse("hle-mask-mismatch",
+               "hle_mask is not the profile-derived mask")
+    if not is_hex64(fields["semantic_digest"]):
+        refuse("result-malformed",
+               "semantic_digest is not a lowercase SHA-256 digest")
     if fields["session_source"] != "core":
         refuse("result-session-source",
                "session_source is not core")
@@ -3542,6 +4495,25 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
         fields["measured_cycles"], "measured_cycles", 0)
     measured_wall_ns = parse_result_int(
         fields["measured_wall_ns"], "measured_wall_ns", 1)
+    guest_cycles = parse_result_int(fields["guest_cycles"], "guest_cycles", 0)
+    guest_instructions = parse_result_int(
+        fields["guest_instructions"], "guest_instructions", 1)
+    if guest_cycles < measured_cycles:
+        refuse("guest-work-inconsistent",
+               "guest_cycles is below the measured cycle total")
+    # Re-apply the generator's guest-work bounds: the counters are self-asserted
+    # by the block, and the machine cannot retire more instructions than cycles
+    # or execute outside the frame-derived cycle range.
+    if not (frames - 1) * FRAME_CYCLES <= guest_cycles <= frames * FRAME_CYCLES:
+        refuse("guest-work-inconsistent",
+               "guest_cycles is outside the frame bound")
+    if not 1 <= guest_instructions <= guest_cycles:
+        refuse("guest-work-inconsistent",
+               "guest_instructions is outside 1..guest_cycles")
+    if not (measured_frames - 1) * FRAME_CYCLES <= measured_cycles \
+            <= measured_frames * FRAME_CYCLES:
+        refuse("result-rate-mismatch",
+               "measured_cycles is outside the frame bound")
     recorded_verdict = fields["window_verdict"]
     ratio_text = "%.6f" % float(window_ratio(measured_cycles,
                                              measured_wall_ns))
@@ -3568,9 +4540,9 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
     if fields["decision_rule"] != DECISION_RULE:
         refuse("result-decision-rule",
                "decision_rule is not %s" % DECISION_RULE)
-    if fields["workload_id"] != workload_identity(fields["fixture_sha256"]):
+    if fields["workload_id"] != workload_identity_from_values(manifest):
         refuse("workload-id-mismatch",
-               "workload_id is not the provisional workload identity")
+               "workload_id is not the canonical manifest identity")
     status = fields["audio_status"]
     if status not in AUDIO_STATUSES:
         refuse("result-malformed",
@@ -3587,11 +4559,53 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
     elif underrun is not None or occupancy is not None:
         refuse("audio-status-inconsistent",
                "%s audio must carry null underrun and occupancy" % status)
+    if fields["audio_sink"] not in ("batch", "single", "none"):
+        refuse("result-malformed",
+               "audio_sink is not batch, single, or none")
+    audio_offered = parse_result_int(fields["audio_offered"], "audio_offered", 0)
+    audio_accepted = parse_result_int(
+        fields["audio_accepted"], "audio_accepted", 0)
+    audio_shortfall = parse_result_int(
+        fields["audio_shortfall"], "audio_shortfall", 0)
+    audio_dropped = parse_result_int(
+        fields["audio_dropped"], "audio_dropped", 0)
+    if audio_accepted > audio_offered:
+        refuse("result-malformed",
+               "audio_accepted exceeds audio_offered")
+    if audio_shortfall != audio_offered - audio_accepted:
+        refuse("result-malformed",
+               "audio_shortfall is not offered minus accepted")
     time_bound = parse_result_int(fields["time_bound_s"], "time_bound_s", 600)
     if NONCE_RE.match(fields["run_nonce"]) is None:
         refuse("result-malformed",
                "run_nonce is not 32 lowercase hex characters")
-    for key in ("retroarch_version", "deck_model", "steamos_version"):
+    audio_latency = parse_result_int(
+        fields["audio_latency"], "audio_latency", 0)
+    if audio_latency != dict(PERFORMANCE_OPTIONS)["audio_latency"]:
+        refuse("result-malformed",
+               "audio_latency is not the pinned 64")
+    if fields["psi_cpu_some_avg10"] != "unavailable" and \
+            PSI_RE.match(fields["psi_cpu_some_avg10"]) is None:
+        refuse("result-malformed",
+               "psi_cpu_some_avg10 is not unavailable or a two-decimal value")
+    if fields["refresh_hz"] != "unavailable" and \
+            DECIMAL_RE.match(fields["refresh_hz"]) is None:
+        refuse("result-malformed",
+               "refresh_hz is not unavailable or a decimal value")
+    for key in ("load_norm_min", "load_norm_median", "load_norm_max",
+                "load_norm_spread", "kit_cpu_wall"):
+        if THREE_DECIMAL_RE.match(fields[key]) is None:
+            refuse("result-malformed",
+                   "%s is not a three-decimal value" % key)
+    if fields["session_mode"] not in ("desktop", "gaming", "unknown"):
+        refuse("result-malformed",
+               "session_mode is not desktop, gaming, or unknown")
+    if fields["power_source"] not in ("ac", "battery", "unknown"):
+        refuse("result-malformed",
+               "power_source is not ac, battery, or unknown")
+    for key in ("retroarch_version", "deck_model", "host_os_id",
+                "host_os_version", "kernel_release", "flatpak_ref",
+                "flatpak_commit"):
         if not fields[key]:
             refuse("result-source-missing", "%s is empty" % key)
     return {
@@ -3612,9 +4626,21 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
         "realtime_ratio": realtime_ratio,
         "input_timeline_sha256": fields["input_timeline_sha256"],
         "qualification": fields["qualification"],
+        "build_id": fields["build_id"],
+        "rom_sha256": fields["rom_sha256"],
+        "hle_mask": fields["hle_mask"],
+        "guest_cycles": guest_cycles,
+        "guest_instructions": guest_instructions,
+        "semantic_digest": fields["semantic_digest"],
         "session_source": fields["session_source"],
         "pacing": fields["pacing"],
         "audio_driver": fields["audio_driver"],
+        "audio_sink": fields["audio_sink"],
+        "audio_offered": audio_offered,
+        "audio_accepted": audio_accepted,
+        "audio_shortfall": audio_shortfall,
+        "audio_dropped": audio_dropped,
+        "audio_latency": audio_latency,
         "measured_frames": measured_frames,
         "measured_cycles": measured_cycles,
         "measured_wall_ns": measured_wall_ns,
@@ -3626,7 +4652,20 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
         "audio_occupancy_min": occupancy,
         "retroarch_version": fields["retroarch_version"],
         "deck_model": fields["deck_model"],
-        "steamos_version": fields["steamos_version"],
+        "host_os_id": fields["host_os_id"],
+        "host_os_version": fields["host_os_version"],
+        "kernel_release": fields["kernel_release"],
+        "psi_cpu_some_avg10": fields["psi_cpu_some_avg10"],
+        "load_norm_min": fields["load_norm_min"],
+        "load_norm_median": fields["load_norm_median"],
+        "load_norm_max": fields["load_norm_max"],
+        "load_norm_spread": fields["load_norm_spread"],
+        "kit_cpu_wall": fields["kit_cpu_wall"],
+        "session_mode": fields["session_mode"],
+        "power_source": fields["power_source"],
+        "refresh_hz": fields["refresh_hz"],
+        "flatpak_ref": fields["flatpak_ref"],
+        "flatpak_commit": fields["flatpak_commit"],
         "time_bound_s": time_bound,
         "run_nonce": fields["run_nonce"],
         "pacing_options_sha256": fields["pacing_options_sha256"],
@@ -3635,6 +4674,7 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
 
 def validate_result_block(text: str, package: Path) -> Dict[str, Any]:
     result = parse_result_values(parse_block_fields(text))
+    scan_result_paths(text)
     kit_sha, core_sha, fixture_sha = package_digests(package)
     if result["kit_sha256"] != kit_sha:
         refuse("result-digest-mismatch",
@@ -3648,7 +4688,12 @@ def validate_result_block(text: str, package: Path) -> Dict[str, Any]:
     if fixture_sha != PINNED_FIXTURE_SHA256:
         refuse("fixture-digest-mismatch",
                "the packaged fixture SHA-256 differs from the pinned digest")
-    scan_receipt_paths(result)
+    # ``parse_result_values`` binds the block's self-asserted ``build_id`` to the
+    # tracked manifest's source revision. The packaged core is deliberately not
+    # loaded here: the package may hold a foreign-architecture module (the
+    # documented Mac-side validation of a Linux Deck package), and the core
+    # bytes are already bound by ``package_digests``/SHA256SUMS. A host-class
+    # mismatch therefore never turns into a ``core-version-unreadable`` refusal.
     return result
 
 
@@ -3703,6 +4748,31 @@ def combine_command(args: argparse.Namespace) -> int:
         "qualification": first["qualification"],
     }
     emit_summary("combine", fields)
+    return 0
+
+
+def compare_command(args: argparse.Namespace) -> int:
+    """Compare returned run blocks and refuse different workload ids.
+
+    Every block is parsed and recomputed against the canonical manifest, so a
+    block whose recorded id was not derived from the tracked manifest refuses
+    ``workload-id-mismatch`` before the cross-block set check.
+    """
+    if len(args.run) < 2:
+        refuse("arguments-invalid", "compare needs at least two --run blocks")
+    identities = set()
+    for run_text in args.run:
+        path = resolve_cli_path(run_text)
+        check_private(path, "run")
+        block = decode_utf8(
+            read_bytes_bounded(path, RESULT_BLOCK_LIMIT, "run"), "run")
+        values = parse_result_values(parse_block_fields(block))
+        identities.add(values["workload_id"])
+    if len(identities) != 1:
+        refuse("workload-id-mismatch",
+               "the runs do not share one workload_id")
+    print("compared: workload_id=%s runs=%d" %
+          (identities.pop(), len(args.run)))
     return 0
 
 
@@ -3817,6 +4887,9 @@ def record_result_command(args: argparse.Namespace) -> int:
             if key in BANNED_CLAIM_KEYS:
                 refuse("result-claim-violated",
                        "%s is a claim the result record forbids" % key)
+    # A path-like token must never reach the tracked record, even if the block
+    # is otherwise well formed.
+    scan_result_paths(block_text)
     # The record writer runs the same validation as validate-result: field
     # semantics, path scan, package digests, and the pinned fixture digest.
     parsed: Dict[str, Any] = validate_result_block(block_text, package)
@@ -3880,6 +4953,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="validate one headless headroom receipt")
     validate.add_argument("--receipt", required=True)
 
+    verify_recipe_parser = sub.add_parser(
+        "verify-recipe",
+        help="validate the tracked build recipe against the checkout")
+    verify_recipe_parser.add_argument("--recipe", required=True)
+    verify_recipe_parser.add_argument("--source-root", required=True)
+    verify_recipe_parser.add_argument("--manifest", default=None)
+
     validate_result = sub.add_parser(
         "validate-result",
         help="validate one returned Deck summary block against the package")
@@ -3898,6 +4978,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="combine exactly three returned Deck run blocks")
     combine.add_argument("--run", action="append", required=True)
 
+    compare = sub.add_parser(
+        "compare",
+        help="compare returned Deck run blocks by workload_id")
+    compare.add_argument("--run", action="append", required=True)
+
     package = sub.add_parser(
         "package", help="copy the Deck package allowlist and SHA256SUMS")
     package.add_argument("--core", required=True)
@@ -3915,6 +5000,9 @@ def build_parser() -> argparse.ArgumentParser:
                       default=DECK_DEFAULT_TIME_BOUND)
     deck.add_argument("--control", action="store_true",
                       help="startup control run; never a finish-line result")
+    deck.add_argument("--observation-only", action="store_true",
+                      help="record audio evidence for a vsync- or audio-paced "
+                           "run; never emits a verdict")
     deck.add_argument("--video-driver", default=None,
                       help="video driver for a --control run")
     deck.add_argument("--input-driver", default=None,
@@ -3942,12 +5030,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return headless_command(args)
         if args.command == "validate-headroom":
             return validate_headroom_command(args)
+        if args.command == "verify-recipe":
+            return verify_recipe_command(args)
         if args.command == "validate-result":
             return validate_result_command(args)
         if args.command == "record-result":
             return record_result_command(args)
         if args.command == "combine":
             return combine_command(args)
+        if args.command == "compare":
+            return compare_command(args)
         if args.command == "build-core":
             return build_core_command(args)
         if args.command == "package":

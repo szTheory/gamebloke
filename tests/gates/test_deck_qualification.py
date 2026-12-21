@@ -43,6 +43,27 @@ PINNED_PCM = (
     "9bb2b6bbcd4f1973592a2dc602fa9da25af47645f2f8370df8ed160cb3ec8852")
 PINNED_FIXTURE = (
     "b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48")
+# The canonical workload id the tracked contracts/workload-manifest.txt
+# recomputes. Pinned so an accidental manifest edit fails this gate.
+EXPECTED_WORKLOAD_ID = (
+    "52742fad0001af3825f4d5ef406fd44d73297bb41ac2fb589daf9e016cf650ff")
+
+# A measured, idle host block for the stub deck runs. The public keys match the
+# kit's HOST_RECORD_FIELDS; the private raw keys feed idle_verdict.
+FAST_HOST: Dict[str, Any] = {
+    "psi_cpu_some_avg10": "1.00",
+    "load_norm_min": "0.100",
+    "load_norm_median": "0.200",
+    "load_norm_max": "0.300",
+    "load_norm_spread": "0.200",
+    "_psi_raw": 1.0,
+    "_load_max_raw": 0.300,
+}
+
+
+def fast_host_condition(*_args: Any, **_kwargs: Any) -> Dict[str, Any]:
+    """A deterministic measured host block so stub launches do not sleep."""
+    return dict(FAST_HOST)
 
 
 def load_gate():
@@ -189,8 +210,16 @@ void retro_get_system_info(struct retro_system_info *info) {
 """
 
 
-def build_stub_core(path: Path, version: str = "0.3.0+test") -> Path:
-    """Compile a minimal libretro module so the version path is real."""
+def build_stub_core(path: Path, version: Optional[str] = None) -> Path:
+    """Compile a minimal libretro module so the version reader path is real.
+
+    The default version is the manifest's source-only build id. A real core's
+    ``library_version`` is compiler-specific, so the record boundary binds only
+    the embedded source revision; this stub exercises the reader and the
+    compiler-suffix controls.
+    """
+    if version is None:
+        version = gate.manifest_values()["build_id"]
     source = path.with_suffix(".c")
     source.write_text(STUB_CORE_SOURCE % version)
     cc = os.environ.get("CC", "cc")
@@ -202,13 +231,17 @@ def build_stub_core(path: Path, version: str = "0.3.0+test") -> Path:
     return path
 
 
-def make_package(tmp: Path) -> Tuple[Path, Path, Path, str, str]:
+def make_package(tmp: Path,
+                 core_version: Optional[str] = None,
+                 ) -> Tuple[Path, Path, Path, str, str]:
     """Create a package-like directory and return its paths and digests."""
     package = tmp / "package"
     package.mkdir()
     shutil.copyfile(SCRIPT, package / "deck-qualification.py")
+    shutil.copyfile(ROOT / "contracts" / "workload-manifest.txt",
+                    package / "workload-manifest.txt")
     core = package / "gamebloke_libretro.so"
-    build_stub_core(core)
+    build_stub_core(core, core_version)
     fixture = package / "rkanoid-fast-smoke.gba"
     fixture.write_bytes(b"stub fixture bytes")
     shutil.copyfile(ROOT / "tests" / "fixtures" / "rkanoid-homebrew-NOTICE.md",
@@ -217,6 +250,7 @@ def make_package(tmp: Path) -> Tuple[Path, Path, Path, str, str]:
                     package / "rkanoid-fast-smoke-LICENSE.txt")
     names = [
         "deck-qualification.py",
+        "workload-manifest.txt",
         "gamebloke_libretro.so",
         "rkanoid-fast-smoke.gba",
         "rkanoid-fast-smoke-NOTICE.md",
@@ -234,15 +268,26 @@ def sha256_file(path: Path) -> str:
     return sha256_bytes(path.read_bytes())
 
 
-DECK_SESSION_LINE = (
-    "[libretro INFO] Gamebloke telemetry schema=2 kind=session "
-    "session_frames=1200 session_wall_ns=20000000000 run_mean_ns=16666666 "
-    "fps_milli=60000 input_timeline_sha256=" +
-    gate.EXPECTED_INPUT_TIMELINE_SHA256 +
-    " qualification=canonical-v1 audio_sink=batch audio_offered=650505 "
-    "audio_accepted=650505 audio_shortfall=0 audio_dropped=0 "
-    "audio_status=available audio_underrun_likely=0 "
-    "audio_occupancy_min=87")
+def deck_session_line(fixture_sha256: str,
+                      run_nonce: str = "__RUN_NONCE__") -> str:
+    """The exact session shape a deck run reports for the pinned workload.
+
+    ``run_nonce`` defaults to a placeholder the launch stub replaces with the
+    kit-generated nonce from GAMEBLOKE_RUN_NONCE at run time.
+    """
+    return telemetry_line(
+        "session", frames=1200, wall_ns=20_000_000_000,
+        input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
+        qualification="canonical-v1",
+        build_id=gate.manifest_values()["build_id"],
+        rom_sha256=fixture_sha256, run_nonce=run_nonce)
+
+
+_UNSET = object()
+
+
+def _telemetry_text(value: Any) -> str:
+    return "null" if value is None else str(value)
 
 
 def telemetry_line(kind: str, frames: int = 600,
@@ -256,20 +301,49 @@ def telemetry_line(kind: str, frames: int = 600,
                    dropped: int = 0,
                    window_cycles: Optional[int] = None,
                    input_timeline_sha256: Optional[str] = None,
-                   qualification: str = "off") -> str:
+                   qualification: str = "off",
+                   build_id: Any = _UNSET,
+                   rom_sha256: Any = _UNSET,
+                   hle_mask: Any = _UNSET,
+                   run_nonce: Any = _UNSET,
+                   guest_cycles: Any = _UNSET,
+                   guest_instructions: Any = _UNSET,
+                   semantic_digest: Any = _UNSET) -> str:
     if fps_milli is None:
         fps_milli = frames * 1000000 // max(1, wall_ns // 1000000)
     if window_cycles is None:
         window_cycles = frames * gate.FRAME_CYCLES
     if input_timeline_sha256 is None:
         input_timeline_sha256 = "null"
+    if build_id is _UNSET:
+        build_id = "0.3.0+test"
+    if rom_sha256 is _UNSET:
+        rom_sha256 = "a" * 64
+    if hle_mask is _UNSET:
+        hle_mask = 32767
+    if run_nonce is _UNSET:
+        run_nonce = "0123456789abcdef0123456789abcdef"
+    if guest_cycles is _UNSET:
+        guest_cycles = frames * gate.FRAME_CYCLES
+    if guest_instructions is _UNSET:
+        guest_instructions = (max(1, guest_cycles // 2)
+                              if isinstance(guest_cycles, int) else None)
+    if semantic_digest is _UNSET:
+        semantic_digest = "b" * 64
     underrun_text = "null" if underrun is None else str(underrun)
     occupancy_text = "null" if occupancy is None else str(occupancy)
     shortfall = max(0, offered - accepted)
     if kind == "session":
         head = ("session_frames=%d session_wall_ns=%d" % (frames, wall_ns))
-        extra = ("input_timeline_sha256=%s qualification=%s " %
-                 (input_timeline_sha256, qualification))
+        extra = ("input_timeline_sha256=%s qualification=%s "
+                 "build_id=%s rom_sha256=%s hle_mask=%s run_nonce=%s "
+                 "guest_cycles=%s guest_instructions=%s semantic_digest=%s " %
+                 (input_timeline_sha256, qualification,
+                  _telemetry_text(build_id), _telemetry_text(rom_sha256),
+                  _telemetry_text(hle_mask), _telemetry_text(run_nonce),
+                  _telemetry_text(guest_cycles),
+                  _telemetry_text(guest_instructions),
+                  _telemetry_text(semantic_digest)))
     else:
         head = ("window_frames=%d window_cycles=%d window_wall_ns=%d" %
                 (frames, window_cycles, wall_ns))
@@ -349,9 +423,66 @@ class ConstantsTest(unittest.TestCase):
         self.assertEqual(list(gate.EXPECTED_HLE_SERVICES),
                          profile["hle"]["services"])
 
+    def test_hle_service_bits_match_tracked_header(self) -> None:
+        header = (ROOT / "include" / "gamebloke" / "gamebloke.h").read_text()
+        for name, bit in gate.HLE_SERVICE_BITS:
+            macro = "GBL_HLE_SERVICE_%s (UINT32_C(1) << %d)" % (
+                name.upper(), bit)
+            self.assertIn(macro, header)
+        self.assertEqual(len(gate.HLE_SERVICE_BITS),
+                         len(gate.EXPECTED_HLE_SERVICES))
+        self.assertEqual([name for name, _ in gate.HLE_SERVICE_BITS],
+                         list(gate.EXPECTED_HLE_SERVICES))
+        self.assertEqual(gate.expected_hle_mask(), 32767)
+
+    def test_tracked_manifest_matches_embedded_binding(self) -> None:
+        values = gate.manifest_values()
+        self.assertEqual(values["fixture_id"], gate.PINNED_FIXTURE_ID)
+        self.assertEqual(values["fixture_sha256"],
+                         gate.PINNED_FIXTURE_SHA256)
+        self.assertEqual(values["profile"], gate.EXPECTED_PROFILE)
+        self.assertEqual(values["hle_services"],
+                         ",".join(gate.EXPECTED_HLE_SERVICES))
+        self.assertEqual(values["hle_mask"], str(gate.expected_hle_mask()))
+        self.assertEqual(values["schedule"], gate.EXPECTED_SCHEDULE)
+        self.assertEqual(values["input_timeline_sha256"],
+                         gate.EXPECTED_INPUT_TIMELINE_SHA256)
+        self.assertEqual(values["frame_cycles"], str(gate.FRAME_CYCLES))
+        self.assertRegex(values["build_id"], r"^0\.3\.0\+g[0-9a-f]+\.s[0-9a-f]+$")
+
     def test_summary_field_order_is_unique(self) -> None:
         self.assertEqual(len(gate.DECK_SUMMARY_FIELDS),
                          len(set(gate.DECK_SUMMARY_FIELDS)))
+
+
+class RecipeContractTest(unittest.TestCase):
+    def test_tracked_recipe_is_valid(self) -> None:
+        values = gate.verify_recipe(
+            ROOT / "contracts" / "build-recipe.txt", ROOT)
+        self.assertEqual(values["recipe_domain"], gate.RECIPE_DOMAIN)
+        self.assertEqual(values["source_state"], "clean")
+        self.assertEqual(values["dirty_diff_sha256"], "null")
+        self.assertEqual(values["rebuild_command"], gate.REBUILD_COMMAND)
+        self.assertRegex(values["build_id"],
+                         r"^[^+]+\+g[0-9a-f]{12}\.s[0-9a-f]{12}$")
+        self.assertRegex(values["image_index_digest"],
+                         r"^sha256:[0-9a-f]{64}$")
+
+    def test_verify_recipe_refuses_a_changed_build_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "build-recipe.txt"
+            lines = []
+            for line in (ROOT / "contracts" / "build-recipe.txt").read_text(
+            ).splitlines():
+                if line.startswith("build_id="):
+                    lines.append(
+                        "build_id=0.3.0+g000000000000.s0123456789ab")
+                else:
+                    lines.append(line)
+            path.write_text("\n".join(lines) + "\n")
+            with self.assertRaises(gate.KitError) as caught:
+                gate.verify_recipe(path, ROOT)
+        self.assertEqual(caught.exception.code, "recipe-build-id-stale")
 
 
 class SelfCheckTest(unittest.TestCase):
@@ -561,6 +692,7 @@ class PackageTest(unittest.TestCase):
         names = sorted(entry.name for entry in out.iterdir())
         self.assertEqual(names, sorted([
             "deck-qualification.py",
+            "workload-manifest.txt",
             "gamebloke_libretro.so",
             "rkanoid-fast-smoke.gba",
             "rkanoid-fast-smoke-NOTICE.md",
@@ -568,10 +700,45 @@ class PackageTest(unittest.TestCase):
             "SHA256SUMS",
         ]))
         lines = (out / "SHA256SUMS").read_text().splitlines()
-        self.assertEqual(len(lines), 5)
+        self.assertEqual(len(lines), 6)
         for line in lines:
             digest, name = line.split("  ", 1)
             self.assertEqual(digest, sha256_file(out / name))
+
+    def test_package_carries_and_reads_the_manifest(self) -> None:
+        core, fixture, fixture_sha = self._core_fixture()
+        out = self.tmp / "out"
+        with Patched(PINNED_FIXTURE_SHA256=fixture_sha):
+            code, _out_text, err = run_gate(
+                ["package", "--core", str(core), "--fixture", str(fixture),
+                 "--out", str(out)])
+        self.assertEqual(code, 0, err)
+        self.assertTrue((out / "workload-manifest.txt").is_file())
+        sums = gate.read_sha256sums(out / "SHA256SUMS")
+        self.assertIn("workload-manifest.txt", sums)
+        self.assertEqual(sums["workload-manifest.txt"],
+                         sha256_file(out / "workload-manifest.txt"))
+        # The packaged kit resolves the manifest beside itself and computes the
+        # same identity as the repository path.
+        with Patched(KIT_PATH=out / "deck-qualification.py"):
+            self.assertEqual(gate.workload_identity(), EXPECTED_WORKLOAD_ID)
+
+    def test_package_changed_manifest_refused_or_changes_id(self) -> None:
+        core, fixture, fixture_sha = self._core_fixture()
+        out = self.tmp / "out"
+        with Patched(PINNED_FIXTURE_SHA256=fixture_sha):
+            code, _out_text, err = run_gate(
+                ["package", "--core", str(core), "--fixture", str(fixture),
+                 "--out", str(out)])
+        self.assertEqual(code, 0, err)
+        manifest = out / "workload-manifest.txt"
+        manifest.write_text(manifest.read_text().replace(
+            "frame_cycles=280896", "frame_cycles=280897"))
+        with self.assertRaises(gate.KitError) as caught:
+            gate.package_digests(out)
+        self.assertEqual(caught.exception.code, "package-digest-mismatch")
+        with Patched(KIT_PATH=out / "deck-qualification.py"):
+            self.assertNotEqual(gate.workload_identity(), EXPECTED_WORKLOAD_ID)
 
     def test_package_refuses_digest_mismatch(self) -> None:
         core, fixture, _fixture_sha = self._core_fixture()
@@ -874,6 +1041,11 @@ class StubLaunchTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="deck-stub-"))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        # A stub launch must not spend five seconds sampling the real host.
+        # Individual tests override this with a busy host block.
+        old_host_condition = gate.host_condition
+        gate.host_condition = fast_host_condition
+        self.addCleanup(setattr, gate, "host_condition", old_host_condition)
 
     def _stub_retroarch(self, listen: bool, *,
                         fixture: Optional[Path] = None,
@@ -885,15 +1057,13 @@ class StubLaunchTest(unittest.TestCase):
                         child_pid: Optional[Path] = None,
                         windows: Optional[List[str]] = None,
                         session: Optional[str] = None,
-                        session_before_quit: bool = False) -> Path:
+                        session_before_quit: bool = False,
+                        nonce_capture: Optional[Path] = None) -> Path:
         packets = self.tmp / "packets.txt"
         if fixture is None:
             fixture = self.tmp / "package" / "rkanoid-fast-smoke.gba"
         if session is None:
-            session = telemetry_line(
-                "session", frames=1200, wall_ns=20_000_000_000,
-                input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
-                qualification="canonical-v1")
+            session = deck_session_line(sha256_file(fixture))
         if windows is None:
             windows = [telemetry_line("window", frames=300,
                                       wall_ns=5_000_000_000)
@@ -908,14 +1078,19 @@ class StubLaunchTest(unittest.TestCase):
                     "            log.write(%r + '\\n')\n" %
                     (str(commands), name))
 
+        nonce_capture_line = ""
+        if nonce_capture is not None:
+            nonce_capture_line = (
+                "open(%r, 'w').write(os.environ.get("
+                "'GAMEBLOKE_RUN_NONCE', ''))\n" % str(nonce_capture))
         initial_session = ""
         if session_before_quit and session:
-            initial_session = ("    log.write(%r + '\\n')\n" % session)
+            initial_session = "    log.write(session + '\\n')\n"
         final_session = ""
         if not session_before_quit:
             final_session = ("with open(log_path, 'a') as log:\n"
-                             "    log.write(%r + '\\n')\n"
-                             "    log.flush()\n" % session)
+                             "    log.write(session + '\\n')\n"
+                             "    log.flush()\n")
 
         bind_udp = (
             "cmd = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
@@ -951,7 +1126,7 @@ class StubLaunchTest(unittest.TestCase):
             self.tmp.iterdir())))
         stub.write_text(
             "#!/usr/bin/env python3\n"
-            "import socket, subprocess, sys, threading, time\n"
+            "import os, socket, subprocess, sys, threading, time\n"
             "config = sys.argv[sys.argv.index('--config') + 1]\n"
             "values = {}\n"
             "for line in open(config):\n"
@@ -959,6 +1134,11 @@ class StubLaunchTest(unittest.TestCase):
             "        key, value = line.split('=', 1)\n"
             "        values[key.strip()] = value.strip().strip('\"')\n"
             "log_path = values['log_path']\n"
+            "session = %r\n" % session +
+            "nonce = os.environ.get('GAMEBLOKE_RUN_NONCE', '0123456789abcdef0123456789abcdef')\n"
+            "if nonce:\n"
+            "    session = session.replace('__RUN_NONCE__', nonce)\n" +
+            nonce_capture_line +
             "with open(log_path, 'a') as log:\n"
             "    log.write('[Core] Version: \"0.3.0+test\"\\n')\n"
             "    log.write('[INFO] Version: 1.19.0\\n')\n"
@@ -1039,8 +1219,18 @@ class StubLaunchTest(unittest.TestCase):
         self.assertEqual(values["qualification"], "canonical-v1")
         self.assertEqual(values["input_timeline_sha256"],
                          gate.EXPECTED_INPUT_TIMELINE_SHA256)
+        self.assertEqual(values["build_id"],
+                         gate.manifest_values()["build_id"])
+        self.assertEqual(values["rom_sha256"], values["fixture_sha256"])
+        self.assertEqual(values["hle_mask"], str(gate.expected_hle_mask()))
+        self.assertEqual(values["guest_cycles"],
+                         str(1200 * gate.FRAME_CYCLES))
+        self.assertEqual(values["guest_instructions"],
+                         str((1200 * gate.FRAME_CYCLES) // 2))
+        self.assertEqual(len(values["semantic_digest"]), 64)
         self.assertEqual(values["session_source"], "core")
-        self.assertEqual(values["core_version"], "0.3.0+test")
+        self.assertEqual(values["core_version"],
+                         gate.manifest_values()["build_id"])
         self.assertEqual(values["retroarch_version"], "1.19.0")
         self.assertTrue(packets.exists())
         records = [struct.unpack("<iiiiH2x", bytes.fromhex(line))
@@ -1050,6 +1240,84 @@ class StubLaunchTest(unittest.TestCase):
             (0, 1, 0, 8, 1), (0, 1, 0, 8, 0),
             (0, 1, 0, 7, 1), (0, 1, 0, 7, 0),
         ])
+
+    def test_stub_launch_records_the_host_block(self) -> None:
+        code, out, err, _packets = self._run_deck(True, work_name="work-host")
+        self.assertEqual(code, 0, err)
+        values = summary_values(out)
+        for key in gate.HOST_RECORD_FIELDS:
+            self.assertIn(key, values)
+        self.assertEqual(values["psi_cpu_some_avg10"], "1.00")
+        self.assertEqual(values["load_norm_max"], "0.300")
+        self.assertRegex(values["kit_cpu_wall"], r"^[0-9]+\.[0-9]{3}$")
+        self.assertEqual(values["audio_latency"], "64")
+        self.assertIn(values["session_mode"], ("desktop", "gaming", "unknown"))
+        self.assertIn(values["power_source"], ("ac", "battery", "unknown"))
+        self.assertTrue(values["host_os_id"])
+        self.assertTrue(values["kernel_release"])
+
+    def test_busy_host_refuses_unmeasured_host_contended(self) -> None:
+        def busy_host(*_args: Any, **_kwargs: Any) -> Dict[str, Any]:
+            host = dict(FAST_HOST)
+            host["load_norm_max"] = "2.000"
+            host["_load_max_raw"] = 2.0
+            return host
+
+        code, out, err, _packets = self._run_deck(
+            True, work_name="work-busy",
+            patched={"host_condition": busy_host})
+        self.assertEqual(code, 2, err)
+        self.assertIn("unmeasured-host-contended", err)
+        self.assertIn("result: REFUSED", out)
+        self.assertNotIn("result: PASS", out)
+
+    def test_host_sampled_before_launch_and_verdict_after_session(self) -> None:
+        events: List[str] = []
+        real_single = gate.single_session_line
+        real_popen = gate.subprocess.Popen
+
+        def spy_single(text: str) -> Dict[str, Any]:
+            result = real_single(text)
+            events.append("session")
+            return result
+
+        def spy_popen(*args: Any, **kwargs: Any) -> Any:
+            events.append("launch")
+            return real_popen(*args, **kwargs)
+
+        def spy_host(*_args: Any, **_kwargs: Any) -> Dict[str, Any]:
+            events.append("host")
+            return dict(FAST_HOST)
+
+        def spy_verdict(*_args: Any, **_kwargs: Any) -> str:
+            events.append("verdict")
+            return "measured"
+
+        # Build the package before the Popen spy is active: the compiler stub
+        # uses subprocess.run, which would otherwise register as the launch.
+        self._package()
+        with unittest.mock.patch.object(
+                gate, "single_session_line", new=spy_single), \
+                unittest.mock.patch.object(
+                    gate.subprocess, "Popen", new=spy_popen):
+            code, _out, err, _packets = self._run_deck(
+                True, work_name="work-order",
+                patched={"host_condition": spy_host,
+                         "idle_verdict": spy_verdict})
+        self.assertEqual(code, 0, err)
+        self.assertLess(events.index("host"), events.index("launch"))
+        self.assertLess(events.index("launch"), events.index("session"))
+        self.assertLess(events.index("session"), events.index("verdict"))
+
+    def test_run_nonce_reaches_the_child_environment(self) -> None:
+        capture = self.tmp / "child-nonce.txt"
+        code, _out, err, _packets = self._run_deck(
+            True, work_name="work-nonce", nonce_capture=capture)
+        self.assertEqual(code, 0, err)
+        recorded = json.loads(
+            (self.tmp / "work-nonce" / "deck.json").read_text())["run_nonce"]
+        self.assertRegex(recorded, r"^[0-9a-f]{32}$")
+        self.assertEqual(capture.read_text().strip(), recorded)
 
     def test_control_run_is_labeled_and_not_a_result(self) -> None:
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
@@ -1083,7 +1351,7 @@ class StubLaunchTest(unittest.TestCase):
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
         # The exact shape RetroArch 1.22.2 emitted on the Deck: prefixed, with
         # no '[Core] Version:' line anywhere in the log.
-        session = DECK_SESSION_LINE
+        session = deck_session_line(fixture_sha)
         windows = "\n".join(
             "print('[libretro INFO] ' + %r)" %
             telemetry_line("window", frames=300, wall_ns=5_000_000_000)
@@ -1091,7 +1359,7 @@ class StubLaunchTest(unittest.TestCase):
         stub = self.tmp / "retroarch-stub-prefixed"
         stub.write_text(
             "#!/usr/bin/env python3\n"
-            "import socket, sys, time\n"
+            "import os, socket, sys, time\n"
             "config = sys.argv[sys.argv.index('--config') + 1]\n"
             "values = {}\n"
             "for line in open(config):\n"
@@ -1101,7 +1369,11 @@ class StubLaunchTest(unittest.TestCase):
             "print('[INFO] [Core] Version: \"0.3.0+test\"')\n"
             "print('[INFO] Version: 1.19.0')\n" +
             windows + "\n"
-            "print(%r)\n" % session +
+            "session = %r\n" % session +
+            "nonce = os.environ.get('GAMEBLOKE_RUN_NONCE', '0123456789abcdef0123456789abcdef')\n"
+            "if nonce:\n"
+            "    session = session.replace('__RUN_NONCE__', nonce)\n"
+            "print(session)\n"
             "sys.stdout.flush()\n"
             "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
             "udp.bind(('127.0.0.1', int(values['network_cmd_port'])))\n"
@@ -1247,7 +1519,9 @@ class StubLaunchTest(unittest.TestCase):
         session = telemetry_line(
             "session", frames=600, wall_ns=10_000_000_000,
             input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
-            qualification="canonical-v1")
+            qualification="canonical-v1",
+            build_id=gate.manifest_values()["build_id"],
+            rom_sha256=fixture_sha, run_nonce=NONCE)
         windows = [telemetry_line("window", frames=300,
                                   wall_ns=5_000_000_000)
                    for _ in range(2)]
@@ -1295,7 +1569,8 @@ class StubLaunchTest(unittest.TestCase):
                 "--retroarch", str(stub), "--frames", "600",
                 "--time-bound", "600"]
         with Patched(KIT_PATH=package / "deck-qualification.py",
-                     PINNED_FIXTURE_SHA256=fixture_sha):
+                     PINNED_FIXTURE_SHA256=fixture_sha,
+                     write_run_nonce=lambda work: NONCE):
             code, out, err = run_gate(argv, cwd=package)
         self.assertEqual(code, 0, err)
         self.assertIn("window_verdict: comparability", out)
@@ -1310,7 +1585,9 @@ class StubLaunchTest(unittest.TestCase):
         session = telemetry_line(
             "session", frames=1200, wall_ns=21_000_000_000,
             input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
-            qualification="canonical-v1")
+            qualification="canonical-v1",
+            build_id=gate.manifest_values()["build_id"],
+            rom_sha256=fixture_sha, run_nonce=NONCE)
         windows = [telemetry_line("window", frames=300,
                                   wall_ns=5_000_000_000)
                    for _ in range(4)]
@@ -1358,7 +1635,8 @@ class StubLaunchTest(unittest.TestCase):
                 "--retroarch", str(stub), "--frames", "1200",
                 "--time-bound", "600"]
         with Patched(KIT_PATH=package / "deck-qualification.py",
-                     PINNED_FIXTURE_SHA256=fixture_sha):
+                     PINNED_FIXTURE_SHA256=fixture_sha,
+                     write_run_nonce=lambda work: NONCE):
             code, out, err = run_gate(argv, cwd=package)
         self.assertEqual(code, 0, err)
         self.assertIn("window_verdict: native", out)
@@ -1437,9 +1715,10 @@ class StubLaunchTest(unittest.TestCase):
         startup = work / "retroarch.stdout.log"
         self.assertTrue(startup.exists())
         self.assertIn("Cannot open video driver", (work / "retroarch.log").read_text())
-        # The refusal detail on stderr carries the configured file log tail,
-        # which is where RetroArch writes when its stdout is empty.
-        self.assertIn("Cannot open video driver", _err)
+        # The refusal detail on stderr is redacted: the raw log tail never
+        # reaches stderr, while the log file itself still holds it.
+        self.assertIn("retroarch-exited-early", _err)
+        self.assertNotIn("Cannot open video driver", _err)
 
     def test_unreachable_command_interface_refuses(self) -> None:
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
@@ -1617,6 +1896,32 @@ class StubLaunchTest(unittest.TestCase):
         self.assertEqual(code, 2, err)
         self.assertIn("unmeasured-pacing", err)
         self.assertNotIn("result: PASS", out)
+
+    def test_observation_only_vsync_records_no_verdict(self) -> None:
+        # The qualification run supports the verdict; the observation run must
+        # record the same host-independent workload id and audio counters but
+        # no verdict field.
+        code, out, err, _packets = self._run_deck(True, work_name="work-qual")
+        self.assertEqual(code, 0, err)
+        qualification = summary_values(out)
+        self.assertEqual(qualification["window_verdict"], "native")
+        paced = tuple(
+            (key, "true" if key == "video_vsync" else value)
+            for key, value in gate.PERFORMANCE_OPTIONS)
+        code, out, err, _packets = self._run_deck(
+            True, work_name="work-observe", argv_extra=["--observation-only"],
+            patched={"PERFORMANCE_OPTIONS": paced})
+        self.assertEqual(code, 0, err)
+        values = summary_values(out)
+        self.assertEqual(tuple(values),
+                         ("mode",) + gate.OBSERVATION_SUMMARY_FIELDS)
+        self.assertEqual(values["pacing"], "vsync-paced")
+        self.assertEqual(values["workload_id"], qualification["workload_id"])
+        self.assertEqual(values["audio_sink"], "batch")
+        self.assertEqual(values["audio_offered"], "3000")
+        self.assertEqual(values["audio_accepted"], "3000")
+        for key in ("window_verdict", "decision_rule", "qualification"):
+            self.assertNotIn(key, values)
 
     def test_missing_qualification_echo_refuses_option_missing(self) -> None:
         session = telemetry_line(
@@ -1809,6 +2114,41 @@ class WindowDecisionTest(unittest.TestCase):
             gate.comparability_window(self._windows(count=3))
         self.assertEqual(caught.exception.code, "unmeasured-short-session")
 
+    def _audio_windows(self) -> List[Dict[str, Any]]:
+        offered = (100, 200, 300, 400)
+        return [gate.parse_telemetry_line(
+            telemetry_line("window", frames=300, wall_ns=5_000_000_000,
+                           offered=value, accepted=value, dropped=0))
+                for value in offered]
+
+    def test_parse_telemetry_line_returns_audio_counters(self) -> None:
+        parsed = gate.parse_telemetry_line(
+            telemetry_line("window", frames=300, offered=10, accepted=7,
+                           dropped=2))
+        self.assertEqual(parsed["audio_offered"], 10)
+        self.assertEqual(parsed["audio_accepted"], 7)
+        self.assertEqual(parsed["audio_shortfall"], 3)
+        self.assertEqual(parsed["audio_dropped"], 2)
+        self.assertEqual(parsed["audio_sink"], "batch")
+
+    def test_measured_window_sums_audio_over_the_measured_windows(self) -> None:
+        window = gate.measured_window(self._audio_windows())
+        # The first 300-frame window is discarded, so the measured total is
+        # windows 2-4 only and differs from the session total.
+        self.assertEqual(window["audio_offered"], 900)
+        self.assertEqual(window["audio_accepted"], 900)
+        self.assertEqual(window["audio_shortfall"], 0)
+        self.assertEqual(window["audio_dropped"], 0)
+        self.assertEqual(window["audio_sink"], "batch")
+        self.assertNotEqual(window["audio_offered"], 1000)
+
+    def test_comparability_window_sums_audio_over_both_windows(self) -> None:
+        window = gate.comparability_window(self._audio_windows()[:2])
+        self.assertEqual(window["audio_offered"], 300)
+        self.assertEqual(window["audio_accepted"], 300)
+        self.assertEqual(window["audio_shortfall"], 0)
+        self.assertEqual(window["audio_sink"], "batch")
+
 
 class PacingTest(unittest.TestCase):
     def test_all_off_is_uncapped(self) -> None:
@@ -1849,19 +2189,47 @@ class PacingTest(unittest.TestCase):
 
 
 class WorkloadIdentityTest(unittest.TestCase):
-    def test_stable_and_hex64(self) -> None:
-        self.assertEqual(gate.workload_identity(), gate.workload_identity())
+    def test_manifest_recomputes_the_pinned_id(self) -> None:
+        self.assertEqual(gate.workload_identity(), EXPECTED_WORKLOAD_ID)
         self.assertRegex(gate.workload_identity(), r"^[0-9a-f]{64}$")
 
-    def test_changes_with_schedule(self) -> None:
-        base = gate.workload_identity()
-        with Patched(EXPECTED_SCHEDULE="start=5:3"):
-            self.assertNotEqual(base, gate.workload_identity())
+    def test_manifest_parses_in_key_order(self) -> None:
+        values = gate.manifest_values()
+        self.assertEqual(tuple(values), gate.MANIFEST_KEYS)
 
-    def test_changes_with_digest(self) -> None:
-        base = gate.workload_identity()
-        with Patched(EXPECTED_INPUT_TIMELINE_SHA256="0" * 64):
-            self.assertNotEqual(base, gate.workload_identity())
+    def test_one_line_change_changes_the_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copied = Path(tmp) / "workload-manifest.txt"
+            text = (ROOT / "contracts" / "workload-manifest.txt").read_text()
+            copied.write_text(text.replace("frame_cycles=280896",
+                                           "frame_cycles=280897"))
+            with Patched(manifest_path=lambda: copied):
+                self.assertNotEqual(gate.workload_identity(),
+                                    EXPECTED_WORKLOAD_ID)
+
+    def test_reordered_key_refused(self) -> None:
+        lines = (ROOT / "contracts" / "workload-manifest.txt").read_text(
+        ).splitlines()
+        lines[0], lines[1] = lines[1], lines[0]
+        with self.assertRaises(gate.KitError) as caught:
+            gate.parse_manifest("\n".join(lines))
+        self.assertEqual(caught.exception.code, "manifest-order")
+
+    def test_duplicated_key_refused(self) -> None:
+        text = (ROOT / "contracts" / "workload-manifest.txt").read_text()
+        lines = text.splitlines()
+        lines.insert(1, lines[0])
+        with self.assertRaises(gate.KitError) as caught:
+            gate.parse_manifest("\n".join(lines))
+        self.assertEqual(caught.exception.code, "manifest-malformed")
+
+    def test_missing_manifest_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_kit = Path(tmp) / "scripts" / "deck-qualification.py"
+            with Patched(KIT_PATH=missing_kit):
+                with self.assertRaises(gate.KitError) as caught:
+                    gate.workload_identity()
+        self.assertEqual(caught.exception.code, "manifest-missing")
 
 
 def run_nonce(index: int) -> str:
@@ -2011,6 +2379,8 @@ class CombineCommandTest(unittest.TestCase):
     def test_comparability_runs_refused(self) -> None:
         paths = [self._write("run%d.txt" % index, run_nonce=run_nonce(index),
                              measured_frames=gate.COMPARABILITY_FRAMES,
+                             measured_cycles=(gate.COMPARABILITY_FRAMES *
+                                              gate.FRAME_CYCLES),
                              window_verdict="comparability")
                  for index in range(3)]
         with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
@@ -2030,6 +2400,80 @@ class CombineCommandTest(unittest.TestCase):
                  "--run", str(paths[2])])
         self.assertEqual(code, 2)
         self.assertIn("run-nonce-duplicate", err)
+
+
+def provisional_workload_id(fixture_sha256: str) -> str:
+    """The retired Phase 73 inline builder, kept only as a refusal control."""
+    lines = (
+        "fixture_id=%s" % gate.PINNED_FIXTURE_ID,
+        "fixture_sha256=%s" % fixture_sha256,
+        "profile=%s" % gate.EXPECTED_PROFILE,
+        "hle_services=%s" % ",".join(gate.EXPECTED_HLE_SERVICES),
+        "schedule=%s" % gate.EXPECTED_SCHEDULE,
+        "input_timeline_sha256=%s" % gate.EXPECTED_INPUT_TIMELINE_SHA256,
+        "frame_cycles=%d" % gate.FRAME_CYCLES,
+    )
+    digest = hashlib.sha256()
+    digest.update((gate.WORKLOAD_DOMAIN + "\n").encode("utf-8"))
+    digest.update("\n".join(lines).encode("utf-8"))
+    return digest.hexdigest()
+
+
+class CompareCommandTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-compare-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        (self.package, self.core, self.fixture, self.fixture_sha,
+         self.core_sha) = make_package(self.tmp)
+
+    def _write(self, name: str, **overrides: Any) -> Path:
+        path = self.tmp / name
+        path.write_text(result_block(self.package, **overrides))
+        return path
+
+    def test_same_id_prints_the_shared_id(self) -> None:
+        paths = [self._write("run%d.txt" % index, run_nonce=run_nonce(index))
+                 for index in range(2)]
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, out, err = run_gate(
+                ["compare", "--run", str(paths[0]), "--run", str(paths[1])])
+        self.assertEqual(code, 0, err)
+        self.assertIn("compared: workload_id=%s runs=2" % EXPECTED_WORKLOAD_ID,
+                      out)
+
+    def test_different_ids_refused(self) -> None:
+        paths = [self._write("run%d.txt" % index, run_nonce=run_nonce(index))
+                 for index in range(2)]
+        changed = replace_field(paths[1].read_text(), "workload_id", "0" * 64)
+        paths[1].write_text(changed)
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, out, err = run_gate(
+                ["compare", "--run", str(paths[0]), "--run", str(paths[1])])
+        self.assertEqual(code, 2)
+        self.assertIn("workload-id-mismatch", err)
+        self.assertNotIn("compared:", out)
+        self.assertNotIn("result:", out)
+
+    def test_one_block_refused(self) -> None:
+        path = self._write("run0.txt", run_nonce=run_nonce(0))
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, _out, err = run_gate(["compare", "--run", str(path)])
+        self.assertEqual(code, 2)
+        self.assertIn("arguments-invalid", err)
+
+    def test_old_provisional_id_refused(self) -> None:
+        paths = [self._write("run%d.txt" % index, run_nonce=run_nonce(index))
+                 for index in range(2)]
+        old = provisional_workload_id(self.fixture_sha)
+        self.assertNotEqual(old, EXPECTED_WORKLOAD_ID)
+        paths[1].write_text(replace_field(paths[1].read_text(),
+                                          "workload_id", old))
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, out, err = run_gate(
+                ["compare", "--run", str(paths[0]), "--run", str(paths[1])])
+        self.assertEqual(code, 2)
+        self.assertIn("workload-id-mismatch", err)
+        self.assertNotIn("compared:", out)
 
 
 class RehearseTest(unittest.TestCase):
@@ -2192,8 +2636,8 @@ class RehearseTest(unittest.TestCase):
         session = gate.parse_telemetry_line(telemetry_line("session"))
         control = gate.session_fields(
             session, None, "k" * 64, "c" * 64, "0.3.0+test", "f" * 64,
-            "1.19.0", "Jupiter", "3.5.0", 600, "control", "windows",
-            "uncapped", "null")
+            "1.19.0", "Jupiter", dict(FAST_HOST), 64, 600, "control",
+            "windows", "uncapped", "null", None)
         self.assertEqual(control["session_source"], "windows")
         for key in ("window_verdict", "pacing", "measured_frames",
                     "measured_cycles", "measured_wall_ns", "window_ratio",
@@ -2203,9 +2647,229 @@ class RehearseTest(unittest.TestCase):
         with self.assertRaises(gate.KitError) as caught:
             gate.session_fields(
                 session, None, "k" * 64, "c" * 64, "0.3.0+test", "f" * 64,
-                "1.19.0", "Jupiter", "3.5.0", 600, "qualification",
-                "windows", "uncapped", "pulse")
+                "1.19.0", "Jupiter", dict(FAST_HOST), 64, 600,
+                "qualification", "windows", "uncapped", "pulse", None)
         self.assertEqual(caught.exception.code, "unmeasured-session-source")
+
+
+class HostConditionTest(unittest.TestCase):
+    """The measured host probes, the idle verdict, and the fixed precision."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-host-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def _write(self, relative: str, text: str) -> Path:
+        path = self.tmp / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def test_idle_boundary_passes_and_above_fails(self) -> None:
+        self.assertEqual(gate.idle_verdict(5.0, 1.0, 0.25), "measured")
+        for psi, load, wall in ((5.01, 1.0, 0.25), (5.0, 1.001, 0.25),
+                                (5.0, 1.0, 0.251)):
+            self.assertEqual(gate.idle_verdict(psi, load, wall),
+                             "unmeasured-host-contended")
+
+    def test_psi_absence_is_unavailable_not_zero(self) -> None:
+        self.assertIsNone(gate.read_psi_cpu(self.tmp))
+        host = gate.host_condition(root=self.tmp, samples=[])
+        self.assertEqual(host["psi_cpu_some_avg10"], "unavailable")
+        self.assertIsNone(host["_psi_raw"])
+
+    def test_psi_missing_some_line_is_none(self) -> None:
+        self._write("proc/pressure/cpu", "full avg10=9.00 avg60=9.00\n")
+        self.assertIsNone(gate.read_psi_cpu(self.tmp))
+
+    def test_psi_malformed_value_is_none(self) -> None:
+        self._write("proc/pressure/cpu", "some avg10=abc avg60=1.00\n")
+        self.assertIsNone(gate.read_psi_cpu(self.tmp))
+
+    def test_psi_present_value_formats_two_decimals(self) -> None:
+        self._write("proc/pressure/cpu",
+                    "some avg10=1.239 avg60=1.00 avg300=1.00\n")
+        self.assertEqual(gate.read_psi_cpu(self.tmp), 1.239)
+        host = gate.host_condition(root=self.tmp, samples=[0.1] * 5)
+        self.assertEqual(host["psi_cpu_some_avg10"], "1.24")
+
+    def test_missing_host_os_release_is_unavailable(self) -> None:
+        values = gate.host_os_release(self.tmp / "run/host/os-release")
+        self.assertEqual(values["host_os_id"], "unavailable")
+        self.assertEqual(values["host_os_version"], "unavailable")
+
+    def test_host_os_release_reads_host_file(self) -> None:
+        path = self._write("run/host/os-release",
+                           'ID=steamos\nVERSION_ID="3.5.0"\n')
+        values = gate.host_os_release(path)
+        self.assertEqual(values["host_os_id"], "steamos")
+        self.assertEqual(values["host_os_version"], "3.5.0")
+
+    def test_empty_power_supply_is_unknown(self) -> None:
+        (self.tmp / "sys/class/power_supply").mkdir(parents=True)
+        self.assertEqual(gate.power_source(self.tmp), "unknown")
+
+    def test_power_supply_reads_ac_and_battery(self) -> None:
+        self._write("sys/class/power_supply/AC/type", "Mains\n")
+        self._write("sys/class/power_supply/AC/online", "1\n")
+        self.assertEqual(gate.power_source(self.tmp), "ac")
+        self._write("sys/class/power_supply/AC/online", "0\n")
+        self._write("sys/class/power_supply/BAT0/type", "Battery\n")
+        self.assertEqual(gate.power_source(self.tmp), "battery")
+
+    def test_refresh_absent_is_unavailable(self) -> None:
+        self.assertEqual(gate.refresh_hz("[INFO] no monitor line"),
+                         "unavailable")
+        self.assertEqual(
+            gate.refresh_hz("[Video] Average monitor Hz: 59.94"), "59.94")
+
+    def test_empty_sample_list_records_unavailable_not_zero(self) -> None:
+        host = gate.host_condition(root=self.tmp, samples=[])
+        for key in ("load_norm_min", "load_norm_median", "load_norm_max",
+                    "load_norm_spread"):
+            self.assertEqual(host[key], "unavailable")
+        self.assertIsNone(host["_load_max_raw"])
+
+    def test_load_samples_discards_the_first(self) -> None:
+        with unittest.mock.patch.object(
+                gate.os, "getloadavg",
+                side_effect=[(1, 0, 0), (2, 0, 0), (3, 0, 0),
+                             (4, 0, 0), (5, 0, 0), (6, 0, 0)]), \
+                unittest.mock.patch.object(
+                    gate.os, "cpu_count", return_value=2), \
+                unittest.mock.patch.object(gate.time, "sleep") as sleep:
+            samples = gate.host_load_samples()
+        self.assertEqual(samples, [1.0, 1.5, 2.0, 2.5, 3.0])
+        self.assertEqual(sleep.call_count, 5)
+
+    def test_precision_compares_the_raw_sample(self) -> None:
+        self.assertEqual("%.3f" % 1.0004, "1.000")
+        self.assertEqual(gate.idle_verdict(0.0, 1.0004, 0.1),
+                         "unmeasured-host-contended")
+        self.assertEqual("%.3f" % 0.2504, "0.250")
+        self.assertEqual(gate.idle_verdict(0.0, 0.5, 0.2504),
+                         "unmeasured-host-contended")
+
+    def test_load_strings_keep_three_decimals(self) -> None:
+        host = gate.host_condition(root=self.tmp, samples=[0.1234] * 5)
+        for key in ("load_norm_min", "load_norm_median", "load_norm_max",
+                    "load_norm_spread"):
+            self.assertRegex(host[key], r"^[0-9]+\.[0-9]{3}$")
+        self.assertEqual(host["load_norm_max"], "0.123")
+
+
+NONCE = "0123456789abcdef0123456789abcdef"
+QUALIFICATION_WINDOW = {
+    "label": "measured",
+    "frames": 900,
+    "cycles": 900 * gate.FRAME_CYCLES,
+    "wall_ns": 15_000_000_000,
+    "audio_sink": "batch",
+    "audio_offered": 3000,
+    "audio_accepted": 3000,
+    "audio_shortfall": 0,
+    "audio_dropped": 0,
+}
+
+
+class SessionBindingTest(unittest.TestCase):
+    """The qualification branch refuses each observed-versus-expected mismatch."""
+
+    def _session(self, **overrides: Any) -> Dict[str, Any]:
+        session = gate.parse_telemetry_line(telemetry_line(
+            "session", frames=1200, wall_ns=20_000_000_000,
+            input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
+            qualification="canonical-v1",
+            build_id=gate.manifest_values()["build_id"],
+            rom_sha256="f" * 64, hle_mask=gate.expected_hle_mask(),
+            run_nonce=NONCE, guest_cycles=1200 * gate.FRAME_CYCLES,
+            guest_instructions=1000000, semantic_digest="d" * 64))
+        session.update(overrides)
+        return session
+
+    def _qualify(self, session: Dict[str, Any],
+                 run_nonce: Optional[str] = NONCE,
+                 core_version: Optional[str] = None) -> Dict[str, Any]:
+        if core_version is None:
+            core_version = gate.manifest_values()["build_id"]
+        return gate.session_fields(
+            session, dict(QUALIFICATION_WINDOW), "k" * 64, "c" * 64,
+            core_version, "f" * 64, "1.19.0", "Jupiter", dict(FAST_HOST), 64,
+            600, "qualification", "core", "uncapped", "pulse", run_nonce)
+
+    def _assert_refused(self, session: Dict[str, Any], code: str,
+                        run_nonce: Optional[str] = NONCE,
+                        core_version: Optional[str] = None) -> None:
+        with self.assertRaises(gate.KitError) as caught:
+            self._qualify(session, run_nonce, core_version)
+        self.assertEqual(caught.exception.code, code)
+
+    def test_binding_fields_reach_the_summary(self) -> None:
+        fields = self._qualify(self._session())
+        self.assertEqual(fields["build_id"],
+                         gate.manifest_values()["build_id"])
+        self.assertEqual(fields["rom_sha256"], "f" * 64)
+        self.assertEqual(fields["hle_mask"], gate.expected_hle_mask())
+        self.assertEqual(fields["guest_cycles"], 1200 * gate.FRAME_CYCLES)
+        self.assertEqual(fields["guest_instructions"], 1000000)
+        self.assertEqual(fields["semantic_digest"], "d" * 64)
+
+    def test_build_id_mismatch_refused(self) -> None:
+        self._assert_refused(self._session(build_id="other-build"),
+                             "build-id-mismatch")
+
+    def test_build_id_equal_to_core_version_but_not_manifest_refused(self) -> None:
+        # The module's self-reported version is not enough: the session must
+        # bind to the canonical manifest build id.
+        manifest_id = gate.manifest_values()["build_id"]
+        self.assertNotEqual("0.3.0+test", manifest_id)
+        self._assert_refused(self._session(build_id="0.3.0+test"),
+                             "build-id-mismatch", core_version="0.3.0+test")
+
+    def test_build_id_different_compiler_suffix_accepted(self) -> None:
+        # A Deck core built by the Linux lane reports the same source revision
+        # with a different compiler fingerprint suffix; it is accepted and
+        # recorded beside the source-only workload_id.
+        manifest_id = gate.manifest_values()["build_id"]
+        revision = gate.build_id_revision(manifest_id)
+        linux_style = "0.3.0+g%s.sffffffffffff" % revision
+        fields = self._qualify(self._session(build_id=linux_style),
+                               core_version=linux_style)
+        self.assertEqual(fields["build_id"], linux_style)
+        self.assertEqual(fields["workload_id"], gate.workload_identity())
+
+    def test_build_id_different_source_revision_refused(self) -> None:
+        self._assert_refused(
+            self._session(build_id="0.3.0+g000000000000.s0123456789ab"),
+            "build-id-mismatch")
+
+    def test_rom_digest_mismatch_refused(self) -> None:
+        self._assert_refused(self._session(rom_sha256="e" * 64),
+                             "rom-digest-mismatch")
+
+    def test_hle_mask_mismatch_refused(self) -> None:
+        self._assert_refused(self._session(hle_mask=0), "hle-mask-mismatch")
+
+    def test_nonce_mismatch_refused(self) -> None:
+        self._assert_refused(self._session(), "nonce-mismatch",
+                             run_nonce="f" * 32)
+
+    def test_missing_guest_cycles_refused(self) -> None:
+        self._assert_refused(self._session(guest_cycles=None),
+                             "guest-work-inconsistent")
+
+    def test_guest_cycles_out_of_range_refused(self) -> None:
+        self._assert_refused(self._session(guest_cycles=1),
+                             "guest-work-inconsistent")
+
+    def test_guest_instructions_above_cycles_refused(self) -> None:
+        self._assert_refused(
+            self._session(guest_instructions=1200 * gate.FRAME_CYCLES + 1),
+            "guest-work-inconsistent")
+
+    def test_missing_semantic_digest_refused(self) -> None:
+        self._assert_refused(self._session(semantic_digest=None),
+                             "semantic-digest-missing")
 
 
 CANONICAL_EVENTS = ("0 0", "1404480 8", "2247168 1", "2808960 16", "3360672 0")
@@ -2754,6 +3418,7 @@ def result_block(package: Path, frames: int = 1200,
                  pacing_options_sha256: Optional[str] = None,
                  **overrides: Any) -> str:
     sums = package_sums(package)
+    build_id = gate.manifest_values()["build_id"]
     if pacing_options_sha256 is None:
         pacing_options_sha256 = gate.pacing_options_digest(
             gate.performance_options(audio_driver))
@@ -2768,13 +3433,13 @@ def result_block(package: Path, frames: int = 1200,
         "result": result,
         "kit_sha256": sums["deck-qualification.py"],
         "core_sha256": sums["gamebloke_libretro.so"],
-        "core_version": "0.3.0+test",
+        "core_version": build_id,
         "fixture_id": gate.PINNED_FIXTURE_ID,
         "fixture_sha256": sums["rkanoid-fast-smoke.gba"],
         "profile": gate.EXPECTED_PROFILE,
         "hle_services": ",".join(gate.EXPECTED_HLE_SERVICES),
         "schedule": gate.EXPECTED_SCHEDULE,
-        "workload_id": gate.workload_identity(sums["rkanoid-fast-smoke.gba"]),
+        "workload_id": gate.workload_identity(),
         "frames": frames,
         "wall_ns": wall_ns,
         "fps_milli": fps_milli,
@@ -2782,9 +3447,21 @@ def result_block(package: Path, frames: int = 1200,
         "realtime_ratio": realtime_ratio,
         "input_timeline_sha256": gate.EXPECTED_INPUT_TIMELINE_SHA256,
         "qualification": "canonical-v1",
+        "build_id": build_id,
+        "rom_sha256": sums["rkanoid-fast-smoke.gba"],
+        "hle_mask": gate.expected_hle_mask(),
+        "guest_cycles": frames * gate.FRAME_CYCLES,
+        "guest_instructions": 1000000,
+        "semantic_digest": "c" * 64,
         "session_source": "core",
         "pacing": pacing,
         "audio_driver": audio_driver,
+        "audio_sink": "batch",
+        "audio_offered": 3000,
+        "audio_accepted": 3000,
+        "audio_shortfall": 0,
+        "audio_dropped": 0,
+        "audio_latency": 64,
         "measured_frames": measured_frames,
         "measured_cycles": measured_cycles,
         "measured_wall_ns": measured_wall_ns,
@@ -2796,7 +3473,20 @@ def result_block(package: Path, frames: int = 1200,
         "audio_occupancy_min": ("null" if occupancy is None else occupancy),
         "retroarch_version": "1.19.0",
         "deck_model": "Jupiter",
-        "steamos_version": "3.5.0",
+        "host_os_id": "steamos",
+        "host_os_version": "3.5.0",
+        "kernel_release": "6.11.0",
+        "psi_cpu_some_avg10": "1.00",
+        "load_norm_min": "0.100",
+        "load_norm_median": "0.200",
+        "load_norm_max": "0.300",
+        "load_norm_spread": "0.200",
+        "kit_cpu_wall": "0.050",
+        "session_mode": "desktop",
+        "power_source": "ac",
+        "refresh_hz": "60.00",
+        "flatpak_ref": "org.libretro.RetroArch/x86_64/stable",
+        "flatpak_commit": "deadbeef",
         "time_bound_s": 600,
         "run_nonce": run_nonce,
         "pacing_options_sha256": pacing_options_sha256,
@@ -2860,6 +3550,143 @@ class DeckResultTest(unittest.TestCase):
         code, out, err = self._validate(result_block(self.package))
         self.assertEqual(code, 0, err)
         self.assertIn("result: valid", out)
+
+    def test_non_loadable_core_accepted_by_manifest_binding(self) -> None:
+        # The documented workflow validates a Deck-returned block on the Mac
+        # with a package whose core is a Linux ELF the Mac cannot load. The
+        # record boundary binds the block to the manifest source revision and
+        # the packaged core bytes, never by dlopening the module.
+        foreign = self.tmp / "foreign-package"
+        shutil.copytree(self.package, foreign)
+        core = foreign / "gamebloke_libretro.so"
+        core.write_bytes(b"\x7fELF a foreign host cannot load this core")
+        names = [line.split("  ", 1)[1]
+                 for line in (foreign / "SHA256SUMS").read_text().splitlines()]
+        entries = ["%s  %s" % (sha256_file(foreign / name), name)
+                   for name in names]
+        (foreign / "SHA256SUMS").write_text("\n".join(entries) + "\n")
+        revision = gate.build_id_revision(gate.manifest_values()["build_id"])
+        linux_style = "0.3.0+g%s.sffffffffffff" % revision
+        block = replace_field(result_block(foreign), "core_version",
+                              linux_style)
+        block = replace_field(block, "build_id", linux_style)
+        path = self._write_block(block)
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, out, err = run_gate(
+                ["validate-result", "--block", str(path),
+                 "--package", str(foreign)])
+        self.assertEqual(code, 0, err)
+        self.assertIn("result: valid", out)
+
+    def test_posix_absolute_result_path_refused(self) -> None:
+        # A home-directory token and a temporary-directory token both refuse.
+        home = "/" + "Users/owner/rom.gba"
+        for token in (home, "/tmp/evidence.json"):
+            with self.subTest(token=token):
+                block = result_block(self.package, deck_model=token)
+                self._assert_refused(block, "result-path")
+
+    def test_windows_drive_result_path_refused(self) -> None:
+        token = "C:" + "\\Users\\owner\\rom.gba"
+        block = result_block(self.package, deck_model=token)
+        self._assert_refused(block, "result-path")
+
+    def test_system_prefix_result_path_passes(self) -> None:
+        block = result_block(self.package, deck_model="/proc/pressure/cpu")
+        code, out, err = self._validate(block)
+        self.assertEqual(code, 0, err)
+        self.assertIn("result: valid", out)
+
+    def test_non_pinned_rom_digest_refused(self) -> None:
+        block = result_block(self.package, rom_sha256="deadbeef" * 8)
+        self._assert_refused(block, "rom-digest-mismatch")
+
+    def test_refusal_detail_redacts_paths_and_log_tails(self) -> None:
+        home = "/" + "Users/owner/retroarch.log"
+        detail = "; log %s: [INFO] 12:34:56 loaded core" % home
+        exc = gate.KitError("retroarch-exited-early", detail)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            gate.print_refusal(exc)
+        output = err.getvalue()
+        self.assertIn("retroarch-exited-early", output)
+        self.assertNotIn(home, output)
+        self.assertNotIn("12:34:56", output)
+
+    def test_refusal_detail_redacts_assignment_path(self) -> None:
+        # A path written after ``=`` must be reduced to its basename too.
+        path = "/" + "Users/owner/retroarch.log"
+        redacted = gate.redact_refusal_detail(
+            "log_path=%s is unreadable" % path)
+        self.assertNotIn(path, redacted)
+        self.assertNotIn("Users/owner", redacted)
+        self.assertIn("retroarch.log", redacted)
+
+    def test_assignment_form_result_path_refused(self) -> None:
+        windows = "C:" + "\\Users\\owner\\rom.gba"
+        for token in ("--rom=private/owner-roms/x.gba",
+                      "log_path=" + "~" + "/x",
+                      "--core=" + windows):
+            with self.subTest(token=token):
+                block = result_block(self.package, deck_model=token)
+                self._assert_refused(block, "result-path")
+
+    def test_separator_form_result_path_refused(self) -> None:
+        # The colon, arrow, pipe, and angle forms must classify the value after
+        # the separator, not only the token start.
+        for token in ("--rom:private/owner-roms/x.gba",
+                      "note:private/x",
+                      "note:../x",
+                      "--rom=>/" + "Users/owner/x.gba",
+                      "output ->/" + "Users/owner/x.gba",
+                      "|/" + "Users/owner/x.gba|",
+                      "</" + "Users/owner/x.gba>"):
+            with self.subTest(token=token):
+                block = result_block(self.package, deck_model=token)
+                self._assert_refused(block, "result-path")
+
+    def test_url_result_path_passes(self) -> None:
+        # A URL or scp-style git reference is not a private path.
+        for token in ("https://github.com/szTheory/gamebloke/pull/123",
+                      "http://localhost:8080/",
+                      "git@github.com:szTheory/gamebloke.git"):
+            with self.subTest(token=token):
+                block = result_block(self.package, deck_model=token)
+                code, out, err = self._validate(block)
+                self.assertEqual(code, 0, err)
+                self.assertIn("result: valid", out)
+
+    def test_file_uri_result_path_refused(self) -> None:
+        # A local file URI carries a host path and still refuses.
+        block = result_block(self.package,
+                             deck_model="file:///" + "Users/owner/x.gba")
+        self._assert_refused(block, "result-path")
+
+    def test_refusal_detail_preserves_urls(self) -> None:
+        url = "https://github.com/szTheory/gamebloke/pull/123"
+        redacted = gate.redact_refusal_detail("see %s for details" % url)
+        self.assertIn(url, redacted)
+
+    def test_scheme_with_local_path_is_not_a_reference(self) -> None:
+        # Only a reference scheme with a real authority is exempt.
+        for token in ("vscode://file/" + "Users/owner/x.py",
+                      "C://" + "Users/owner/x.gba",
+                      "https:///" + "Users/owner/x.gba"):
+            with self.subTest(token=token):
+                self.assertTrue(gate._classify_result_token(token), token)
+        redacted = gate.redact_refusal_detail(
+            "see vscode://file/" + "Users/owner/x.py for details")
+        self.assertNotIn("Users/owner", redacted)
+
+    def test_refusal_detail_redacts_separator_path(self) -> None:
+        path = "/" + "Users/owner/retroarch.log"
+        for detail in ("note:private/x is unreadable",
+                       "output ->%s" % path,
+                       "|%s|" % path):
+            with self.subTest(detail=detail):
+                redacted = gate.redact_refusal_detail(detail)
+                self.assertNotIn(path, redacted)
+                self.assertNotIn("private/x", redacted)
 
     def test_missing_field_refused(self) -> None:
         block = replace_field(result_block(self.package), "guest_fps", None)
@@ -2982,6 +3809,25 @@ class DeckResultTest(unittest.TestCase):
                               "1.004")
         self._assert_refused(block, "result-rate-mismatch")
 
+    def test_guest_instructions_above_cycles_refused(self) -> None:
+        # The validator must re-apply the generator's bound: the machine cannot
+        # retire more instructions than cycles.
+        block = replace_field(result_block(self.package), "guest_instructions",
+                              "999999999999999")
+        self._assert_refused(block, "guest-work-inconsistent")
+
+    def test_guest_cycles_outside_frame_bound_refused(self) -> None:
+        # Above the frame-derived upper bound and at or above measured_cycles,
+        # so only the new bound catches it (the pre-fix validator accepts it).
+        block = replace_field(result_block(self.package), "guest_cycles",
+                              str(1200 * gate.FRAME_CYCLES + 1))
+        self._assert_refused(block, "guest-work-inconsistent")
+
+    def test_measured_cycles_outside_frame_bound_refused(self) -> None:
+        block = replace_field(result_block(self.package), "measured_cycles",
+                              "1")
+        self._assert_refused(block, "result-rate-mismatch")
+
     def test_recorded_window_verdict_disagreement_refused(self) -> None:
         block = replace_field(result_block(self.package), "window_verdict",
                               "shortfall")
@@ -2991,6 +3837,36 @@ class DeckResultTest(unittest.TestCase):
         block = replace_field(result_block(self.package), "core_version",
                               "0.2.9")
         self._assert_refused(block, "core-version-mismatch")
+
+    def test_core_version_without_source_revision_refused(self) -> None:
+        # The block's core_version and build_id agree with each other and carry
+        # the expected prefix, but neither embeds a source revision, so the
+        # block cannot be bound to the tracked manifest.
+        block = replace_field(result_block(self.package), "core_version",
+                              "0.3.0+test")
+        block = replace_field(block, "build_id", "0.3.0+test")
+        self._assert_refused(block, "build-id-mismatch")
+
+    def test_linux_style_build_id_suffix_accepted(self) -> None:
+        # A Deck core built by the Linux lane reports the same source revision
+        # with a different compiler-specific fingerprint suffix. The record
+        # boundary accepts it and records the running core's build id.
+        manifest_id = gate.manifest_values()["build_id"]
+        revision = gate.build_id_revision(manifest_id)
+        linux_style = "0.3.0+g%s.sffffffffffff" % revision
+        block = replace_field(result_block(self.package), "core_version",
+                              linux_style)
+        block = replace_field(block, "build_id", linux_style)
+        code, out, err = self._validate(block)
+        self.assertEqual(code, 0, err)
+        self.assertIn("result: valid", out)
+
+    def test_build_id_different_source_revision_refused(self) -> None:
+        block = replace_field(result_block(self.package), "core_version",
+                              "0.3.0+g000000000000.s0123456789ab")
+        block = replace_field(block, "build_id",
+                              "0.3.0+g000000000000.s0123456789ab")
+        self._assert_refused(block, "build-id-mismatch")
 
     def test_fixture_id_mismatch_refused(self) -> None:
         block = replace_field(result_block(self.package), "fixture_id",
@@ -3025,7 +3901,7 @@ class DeckResultTest(unittest.TestCase):
         # validator still sees one.
         block = replace_field(result_block(self.package), "deck_model",
                               "/home" + "/deck")
-        self._assert_refused(block, "path-escape")
+        self._assert_refused(block, "result-path")
 
     def test_private_block_path_refused(self) -> None:
         private = self.tmp / "private"
@@ -3072,12 +3948,13 @@ class DeckResultTest(unittest.TestCase):
         return record
 
     def _record_run(self, block_text: str,
-                    record: Path) -> Tuple[int, str, str]:
+                    record: Path,
+                    package: Optional[Path] = None) -> Tuple[int, str, str]:
         path = self._write_block(block_text)
         with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
             return run_gate(["record-result", "--block", str(path),
                              "--record", str(record),
-                             "--package", str(self.package)])
+                             "--package", str(package or self.package)])
 
     def _recorded_block(self, record: Path) -> str:
         lines = record.read_text().splitlines()
@@ -3114,7 +3991,7 @@ class DeckResultTest(unittest.TestCase):
         before = record.read_text()
         code, _out, err = self._record_run(block, record)
         self.assertEqual(code, 2)
-        self.assertIn("path-escape", err)
+        self.assertIn("result-path", err)
         self.assertEqual(record.read_text(), before)
 
     def test_record_result_refuses_digest_absent_from_package(self) -> None:
@@ -3125,6 +4002,24 @@ class DeckResultTest(unittest.TestCase):
         code, _out, err = self._record_run(block, record)
         self.assertEqual(code, 2)
         self.assertIn("result-digest-mismatch", err)
+        self.assertEqual(record.read_text(), before)
+
+    def test_record_result_refuses_self_asserted_build_id(self) -> None:
+        # A block from a different build, with core_sha256 corrected to a
+        # package whose core reports that build: the self-asserted build_id is
+        # still not the tracked manifest build_id, so it is refused.
+        other_tmp = self.tmp / "other-package"
+        other_tmp.mkdir()
+        other_package, _core, _fixture, _fixture_sha, _core_sha = \
+            make_package(other_tmp, core_version="0.3.0+test")
+        block = result_block(other_package, core_version="0.3.0+test",
+                             build_id="0.3.0+test")
+        record = self._record()
+        before = record.read_text()
+        code, _out, err = self._record_run(block, record,
+                                           package=other_package)
+        self.assertEqual(code, 2)
+        self.assertIn("build-id-mismatch", err)
         self.assertEqual(record.read_text(), before)
 
     def test_record_result_refuses_claim_key(self) -> None:
@@ -3201,7 +4096,8 @@ class CoreVersionTest(unittest.TestCase):
 
     def test_version_read_from_the_exact_module(self) -> None:
         core = build_stub_core(self.tmp / "gamebloke_libretro.so")
-        self.assertEqual(gate.core_library_version(core), "0.3.0+test")
+        self.assertEqual(gate.core_library_version(core),
+                         gate.manifest_values()["build_id"])
 
     def test_version_mismatch_refused(self) -> None:
         core = build_stub_core(self.tmp / "gamebloke_libretro.so", "9.9.9")
@@ -3272,9 +4168,9 @@ class CombineFixtureBindingTest(unittest.TestCase):
         paths = []
         for index in range(3):
             block = result_block(self.package, run_nonce=run_nonce(index))
+            # The workload id stays canonical; the recorded fixture digest is
+            # the foreign value the kit must refuse.
             block = replace_field(block, "fixture_sha256", foreign)
-            block = replace_field(block, "workload_id",
-                                  gate.workload_identity(foreign))
             path = self.tmp / ("run%d.txt" % index)
             path.write_text(block)
             paths.append(path)

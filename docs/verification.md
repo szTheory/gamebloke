@@ -1168,6 +1168,93 @@ evidence. DECK-03 is deferred with the load condition and the exact resume
 command in `72-HEADROOM-DEFERRED.md`; no headless receipt or record exists and
 none is claimed.
 
+### Host record and idle refusal (Phase 74, KIT-03)
+
+The kit measures the host before launch and records it in every mode. The
+record carries `psi_cpu_some_avg10`, `load_norm_min`, `load_norm_median`,
+`load_norm_max`, `load_norm_spread`, `kit_cpu_wall`, `session_mode`,
+`power_source`, `refresh_hz`, `host_os_id`, `host_os_version`,
+`kernel_release`, `flatpak_ref`, and `flatpak_commit`, plus `audio_latency`.
+
+- PSI comes from `/proc/pressure/cpu` `some avg10`, printed to two decimals. A
+  missing file, a missing `some` line, or a malformed value is recorded as
+  `unavailable`, never as zero pressure.
+- Load is five retained normalized samples (load1 divided by the CPU count) at
+  one-second intervals, after discarding a warm-up sample; min, median, max,
+  and spread are printed to three decimals.
+- `kit_cpu_wall` is the kit process's `ru_utime + ru_stime` delta over the
+  monotonic wall delta, printed to three decimals.
+- `session_mode` is `gaming`, `desktop`, or `unknown`; `power_source` is `ac`,
+  `battery`, or `unknown`; `refresh_hz` is the RetroArch monitor line or
+  `unavailable`.
+- `host_os_id` and `host_os_version` come from `/run/host/os-release`, and
+  `kernel_release` from `platform.release()`. The Flatpak runtime's
+  `/etc/os-release` is not the host OS.
+- `steamos_version` is replaced by `host_os_id`, `host_os_version`, and
+  `kernel_release`; archived Phase 72 blocks no longer validate against the new
+  field order.
+
+The pre-declared idle threshold is normalized load at most 1.0, PSI at most 5%
+or `unavailable`, and CPU/wall at most 0.25. The comparison uses the raw sample,
+not the printed string, so a value above a threshold cannot pass by rounding. A
+qualification run that fails any threshold is refused as
+`unmeasured-host-contended` with the recorded samples and no result line; a
+control run records the host block but does not gate. This phase's proof is
+hermetic; the Deck run belongs to Phase 78.
+
+### Build recipe and clean-checkout rebuild (Phase 74, KIT-04)
+
+The tracked `contracts/build-recipe.txt` is a durable claim about one build. It
+is written by `scripts/write-build-recipe.py` and verified by
+`deck-qualification.py verify-recipe`. The recipe records, in this fixed order:
+`recipe_domain=gamebloke-build-recipe-1`, `source_revision`, `source_state`,
+`dirty_diff_sha256`, `host_class`, `build_type`, `compiler_id`,
+`compiler_version`, `c_flags`, `c_flags_release`, `image_index_digest`,
+`kit_sha256`, `build_id`, and `rebuild_command`.
+
+- The writer refuses `source-state-dirty` when `git status --porcelain` is
+  non-empty, so the tracked recipe can only describe a clean tree. Because the
+  writer refuses a dirty tree, `dirty_diff_sha256` is always `null`; the key is
+  kept for schema completeness and a non-null value is unrepresentable.
+- `image_index_digest` is read from the one operational source,
+  `scripts/linux-lane.sh`, and is recorded as `sha256:<64 lowercase hex>`. The
+  recipe is not a second copy of the pinned image.
+- `kit_sha256` is the SHA-256 of `scripts/deck-qualification.py`; `verify-recipe`
+  compares it with the blob at `source_revision`, not the working tree.
+- `build_id` is the source-only build identity, `<version>+g<revision>.s<source
+  fingerprint>`. It covers only the version and the tracked source files, so a
+  Linux container build at the same revision reproduces it; the compiler, CMake
+  version, build type, and flags are deliberately excluded. The writer reads it
+  from `generated/libretro-source-build-id.txt` in the configure output and
+  refuses `recipe-build-id-stale` when the embedded 12-hex revision is not a
+  prefix of `source_revision`, so a recipe can only record a build id produced
+  by a configure at the recorded revision. The built module's
+  `library_version` is compiler-specific and is only a sanity check on the
+  native build host.
+- The manifest `build_id` is the source-only identity and is hashed into
+  `workload_id`; the running core's compiler-specific `library_version` is
+  recorded beside `workload_id` in a summary block, never inside the identity
+  hash. The kit binds a session or block to the manifest by requiring the
+  embedded source revision to match, so a different revision refuses
+  `build-id-mismatch` while a different compiler fingerprint suffix is accepted
+  and recorded.
+- `host_class` is `platform.system().lower() + "-" + platform.machine()`. It
+  lives in the recipe, never in the manifest or `workload_id`.
+
+`verify-recipe` refuses a malformed recipe, a wrong key order, a wrong domain, a
+dirty recipe, a missing or short revision, a stale image digest, a stale kit
+hash, a stale build id, a non-canonical or empty rebuild command, and a recipe
+`build_id` that differs from the manifest `build_id`.
+
+The clean-checkout proof is `tests/gates/rebuild_proof.py`. It checks out
+`source_revision` in a temporary worktree, configures and builds the module and
+runner, regenerates the 20-frame fixture from the tracked lock and patch with
+`STAGE=phase70-proof`, and compares the video and PCM hashes to the pinned
+Phase 70 values. It compares the rebuilt source-only build identity
+unconditionally, because that identity is host-independent; a missing ARM
+toolchain is a visible `toolchain-unavailable` skip, never a silent pass. No
+committed `.so` or `.gba` and no gitignored package is required.
+
 ### Claim ceiling (Phase 72)
 
 The results describe one scripted session, one fixture, one build, and one
@@ -1550,9 +1637,54 @@ unavailable callback is not a zero underrun count. Batch shortfall and
 core-side queue drops are separate counters and are never reported as
 underruns.
 
+The session line also reports the seven observed binding fields, in the fixed
+order `build_id`, `rom_sha256`, `hle_mask`, `run_nonce`, `guest_cycles`,
+`guest_instructions`, and `semantic_digest`, between `qualification` and
+`audio_sink`. `build_id` is the module's deterministic `library_version`;
+`rom_sha256` is the SHA-256 of the exact loaded cartridge bytes, computed for
+every session including `gamebloke_hle=none`; `hle_mask` is the active mask as
+a decimal integer; `run_nonce` is the 32-lowercase-hex value the kit passed in
+`GAMEBLOKE_RUN_NONCE`, or `null` when absent or malformed; `guest_cycles` and
+`guest_instructions` are cumulative since load or reset; and `semantic_digest`
+is a SHA-256 with the `gamebloke-semantic-1` domain over the pinned
+guest-visible field list. The semantic digest excludes ROM bytes and
+`video_frame` and deliberately diverges from the test-only
+`gbl_test_canonical_digest`, which has no domain and includes both. A
+three-cycle control proves the digest is identical for two runs at the same
+frame count and different for a different frame count.
+
+The kit summary block is the `schema=2` record: the core session line supplies
+the observed inputs and the kit appends the host-independent `workload_id`
+computed from the tracked manifest. The session line cannot compute
+`workload_id` because the core does not read the manifest. The kit refuses a
+session whose `build_id`, `rom_sha256`, `hle_mask`, `run_nonce`, guest-work
+counters, or semantic digest disagree with the expected value, with a named
+code and no result line.
+
 The line does not show audible output, frontend pacing, presentation, or a
 frame rate on another host. It counts guest frames and host spans at the
 Libretro callback boundary.
+
+## Audio evidence controls
+
+KIT-07 requires a non-silent control whose PCM digest varies, a positive
+control where the underrun counter fires, and a null-audio negative control.
+Audio continuity is never inferred from a silent fixture.
+
+| Control | Test | Lane | What it proves |
+|---------|------|------|----------------|
+| Non-silent PCM digest | `libretro.frontend.audio` | `local-libretro` | The captured PCM is non-silent; its 64-bit FNV-1a digest is nonzero, stable across a recomputation of the same run, and different for a different frame count; a null-audio run yields a different digest. |
+| Positive underrun | `libretro.audio-status.available` | `ci` | The session line reports `available` with `audio_underrun_likely` 1 and `audio_occupancy_min` 10 when the frontend reports a low buffer. |
+| Null-audio negative (inactive) | `libretro.audio-status.inactive` | `ci` | A registered but never-active status reports `inactive` with `null` underrun and occupancy. |
+| Null-audio negative (unavailable) | `libretro.audio-status.unavailable` | `ci` | An unoffered status reports `unavailable` with `null` underrun and occupancy. |
+
+The non-silent fixture is `libretro-audio-diagnostic`, whose manifest marks it
+`permitted_use: ["local-only"]`. It must not be registered in public CI, and
+its generated image is never committed. The PCM digest is a test-only FNV-1a
+over the captured left/right samples, distinct from the production runner's
+SHA-256 artifact digest. These controls prove callback-boundary sample identity
+and status reporting; they do not establish audible quality, presentation, or
+frontend pacing.
 
 ## Golden Sun stop attribution
 

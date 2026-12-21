@@ -249,6 +249,25 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
   set_tests_properties(gates.phase70.deferral.unit PROPERTIES TIMEOUT 60)
 endif()
 
+# hygiene-safe: the Phase 74 forward-scoped record gate scans the tracked
+# contracts/*.txt manifest and recipe in every lane, and the Phase 74 planning
+# records when the private submodule is checked out. It refuses absolute/home
+# paths, non-pinned fixture digests, and raw frontend log lines, never rewrites
+# a historical record, and needs no build tree. It shares this ci+hygiene block
+# so a .planning/-only pull request still runs it; the `records` label keeps
+# the hygiene test preset selecting it.
+if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
+  find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+  gbl_add_test(
+    NAME gates.phase74.records.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase74_records
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  # 0.03 s observed locally on 2026-12-21 (a text scan of two contracts and the
+  # Phase 74 records); 1.5x observed is 0.045 s, so 60 s bounds a hang.
+  set_tests_properties(gates.phase74.records.unit PROPERTIES TIMEOUT 60)
+endif()
+
 # hygiene-safe: the Phase 71 wording gate reads only tracked public documents
 # (README, release workflow, releasing guide, first-use guide, verification
 # record) and needs no build tree. The notes-only classifier allowlists
@@ -574,7 +593,44 @@ if(GBL_LANE STREQUAL "ci")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   # 54 s observed locally on 2026-12-19 (stub launches and bounded waits);
   # 1.5x observed is 81 s, so 120 s bounds a hang with headroom for load.
+  # Re-measured 46 s locally on 2026-12-20 after the Phase 74 additions (264
+  # tests); 1.5x observed is 69 s, so the 120 s cap still has headroom.
   set_tests_properties(gates.phase72.deck-kit.unit PROPERTIES TIMEOUT 120)
+
+  # Phase 74 build recipe: hermetic writer, parser, and refusal controls. No
+  # build tree, runner, fixture, Docker, or network.
+  gbl_add_test(
+    NAME gates.phase74.recipe.unit
+    LABELS gate unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_rebuild_proof
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  # 3.2 s observed locally on 2026-12-20; 1.5x observed is 4.8 s, so 60 s
+  # bounds a hang with headroom for load.
+  set_tests_properties(gates.phase74.recipe.unit PROPERTIES TIMEOUT 60)
+
+  # Phase 74 clean-checkout rebuild: checks out the recipe revision, rebuilds,
+  # regenerates the 20-frame fixture from the tracked lock and patch, and
+  # compares the video/PCM hashes. A missing ARM toolchain is a visible skip.
+  set(phase74_rebuild_args
+    --recipe "${CMAKE_SOURCE_DIR}/contracts/build-recipe.txt"
+    --source-root "${CMAKE_SOURCE_DIR}"
+    --allow-skip)
+  if(EXISTS "${GBL_TOOLCHAIN_ROOT_ABSOLUTE}/arm-none-eabi/${GBL_DIAGNOSTIC_HOST}-15.2.1-1.1/bin/arm-none-eabi-gcc")
+    list(APPEND phase74_rebuild_args
+      --toolchain-root "${GBL_TOOLCHAIN_ROOT_ABSOLUTE}/arm-none-eabi/${GBL_DIAGNOSTIC_HOST}-15.2.1-1.1")
+  else()
+    message(STATUS "phase74 rebuild: ARM toolchain absent; the gate prints a visible skip")
+  endif()
+  gbl_add_test(
+    NAME gates.phase74.rebuild.unit
+    LABELS gate records unit
+    SKIPPABLE
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/tests/gates/rebuild_proof.py" ${phase74_rebuild_args}
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  # 42 s observed locally on 2026-12-20 (configure, build, fixture regeneration,
+  # 20-frame run); 1.5x observed is 63 s, so 180 s bounds a hang with headroom
+  # for a cold checkout and the pinned-source import.
+  set_tests_properties(gates.phase74.rebuild.unit PROPERTIES TIMEOUT 180)
 
   # Phase 44 trace record and options unit tests: hermetic, no private evidence, no Docker, no speed check.
   # 44.2 s observed locally on 2026-12-19; the previous 45 s cap timed out under

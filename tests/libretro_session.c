@@ -732,7 +732,7 @@ static void RETRO_CALLCONV session_log(enum retro_log_level level,
 static void RETRO_CALLCONV session_log(enum retro_log_level level,
                                        const char *format, ...)
 {
-    char message[512];
+    char message[1024];
     va_list arguments;
     va_start(arguments, format);
     (void)vsnprintf(message, sizeof(message), format, arguments);

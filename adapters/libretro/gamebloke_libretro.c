@@ -25,7 +25,7 @@
 #define GBL_RETRO_PRESSED_START UINT16_C(0x0008)
 #define GBL_RETRO_MAX_BUDGET_SLACK (UINT64_C(1) << 20)
 #define GBL_RETRO_TELEMETRY_WINDOW_FRAMES 300u
-#define GBL_RETRO_TELEMETRY_LINE_BYTES 512u
+#define GBL_RETRO_TELEMETRY_LINE_BYTES 1024u
 
 #ifndef GBL_CHECKPOINT_BUILD_IDENTITY
 #error "Libretro checkpoint support requires the generated full build identity"
@@ -166,6 +166,9 @@ static bool gbl_retro_progress_stopped;
 static unsigned gbl_retro_progress_reports;
 static char gbl_retro_rom_sha256[GBL_SHA256_HEX_CAPACITY];
 static bool gbl_retro_rom_sha256_ready;
+/* The kit-owned run nonce, read once at load from GAMEBLOKE_RUN_NONCE. The
+ * empty string means absent or malformed and the session line prints null. */
+static char gbl_retro_run_nonce[33];
 /* The qualification option installs the canonical timeline once at load and
  * after reset. While it is active retro_run never replaces that timeline with
  * the sampled pad, and the session line echoes the installed digest. */
@@ -639,6 +642,109 @@ static void gbl_retro_telemetry_restart(void)
     gbl_retro_telemetry_audio_session_reset();
 }
 
+/* Read the kit-owned run nonce once at load. Exactly 32 lowercase hex
+ * characters are accepted; anything else leaves the buffer empty, so the
+ * session line reports null instead of a fabricated value. */
+static void gbl_retro_read_run_nonce(void)
+{
+    const char *value = getenv("GAMEBLOKE_RUN_NONCE");
+    size_t index;
+
+    gbl_retro_run_nonce[0] = '\0';
+    if (value == NULL || strlen(value) != 32u) return;
+    for (index = 0u; index < 32u; ++index) {
+        const char c = value[index];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return;
+    }
+    memcpy(gbl_retro_run_nonce, value, 33u);
+}
+
+static void gbl_retro_semantic_u8(gbl_sha256_ctx *ctx, uint8_t value)
+{
+    gbl_sha256_update(ctx, &value, 1u);
+}
+
+static void gbl_retro_semantic_u64(gbl_sha256_ctx *ctx, uint64_t value)
+{
+    uint8_t bytes[8];
+    unsigned int index;
+
+    for (index = 0u; index < 8u; ++index) {
+        bytes[index] = (uint8_t)(value >> (8u * index));
+    }
+    gbl_sha256_update(ctx, bytes, sizeof bytes);
+}
+
+/* The session semantic digest. It deliberately diverges from the test-only
+ * gbl_test_canonical_digest: it adds the gamebloke-semantic-1 domain and
+ * excludes ROM presence/bytes and video_frame (ROM identity is rom_sha256 and
+ * the presentation frame is the video hash). Do not "correct" it to match. */
+static bool gbl_retro_semantic_digest(const gbl_machine *machine,
+                                      char out[GBL_SHA256_HEX_CAPACITY])
+{
+    static const char domain[] = "gamebloke-semantic-1\n";
+    gbl_sha256_ctx ctx;
+    const gbl_cpu_state *cpu;
+    unsigned int index;
+
+    if (machine == NULL || out == NULL) return false;
+    gbl_sha256_init(&ctx);
+    gbl_sha256_update(&ctx, (const uint8_t *)domain, sizeof domain - 1u);
+    gbl_retro_semantic_u8(&ctx, machine->initialized ? 1u : 0u);
+    gbl_retro_semantic_u64(&ctx, machine->master_cycles);
+    gbl_retro_semantic_u64(&ctx, (uint64_t)machine->open_bus);
+    gbl_retro_semantic_u64(&ctx, (uint64_t)machine->dispcnt);
+    gbl_retro_semantic_u64(&ctx, (uint64_t)machine->interrupt_flags);
+    gbl_retro_semantic_u64(&ctx, (uint64_t)machine->interrupt_enable);
+    gbl_retro_semantic_u64(&ctx,
+                           (uint64_t)machine->interrupt_master_enable);
+    gbl_retro_semantic_u64(&ctx, (uint64_t)machine->waitcnt);
+    cpu = &machine->cpu;
+    for (index = 0u; index < 8u; ++index) {
+        gbl_retro_semantic_u64(&ctx, (uint64_t)cpu->r0_7[index]);
+    }
+    for (index = 0u; index < 7u; ++index) {
+        gbl_retro_semantic_u64(&ctx, (uint64_t)cpu->usr_r8_14[index]);
+    }
+    for (index = 0u; index < 7u; ++index) {
+        gbl_retro_semantic_u64(&ctx, (uint64_t)cpu->fiq_r8_14[index]);
+    }
+    for (index = 0u; index < 2u; ++index) {
+        gbl_retro_semantic_u64(&ctx, (uint64_t)cpu->irq_r13_14[index]);
+    }
+    for (index = 0u; index < 2u; ++index) {
+        gbl_retro_semantic_u64(&ctx, (uint64_t)cpu->svc_r13_14[index]);
+    }
+    for (index = 0u; index < 2u; ++index) {
+        gbl_retro_semantic_u64(&ctx, (uint64_t)cpu->abt_r13_14[index]);
+    }
+    for (index = 0u; index < 2u; ++index) {
+        gbl_retro_semantic_u64(&ctx, (uint64_t)cpu->und_r13_14[index]);
+    }
+    for (index = 0u; index < 5u; ++index) {
+        gbl_retro_semantic_u64(&ctx, (uint64_t)cpu->spsr[index]);
+    }
+    gbl_retro_semantic_u64(&ctx, (uint64_t)cpu->cpsr);
+    gbl_retro_semantic_u64(&ctx, (uint64_t)cpu->execution_address);
+    for (index = 0u; index < 2u; ++index) {
+        gbl_retro_semantic_u64(&ctx, (uint64_t)cpu->pipeline[index].address);
+        gbl_retro_semantic_u64(&ctx, (uint64_t)cpu->pipeline[index].opcode);
+        gbl_retro_semantic_u8(&ctx, cpu->pipeline[index].width);
+        gbl_retro_semantic_u8(&ctx, cpu->pipeline[index].valid ? 1u : 0u);
+    }
+    gbl_retro_semantic_u8(&ctx, cpu->next_fetch_sequential ? 1u : 0u);
+    gbl_retro_semantic_u8(&ctx, cpu->force_nonsequential_fetch ? 1u : 0u);
+    gbl_retro_semantic_u64(&ctx, cpu->retired_instructions);
+    gbl_retro_semantic_u8(&ctx, cpu->stopped ? 1u : 0u);
+    gbl_retro_semantic_u64(&ctx, (uint64_t)cpu->stop_reason);
+    gbl_sha256_update(&ctx, machine->ewram, GBL_EWRAM_SIZE);
+    gbl_sha256_update(&ctx, machine->iwram, GBL_IWRAM_SIZE);
+    gbl_sha256_update(&ctx, machine->pram, GBL_PRAM_SIZE);
+    gbl_sha256_update(&ctx, machine->vram, GBL_VRAM_SIZE);
+    gbl_sha256_update(&ctx, machine->oam, GBL_OAM_SIZE);
+    return gbl_sha256_final(&ctx, out);
+}
+
 static void gbl_retro_telemetry_session_line(void)
 {
     uint64_t now;
@@ -660,6 +766,16 @@ static void gbl_retro_telemetry_session_line(void)
                                        : "null";
     const char *qualification_out =
         gbl_retro_qualification_active ? "canonical-v1" : "off";
+    char semantic_text[GBL_SHA256_HEX_CAPACITY];
+    const char *semantic_out = "null";
+    const char *rom_out = gbl_retro_rom_sha256_ready ? gbl_retro_rom_sha256
+                                                     : "null";
+    const char *nonce_out = gbl_retro_run_nonce[0] != '\0'
+        ? gbl_retro_run_nonce : "null";
+    const uint64_t guest_cycles = gbl_retro_machine != NULL
+        ? gbl_retro_machine->master_cycles : 0u;
+    const uint64_t guest_instructions = gbl_retro_machine != NULL
+        ? gbl_retro_machine->cpu.retired_instructions : 0u;
 
     if (gbl_retro_log == NULL || gbl_retro_telemetry_session_reported ||
         gbl_retro_telemetry_closed) {
@@ -678,16 +794,25 @@ static void gbl_retro_telemetry_session_line(void)
         ? now - gbl_retro_telemetry_session_start_ns : 0u;
     gbl_retro_telemetry_rates(gbl_retro_telemetry_session_frames, wall,
                               &run_mean, &fps_milli);
+    if (gbl_retro_machine != NULL &&
+        gbl_retro_semantic_digest(gbl_retro_machine, semantic_text)) {
+        semantic_out = semantic_text;
+    }
     gbl_retro_telemetry_line(
         "Gamebloke telemetry schema=2 kind=session"
         " session_frames=%" PRIu64 " session_wall_ns=%" PRIu64
         " run_mean_ns=%" PRIu64 " fps_milli=%" PRIu64
         " input_timeline_sha256=%s qualification=%s"
+        " build_id=%s rom_sha256=%s hle_mask=%" PRIu32
+        " run_nonce=%s guest_cycles=%" PRIu64
+        " guest_instructions=%" PRIu64 " semantic_digest=%s"
         " audio_sink=%s audio_offered=%" PRIu64 " audio_accepted=%" PRIu64
         " audio_shortfall=%" PRIu64 " audio_dropped=%" PRIu64
         " audio_status=%s audio_underrun_likely=%s audio_occupancy_min=%s",
         gbl_retro_telemetry_session_frames, wall, run_mean, fps_milli,
         timeline_out, qualification_out,
+        GBL_LIBRETRO_BUILD_VERSION, rom_out, gbl_retro_hle_mask,
+        nonce_out, guest_cycles, guest_instructions, semantic_out,
         gbl_retro_audio_sink_name(), gbl_retro_audio_session_offered,
         gbl_retro_audio_session_accepted,
         gbl_retro_audio_session_shortfall, gbl_retro_audio_session_dropped,
@@ -1070,6 +1195,7 @@ static void gbl_retro_machine_destroy(void)
     gbl_retro_hle_mask = 0u;
     gbl_retro_rom_sha256_ready = false;
     memset(gbl_retro_rom_sha256, 0, sizeof(gbl_retro_rom_sha256));
+    gbl_retro_run_nonce[0] = '\0';
     gbl_retro_qualification_active = false;
     gbl_retro_input_timeline_ready = false;
     memset(gbl_retro_input_timeline_sha256, 0,
@@ -2295,18 +2421,21 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
             return false;
         }
         gbl_retro_hle_mask = hle_mask;
+        /* The ROM digest is computed for every loaded session, including
+         * gamebloke_hle=none (mask 0), so the session binding is complete. The
+         * checkpoint gate keeps its own agb-hle mask requirement below. */
+        if (gbl_retro_machine->rom == NULL ||
+            gbl_retro_machine->rom_length != game->size ||
+            !gbl_sha256_span(gbl_retro_machine->rom,
+                             gbl_retro_machine->rom_length,
+                             gbl_retro_rom_sha256)) {
+            gbl_retro_message(RETRO_LOG_ERROR,
+                "Gamebloke refused load: cartridge identity could not be prepared.");
+            gbl_retro_machine_destroy();
+            return false;
+        }
+        gbl_retro_rom_sha256_ready = true;
         if (hle_mask == GBL_HLE_SERVICE_MASK_ALL) {
-            if (gbl_retro_machine->rom == NULL ||
-                gbl_retro_machine->rom_length != game->size ||
-                !gbl_sha256_span(gbl_retro_machine->rom,
-                                 gbl_retro_machine->rom_length,
-                                 gbl_retro_rom_sha256)) {
-                gbl_retro_message(RETRO_LOG_ERROR,
-                    "Gamebloke refused load: cartridge identity could not be prepared.");
-                gbl_retro_machine_destroy();
-                return false;
-            }
-            gbl_retro_rom_sha256_ready = true;
             checkpoint_status =
                 "same-build agb-hle checkpoints are supported";
         }
@@ -2359,6 +2488,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     gbl_retro_presentation_ready = false;
     gbl_retro_terminal_reported = false;
     gbl_retro_audio_clear(true);
+    gbl_retro_read_run_nonce();
     gbl_retro_telemetry_restart();
     memset(gbl_retro_pixels, 0, sizeof(gbl_retro_pixels));
     gbl_retro_message(RETRO_LOG_INFO,

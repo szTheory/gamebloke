@@ -116,6 +116,10 @@ typedef struct frontend_state {
     uint64_t telemetry_window_frames;
     uint64_t telemetry_window_cycles;
     uint64_t telemetry_session_frames;
+    uint64_t telemetry_hle_mask;
+    uint64_t telemetry_guest_cycles;
+    uint64_t telemetry_guest_instructions;
+    char telemetry_semantic_digest[65];
     uint64_t telemetry_window_wall_ns;
     uint64_t telemetry_session_wall_ns;
     uint64_t telemetry_run_mean_ns;
@@ -242,6 +246,31 @@ static bool telemetry_qualification(const char *line)
     return strcmp(text, "off") == 0 || strcmp(text, "canonical-v1") == 0;
 }
 
+/* The build id is one non-empty token; the line parser splits on whitespace,
+ * so a present value cannot contain an embedded space. */
+static bool telemetry_build_id(const char *line)
+{
+    char text[96];
+
+    return telemetry_word(line, "build_id", text, sizeof(text));
+}
+
+/* The run nonce is the literal null or exactly 32 lowercase hex characters. */
+static bool telemetry_run_nonce(const char *line)
+{
+    char text[40];
+    size_t index;
+
+    if (!telemetry_word(line, "run_nonce", text, sizeof(text))) return false;
+    if (strcmp(text, "null") == 0) return true;
+    if (strlen(text) != 32u) return false;
+    for (index = 0u; index < 32u; ++index) {
+        const char c = text[index];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+}
+
 /* The line must end with the named key's value (decimal digits or the literal
  * null) before the newline, so a truncated record that lost its tail fails. */
 static bool telemetry_ends_with_value(const char *line, const char *key)
@@ -295,7 +324,7 @@ static void telemetry_parse_audio(const char *message)
 
 static void test_log(enum retro_log_level level, const char *format, ...)
 {
-    char message[512];
+    char message[1024];
     va_list arguments;
     va_start(arguments, format);
     (void)vsnprintf(message, sizeof(message), format, arguments);
@@ -303,7 +332,7 @@ static void test_log(enum retro_log_level level, const char *format, ...)
     if (strncmp(message, "Gamebloke telemetry", 19) == 0) {
         uint64_t schema = 0u;
 
-        if (strlen(message) >= 511u) frontend.telemetry_truncated = true;
+        if (strlen(message) >= 1023u) frontend.telemetry_truncated = true;
         /* schema=2 is the current contract; a schema=1 line is a failure here
          * rather than a silently accepted older shape. */
         if (!telemetry_value(message, "schema", &schema) || schema != 2u) {
@@ -327,6 +356,9 @@ static void test_log(enum retro_log_level level, const char *format, ...)
             }
         } else if (strstr(message, "kind=session") != NULL) {
             ++frontend.telemetry_session_lines;
+            (void)telemetry_word(message, "semantic_digest",
+                                 frontend.telemetry_semantic_digest,
+                                 sizeof(frontend.telemetry_semantic_digest));
             if (!telemetry_value(message, "session_frames",
                                  &frontend.telemetry_session_frames) ||
                 !telemetry_value(message, "session_wall_ns",
@@ -337,6 +369,16 @@ static void test_log(enum retro_log_level level, const char *format, ...)
                                  &frontend.telemetry_fps_milli) ||
                 !telemetry_hex64_or_null(message, "input_timeline_sha256") ||
                 !telemetry_qualification(message) ||
+                !telemetry_build_id(message) ||
+                !telemetry_hex64_or_null(message, "rom_sha256") ||
+                !telemetry_value(message, "hle_mask",
+                                 &frontend.telemetry_hle_mask) ||
+                !telemetry_run_nonce(message) ||
+                !telemetry_value(message, "guest_cycles",
+                                 &frontend.telemetry_guest_cycles) ||
+                !telemetry_value(message, "guest_instructions",
+                                 &frontend.telemetry_guest_instructions) ||
+                !telemetry_hex64_or_null(message, "semantic_digest") ||
                 !telemetry_ends_with_value(message, "audio_occupancy_min")) {
                 frontend.telemetry_truncated = true;
             }
@@ -474,6 +516,34 @@ static bool audio_stream_matches_model(const int16_t *samples, size_t frames)
         saw_negative = saw_negative || left == -INT16_C(7680);
     }
     return started && saw_positive && saw_negative;
+}
+
+/* Test-only FNV-1a digest over the captured PCM, distinct from the production
+ * runner's SHA-256. Each frame contributes its left then right sample as two
+ * little-endian bytes, in frame order. */
+static uint64_t audio_pcm_digest(const int16_t *samples, size_t frames)
+{
+    uint64_t digest = UINT64_C(14695981039346656037);
+    size_t index;
+
+    if (samples == NULL) return digest;
+    for (index = 0u; index < frames; ++index) {
+        const uint16_t left = (uint16_t)samples[index * 2u];
+        const uint16_t right = (uint16_t)samples[index * 2u + 1u];
+        const uint8_t bytes[4] = {
+            (uint8_t)(left & UINT16_C(0x00FF)),
+            (uint8_t)(left >> 8u),
+            (uint8_t)(right & UINT16_C(0x00FF)),
+            (uint8_t)(right >> 8u),
+        };
+        size_t byte;
+
+        for (byte = 0u; byte < 4u; ++byte) {
+            digest ^= (uint64_t)bytes[byte];
+            digest *= UINT64_C(1099511628211);
+        }
+    }
+    return digest;
 }
 
 static bool audio_cadence_matches(unsigned run_frames, size_t sample_frames)
@@ -1487,6 +1557,9 @@ static bool run_audio_contract(core_api *api,
     size_t baseline_sixteen_frames;
     size_t first_signal;
     uint64_t baseline_video_digest;
+    uint64_t digest_three = UINT64_C(0);
+    uint64_t digest_nine = UINT64_C(0);
+    uint64_t digest_null = UINT64_C(0);
 
     api->get_system_av_info(&av);
     if (av.geometry.base_width != 240u || av.geometry.base_height != 160u ||
@@ -1528,6 +1601,10 @@ static bool run_audio_contract(core_api *api,
     }
     memcpy(baseline_three, audio_output.samples,
            baseline_three_frames * 2u * sizeof(int16_t));
+    digest_three = audio_pcm_digest(baseline_three, baseline_three_frames);
+    if (digest_three == UINT64_C(0)) {
+        return audio_contract_failure("the non-silent PCM digest was zero");
+    }
     baseline_video_digest = frontend.frame_digest;
 
     first_signal = 0u;
@@ -1577,6 +1654,11 @@ static bool run_audio_contract(core_api *api,
         return audio_contract_failure(
             "missing callbacks changed guest output or retained samples");
     }
+    digest_null = audio_pcm_digest(audio_output.samples, audio_output.frames);
+    if (digest_null == digest_three) {
+        return audio_contract_failure(
+            "the null-audio PCM digest matched the non-silent digest");
+    }
     api->set_audio_sample_batch(test_audio_batch);
     audio_batch_mode = AUDIO_BATCH_FULL;
     audio_test_reset();
@@ -1602,6 +1684,15 @@ static bool run_audio_contract(core_api *api,
     }
     memcpy(baseline_nine, audio_output.samples,
            baseline_nine_frames * 2u * sizeof(int16_t));
+    digest_nine = audio_pcm_digest(baseline_nine, baseline_nine_frames);
+    if (digest_nine == digest_three) {
+        return audio_contract_failure(
+            "the nine-run PCM digest matched the three-run digest");
+    }
+    if (audio_pcm_digest(baseline_three, baseline_three_frames) != digest_three) {
+        return audio_contract_failure(
+            "the three-run PCM digest was not stable across recomputation");
+    }
 
     audio_batch_mode = AUDIO_BATCH_ZERO;
     audio_test_reset();
@@ -1762,6 +1853,10 @@ static bool run_audio_contract(core_api *api,
         return audio_contract_failure(
             "frontend received a duplicate-frame callback instead of a complete frame");
     }
+    printf("PASS libretro.audio.pcm_digest digest3=%016llx digest9=%016llx null=%016llx\n",
+           (unsigned long long)digest_three,
+           (unsigned long long)digest_nine,
+           (unsigned long long)digest_null);
     printf("PASS libretro.audio frames=%zu sample_rate=32768 stereo=distinct cadence=512-cycle queue_cap=8192 callbacks=batch+single\n",
            baseline_three_frames);
     return true;
@@ -2299,6 +2394,10 @@ static void telemetry_status_reset(void)
     frontend.telemetry_window_lines = 0u;
     frontend.telemetry_session_lines = 0u;
     frontend.telemetry_window_cycles = 0u;
+    frontend.telemetry_hle_mask = 0u;
+    frontend.telemetry_guest_cycles = 0u;
+    frontend.telemetry_guest_instructions = 0u;
+    frontend.telemetry_semantic_digest[0] = '\0';
     frontend.telemetry_truncated = false;
     frontend.telemetry_audio_sink[0] = '\0';
     frontend.telemetry_audio_status[0] = '\0';
@@ -2370,6 +2469,50 @@ static bool run_post_stop_telemetry(core_api *api,
     return true;
 }
 
+/* Run one fresh load/unload cycle and capture its single session line. A
+ * window line is expected only when the cycle reaches the 300-run boundary. */
+static bool run_telemetry_cycle(core_api *api,
+                                const struct retro_game_info *game,
+                                unsigned frames, bool expect_window,
+                                char digest[65], uint64_t *guest_cycles,
+                                uint64_t *guest_instructions)
+{
+    unsigned frame;
+
+    telemetry_status_reset();
+    if (!api->load_game(game)) return telemetry_fail("cycle load refused");
+    for (frame = 1u; frame <= frames; ++frame) {
+        api->run();
+        if (expect_window && frame < frames &&
+            frontend.telemetry_window_lines != 0u) {
+            api->unload_game();
+            return telemetry_fail("window line before the window boundary");
+        }
+    }
+    if (expect_window && frontend.telemetry_window_lines != 1u) {
+        api->unload_game();
+        return telemetry_fail("window line missing at the window boundary");
+    }
+    if (!expect_window && frontend.telemetry_window_lines != 0u) {
+        api->unload_game();
+        return telemetry_fail("unexpected window line in a short cycle");
+    }
+    api->unload_game();
+    if (frontend.telemetry_session_lines != 1u) {
+        return telemetry_fail("cycle session line missing or repeated");
+    }
+    if (frontend.telemetry_truncated) {
+        return telemetry_fail("telemetry line truncated");
+    }
+    if (strlen(frontend.telemetry_semantic_digest) != 64u) {
+        return telemetry_fail("cycle semantic digest is not 64 hex");
+    }
+    memcpy(digest, frontend.telemetry_semantic_digest, 65u);
+    *guest_cycles = frontend.telemetry_guest_cycles;
+    *guest_instructions = frontend.telemetry_guest_instructions;
+    return true;
+}
+
 static bool run_telemetry_mode(core_api *api,
                                const struct retro_game_info *game,
                                const char *mode)
@@ -2381,6 +2524,18 @@ static bool run_telemetry_mode(core_api *api,
     const bool registration = strcmp(mode, "audio-status-registration") == 0;
     unsigned frame;
     unsigned notices_before;
+    char digest_300_a[65];
+    char digest_150[65];
+    char digest_300_b[65];
+    uint64_t cycles_300 = 0u;
+    uint64_t cycles_150 = 0u;
+    uint64_t cycles_300_b = 0u;
+    uint64_t instructions_300 = 0u;
+    uint64_t instructions_150 = 0u;
+    uint64_t instructions_300_b = 0u;
+    uint64_t window_frames_300 = 0u;
+    uint64_t window_wall_300 = 0u;
+    uint64_t session_wall_300 = 0u;
 
     audio_test_reset();
     audio_batch_mode = AUDIO_BATCH_FULL;
@@ -2445,6 +2600,16 @@ static bool run_telemetry_mode(core_api *api,
                 frontend.telemetry_session_wall_ns / 300u) {
             return telemetry_fail("session values disagree");
         }
+        if (strlen(frontend.telemetry_semantic_digest) != 64u) {
+            return telemetry_fail("first semantic digest is not 64 hex");
+        }
+        memcpy(digest_300_a, frontend.telemetry_semantic_digest,
+               sizeof(digest_300_a));
+        cycles_300 = frontend.telemetry_guest_cycles;
+        instructions_300 = frontend.telemetry_guest_instructions;
+        window_frames_300 = frontend.telemetry_window_frames;
+        window_wall_300 = frontend.telemetry_window_wall_ns;
+        session_wall_300 = frontend.telemetry_session_wall_ns;
     } else if (available || registration) {
         if (strcmp(frontend.telemetry_audio_status, "available") != 0 ||
             frontend.telemetry_underrun_null ||
@@ -2470,11 +2635,37 @@ static bool run_telemetry_mode(core_api *api,
         return telemetry_fail("telemetry line truncated");
     }
     if (cadence) {
+        /* The semantic digest must be non-vacuous: two runs at the same frame
+         * count agree, and a 150-frame run differs from the 300-frame run. */
+        if (!run_telemetry_cycle(api, game, 150u, false, digest_150,
+                                 &cycles_150, &instructions_150)) {
+            return false;
+        }
+        if (!run_telemetry_cycle(api, game, 300u, true, digest_300_b,
+                                 &cycles_300_b, &instructions_300_b)) {
+            return false;
+        }
+        if (strcmp(digest_300_a, digest_300_b) != 0) {
+            return telemetry_fail(
+                "two 300-frame runs produced different semantic digests");
+        }
+        if (strcmp(digest_150, digest_300_a) == 0) {
+            return telemetry_fail(
+                "the 150-frame semantic digest matches the 300-frame digest");
+        }
+        if (cycles_300 <= cycles_150) {
+            return telemetry_fail(
+                "300-frame guest_cycles does not exceed the 150-frame total");
+        }
+        if (instructions_300 == 0u || instructions_150 == 0u) {
+            return telemetry_fail("guest_instructions is not positive");
+        }
+        printf("PASS libretro.telemetry.digest digest_300=%.8s "
+               "cycles_300=%" PRIu64 " cycles_150=%" PRIu64 "\n",
+               digest_300_a, cycles_300, cycles_150);
         printf("PASS libretro.telemetry.cadence window_frames=%" PRIu64
                " window_wall_ns=%" PRIu64 " session_wall_ns=%" PRIu64 "\n",
-               frontend.telemetry_window_frames,
-               frontend.telemetry_window_wall_ns,
-               frontend.telemetry_session_wall_ns);
+               window_frames_300, window_wall_300, session_wall_300);
         if (!run_post_stop_telemetry(api, game)) return false;
     } else {
         printf("PASS %s audio_status=%s underrun_likely=%s occupancy_min=%s"
@@ -2573,6 +2764,13 @@ static int run_tracer(const char *module_path, const char *content_path,
     game.path = content_path;
     game.data = content;
     game.size = content_size;
+    if (strcmp(mode, "audio") == 0) {
+        /* The audio diagnostic executes no HLE service, so run the
+         * byte-identical mask-0 path; the generic tracer's checkpoint-unsupported
+         * control assumes no checkpoint support, and the PCM digest covers the
+         * same audio path either way. */
+        stop_record_no_hle = true;
+    }
     api.init();
     if (strcmp(mode, "telemetry") == 0 ||
         strncmp(mode, "audio-status-", 13u) == 0) {
@@ -2651,6 +2849,10 @@ static int run_tracer(const char *module_path, const char *content_path,
         (void)dlclose(library);
         return duplicate_ok ? 0 : 1;
     }
+    /* A late refusal must not erase an early acceptance (the documented
+     * RetroArch re-query rule), so reset the adapter's readiness before
+     * proving that a refused XRGB8888 negotiation blocks the load. */
+    api.set_environment(NULL);
     frontend.poll_preceded_queries = true;
     frontend.allow_pixel_format = false;
     api.set_environment(test_environment);
