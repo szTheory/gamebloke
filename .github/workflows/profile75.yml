@@ -19,7 +19,11 @@ permissions:
 jobs:
   profile:
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    # Four callgrind captures (300-frame warm-up plus 1200-frame total for each
+    # of two workloads) on the native runner. Raised from the initial 60-minute
+    # placeholder before the first successful run; the observed job time and the
+    # 1.5x bound are recorded in the Phase 75 profile record.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
