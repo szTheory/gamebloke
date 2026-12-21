@@ -39,6 +39,7 @@ import math
 import os
 import platform
 import re
+import resource
 import secrets
 import shutil
 import signal
@@ -126,6 +127,28 @@ EXPECTED_VIDEO_SHA256 = (
 EXPECTED_PCM_SHA256 = (
     "9bb2b6bbcd4f1973592a2dc602fa9da25af47645f2f8370df8ed160cb3ec8852")
 
+# The measured host block, in summary order. It replaces the runtime-scoped
+# ``steamos_version`` with host-scoped fields: the host OS from
+# ``/run/host/os-release``, the kernel, the measured PSI/load/CPU-wall signals,
+# the session mode, the power source, the refresh rate, and the Flatpak identity.
+# Every mode records it, so a rehearsal or control still says what the host was.
+HOST_RECORD_FIELDS = (
+    "host_os_id",
+    "host_os_version",
+    "kernel_release",
+    "psi_cpu_some_avg10",
+    "load_norm_min",
+    "load_norm_median",
+    "load_norm_max",
+    "load_norm_spread",
+    "kit_cpu_wall",
+    "session_mode",
+    "power_source",
+    "refresh_hz",
+    "flatpak_ref",
+    "flatpak_commit",
+)
+
 # The one summary field order shared by the deck qualification path and
 # validate-result. Control and rehearsal have their own observation-only sets so
 # they can never carry a verdict.
@@ -156,6 +179,7 @@ DECK_SUMMARY_FIELDS = (
     "session_source",
     "pacing",
     "audio_driver",
+    "audio_latency",
     "measured_frames",
     "measured_cycles",
     "measured_wall_ns",
@@ -167,7 +191,7 @@ DECK_SUMMARY_FIELDS = (
     "audio_occupancy_min",
     "retroarch_version",
     "deck_model",
-    "steamos_version",
+) + HOST_RECORD_FIELDS + (
     "time_bound_s",
     "run_nonce",
     "pacing_options_sha256",
@@ -194,11 +218,12 @@ CONTROL_SUMMARY_FIELDS = (
     "audio_occupancy_min",
     "retroarch_version",
     "deck_model",
-    "steamos_version",
+) + HOST_RECORD_FIELDS + (
     "time_bound_s",
     "video_driver",
     "input_driver",
     "audio_driver",
+    "audio_latency",
     "session_source",
 )
 
@@ -221,6 +246,7 @@ REHEARSAL_SUMMARY_FIELDS = (
     "audio_status",
     "audio_underrun_likely",
     "audio_occupancy_min",
+) + HOST_RECORD_FIELDS + (
     "session_source",
 )
 
@@ -309,6 +335,7 @@ MANIFEST_LIMIT = 64 * 1024
 
 UNMEASURED_MISSING_SESSION = "unmeasured-missing-session"
 UNMEASURED_SHORT_SESSION = "unmeasured-short-session"
+UNMEASURED_HOST_CONTENDED = "unmeasured-host-contended"
 UNMEASURED_CODES = (
     "unmeasured-missing-session",
     "unmeasured-short-session",
@@ -316,6 +343,7 @@ UNMEASURED_CODES = (
     "unmeasured-option-missing",
     "unmeasured-pacing",
     "unmeasured-session-source",
+    "unmeasured-host-contended",
 )
 
 FRAME_CYCLES = 280896
@@ -434,6 +462,11 @@ SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SHA256SUMS_RE = re.compile(r"^([0-9a-f]{64})  (.+)$")
 NONCE_RE = re.compile(r"^[0-9a-f]{32}$")
 DRIVER_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+# The recorded host numbers are fixed-precision strings. The idle verdict itself
+# compares the raw sample, never these formatted strings.
+PSI_RE = re.compile(r"^[0-9]+\.[0-9]{2}$")
+THREE_DECIMAL_RE = re.compile(r"^[0-9]+\.[0-9]{3}$")
+DECIMAL_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?$")
 # RetroArch's command_get_status reply: "GET_STATUS PLAYING <system>,<base>,crc32=<hex>".
 # The frontend prints crc32 with %lx, which is not zero-padded, so accept 1..8
 # lowercase hex digits and compare the numeric value.
@@ -2666,32 +2699,260 @@ def deck_model() -> str:
     return "unknown"
 
 
-def steamos_version() -> str:
-    path = Path("/etc/os-release")
+def read_psi_cpu(root: Path = Path("/")) -> Optional[float]:
+    """The host's PSI ``cpu`` ``some avg10`` value, or ``None``.
+
+    A missing file, a missing ``some`` line, or a malformed value is ``None``,
+    never zero: an absent measurement must not read as idle pressure.
+    """
+    path = Path(root) / "proc/pressure/cpu"
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if not line.startswith("some "):
+            continue
+        for token in line.split()[1:]:
+            if token.startswith("avg10="):
+                try:
+                    return float(token.split("=", 1)[1])
+                except (TypeError, ValueError):
+                    return None
+        return None
+    return None
+
+
+def host_load_samples(retained: int = 5,
+                      interval: float = 1.0) -> List[float]:
+    """Take ``retained + 1`` normalized load samples and discard the first.
+
+    The discarded warm-up sample keeps the retained set from describing the
+    moment the kit started. Each sample is ``load1 / max(1, cpu_count)``.
+    """
+    samples: List[float] = []
+    for index in range(retained + 1):
+        if index:
+            time.sleep(interval)
+        samples.append(os.getloadavg()[0] /
+                       float(max(1, os.cpu_count() or 1)))
+    return samples[1:]
+
+
+def _host_os_release_values(path: Path) -> Dict[str, str]:
+    values: Dict[str, str] = {}
     try:
         if not path.is_file() or path.is_symlink():
-            return "unknown"
-        for line in path.read_text(encoding="utf-8",
-                                   errors="replace").splitlines():
-            if line.startswith("VERSION_ID="):
-                value = line.split("=", 1)[1].strip().strip('"').strip("'")
-                return value or "unknown"
+            return values
+        text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        pass
+        return values
+    for line in text.splitlines():
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip().strip('"').strip("'")
+    return values
+
+
+def host_os_release(path: Path = Path("/run/host/os-release")) -> Dict[str, str]:
+    """The host OS from ``/run/host/os-release``, not the Flatpak runtime.
+
+    Inside the Flatpak, ``/etc/os-release`` describes the runtime. The host's
+    identity crosses through the special ``/run/host/os-release`` mount. An
+    absent or unreadable file records ``unavailable`` for both fields.
+    """
+    values = _host_os_release_values(Path(path))
+    return {
+        "host_os_id": values.get("ID") or "unavailable",
+        "host_os_version": values.get("VERSION_ID") or "unavailable",
+    }
+
+
+def _ini_sections(text: str) -> Dict[str, Dict[str, str]]:
+    sections: Dict[str, Dict[str, str]] = {}
+    current: Optional[Dict[str, str]] = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("[") and stripped.endswith("]"):
+            current = sections.setdefault(stripped[1:-1].strip(), {})
+            continue
+        if current is None or "=" not in stripped:
+            continue
+        key, value = stripped.split("=", 1)
+        current[key.strip()] = value.strip()
+    return sections
+
+
+def flatpak_identity(path: Path = Path("/.flatpak-info")) -> Dict[str, str]:
+    """The running Flatpak app/runtime identity, or ``unavailable``.
+
+    ``flatpak_ref`` is ``name/arch/branch`` from ``[Application]`` and
+    ``[Instance]``; ``flatpak_commit`` is the app commit. This describes the
+    running app, never the host OS.
+    """
+    try:
+        if not Path(path).is_file() or Path(path).is_symlink():
+            return {"flatpak_ref": "unavailable",
+                    "flatpak_commit": "unavailable"}
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {"flatpak_ref": "unavailable",
+                "flatpak_commit": "unavailable"}
+    sections = _ini_sections(text)
+    app = sections.get("Application", {})
+    instance = sections.get("Instance", {})
+    name = app.get("name")
+    arch = instance.get("arch")
+    branch = instance.get("branch")
+    commit = instance.get("app-commit")
+    if not name or not arch or not branch:
+        ref = "unavailable"
+    else:
+        ref = "%s/%s/%s" % (name, arch, branch)
+    return {"flatpak_ref": ref,
+            "flatpak_commit": commit or "unavailable"}
+
+
+def kernel_release() -> str:
+    """The host kernel release; the sandbox shares the host kernel."""
+    return platform.release() or "unavailable"
+
+
+def power_source(root: Path = Path("/")) -> str:
+    """``ac``, ``battery``, or ``unknown`` from the host power supplies."""
+    base = Path(root) / "sys/class/power_supply"
+    try:
+        entries = sorted(base.iterdir())
+    except OSError:
+        return "unknown"
+    battery = False
+    for entry in entries:
+        try:
+            kind = (entry / "type").read_text(
+                encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        if kind == "Battery":
+            battery = True
+            continue
+        if kind in ("Mains", "USB", "USB_C"):
+            try:
+                online = (entry / "online").read_text(
+                    encoding="utf-8", errors="replace").strip()
+            except OSError:
+                continue
+            if online == "1":
+                return "ac"
+    return "battery" if battery else "unknown"
+
+
+def session_mode(env: Optional[Dict[str, str]] = None) -> str:
+    """``gaming``, ``desktop``, or ``unknown`` from the session environment."""
+    values = os.environ if env is None else env
+    desktop = (values.get("XDG_CURRENT_DESKTOP") or "") + " " + \
+        (values.get("DESKTOP_SESSION") or "")
+    if values.get("GAMESCOPE_WAYLAND_DISPLAY") or \
+            "gamescope" in desktop.lower():
+        return "gaming"
+    if (values.get("XDG_CURRENT_DESKTOP") or "").strip() or \
+            (values.get("DESKTOP_SESSION") or "").strip():
+        return "desktop"
     return "unknown"
+
+
+def refresh_hz(text: str) -> str:
+    """The measured monitor rate from the RetroArch log, or ``unavailable``."""
+    match = re.search(
+        r"\[Video\] Average monitor Hz:\s*([0-9]+(?:\.[0-9]+)?)", text)
+    if match is None:
+        return "unavailable"
+    return match.group(1)
+
+
+def host_condition(root: Path = Path("/"),
+                   samples: Optional[Sequence[float]] = None) -> Dict[str, Any]:
+    """The measured host condition block.
+
+    ``samples`` is the retained normalized-load sample set. ``None`` samples the
+    host (five retained samples at one-second intervals); an empty list records
+    ``unavailable`` rather than a fabricated zero. The raw PSI and raw load
+    maximum travel under private keys so the idle verdict can compare the raw
+    sample while the record keeps fixed-precision strings.
+    """
+    psi_raw = read_psi_cpu(root)
+    if samples is None:
+        retained = host_load_samples()
+    else:
+        retained = list(samples)
+    host: Dict[str, Any] = {
+        "psi_cpu_some_avg10": ("unavailable" if psi_raw is None
+                               else "%.2f" % psi_raw),
+        "_psi_raw": psi_raw,
+    }
+    if retained:
+        host["load_norm_min"] = "%.3f" % min(retained)
+        host["load_norm_median"] = "%.3f" % sorted(retained)[len(retained) // 2]
+        host["load_norm_max"] = "%.3f" % max(retained)
+        host["load_norm_spread"] = "%.3f" % (max(retained) - min(retained))
+        host["_load_max_raw"] = max(retained)
+    else:
+        for key in ("load_norm_min", "load_norm_median", "load_norm_max",
+                    "load_norm_spread"):
+            host[key] = "unavailable"
+        host["_load_max_raw"] = None
+    return host
+
+
+def host_record(samples: Optional[Sequence[float]] = None) -> Dict[str, Any]:
+    """The full pre-launch host block: probes, load samples, and defaults.
+
+    ``refresh_hz`` and ``kit_cpu_wall`` are filled after the run: the refresh
+    value is parsed from the log and the CPU/wall ratio spans the measured run.
+    """
+    host = host_condition(samples=samples)
+    host.update(host_os_release())
+    host.update(flatpak_identity())
+    host["kernel_release"] = kernel_release()
+    host["session_mode"] = session_mode()
+    host["power_source"] = power_source()
+    host["refresh_hz"] = "unavailable"
+    host["kit_cpu_wall"] = "unavailable"
+    return host
+
+
+def idle_verdict(psi_raw: Optional[float], load_max_raw: Optional[float],
+                 kit_cpu_wall: Optional[float]) -> str:
+    """``measured`` only when every pre-declared idle threshold holds.
+
+    PSI may be absent (``None``) and still count as measured; load and CPU/wall
+    may not. A raw value above a threshold fails even when its formatted string
+    would round down.
+    """
+    if psi_raw is not None and psi_raw > 5.0:
+        return UNMEASURED_HOST_CONTENDED
+    if load_max_raw is None or load_max_raw > 1.0:
+        return UNMEASURED_HOST_CONTENDED
+    if kit_cpu_wall is None or kit_cpu_wall > 0.25:
+        return UNMEASURED_HOST_CONTENDED
+    return "measured"
 
 
 def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
                    kit_sha: str, core_sha: str, core_version: str,
                    fixture_sha: str, retroarch: str, model: str,
-                   steamos: str, time_bound: int, mode: str,
-                   session_source: str, pacing: str, audio_driver: str,
-                   run_nonce: Optional[str],
+                   host: Dict[str, Any], audio_latency: Any, time_bound: int,
+                   mode: str, session_source: str, pacing: str,
+                   audio_driver: str, run_nonce: Optional[str],
                    result: str = "pass") -> Dict[str, Any]:
     """Build the observation fields, and the verdict fields for qualification.
 
     ``mode="qualification"`` requires a core-sourced session that echoes the
-    canonical workload; control and rehearsal observe only.
+    canonical workload; control and rehearsal observe only. Every mode carries
+    the measured host block, so a rehearsal or control still says what the host
+    was.
     """
     fps_milli, guest_fps, realtime_ratio = derive_rates(
         session["frames"], session["wall_ns"])
@@ -2722,11 +2983,13 @@ def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
             else session["audio_occupancy_min"]),
         "retroarch_version": retroarch,
         "deck_model": model,
-        "steamos_version": steamos,
+        "audio_latency": audio_latency,
         "time_bound_s": time_bound,
         "session_source": session_source,
         "audio_driver": audio_driver,
     }
+    for key in HOST_RECORD_FIELDS:
+        fields[key] = host.get(key, "unavailable")
     if mode == "control":
         # A control run observes. A synthesized session is accepted here, but
         # CONTROL_SUMMARY_FIELDS carries no verdict, pacing, measured-window or
@@ -3363,6 +3626,11 @@ def deck_command(args: argparse.Namespace) -> int:
         file_log = log_path
         state["startup_log"] = str(startup_log)
         state["retroarch_log"] = str(file_log)
+        # The host condition is sampled before launch, and the kit CPU/wall
+        # clock starts here so the ratio spans the measured run.
+        host = host_record()
+        kit_cpu_start = resource.getrusage(resource.RUSAGE_SELF)
+        kit_wall_start = time.monotonic()
         # A reused log would let a previous run's session line be read as this
         # run's result. Both streams are removed before the launch.
         for stale in (startup_log, file_log):
@@ -3475,11 +3743,28 @@ def deck_command(args: argparse.Namespace) -> int:
                    "frames is not %d or at least %d" %
                    (COMPARABILITY_FRAMES, MEASURED_MIN_FRAMES))
         retroarch_version = log_retroarch_version(text)
+        kit_cpu_end = resource.getrusage(resource.RUSAGE_SELF)
+        kit_cpu_wall = (
+            (kit_cpu_end.ru_utime + kit_cpu_end.ru_stime) -
+            (kit_cpu_start.ru_utime + kit_cpu_start.ru_stime)) / max(
+                1e-9, time.monotonic() - kit_wall_start)
+        host["kit_cpu_wall"] = "%.3f" % kit_cpu_wall
+        host["refresh_hz"] = refresh_hz(text)
+        verdict = idle_verdict(host.get("_psi_raw"), host.get("_load_max_raw"),
+                               kit_cpu_wall)
+        if not control and verdict != "measured":
+            # A contaminated host is unmeasured, never a verdict. The recorded
+            # samples travel in the refusal so the refusal is auditable.
+            refuse(UNMEASURED_HOST_CONTENDED,
+                   "host not idle: psi=%s load_max=%s cpu_wall=%s" %
+                   (host["psi_cpu_some_avg10"], host["load_norm_max"],
+                    host["kit_cpu_wall"]))
         resolved_audio_driver = audio_driver or "unknown"
         fields = session_fields(
             session, window, kit_sha256, core_sha256, core_version,
-            fixture_sha256, retroarch_version, deck_model(), steamos_version(),
-            args.time_bound, "control" if control else "qualification",
+            fixture_sha256, retroarch_version, deck_model(), host,
+            readback.get("audio_latency", "unavailable"), args.time_bound,
+            "control" if control else "qualification",
             session_source, pacing, resolved_audio_driver, run_nonce)
         fields["run_nonce"] = run_nonce
         if not control:
@@ -3565,9 +3850,13 @@ def rehearse_command(args: argparse.Namespace) -> int:
     session = single_session_line(text)
     core_version = log_core_version(text)
     retroarch_version = log_retroarch_version(text)
+    # A rehearsal does not launch, so it records the host probes without load
+    # sampling: the load fields stay ``unavailable`` rather than fabricated.
+    host = host_record(samples=[])
+    host["refresh_hz"] = refresh_hz(text)
     fields = session_fields(
         session, None, kit_sha, core_sha, core_version, fixture_sha,
-        retroarch_version, "unknown", "unknown", args.time_bound,
+        retroarch_version, "unknown", host, "unknown", args.time_bound,
         "rehearsal", "log", "unknown", "unknown", None, result="rehearsal")
     if args.block is not None:
         block_path = Path(args.block)
@@ -3812,7 +4101,33 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
     if NONCE_RE.match(fields["run_nonce"]) is None:
         refuse("result-malformed",
                "run_nonce is not 32 lowercase hex characters")
-    for key in ("retroarch_version", "deck_model", "steamos_version"):
+    audio_latency = parse_result_int(
+        fields["audio_latency"], "audio_latency", 0)
+    if audio_latency != dict(PERFORMANCE_OPTIONS)["audio_latency"]:
+        refuse("result-malformed",
+               "audio_latency is not the pinned 64")
+    if fields["psi_cpu_some_avg10"] != "unavailable" and \
+            PSI_RE.match(fields["psi_cpu_some_avg10"]) is None:
+        refuse("result-malformed",
+               "psi_cpu_some_avg10 is not unavailable or a two-decimal value")
+    if fields["refresh_hz"] != "unavailable" and \
+            DECIMAL_RE.match(fields["refresh_hz"]) is None:
+        refuse("result-malformed",
+               "refresh_hz is not unavailable or a decimal value")
+    for key in ("load_norm_min", "load_norm_median", "load_norm_max",
+                "load_norm_spread", "kit_cpu_wall"):
+        if THREE_DECIMAL_RE.match(fields[key]) is None:
+            refuse("result-malformed",
+                   "%s is not a three-decimal value" % key)
+    if fields["session_mode"] not in ("desktop", "gaming", "unknown"):
+        refuse("result-malformed",
+               "session_mode is not desktop, gaming, or unknown")
+    if fields["power_source"] not in ("ac", "battery", "unknown"):
+        refuse("result-malformed",
+               "power_source is not ac, battery, or unknown")
+    for key in ("retroarch_version", "deck_model", "host_os_id",
+                "host_os_version", "kernel_release", "flatpak_ref",
+                "flatpak_commit"):
         if not fields[key]:
             refuse("result-source-missing", "%s is empty" % key)
     return {
@@ -3842,6 +4157,7 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
         "session_source": fields["session_source"],
         "pacing": fields["pacing"],
         "audio_driver": fields["audio_driver"],
+        "audio_latency": audio_latency,
         "measured_frames": measured_frames,
         "measured_cycles": measured_cycles,
         "measured_wall_ns": measured_wall_ns,
@@ -3853,7 +4169,20 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
         "audio_occupancy_min": occupancy,
         "retroarch_version": fields["retroarch_version"],
         "deck_model": fields["deck_model"],
-        "steamos_version": fields["steamos_version"],
+        "host_os_id": fields["host_os_id"],
+        "host_os_version": fields["host_os_version"],
+        "kernel_release": fields["kernel_release"],
+        "psi_cpu_some_avg10": fields["psi_cpu_some_avg10"],
+        "load_norm_min": fields["load_norm_min"],
+        "load_norm_median": fields["load_norm_median"],
+        "load_norm_max": fields["load_norm_max"],
+        "load_norm_spread": fields["load_norm_spread"],
+        "kit_cpu_wall": fields["kit_cpu_wall"],
+        "session_mode": fields["session_mode"],
+        "power_source": fields["power_source"],
+        "refresh_hz": fields["refresh_hz"],
+        "flatpak_ref": fields["flatpak_ref"],
+        "flatpak_commit": fields["flatpak_commit"],
         "time_bound_s": time_bound,
         "run_nonce": fields["run_nonce"],
         "pacing_options_sha256": fields["pacing_options_sha256"],

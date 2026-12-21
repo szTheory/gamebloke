@@ -48,6 +48,23 @@ PINNED_FIXTURE = (
 EXPECTED_WORKLOAD_ID = (
     "683951ad3a7ff4b25d4e4d46daae02c4c4e12a15c9a09b63652c65f6cf5b6d6f")
 
+# A measured, idle host block for the stub deck runs. The public keys match the
+# kit's HOST_RECORD_FIELDS; the private raw keys feed idle_verdict.
+FAST_HOST: Dict[str, Any] = {
+    "psi_cpu_some_avg10": "1.00",
+    "load_norm_min": "0.100",
+    "load_norm_median": "0.200",
+    "load_norm_max": "0.300",
+    "load_norm_spread": "0.200",
+    "_psi_raw": 1.0,
+    "_load_max_raw": 0.300,
+}
+
+
+def fast_host_condition(*_args: Any, **_kwargs: Any) -> Dict[str, Any]:
+    """A deterministic measured host block so stub launches do not sleep."""
+    return dict(FAST_HOST)
+
 
 def load_gate():
     spec = importlib.util.spec_from_file_location("deck_qualification", SCRIPT)
@@ -990,6 +1007,11 @@ class StubLaunchTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="deck-stub-"))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        # A stub launch must not spend five seconds sampling the real host.
+        # Individual tests override this with a busy host block.
+        old_host_condition = gate.host_condition
+        gate.host_condition = fast_host_condition
+        self.addCleanup(setattr, gate, "host_condition", old_host_condition)
 
     def _stub_retroarch(self, listen: bool, *,
                         fixture: Optional[Path] = None,
@@ -1184,6 +1206,36 @@ class StubLaunchTest(unittest.TestCase):
             (0, 1, 0, 8, 1), (0, 1, 0, 8, 0),
             (0, 1, 0, 7, 1), (0, 1, 0, 7, 0),
         ])
+
+    def test_stub_launch_records_the_host_block(self) -> None:
+        code, out, err, _packets = self._run_deck(True, work_name="work-host")
+        self.assertEqual(code, 0, err)
+        values = summary_values(out)
+        for key in gate.HOST_RECORD_FIELDS:
+            self.assertIn(key, values)
+        self.assertEqual(values["psi_cpu_some_avg10"], "1.00")
+        self.assertEqual(values["load_norm_max"], "0.300")
+        self.assertRegex(values["kit_cpu_wall"], r"^[0-9]+\.[0-9]{3}$")
+        self.assertEqual(values["audio_latency"], "64")
+        self.assertIn(values["session_mode"], ("desktop", "gaming", "unknown"))
+        self.assertIn(values["power_source"], ("ac", "battery", "unknown"))
+        self.assertTrue(values["host_os_id"])
+        self.assertTrue(values["kernel_release"])
+
+    def test_busy_host_refuses_unmeasured_host_contended(self) -> None:
+        def busy_host(*_args: Any, **_kwargs: Any) -> Dict[str, Any]:
+            host = dict(FAST_HOST)
+            host["load_norm_max"] = "2.000"
+            host["_load_max_raw"] = 2.0
+            return host
+
+        code, out, err, _packets = self._run_deck(
+            True, work_name="work-busy",
+            patched={"host_condition": busy_host})
+        self.assertEqual(code, 2, err)
+        self.assertIn("unmeasured-host-contended", err)
+        self.assertIn("result: REFUSED", out)
+        self.assertNotIn("result: PASS", out)
 
     def test_run_nonce_reaches_the_child_environment(self) -> None:
         capture = self.tmp / "child-nonce.txt"
@@ -2448,8 +2500,8 @@ class RehearseTest(unittest.TestCase):
         session = gate.parse_telemetry_line(telemetry_line("session"))
         control = gate.session_fields(
             session, None, "k" * 64, "c" * 64, "0.3.0+test", "f" * 64,
-            "1.19.0", "Jupiter", "3.5.0", 600, "control", "windows",
-            "uncapped", "null", None)
+            "1.19.0", "Jupiter", dict(FAST_HOST), 64, 600, "control",
+            "windows", "uncapped", "null", None)
         self.assertEqual(control["session_source"], "windows")
         for key in ("window_verdict", "pacing", "measured_frames",
                     "measured_cycles", "measured_wall_ns", "window_ratio",
@@ -2459,8 +2511,8 @@ class RehearseTest(unittest.TestCase):
         with self.assertRaises(gate.KitError) as caught:
             gate.session_fields(
                 session, None, "k" * 64, "c" * 64, "0.3.0+test", "f" * 64,
-                "1.19.0", "Jupiter", "3.5.0", 600, "qualification",
-                "windows", "uncapped", "pulse", None)
+                "1.19.0", "Jupiter", dict(FAST_HOST), 64, 600,
+                "qualification", "windows", "uncapped", "pulse", None)
         self.assertEqual(caught.exception.code, "unmeasured-session-source")
 
 
@@ -2495,8 +2547,8 @@ class SessionBindingTest(unittest.TestCase):
             core_version = gate.manifest_values()["build_id"]
         return gate.session_fields(
             session, dict(QUALIFICATION_WINDOW), "k" * 64, "c" * 64,
-            core_version, "f" * 64, "1.19.0", "Jupiter", "3.5.0", 600,
-            "qualification", "core", "uncapped", "pulse", run_nonce)
+            core_version, "f" * 64, "1.19.0", "Jupiter", dict(FAST_HOST), 64,
+            600, "qualification", "core", "uncapped", "pulse", run_nonce)
 
     def _assert_refused(self, session: Dict[str, Any], code: str,
                         run_nonce: Optional[str] = NONCE,
@@ -3139,6 +3191,7 @@ def result_block(package: Path, frames: int = 1200,
         "session_source": "core",
         "pacing": pacing,
         "audio_driver": audio_driver,
+        "audio_latency": 64,
         "measured_frames": measured_frames,
         "measured_cycles": measured_cycles,
         "measured_wall_ns": measured_wall_ns,
@@ -3150,7 +3203,20 @@ def result_block(package: Path, frames: int = 1200,
         "audio_occupancy_min": ("null" if occupancy is None else occupancy),
         "retroarch_version": "1.19.0",
         "deck_model": "Jupiter",
-        "steamos_version": "3.5.0",
+        "host_os_id": "steamos",
+        "host_os_version": "3.5.0",
+        "kernel_release": "6.11.0",
+        "psi_cpu_some_avg10": "1.00",
+        "load_norm_min": "0.100",
+        "load_norm_median": "0.200",
+        "load_norm_max": "0.300",
+        "load_norm_spread": "0.200",
+        "kit_cpu_wall": "0.050",
+        "session_mode": "desktop",
+        "power_source": "ac",
+        "refresh_hz": "60.00",
+        "flatpak_ref": "org.libretro.RetroArch/x86_64/stable",
+        "flatpak_commit": "deadbeef",
         "time_bound_s": 600,
         "run_nonce": run_nonce,
         "pacing_options_sha256": pacing_options_sha256,
