@@ -2377,6 +2377,8 @@ class CombineCommandTest(unittest.TestCase):
     def test_comparability_runs_refused(self) -> None:
         paths = [self._write("run%d.txt" % index, run_nonce=run_nonce(index),
                              measured_frames=gate.COMPARABILITY_FRAMES,
+                             measured_cycles=(gate.COMPARABILITY_FRAMES *
+                                              gate.FRAME_CYCLES),
                              window_verdict="comparability")
                  for index in range(3)]
         with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
@@ -3702,6 +3704,22 @@ class DeckResultTest(unittest.TestCase):
     def test_realtime_ratio_mismatch_refused(self) -> None:
         block = replace_field(result_block(self.package), "realtime_ratio",
                               "1.004")
+        self._assert_refused(block, "result-rate-mismatch")
+
+    def test_guest_instructions_above_cycles_refused(self) -> None:
+        # The validator must re-apply the generator's bound: the machine cannot
+        # retire more instructions than cycles.
+        block = replace_field(result_block(self.package), "guest_instructions",
+                              "999999999999999")
+        self._assert_refused(block, "guest-work-inconsistent")
+
+    def test_guest_cycles_outside_frame_bound_refused(self) -> None:
+        block = replace_field(result_block(self.package), "guest_cycles", "1")
+        self._assert_refused(block, "guest-work-inconsistent")
+
+    def test_measured_cycles_outside_frame_bound_refused(self) -> None:
+        block = replace_field(result_block(self.package), "measured_cycles",
+                              "1")
         self._assert_refused(block, "result-rate-mismatch")
 
     def test_recorded_window_verdict_disagreement_refused(self) -> None:

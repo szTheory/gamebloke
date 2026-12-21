@@ -4409,6 +4409,19 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
     if guest_cycles < measured_cycles:
         refuse("guest-work-inconsistent",
                "guest_cycles is below the measured cycle total")
+    # Re-apply the generator's guest-work bounds: the counters are self-asserted
+    # by the block, and the machine cannot retire more instructions than cycles
+    # or execute outside the frame-derived cycle range.
+    if not (frames - 1) * FRAME_CYCLES <= guest_cycles <= frames * FRAME_CYCLES:
+        refuse("guest-work-inconsistent",
+               "guest_cycles is outside the frame bound")
+    if not 1 <= guest_instructions <= guest_cycles:
+        refuse("guest-work-inconsistent",
+               "guest_instructions is outside 1..guest_cycles")
+    if not (measured_frames - 1) * FRAME_CYCLES <= measured_cycles \
+            <= measured_frames * FRAME_CYCLES:
+        refuse("result-rate-mismatch",
+               "measured_cycles is outside the frame bound")
     recorded_verdict = fields["window_verdict"]
     ratio_text = "%.6f" % float(window_ratio(measured_cycles,
                                              measured_wall_ns))
