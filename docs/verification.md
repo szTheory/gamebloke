@@ -1550,6 +1550,30 @@ unavailable callback is not a zero underrun count. Batch shortfall and
 core-side queue drops are separate counters and are never reported as
 underruns.
 
+The session line also reports the seven observed binding fields, in the fixed
+order `build_id`, `rom_sha256`, `hle_mask`, `run_nonce`, `guest_cycles`,
+`guest_instructions`, and `semantic_digest`, between `qualification` and
+`audio_sink`. `build_id` is the module's deterministic `library_version`;
+`rom_sha256` is the SHA-256 of the exact loaded cartridge bytes, computed for
+every session including `gamebloke_hle=none`; `hle_mask` is the active mask as
+a decimal integer; `run_nonce` is the 32-lowercase-hex value the kit passed in
+`GAMEBLOKE_RUN_NONCE`, or `null` when absent or malformed; `guest_cycles` and
+`guest_instructions` are cumulative since load or reset; and `semantic_digest`
+is a SHA-256 with the `gamebloke-semantic-1` domain over the pinned
+guest-visible field list. The semantic digest excludes ROM bytes and
+`video_frame` and deliberately diverges from the test-only
+`gbl_test_canonical_digest`, which has no domain and includes both. A
+three-cycle control proves the digest is identical for two runs at the same
+frame count and different for a different frame count.
+
+The kit summary block is the `schema=2` record: the core session line supplies
+the observed inputs and the kit appends the host-independent `workload_id`
+computed from the tracked manifest. The session line cannot compute
+`workload_id` because the core does not read the manifest. The kit refuses a
+session whose `build_id`, `rom_sha256`, `hle_mask`, `run_nonce`, guest-work
+counters, or semantic digest disagree with the expected value, with a named
+code and no result line.
+
 The line does not show audible output, frontend pacing, presentation, or a
 frame rate on another host. It counts guest frames and host spans at the
 Libretro callback boundary.

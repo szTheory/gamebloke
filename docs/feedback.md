@@ -151,9 +151,12 @@ Each record is one line that starts with `Gamebloke telemetry` and carries
 `key=value` fields in this fixed order: `schema`, `kind`, `window_frames` or
 `session_frames`, `window_cycles` (window only), `window_wall_ns` or
 `session_wall_ns`, `run_mean_ns`, `fps_milli`, `input_timeline_sha256` and
-`qualification` (session only), `audio_sink`, `audio_offered`, `audio_accepted`,
-`audio_shortfall`, `audio_dropped`, `audio_status`, `audio_underrun_likely`,
-`audio_occupancy_min`.
+`qualification` (session only), then the seven session binding fields
+`build_id`, `rom_sha256`, `hle_mask`, `run_nonce`, `guest_cycles`,
+`guest_instructions`, and `semantic_digest` (session only), then `audio_sink`,
+`audio_offered`, `audio_accepted`, `audio_shortfall`, `audio_dropped`,
+`audio_status`, `audio_underrun_likely`, `audio_occupancy_min`. The last field
+is always `audio_occupancy_min`.
 
 | field | meaning |
 |-------|---------|
@@ -166,6 +169,13 @@ Each record is one line that starts with `Gamebloke telemetry` and carries
 | `fps_milli` | guest frames per second in thousandths: `frames * 1000000 / max(1, wall_ns / 1000000)` |
 | `input_timeline_sha256` | the installed `gamebloke-input-timeline-1` digest, or `null` when `gamebloke_qualification` is `off` |
 | `qualification` | the effective `gamebloke_qualification` value: `off` or `canonical-v1` |
+| `build_id` | the module's deterministic build identity (`library_version`), the same value the kit reads from the module bytes; never `null` on a loaded session |
+| `rom_sha256` | the SHA-256 of the exact loaded cartridge bytes, computed for every session including `gamebloke_hle=none`; `null` only when the digest could not be prepared |
+| `hle_mask` | the active HLE service mask as a decimal integer: `0` for `none`, `32767` for all fifteen services; `null` when not observed |
+| `run_nonce` | the `GAMEBLOKE_RUN_NONCE` value the kit passed to the child environment: exactly 32 lowercase hex characters, or `null` when absent or malformed |
+| `guest_cycles` | accumulated `master_cycles` since load or reset; the measured window is a subset |
+| `guest_instructions` | accumulated retired guest instructions since load or reset |
+| `semantic_digest` | SHA-256 over the pinned guest-visible field list with the `gamebloke-semantic-1` domain; see below |
 | `audio_sink` | `batch`, `single` or `none`: the frontend callback the core offered audio to |
 | `audio_offered`, `audio_accepted` | audio frames offered to the frontend and frames it consumed |
 | `audio_shortfall` | `audio_offered - audio_accepted`; cumulative frames offered but not consumed, not the current queue backlog, and never an underrun |
@@ -181,6 +191,29 @@ active buffer, so the two audio status values are measurements.
 never active, and `audio_status=unavailable` means the frontend never offered
 it. Both of those print `null` for the underrun and occupancy values: an
 unavailable callback is not a zero underrun count.
+
+The semantic digest is a SHA-256 over the ASCII domain `gamebloke-semantic-1\n`
+followed, in this exact order, by the machine's `initialized` flag,
+`master_cycles`, the interrupt and display registers, the CPU register file and
+pipeline, `retired_instructions`, `stopped`, `stop_reason`, and the EWRAM,
+IWRAM, PRAM, VRAM, and OAM byte spans. It excludes ROM bytes (already
+`rom_sha256`) and the presentation `video_frame`. It deliberately diverges from
+the test-only `gbl_test_canonical_digest`: that digest has no domain and
+includes ROM presence/bytes and `video_frame`. The session digest adds the
+domain and excludes both, so a test must not "correct" it to match.
+
+The run nonce is transported by the environment, not a core option: a core
+option is an enumerated value list and cannot carry a free-form 32-hex string.
+The kit generates the nonce, passes it in the child environment as
+`GAMEBLOKE_RUN_NONCE`, and the core reads it once at load. An absent or
+malformed value is echoed as `null`, never fabricated.
+
+The kit summary block is the `schema=2` record. The core session line supplies
+the observed inputs (`build_id`, `rom_sha256`, `hle_mask`, `run_nonce`,
+`guest_cycles`, `guest_instructions`, `semantic_digest`, and
+`input_timeline_sha256`); the kit appends the host-independent `workload_id`
+computed from the tracked manifest. The session line itself cannot compute
+`workload_id` because the core does not read the manifest.
 
 The wall span is measured once per window boundary, not per frame, and includes
 any time the frontend spent between calls. The lines are log-only: the core

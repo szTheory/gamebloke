@@ -214,6 +214,13 @@ typedef struct hle_state {
     bool session_line_seen;
     char session_qualification[16];
     char session_timeline_sha256[GBL_SHA256_HEX_CAPACITY];
+    char session_build_id[96];
+    char session_rom_sha256[GBL_SHA256_HEX_CAPACITY];
+    char session_hle_mask[16];
+    char session_run_nonce[40];
+    char session_guest_cycles[24];
+    char session_guest_instructions[24];
+    char session_semantic_digest[GBL_SHA256_HEX_CAPACITY];
     bool hle_option_seen;
     unsigned hle_option_mask;
     char hle_option_boot[16];
@@ -643,6 +650,25 @@ static void RETRO_CALLCONV hle_log(enum retro_log_level level,
         (void)hle_line_field(message, "qualification",
                              g_state.session_qualification,
                              sizeof(g_state.session_qualification));
+        (void)hle_line_field(message, "build_id", g_state.session_build_id,
+                             sizeof(g_state.session_build_id));
+        (void)hle_line_field(message, "rom_sha256",
+                             g_state.session_rom_sha256,
+                             sizeof(g_state.session_rom_sha256));
+        (void)hle_line_field(message, "hle_mask", g_state.session_hle_mask,
+                             sizeof(g_state.session_hle_mask));
+        (void)hle_line_field(message, "run_nonce",
+                             g_state.session_run_nonce,
+                             sizeof(g_state.session_run_nonce));
+        (void)hle_line_field(message, "guest_cycles",
+                             g_state.session_guest_cycles,
+                             sizeof(g_state.session_guest_cycles));
+        (void)hle_line_field(message, "guest_instructions",
+                             g_state.session_guest_instructions,
+                             sizeof(g_state.session_guest_instructions));
+        (void)hle_line_field(message, "semantic_digest",
+                             g_state.session_semantic_digest,
+                             sizeof(g_state.session_semantic_digest));
     }
     hle_parse_marker(message);
 }
@@ -1304,6 +1330,20 @@ static void hle_print_report(const hle_args *args, const hle_report *report,
     hle_json_string(g_state.session_qualification);
     printf(",\"input_timeline_sha256\":");
     hle_json_string(g_state.session_timeline_sha256);
+    printf(",\"build_id\":");
+    hle_json_string(g_state.session_build_id);
+    printf(",\"rom_sha256\":");
+    hle_json_string(g_state.session_rom_sha256);
+    printf(",\"hle_mask\":");
+    hle_json_string(g_state.session_hle_mask);
+    printf(",\"run_nonce\":");
+    hle_json_string(g_state.session_run_nonce);
+    printf(",\"guest_cycles\":");
+    hle_json_string(g_state.session_guest_cycles);
+    printf(",\"guest_instructions\":");
+    hle_json_string(g_state.session_guest_instructions);
+    printf(",\"semantic_digest\":");
+    hle_json_string(g_state.session_semantic_digest);
     printf("},\"run_keyinput\":[");
     for (index = 0u; index < report->runs_count; ++index) {
         if (index != 0u) putchar(',');

@@ -2416,6 +2416,50 @@ static bool run_post_stop_telemetry(core_api *api,
     return true;
 }
 
+/* Run one fresh load/unload cycle and capture its single session line. A
+ * window line is expected only when the cycle reaches the 300-run boundary. */
+static bool run_telemetry_cycle(core_api *api,
+                                const struct retro_game_info *game,
+                                unsigned frames, bool expect_window,
+                                char digest[65], uint64_t *guest_cycles,
+                                uint64_t *guest_instructions)
+{
+    unsigned frame;
+
+    telemetry_status_reset();
+    if (!api->load_game(game)) return telemetry_fail("cycle load refused");
+    for (frame = 1u; frame <= frames; ++frame) {
+        api->run();
+        if (expect_window && frame < frames &&
+            frontend.telemetry_window_lines != 0u) {
+            api->unload_game();
+            return telemetry_fail("window line before the window boundary");
+        }
+    }
+    if (expect_window && frontend.telemetry_window_lines != 1u) {
+        api->unload_game();
+        return telemetry_fail("window line missing at the window boundary");
+    }
+    if (!expect_window && frontend.telemetry_window_lines != 0u) {
+        api->unload_game();
+        return telemetry_fail("unexpected window line in a short cycle");
+    }
+    api->unload_game();
+    if (frontend.telemetry_session_lines != 1u) {
+        return telemetry_fail("cycle session line missing or repeated");
+    }
+    if (frontend.telemetry_truncated) {
+        return telemetry_fail("telemetry line truncated");
+    }
+    if (strlen(frontend.telemetry_semantic_digest) != 64u) {
+        return telemetry_fail("cycle semantic digest is not 64 hex");
+    }
+    memcpy(digest, frontend.telemetry_semantic_digest, 65u);
+    *guest_cycles = frontend.telemetry_guest_cycles;
+    *guest_instructions = frontend.telemetry_guest_instructions;
+    return true;
+}
+
 static bool run_telemetry_mode(core_api *api,
                                const struct retro_game_info *game,
                                const char *mode)
@@ -2427,6 +2471,18 @@ static bool run_telemetry_mode(core_api *api,
     const bool registration = strcmp(mode, "audio-status-registration") == 0;
     unsigned frame;
     unsigned notices_before;
+    char digest_300_a[65];
+    char digest_150[65];
+    char digest_300_b[65];
+    uint64_t cycles_300 = 0u;
+    uint64_t cycles_150 = 0u;
+    uint64_t cycles_300_b = 0u;
+    uint64_t instructions_300 = 0u;
+    uint64_t instructions_150 = 0u;
+    uint64_t instructions_300_b = 0u;
+    uint64_t window_frames_300 = 0u;
+    uint64_t window_wall_300 = 0u;
+    uint64_t session_wall_300 = 0u;
 
     audio_test_reset();
     audio_batch_mode = AUDIO_BATCH_FULL;
@@ -2491,6 +2547,16 @@ static bool run_telemetry_mode(core_api *api,
                 frontend.telemetry_session_wall_ns / 300u) {
             return telemetry_fail("session values disagree");
         }
+        if (strlen(frontend.telemetry_semantic_digest) != 64u) {
+            return telemetry_fail("first semantic digest is not 64 hex");
+        }
+        memcpy(digest_300_a, frontend.telemetry_semantic_digest,
+               sizeof(digest_300_a));
+        cycles_300 = frontend.telemetry_guest_cycles;
+        instructions_300 = frontend.telemetry_guest_instructions;
+        window_frames_300 = frontend.telemetry_window_frames;
+        window_wall_300 = frontend.telemetry_window_wall_ns;
+        session_wall_300 = frontend.telemetry_session_wall_ns;
     } else if (available || registration) {
         if (strcmp(frontend.telemetry_audio_status, "available") != 0 ||
             frontend.telemetry_underrun_null ||
@@ -2516,11 +2582,37 @@ static bool run_telemetry_mode(core_api *api,
         return telemetry_fail("telemetry line truncated");
     }
     if (cadence) {
+        /* The semantic digest must be non-vacuous: two runs at the same frame
+         * count agree, and a 150-frame run differs from the 300-frame run. */
+        if (!run_telemetry_cycle(api, game, 150u, false, digest_150,
+                                 &cycles_150, &instructions_150)) {
+            return false;
+        }
+        if (!run_telemetry_cycle(api, game, 300u, true, digest_300_b,
+                                 &cycles_300_b, &instructions_300_b)) {
+            return false;
+        }
+        if (strcmp(digest_300_a, digest_300_b) != 0) {
+            return telemetry_fail(
+                "two 300-frame runs produced different semantic digests");
+        }
+        if (strcmp(digest_150, digest_300_a) == 0) {
+            return telemetry_fail(
+                "the 150-frame semantic digest matches the 300-frame digest");
+        }
+        if (cycles_300 <= cycles_150) {
+            return telemetry_fail(
+                "300-frame guest_cycles does not exceed the 150-frame total");
+        }
+        if (instructions_300 == 0u || instructions_150 == 0u) {
+            return telemetry_fail("guest_instructions is not positive");
+        }
+        printf("PASS libretro.telemetry.digest digest_300=%.8s "
+               "cycles_300=%" PRIu64 " cycles_150=%" PRIu64 "\n",
+               digest_300_a, cycles_300, cycles_150);
         printf("PASS libretro.telemetry.cadence window_frames=%" PRIu64
                " window_wall_ns=%" PRIu64 " session_wall_ns=%" PRIu64 "\n",
-               frontend.telemetry_window_frames,
-               frontend.telemetry_window_wall_ns,
-               frontend.telemetry_session_wall_ns);
+               window_frames_300, window_wall_300, session_wall_300);
         if (!run_post_stop_telemetry(api, game)) return false;
     } else {
         printf("PASS %s audio_status=%s underrun_likely=%s occupancy_min=%s"
