@@ -3667,6 +3667,17 @@ class DeckResultTest(unittest.TestCase):
         redacted = gate.redact_refusal_detail("see %s for details" % url)
         self.assertIn(url, redacted)
 
+    def test_scheme_with_local_path_is_not_a_reference(self) -> None:
+        # Only a reference scheme with a real authority is exempt.
+        for token in ("vscode://file/" + "Users/owner/x.py",
+                      "C://" + "Users/owner/x.gba",
+                      "https:///" + "Users/owner/x.gba"):
+            with self.subTest(token=token):
+                self.assertTrue(gate._classify_result_token(token), token)
+        redacted = gate.redact_refusal_detail(
+            "see vscode://file/" + "Users/owner/x.py for details")
+        self.assertNotIn("Users/owner", redacted)
+
     def test_refusal_detail_redacts_separator_path(self) -> None:
         path = "/" + "Users/owner/retroarch.log"
         for detail in ("note:private/x is unreadable",

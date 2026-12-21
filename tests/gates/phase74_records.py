@@ -117,6 +117,12 @@ PATH_ABS = re.compile(
 # A recognized URI scheme. ``file://`` is not exempt (a local file URI carries
 # a host path), but every other scheme is a reference, not a private path.
 URI_SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://")
+# Reference schemes that cite something external. Anything else (``file``,
+# ``vscode``, ``cursor``, a bare drive letter) may carry a local path.
+REFERENCE_SCHEMES = frozenset((
+    "http", "https", "git", "ssh", "sftp", "ftp", "ftps", "irc", "ircs",
+    "news", "nntp", "svn", "hg", "bzr", "gemini", "gopher", "telnet",
+))
 DIGEST_KEY = re.compile(
     r"\b(fixture_sha256|rom_sha256|bios_sha256|bios_digest)\b"
     r"[`'\"\s]*[=:][`'\"\s]*([0-9a-f]{64})\b")
@@ -200,14 +206,19 @@ def classify_token(token: str) -> Optional[str]:
 
 
 def _is_reference_uri(token: str) -> bool:
-    """True for a non-file URI such as ``https://`` or ``git://``.
+    """True for a reference URL, never for a local path in disguise.
 
-    A URL is a reference, not a private path, so the record gate must not
-    refuse it. ``file://`` is deliberately not exempt: it carries a local host
-    path.
+    Only a known reference scheme with a non-empty authority is exempt:
+    ``https://host/...`` is a citation, while ``file://``, ``vscode://file/...``,
+    a bare drive form, and an empty-authority ``https:///abs`` all carry a
+    local path and must stay classifiable.
     """
     match = URI_SCHEME.match(token)
-    return match is not None and match.group(1).lower() != "file"
+    if match is None:
+        return False
+    if match.group(1).lower() not in REFERENCE_SCHEMES:
+        return False
+    return not token[match.end():].startswith("/")
 
 
 def _classify_token_part(token: str) -> Optional[str]:
@@ -215,10 +226,10 @@ def _classify_token_part(token: str) -> Optional[str]:
         # A shell expansion is a dynamic path, not a literal one; the plan-time
         # path probe reports those separately.
         return None
-    if _is_reference_uri(token):
-        return None
     if WINDOWS_DRIVE.match(token) or UNC_SHARE.match(token):
         return "record-path"
+    if _is_reference_uri(token):
+        return None
     # A colon-separated value (``note:private/x``) must be classified after the
     # colon too. The drive check above ran on the unsplit token, so ``C:\...``
     # is still caught before this split. Splitting at the first colon keeps a

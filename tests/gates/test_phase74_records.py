@@ -122,6 +122,18 @@ class ScanTest(unittest.TestCase):
         self.assertTrue(any("record-path" in item for item in findings),
                         findings)
 
+    def test_scheme_with_local_path_refused(self) -> None:
+        # A non-reference scheme, a bare drive letter, or an empty authority
+        # is a local path wearing a URI, not a citation.
+        for token in ("vscode://file/" + "Users/owner/x.py",
+                      "C://" + "Users/owner/x.gba",
+                      "https:///" + "Users/owner/x.gba",
+                      "x:///" + "Users/owner/x.gba"):
+            with self.subTest(token=token):
+                findings = self._scan_text("see " + token + "\n")
+                self.assertTrue(any("record-path" in item
+                                    for item in findings), findings)
+
     def test_classify_token_direct(self) -> None:
         self.assertEqual(records.classify_token("note:private/x"),
                          "record-path")
