@@ -98,8 +98,10 @@ SKIP_NAME_SUFFIXES = (
 )
 
 # A delimiter-aware tokenizer: whitespace, backticks, quotes, brackets,
-# parentheses, and ``@`` separate tokens. A path with a slash stays one token.
-TOKEN_SPLIT = re.compile(r"[\s`\"'\[\](){}@]+")
+# parentheses, ``@``, and the key/value separators ``=``, ``,``, ``;`` separate
+# tokens. A path with a slash stays one token, so ``key=/abs/path`` is split
+# into the key and the path before classification.
+TOKEN_SPLIT = re.compile(r"[\s`\"'\[\](){}@=,;]+")
 WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
 UNC_SHARE = re.compile(r"^\\\\[^\\\s]+\\[^\\\s]+")
 DIGEST_KEY = re.compile(
@@ -173,6 +175,18 @@ def _records_under(root: Path) -> Iterable[Path]:
 
 def classify_token(token: str) -> Optional[str]:
     """Return the refusal code for one token, or ``None`` when it is safe."""
+    # Split on the key/value separators first so a caller that passes a whole
+    # ``key=value`` token still classifies the value. ``scan_file`` already
+    # tokenizes on the same delimiters; splitting here keeps the classifier
+    # correct for direct callers.
+    for part in TOKEN_SPLIT.split(token):
+        code = _classify_token_part(part)
+        if code is not None:
+            return code
+    return None
+
+
+def _classify_token_part(token: str) -> Optional[str]:
     if not token or "$" in token:
         # A shell expansion is a dynamic path, not a literal one; the plan-time
         # path probe reports those separately.
@@ -181,22 +195,29 @@ def classify_token(token: str) -> Optional[str]:
         return "record-path"
     if WINDOWS_DRIVE.match(token) or UNC_SHARE.match(token):
         return "record-path"
-    if measure._ABS_PATH.search(token) is None:
+    match = measure._ABS_PATH.search(token)
+    if match is None:
         return None
-    if token in SYSTEM_PATH_EXACT:
+    # ``_ABS_PATH`` may anchor on a leading separator such as ``:``; classify
+    # the path itself, not the key that precedes it.
+    start = match.start() + (1 if match.group(0)[0] in "=:,;([{'\"" else 0)
+    path = token[start:]
+    if path in SYSTEM_PATH_EXACT:
         return None
-    if token.startswith(SYSTEM_PATH_PREFIXES):
+    if path.startswith(SYSTEM_PATH_PREFIXES):
         return None
-    if token.startswith("~"):
+    if path.startswith("~"):
         return "record-path"
-    if token.startswith("/"):
-        components = [part for part in token.split("/") if part]
+    if path.startswith("/"):
+        components = [part for part in path.split("/") if part]
         if len(components) < 2:
             # A bare directory mention such as ``/Users/`` in prose is not a
             # path to a file; the controls use real home and temp paths.
             return None
         return "record-path"
-    return None
+    # The match was a Windows drive or relative path reached through a
+    # separator; it is still a path.
+    return "record-path"
 
 
 def scan_file(path: Path) -> List[str]:

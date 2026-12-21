@@ -73,6 +73,27 @@ class ScanTest(unittest.TestCase):
         findings = self._scan_text("path: private/evidence.json\n")
         self.assertTrue(any("record-path" in item for item in findings))
 
+    def test_assignment_form_path_refused(self) -> None:
+        # A key/value token must not smuggle a path past the classifier: the
+        # path follows ``=`` (or ``:``) rather than starting the token.
+        windows = "C:" + "\\Users\\owner\\rom.gba"
+        cases = (
+            "--rom=private/owner-roms/gameplay-test/title.gba",
+            "log_path=" + "~" + "/x",
+            "--core=" + windows,
+            "note=/" + "Users/owner/rom.gba",
+            "note:/" + "Users/owner/rom.gba",
+        )
+        for token in cases:
+            with self.subTest(token=token):
+                findings = self._scan_text("run: " + token + "\n")
+                self.assertTrue(any("record-path" in item
+                                    for item in findings), findings)
+
+    def test_assignment_form_system_path_passes(self) -> None:
+        findings = self._scan_text("probe: psi=/proc/pressure/cpu\n")
+        self.assertEqual(findings, [])
+
     def test_non_pinned_digest_refused(self) -> None:
         findings = self._scan_text(
             "rom_sha256=" + NON_PINNED_DIGEST + "\n")
