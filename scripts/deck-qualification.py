@@ -9,8 +9,9 @@ One executable path with five subcommands:
 * ``build-core`` builds the Linux x86-64 libretro module through the pinned
   ``scripts/linux-lane.sh`` ``retain-module`` mode and records the ``file``
   architecture.
-* ``package`` copies exactly the kit script, the core, the ``.gba`` fixture, the
-  two renamed notices, and a ``SHA256SUMS`` manifest.
+* ``package`` copies exactly the kit script, the canonical
+  ``workload-manifest.txt``, the core, the ``.gba`` fixture, the two renamed
+  notices, and a ``SHA256SUMS`` manifest.
 * ``deck`` runs from the package directory alone, refuses a run it cannot
   verify, launches RetroArch on loopback, sends Start/A/Right over Remote
   RetroPad, and prints one summary block.
@@ -2007,6 +2008,7 @@ def build_core_command(args: argparse.Namespace) -> int:
 def package_sources(core: Path, fixture: Path) -> List[Tuple[Path, str]]:
     return [
         (KIT_PATH, "deck-qualification.py"),
+        (manifest_path(), "workload-manifest.txt"),
         (core, "gamebloke_libretro.so"),
         (fixture, "rkanoid-fast-smoke.gba"),
         (ROOT / "tests" / "fixtures" / "rkanoid-homebrew-NOTICE.md",
@@ -3521,6 +3523,7 @@ def package_digests(package: Path) -> Tuple[str, str, str]:
     lstat_directory(package, "package")
     allowed = {
         "deck-qualification.py",
+        "workload-manifest.txt",
         "gamebloke_libretro.so",
         "rkanoid-fast-smoke.gba",
         "rkanoid-fast-smoke-NOTICE.md",

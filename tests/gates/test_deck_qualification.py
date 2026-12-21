@@ -217,6 +217,8 @@ def make_package(tmp: Path) -> Tuple[Path, Path, Path, str, str]:
     package = tmp / "package"
     package.mkdir()
     shutil.copyfile(SCRIPT, package / "deck-qualification.py")
+    shutil.copyfile(ROOT / "contracts" / "workload-manifest.txt",
+                    package / "workload-manifest.txt")
     core = package / "gamebloke_libretro.so"
     build_stub_core(core)
     fixture = package / "rkanoid-fast-smoke.gba"
@@ -227,6 +229,7 @@ def make_package(tmp: Path) -> Tuple[Path, Path, Path, str, str]:
                     package / "rkanoid-fast-smoke-LICENSE.txt")
     names = [
         "deck-qualification.py",
+        "workload-manifest.txt",
         "gamebloke_libretro.so",
         "rkanoid-fast-smoke.gba",
         "rkanoid-fast-smoke-NOTICE.md",
@@ -638,6 +641,7 @@ class PackageTest(unittest.TestCase):
         names = sorted(entry.name for entry in out.iterdir())
         self.assertEqual(names, sorted([
             "deck-qualification.py",
+            "workload-manifest.txt",
             "gamebloke_libretro.so",
             "rkanoid-fast-smoke.gba",
             "rkanoid-fast-smoke-NOTICE.md",
@@ -645,10 +649,45 @@ class PackageTest(unittest.TestCase):
             "SHA256SUMS",
         ]))
         lines = (out / "SHA256SUMS").read_text().splitlines()
-        self.assertEqual(len(lines), 5)
+        self.assertEqual(len(lines), 6)
         for line in lines:
             digest, name = line.split("  ", 1)
             self.assertEqual(digest, sha256_file(out / name))
+
+    def test_package_carries_and_reads_the_manifest(self) -> None:
+        core, fixture, fixture_sha = self._core_fixture()
+        out = self.tmp / "out"
+        with Patched(PINNED_FIXTURE_SHA256=fixture_sha):
+            code, _out_text, err = run_gate(
+                ["package", "--core", str(core), "--fixture", str(fixture),
+                 "--out", str(out)])
+        self.assertEqual(code, 0, err)
+        self.assertTrue((out / "workload-manifest.txt").is_file())
+        sums = gate.read_sha256sums(out / "SHA256SUMS")
+        self.assertIn("workload-manifest.txt", sums)
+        self.assertEqual(sums["workload-manifest.txt"],
+                         sha256_file(out / "workload-manifest.txt"))
+        # The packaged kit resolves the manifest beside itself and computes the
+        # same identity as the repository path.
+        with Patched(KIT_PATH=out / "deck-qualification.py"):
+            self.assertEqual(gate.workload_identity(), EXPECTED_WORKLOAD_ID)
+
+    def test_package_changed_manifest_refused_or_changes_id(self) -> None:
+        core, fixture, fixture_sha = self._core_fixture()
+        out = self.tmp / "out"
+        with Patched(PINNED_FIXTURE_SHA256=fixture_sha):
+            code, _out_text, err = run_gate(
+                ["package", "--core", str(core), "--fixture", str(fixture),
+                 "--out", str(out)])
+        self.assertEqual(code, 0, err)
+        manifest = out / "workload-manifest.txt"
+        manifest.write_text(manifest.read_text().replace(
+            "frame_cycles=280896", "frame_cycles=280897"))
+        with self.assertRaises(gate.KitError) as caught:
+            gate.package_digests(out)
+        self.assertEqual(caught.exception.code, "package-digest-mismatch")
+        with Patched(KIT_PATH=out / "deck-qualification.py"):
+            self.assertNotEqual(gate.workload_identity(), EXPECTED_WORKLOAD_ID)
 
     def test_package_refuses_digest_mismatch(self) -> None:
         core, fixture, _fixture_sha = self._core_fixture()
