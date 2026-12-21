@@ -249,6 +249,25 @@ if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
   set_tests_properties(gates.phase70.deferral.unit PROPERTIES TIMEOUT 60)
 endif()
 
+# hygiene-safe: the Phase 74 forward-scoped record gate scans the tracked
+# contracts/*.txt manifest and recipe in every lane, and the Phase 74 planning
+# records when the private submodule is checked out. It refuses absolute/home
+# paths, non-pinned fixture digests, and raw frontend log lines, never rewrites
+# a historical record, and needs no build tree. It shares this ci+hygiene block
+# so a .planning/-only pull request still runs it; the `records` label keeps
+# the hygiene test preset selecting it.
+if(GBL_LANE STREQUAL "ci" OR GBL_LANE STREQUAL "hygiene")
+  find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+  gbl_add_test(
+    NAME gates.phase74.records.unit
+    LABELS gate records unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase74_records
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  # 0.03 s observed locally on 2026-12-21 (a text scan of two contracts and the
+  # Phase 74 records); 1.5x observed is 0.045 s, so 60 s bounds a hang.
+  set_tests_properties(gates.phase74.records.unit PROPERTIES TIMEOUT 60)
+endif()
+
 # hygiene-safe: the Phase 71 wording gate reads only tracked public documents
 # (README, release workflow, releasing guide, first-use guide, verification
 # record) and needs no build tree. The notes-only classifier allowlists

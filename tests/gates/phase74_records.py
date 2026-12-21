@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Forward-scoped redaction gate for the Phase 74 evidence records.
+
+It walks only the records this phase creates or owns: the tracked
+``contracts/*.txt`` manifest and recipe, and the Phase 74 plan, summary,
+verification, and security records. Historical records are exempt and are never
+rewritten.
+
+Two rules keep private content out of those records:
+
+* ``record-path`` -- a token-aware path rule. A raw Markdown record is prose, so
+  the phase60 path regexes are not applied to it directly. The text is first
+  tokenized on whitespace, backticks, quotes, brackets, parentheses, and ``@``;
+  each token is then classified. The exact root token ``/`` and a documented set
+  of system prefixes are exempt, so a record may cite ``/proc/pressure/cpu`` or
+  ``~/.claude/gsd-core/`` without an over-refusal. Every other absolute, home,
+  Windows drive, UNC, parent-directory, or private-directory token refuses.
+* ``record-digest`` -- a ``fixture_sha256``, ``rom_sha256``, ``bios_sha256``, or
+  ``bios_digest`` value that is a 64-hex token other than the pinned public
+  fixture digest refuses. Other 64-hex values (input, video, PCM, kit, core,
+  build hashes) are legitimate and are not blanket-refused.
+* ``record-log`` -- a timestamped frontend log line refuses, because raw Deck
+  logs must never be committed.
+
+The gate does not call ``planning_guard.require_planning()`` at import. The
+contracts are scanned in every lane; the Phase 74 planning records are scanned
+only when the private planning submodule is checked out, and a visible
+``SKIPPED`` line is printed for that portion otherwise.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from fnmatch import fnmatch
+from pathlib import Path
+from typing import Iterable, List, Optional, Sequence
+
+import phase60_measure as measure
+
+try:  # pragma: no cover - the module is present in the tests/gates directory
+    import planning_guard
+except ImportError:  # pragma: no cover
+    planning_guard = None  # type: ignore[assignment]
+
+REPO = Path(__file__).resolve().parents[2]
+WORKSTREAM = Path(".planning") / "workstreams" / "bios-less-service-path"
+PHASE_DIR_NAME = "74-evidence-integrity-and-host-validity"
+
+SKIPPED_LINE = "SKIPPED: private planning submodule is not checked out"
+
+PINNED_FIXTURE_SHA256 = (
+    "b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48")
+
+# The exact root token is the only absolute token that is always safe; ``/`` is
+# never a prefix, so a startswith rule cannot exempt every absolute path.
+SYSTEM_PATH_EXACT = ("/",)
+# Documented system prefixes a record may cite: host probes, the Flatpak
+# metadata file, and the GSD workflow paths a plan references with ``@``.
+SYSTEM_PATH_PREFIXES = (
+    "/proc/",
+    "/sys/",
+    "/run/host/",
+    "/etc/",
+    "/.flatpak-info",
+    "/dev/",
+    "/usr/",
+    "/lib/",
+    "~/.claude/gsd-core/",
+)
+
+FORBIDDEN_DIGEST_KEYS = (
+    "fixture_sha256",
+    "rom_sha256",
+    "bios_sha256",
+    "bios_digest",
+)
+
+# Forward-scoped record selection. A contract is any ``*.txt`` under
+# ``contracts/``; a Phase 74 record is one of the named plan/summary/verification
+# /security files. Research, context, patterns, discussion-log, and validation
+# inputs are not evidence and are skipped, as are signature lists.
+PHASE_RECORD_GLOBS = (
+    "74-*-PLAN.md",
+    "74-*-SUMMARY.md",
+    "74-VERIFICATION.md",
+    "74-SECURITY.md",
+)
+SKIP_DIR_NAMES = frozenset(("examples",))
+SKIP_SUFFIXES = (".sha256",)
+SKIP_NAME_SUFFIXES = (
+    "-CONTEXT.md",
+    "-RESEARCH.md",
+    "-PATTERNS.md",
+    "-DISCUSSION-LOG.md",
+    "-VALIDATION.md",
+)
+
+# A delimiter-aware tokenizer: whitespace, backticks, quotes, brackets,
+# parentheses, and ``@`` separate tokens. A path with a slash stays one token.
+TOKEN_SPLIT = re.compile(r"[\s`\"'\[\](){}@]+")
+WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
+UNC_SHARE = re.compile(r"^\\\\[^\\\s]+\\[^\\\s]+")
+DIGEST_KEY = re.compile(
+    r"\b(fixture_sha256|rom_sha256|bios_sha256|bios_digest)\b"
+    r"[`'\"\s]*[=:][`'\"\s]*([0-9a-f]{64})\b")
+TIMESTAMPED_LOG = (
+    re.compile(r"\[[^\]]{1,40}\]\s+\d{1,2}:\d{2}:\d{2}"),
+    re.compile(r"\b(?:RetroArch|retroarch)\b[^\n]{0,80}\b\d{1,2}:\d{2}:\d{2}\b"),
+)
+
+
+def planning_available() -> bool:
+    """True when the private planning submodule is checked out."""
+    if planning_guard is not None:
+        return planning_guard.planning_available()
+    root = REPO / ".planning"
+    return root.is_dir() and any(root.iterdir())
+
+
+def _resolve_phase_dir() -> Path:
+    """Follow the phase directory into the archived milestone tree when moved."""
+    active = REPO / WORKSTREAM / "phases" / PHASE_DIR_NAME
+    if active.is_dir():
+        return active
+    archived = sorted(
+        (REPO / WORKSTREAM / "milestones").glob(f"*-phases/{PHASE_DIR_NAME}"))
+    if len(archived) == 1:
+        return archived[0]
+    return active
+
+
+def forward_scoped_roots(repo_root: Path = REPO) -> List[Path]:
+    """The roots this gate scans, forward-scoped to the Phase 74 records.
+
+    ``contracts/*.txt`` is scanned in every lane. The Phase 74 planning records
+    are added only when the private planning submodule is checked out.
+    """
+    roots = [repo_root / "contracts"]
+    if planning_available():
+        roots.append(_resolve_phase_dir())
+    return roots
+
+
+def _selected(path: Path) -> bool:
+    """True for a forward-scoped record; false for a historical or input file."""
+    name = path.name
+    if name.endswith(SKIP_SUFFIXES) or name.endswith(SKIP_NAME_SUFFIXES):
+        return False
+    if name.endswith(".txt"):
+        return True
+    return any(fnmatch(name, pattern) for pattern in PHASE_RECORD_GLOBS)
+
+
+def _records_under(root: Path) -> Iterable[Path]:
+    if root.is_file():
+        if _selected(root):
+            yield root
+        return
+    if not root.is_dir():
+        return
+    for entry in sorted(root.iterdir()):
+        if entry.is_dir():
+            # ``contracts/examples`` holds synthetic schema examples, not
+            # evidence; other subdirectories are not forward-scoped records.
+            if entry.name in SKIP_DIR_NAMES:
+                continue
+            continue
+        if _selected(entry):
+            yield entry
+
+
+def classify_token(token: str) -> Optional[str]:
+    """Return the refusal code for one token, or ``None`` when it is safe."""
+    if not token or "$" in token:
+        # A shell expansion is a dynamic path, not a literal one; the plan-time
+        # path probe reports those separately.
+        return None
+    if measure._TRAVERSAL.search(token) or measure._PRIVATE_PATH.search(token):
+        return "record-path"
+    if WINDOWS_DRIVE.match(token) or UNC_SHARE.match(token):
+        return "record-path"
+    if measure._ABS_PATH.search(token) is None:
+        return None
+    if token in SYSTEM_PATH_EXACT:
+        return None
+    if token.startswith(SYSTEM_PATH_PREFIXES):
+        return None
+    if token.startswith("~"):
+        return "record-path"
+    if token.startswith("/"):
+        components = [part for part in token.split("/") if part]
+        if len(components) < 2:
+            # A bare directory mention such as ``/Users/`` in prose is not a
+            # path to a file; the controls use real home and temp paths.
+            return None
+        return "record-path"
+    return None
+
+
+def scan_file(path: Path) -> List[str]:
+    """Every finding for one record; an empty list means the record is clean."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ["%s: record-unreadable: <redacted>" % path.name]
+    findings: List[str] = []
+    for number, line in enumerate(text.splitlines(), 1):
+        for pattern in TIMESTAMPED_LOG:
+            if pattern.search(line):
+                findings.append(
+                    "%s:%d: record-log: <redacted-log>" % (path.name, number))
+                break
+        for match in DIGEST_KEY.finditer(line):
+            if match.group(2) != PINNED_FIXTURE_SHA256:
+                findings.append(
+                    "%s:%d: record-digest: <redacted-digest>" %
+                    (path.name, number))
+        for token in TOKEN_SPLIT.split(line):
+            if classify_token(token) == "record-path":
+                findings.append(
+                    "%s:%d: record-path: <redacted-path>" %
+                    (path.name, number))
+    return findings
+
+
+def scan(roots: Sequence[Path]) -> List[str]:
+    """Scan every forward-scoped record under ``roots``; return all findings."""
+    findings: List[str] = []
+    for root in roots:
+        for path in _records_under(Path(root)):
+            findings.extend(scan_file(path))
+    return findings
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", action="append", default=None,
+                        help="an extra root to scan (default: the phase roots)")
+    args = parser.parse_args(argv)
+    roots = [Path(root) for root in args.root] if args.root \
+        else forward_scoped_roots()
+    if not planning_available():
+        print(SKIPPED_LINE)
+    findings = scan(roots)
+    if findings:
+        for finding in findings:
+            print("phase74-records: " + finding, file=sys.stderr)
+        return 2
+    print("phase74-records ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
