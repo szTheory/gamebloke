@@ -2175,6 +2175,80 @@ class CombineCommandTest(unittest.TestCase):
         self.assertIn("run-nonce-duplicate", err)
 
 
+def provisional_workload_id(fixture_sha256: str) -> str:
+    """The retired Phase 73 inline builder, kept only as a refusal control."""
+    lines = (
+        "fixture_id=%s" % gate.PINNED_FIXTURE_ID,
+        "fixture_sha256=%s" % fixture_sha256,
+        "profile=%s" % gate.EXPECTED_PROFILE,
+        "hle_services=%s" % ",".join(gate.EXPECTED_HLE_SERVICES),
+        "schedule=%s" % gate.EXPECTED_SCHEDULE,
+        "input_timeline_sha256=%s" % gate.EXPECTED_INPUT_TIMELINE_SHA256,
+        "frame_cycles=%d" % gate.FRAME_CYCLES,
+    )
+    digest = hashlib.sha256()
+    digest.update((gate.WORKLOAD_DOMAIN + "\n").encode("utf-8"))
+    digest.update("\n".join(lines).encode("utf-8"))
+    return digest.hexdigest()
+
+
+class CompareCommandTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-compare-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        (self.package, self.core, self.fixture, self.fixture_sha,
+         self.core_sha) = make_package(self.tmp)
+
+    def _write(self, name: str, **overrides: Any) -> Path:
+        path = self.tmp / name
+        path.write_text(result_block(self.package, **overrides))
+        return path
+
+    def test_same_id_prints_the_shared_id(self) -> None:
+        paths = [self._write("run%d.txt" % index, run_nonce=run_nonce(index))
+                 for index in range(2)]
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, out, err = run_gate(
+                ["compare", "--run", str(paths[0]), "--run", str(paths[1])])
+        self.assertEqual(code, 0, err)
+        self.assertIn("compared: workload_id=%s runs=2" % EXPECTED_WORKLOAD_ID,
+                      out)
+
+    def test_different_ids_refused(self) -> None:
+        paths = [self._write("run%d.txt" % index, run_nonce=run_nonce(index))
+                 for index in range(2)]
+        changed = replace_field(paths[1].read_text(), "workload_id", "0" * 64)
+        paths[1].write_text(changed)
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, out, err = run_gate(
+                ["compare", "--run", str(paths[0]), "--run", str(paths[1])])
+        self.assertEqual(code, 2)
+        self.assertIn("workload-id-mismatch", err)
+        self.assertNotIn("compared:", out)
+        self.assertNotIn("result:", out)
+
+    def test_one_block_refused(self) -> None:
+        path = self._write("run0.txt", run_nonce=run_nonce(0))
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, _out, err = run_gate(["compare", "--run", str(path)])
+        self.assertEqual(code, 2)
+        self.assertIn("arguments-invalid", err)
+
+    def test_old_provisional_id_refused(self) -> None:
+        paths = [self._write("run%d.txt" % index, run_nonce=run_nonce(index))
+                 for index in range(2)]
+        old = provisional_workload_id(self.fixture_sha)
+        self.assertNotEqual(old, EXPECTED_WORKLOAD_ID)
+        paths[1].write_text(replace_field(paths[1].read_text(),
+                                          "workload_id", old))
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, out, err = run_gate(
+                ["compare", "--run", str(paths[0]), "--run", str(paths[1])])
+        self.assertEqual(code, 2)
+        self.assertIn("workload-id-mismatch", err)
+        self.assertNotIn("compared:", out)
+
+
 class RehearseTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="deck-rehearse-"))

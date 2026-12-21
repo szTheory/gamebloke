@@ -3930,6 +3930,31 @@ def combine_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def compare_command(args: argparse.Namespace) -> int:
+    """Compare returned run blocks and refuse different workload ids.
+
+    Every block is parsed and recomputed against the canonical manifest, so a
+    block whose recorded id was not derived from the tracked manifest refuses
+    ``workload-id-mismatch`` before the cross-block set check.
+    """
+    if len(args.run) < 2:
+        refuse("arguments-invalid", "compare needs at least two --run blocks")
+    identities = set()
+    for run_text in args.run:
+        path = resolve_cli_path(run_text)
+        check_private(path, "run")
+        block = decode_utf8(
+            read_bytes_bounded(path, RESULT_BLOCK_LIMIT, "run"), "run")
+        values = parse_result_values(parse_block_fields(block))
+        identities.add(values["workload_id"])
+    if len(identities) != 1:
+        refuse("workload-id-mismatch",
+               "the runs do not share one workload_id")
+    print("compared: workload_id=%s runs=%d" %
+          (identities.pop(), len(args.run)))
+    return 0
+
+
 def locate_deck_result(text: str) -> Tuple[List[str], int, int]:
     lines = text.splitlines(keepends=True)
     heading = None
@@ -4122,6 +4147,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="combine exactly three returned Deck run blocks")
     combine.add_argument("--run", action="append", required=True)
 
+    compare = sub.add_parser(
+        "compare",
+        help="compare returned Deck run blocks by workload_id")
+    compare.add_argument("--run", action="append", required=True)
+
     package = sub.add_parser(
         "package", help="copy the Deck package allowlist and SHA256SUMS")
     package.add_argument("--core", required=True)
@@ -4172,6 +4202,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return record_result_command(args)
         if args.command == "combine":
             return combine_command(args)
+        if args.command == "compare":
+            return compare_command(args)
         if args.command == "build-core":
             return build_core_command(args)
         if args.command == "package":
