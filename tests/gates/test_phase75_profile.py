@@ -84,7 +84,7 @@ def valid_receipt(label: str = "rkanoid-fast-smoke",
             "warmup_frames": profile.WARMUP_FRAMES,
             "measured_frames": profile.MEASURED_FRAMES,
             "total_frames": profile.TOTAL_FRAMES,
-            "schedule": "runs=1200,start=5:3,a=8:2,right=10:2",
+            "schedule": "runs=600,start=5:3,a=8:2,right=10:2",
             "label": label,
         },
         leaves=base_leaves(),
@@ -111,7 +111,7 @@ def receipt_from_leaves(leaves: List[Dict[str, Any]]) -> Dict[str, Any]:
             "warmup_frames": profile.WARMUP_FRAMES,
             "measured_frames": profile.MEASURED_FRAMES,
             "total_frames": profile.TOTAL_FRAMES,
-            "schedule": "runs=1200,start=5:3,a=8:2,right=10:2",
+            "schedule": "runs=600,start=5:3,a=8:2,right=10:2",
             "label": "rkanoid-fast-smoke",
         },
         leaves=leaves,
@@ -370,7 +370,7 @@ class CliTest(unittest.TestCase):
                 "--kernel", "7.0.0-1024-azure",
                 "--compiler", "cc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
                 "--fixture-sha", FIXTURE_SHA,
-                "--schedule", "runs=1200,start=5:3,a=8:2,right=10:2",
+                "--schedule", "runs=600,start=5:3,a=8:2,right=10:2",
                 "--label", "rkanoid-fast-smoke",
             ])
             self.assertEqual(status, 0)
@@ -398,7 +398,7 @@ class CliTest(unittest.TestCase):
                 "--compiler", "cc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
                 "--c-flags-release", "-O3 -DNDEBUG -g",
                 "--fixture-sha", FIXTURE_SHA,
-                "--schedule", "runs=1200,start=5:3,a=8:2,right=10:2",
+                "--schedule", "runs=600,start=5:3,a=8:2,right=10:2",
                 "--label", "rkanoid-fast-smoke",
             ])
             self.assertEqual(status, 2)

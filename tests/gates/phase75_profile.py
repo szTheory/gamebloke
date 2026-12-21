@@ -2,10 +2,14 @@
 """Phase 75 attribution profile receipt for the measured workload.
 
 Subcommand ``run`` profiles one build with two callgrind captures of the same
-input schedule at 300 and 1200 frames. Because the build and the schedule are
+input schedule at 300 and 600 frames. Because the build and the schedule are
 identical, the first 300 frames cancel by integer subtraction, leaving the
-300..1200 measured window. Subcommand ``parse`` performs the same subtraction
-on two captured ``callgrind_annotate --inclusive=no --auto=no`` reports.
+300..600 measured window. This is the documented fallback window from the
+Phase 75 research: a 1200-frame total capture exceeds the bounded callgrind
+process timeout on the native runner, so the producer states the shorter
+window rather than clamping it silently. Subcommand ``parse`` performs the
+same subtraction on two captured ``callgrind_annotate --inclusive=no
+--auto=no`` reports.
 Subcommand ``validate`` recomputes every derived field from the receipt's own
 leaves and refuses an unknown key, a path-like token, a wrong build identity, a
 mismatched fixture pair, a duplicate symbol, a dominance mismatch, or a cluster
@@ -49,8 +53,8 @@ from phase69_profile import (  # noqa: E402
 
 SCHEMA = "gamebloke.phase75-profile/1"
 WARMUP_FRAMES = 300
-MEASURED_FRAMES = 900
-TOTAL_FRAMES = 1200
+MEASURED_FRAMES = 300
+TOTAL_FRAMES = 600
 LEAVES_MAX = 128
 BAR_PERCENT = 20
 RECEIPT_LIMIT = 4_000_000
