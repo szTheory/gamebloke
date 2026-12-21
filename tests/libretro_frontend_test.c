@@ -518,6 +518,34 @@ static bool audio_stream_matches_model(const int16_t *samples, size_t frames)
     return started && saw_positive && saw_negative;
 }
 
+/* Test-only FNV-1a digest over the captured PCM, distinct from the production
+ * runner's SHA-256. Each frame contributes its left then right sample as two
+ * little-endian bytes, in frame order. */
+static uint64_t audio_pcm_digest(const int16_t *samples, size_t frames)
+{
+    uint64_t digest = UINT64_C(14695981039346656037);
+    size_t index;
+
+    if (samples == NULL) return digest;
+    for (index = 0u; index < frames; ++index) {
+        const uint16_t left = (uint16_t)samples[index * 2u];
+        const uint16_t right = (uint16_t)samples[index * 2u + 1u];
+        const uint8_t bytes[4] = {
+            (uint8_t)(left & UINT16_C(0x00FF)),
+            (uint8_t)(left >> 8u),
+            (uint8_t)(right & UINT16_C(0x00FF)),
+            (uint8_t)(right >> 8u),
+        };
+        size_t byte;
+
+        for (byte = 0u; byte < 4u; ++byte) {
+            digest ^= (uint64_t)bytes[byte];
+            digest *= UINT64_C(1099511628211);
+        }
+    }
+    return digest;
+}
+
 static bool audio_cadence_matches(unsigned run_frames, size_t sample_frames)
 {
     const uint64_t initial_visible_cycles = UINT64_C(160) * UINT64_C(1232);
@@ -1529,6 +1557,9 @@ static bool run_audio_contract(core_api *api,
     size_t baseline_sixteen_frames;
     size_t first_signal;
     uint64_t baseline_video_digest;
+    uint64_t digest_three = UINT64_C(0);
+    uint64_t digest_nine = UINT64_C(0);
+    uint64_t digest_null = UINT64_C(0);
 
     api->get_system_av_info(&av);
     if (av.geometry.base_width != 240u || av.geometry.base_height != 160u ||
@@ -1570,6 +1601,10 @@ static bool run_audio_contract(core_api *api,
     }
     memcpy(baseline_three, audio_output.samples,
            baseline_three_frames * 2u * sizeof(int16_t));
+    digest_three = audio_pcm_digest(baseline_three, baseline_three_frames);
+    if (digest_three == UINT64_C(0)) {
+        return audio_contract_failure("the non-silent PCM digest was zero");
+    }
     baseline_video_digest = frontend.frame_digest;
 
     first_signal = 0u;
@@ -1619,6 +1654,11 @@ static bool run_audio_contract(core_api *api,
         return audio_contract_failure(
             "missing callbacks changed guest output or retained samples");
     }
+    digest_null = audio_pcm_digest(audio_output.samples, audio_output.frames);
+    if (digest_null == digest_three) {
+        return audio_contract_failure(
+            "the null-audio PCM digest matched the non-silent digest");
+    }
     api->set_audio_sample_batch(test_audio_batch);
     audio_batch_mode = AUDIO_BATCH_FULL;
     audio_test_reset();
@@ -1644,6 +1684,15 @@ static bool run_audio_contract(core_api *api,
     }
     memcpy(baseline_nine, audio_output.samples,
            baseline_nine_frames * 2u * sizeof(int16_t));
+    digest_nine = audio_pcm_digest(baseline_nine, baseline_nine_frames);
+    if (digest_nine == digest_three) {
+        return audio_contract_failure(
+            "the nine-run PCM digest matched the three-run digest");
+    }
+    if (audio_pcm_digest(baseline_three, baseline_three_frames) != digest_three) {
+        return audio_contract_failure(
+            "the three-run PCM digest was not stable across recomputation");
+    }
 
     audio_batch_mode = AUDIO_BATCH_ZERO;
     audio_test_reset();
@@ -1804,6 +1853,10 @@ static bool run_audio_contract(core_api *api,
         return audio_contract_failure(
             "frontend received a duplicate-frame callback instead of a complete frame");
     }
+    printf("PASS libretro.audio.pcm_digest digest3=%016llx digest9=%016llx null=%016llx\n",
+           (unsigned long long)digest_three,
+           (unsigned long long)digest_nine,
+           (unsigned long long)digest_null);
     printf("PASS libretro.audio frames=%zu sample_rate=32768 stereo=distinct cadence=512-cycle queue_cap=8192 callbacks=batch+single\n",
            baseline_three_frames);
     return true;
@@ -2711,6 +2764,13 @@ static int run_tracer(const char *module_path, const char *content_path,
     game.path = content_path;
     game.data = content;
     game.size = content_size;
+    if (strcmp(mode, "audio") == 0) {
+        /* The audio diagnostic executes no HLE service, so run the
+         * byte-identical mask-0 path; the generic tracer's checkpoint-unsupported
+         * control assumes no checkpoint support, and the PCM digest covers the
+         * same audio path either way. */
+        stop_record_no_hle = true;
+    }
     api.init();
     if (strcmp(mode, "telemetry") == 0 ||
         strncmp(mode, "audio-status-", 13u) == 0) {
@@ -2789,6 +2849,10 @@ static int run_tracer(const char *module_path, const char *content_path,
         (void)dlclose(library);
         return duplicate_ok ? 0 : 1;
     }
+    /* A late refusal must not erase an early acceptance (the documented
+     * RetroArch re-query rule), so reset the adapter's readiness before
+     * proving that a refused XRGB8888 negotiation blocks the load. */
+    api.set_environment(NULL);
     frontend.poll_preceded_queries = true;
     frontend.allow_pixel_format = false;
     api.set_environment(test_environment);
