@@ -4563,6 +4563,17 @@ def validate_result_block(text: str, package: Path) -> Dict[str, Any]:
     if fixture_sha != PINNED_FIXTURE_SHA256:
         refuse("fixture-digest-mismatch",
                "the packaged fixture SHA-256 differs from the pinned digest")
+    # Bind the self-asserted block identity to the bytes and manifest that are
+    # actually tracked. ``package_digests`` has already proven the core bytes
+    # match SHA256SUMS, so reading the version from that module is safe.
+    actual_version = core_library_version(package / "gamebloke_libretro.so")
+    if result["core_version"] != actual_version:
+        refuse("core-version-mismatch",
+               "the block core_version is not the packaged core's "
+               "library_version")
+    if result["build_id"] != manifest_values()["build_id"]:
+        refuse("build-id-mismatch",
+               "the block build_id is not the tracked manifest build_id")
     return result
 
 

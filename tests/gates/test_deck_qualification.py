@@ -229,7 +229,9 @@ def build_stub_core(path: Path, version: Optional[str] = None) -> Path:
     return path
 
 
-def make_package(tmp: Path) -> Tuple[Path, Path, Path, str, str]:
+def make_package(tmp: Path,
+                 core_version: Optional[str] = None,
+                 ) -> Tuple[Path, Path, Path, str, str]:
     """Create a package-like directory and return its paths and digests."""
     package = tmp / "package"
     package.mkdir()
@@ -237,7 +239,7 @@ def make_package(tmp: Path) -> Tuple[Path, Path, Path, str, str]:
     shutil.copyfile(ROOT / "contracts" / "workload-manifest.txt",
                     package / "workload-manifest.txt")
     core = package / "gamebloke_libretro.so"
-    build_stub_core(core)
+    build_stub_core(core, core_version)
     fixture = package / "rkanoid-fast-smoke.gba"
     fixture.write_bytes(b"stub fixture bytes")
     shutil.copyfile(ROOT / "tests" / "fixtures" / "rkanoid-homebrew-NOTICE.md",
@@ -3395,6 +3397,7 @@ def result_block(package: Path, frames: int = 1200,
                  pacing_options_sha256: Optional[str] = None,
                  **overrides: Any) -> str:
     sums = package_sums(package)
+    build_id = gate.manifest_values()["build_id"]
     if pacing_options_sha256 is None:
         pacing_options_sha256 = gate.pacing_options_digest(
             gate.performance_options(audio_driver))
@@ -3409,7 +3412,7 @@ def result_block(package: Path, frames: int = 1200,
         "result": result,
         "kit_sha256": sums["deck-qualification.py"],
         "core_sha256": sums["gamebloke_libretro.so"],
-        "core_version": "0.3.0+test",
+        "core_version": build_id,
         "fixture_id": gate.PINNED_FIXTURE_ID,
         "fixture_sha256": sums["rkanoid-fast-smoke.gba"],
         "profile": gate.EXPECTED_PROFILE,
@@ -3423,7 +3426,7 @@ def result_block(package: Path, frames: int = 1200,
         "realtime_ratio": realtime_ratio,
         "input_timeline_sha256": gate.EXPECTED_INPUT_TIMELINE_SHA256,
         "qualification": "canonical-v1",
-        "build_id": "0.3.0+test",
+        "build_id": build_id,
         "rom_sha256": sums["rkanoid-fast-smoke.gba"],
         "hle_mask": gate.expected_hle_mask(),
         "guest_cycles": frames * gate.FRAME_CYCLES,
@@ -3693,6 +3696,14 @@ class DeckResultTest(unittest.TestCase):
                               "0.2.9")
         self._assert_refused(block, "core-version-mismatch")
 
+    def test_core_version_not_the_packaged_core_refused(self) -> None:
+        # The block's core_version and build_id agree with each other and carry
+        # the expected prefix, but neither is the packaged core's version.
+        block = replace_field(result_block(self.package), "core_version",
+                              "0.3.0+test")
+        block = replace_field(block, "build_id", "0.3.0+test")
+        self._assert_refused(block, "core-version-mismatch")
+
     def test_fixture_id_mismatch_refused(self) -> None:
         block = replace_field(result_block(self.package), "fixture_id",
                               "other")
@@ -3773,12 +3784,13 @@ class DeckResultTest(unittest.TestCase):
         return record
 
     def _record_run(self, block_text: str,
-                    record: Path) -> Tuple[int, str, str]:
+                    record: Path,
+                    package: Optional[Path] = None) -> Tuple[int, str, str]:
         path = self._write_block(block_text)
         with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
             return run_gate(["record-result", "--block", str(path),
                              "--record", str(record),
-                             "--package", str(self.package)])
+                             "--package", str(package or self.package)])
 
     def _recorded_block(self, record: Path) -> str:
         lines = record.read_text().splitlines()
@@ -3826,6 +3838,24 @@ class DeckResultTest(unittest.TestCase):
         code, _out, err = self._record_run(block, record)
         self.assertEqual(code, 2)
         self.assertIn("result-digest-mismatch", err)
+        self.assertEqual(record.read_text(), before)
+
+    def test_record_result_refuses_self_asserted_build_id(self) -> None:
+        # A block from a different build, with core_sha256 corrected to a
+        # package whose core reports that build: the self-asserted build_id is
+        # still not the tracked manifest build_id, so it is refused.
+        other_tmp = self.tmp / "other-package"
+        other_tmp.mkdir()
+        other_package, _core, _fixture, _fixture_sha, _core_sha = \
+            make_package(other_tmp, core_version="0.3.0+test")
+        block = result_block(other_package, core_version="0.3.0+test",
+                             build_id="0.3.0+test")
+        record = self._record()
+        before = record.read_text()
+        code, _out, err = self._record_run(block, record,
+                                           package=other_package)
+        self.assertEqual(code, 2)
+        self.assertIn("build-id-mismatch", err)
         self.assertEqual(record.read_text(), before)
 
     def test_record_result_refuses_claim_key(self) -> None:
