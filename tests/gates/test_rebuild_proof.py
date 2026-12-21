@@ -265,5 +265,106 @@ class RecipeVerifyTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, "recipe-revision-missing")
 
 
+PROOF = GATES / "rebuild_proof.py"
+
+
+def load_proof():
+    spec = importlib.util.spec_from_file_location("rebuild_proof", PROOF)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class RebuildProofTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.proof = load_proof()
+
+    def test_recipe_parser_is_the_kit_parser(self) -> None:
+        loaded = self.proof.load_kit(ROOT)
+        text = (ROOT / "contracts" / "build-recipe.txt").read_text()
+        values = loaded.parse_recipe(text)
+        self.assertEqual(tuple(values), loaded.RECIPE_KEYS)
+        lines = text.splitlines()
+        lines[0], lines[1] = lines[1], lines[0]
+        with self.assertRaises(loaded.KitError) as caught:
+            loaded.parse_recipe("\n".join(lines) + "\n")
+        self.assertEqual(caught.exception.code, "recipe-order")
+
+    def test_same_host_class_compares_the_build_id(self) -> None:
+        recipe = {"host_class": self.proof.host_class(),
+                  "build_id": "0.3.0+g0123456789ab.s0123456789ab"}
+        self.assertTrue(self.proof.compare_build_id(recipe, recipe["build_id"]))
+        with self.assertRaises(self.proof.ProofError) as caught:
+            self.proof.compare_build_id(recipe, "0.3.0+gffffffffffff.s0123456789ab")
+        self.assertEqual(caught.exception.code, "rebuild-mismatch")
+
+    def test_different_host_class_skips_the_build_id(self) -> None:
+        recipe = {"host_class": "some-other-host", "build_id": "different"}
+        out = io.StringIO()
+        with redirect_stdout(out):
+            compared = self.proof.compare_build_id(recipe, "different")
+        self.assertFalse(compared)
+        self.assertIn("SKIP phase74-rebuild build-id-host-class-mismatch",
+                      out.getvalue())
+
+    def test_pinned_hashes_pass(self) -> None:
+        text = ("homebrew-rkanoid: phase70-proof frames=20 "
+                "video_sha256=%s pcm_sha256=%s" % (PINNED_VIDEO, PINNED_PCM))
+        self.assertEqual(self.proof.check_proof_hashes(text),
+                         (PINNED_VIDEO, PINNED_PCM))
+
+    def test_stub_builder_with_a_changed_video_hash_refused(self) -> None:
+        original = self.proof.run_builder
+        self.proof.run_builder = lambda *_args, **_kwargs: (
+            "homebrew-rkanoid: phase70-proof frames=20 "
+            "video_sha256=%s pcm_sha256=%s" % ("0" * 64, PINNED_PCM))
+        self.addCleanup(setattr, self.proof, "run_builder", original)
+        output = self.proof.run_builder(Path("worktree"), Path("build"),
+                                        Path("toolchain"))
+        with self.assertRaises(self.proof.ProofError) as caught:
+            self.proof.verify_builder_result(output)
+        self.assertEqual(caught.exception.code, "rebuild-mismatch")
+
+    def test_missing_hashes_refused(self) -> None:
+        with self.assertRaises(self.proof.ProofError) as caught:
+            self.proof.check_proof_hashes("homebrew-rkanoid: phase70-proof")
+        self.assertEqual(caught.exception.code, "rebuild-mismatch")
+
+    def test_toolchain_absent_is_a_visible_skip(self) -> None:
+        out = io.StringIO()
+        with redirect_stdout(out):
+            toolchain = self.proof.resolve_toolchain(None, allow_skip=True)
+        self.assertIsNone(toolchain)
+        self.assertIn("SKIP phase74-rebuild toolchain-unavailable",
+                      out.getvalue())
+
+    def test_toolchain_absent_without_allow_skip_refused(self) -> None:
+        with self.assertRaises(self.proof.ProofError) as caught:
+            self.proof.resolve_toolchain(None, allow_skip=False)
+        self.assertEqual(caught.exception.code, "toolchain-missing")
+
+    def test_cleanup_never_raises(self) -> None:
+        original = self.proof.remove_worktree
+        self.proof.remove_worktree = lambda *_args, **_kwargs: (
+            _ for _ in ()).throw(RuntimeError("cleanup boom"))
+        self.addCleanup(setattr, self.proof, "remove_worktree", original)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            message = self.proof.cleanup_worktree(Path("root"), Path("src"))
+        self.assertIn("cleanup boom", message)
+        self.assertIn("WARN phase74-rebuild worktree-cleanup-failed",
+                      err.getvalue())
+
+    def test_cleanup_reports_a_failed_removal(self) -> None:
+        original = self.proof.remove_worktree
+        self.proof.remove_worktree = lambda *_args, **_kwargs: "worktree remove exit 1"
+        self.addCleanup(setattr, self.proof, "remove_worktree", original)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            message = self.proof.cleanup_worktree(Path("root"), Path("src"))
+        self.assertEqual(message, "worktree remove exit 1")
+        self.assertIn("worktree remove exit 1", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
