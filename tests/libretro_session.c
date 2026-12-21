@@ -146,7 +146,7 @@ typedef struct session_telemetry {
     unsigned session_lines;
     uint64_t session_frames;
     uint64_t session_wall_ns;
-    char audio_status[16];
+    char audio_status[32];
     bool underrun_present;
     uint64_t underrun;
     bool occupancy_present;
