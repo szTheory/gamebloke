@@ -46,7 +46,7 @@ PINNED_FIXTURE = (
 # The canonical workload id the tracked contracts/workload-manifest.txt
 # recomputes. Pinned so an accidental manifest edit fails this gate.
 EXPECTED_WORKLOAD_ID = (
-    "683951ad3a7ff4b25d4e4d46daae02c4c4e12a15c9a09b63652c65f6cf5b6d6f")
+    "8ab50c00be3cd10c80838f537cfb318a42d6752c99f97086424f4dc5e295ad72")
 
 # A measured, idle host block for the stub deck runs. The public keys match the
 # kit's HOST_RECORD_FIELDS; the private raw keys feed idle_verdict.
@@ -449,6 +449,36 @@ class ConstantsTest(unittest.TestCase):
     def test_summary_field_order_is_unique(self) -> None:
         self.assertEqual(len(gate.DECK_SUMMARY_FIELDS),
                          len(set(gate.DECK_SUMMARY_FIELDS)))
+
+
+class RecipeContractTest(unittest.TestCase):
+    def test_tracked_recipe_is_valid(self) -> None:
+        values = gate.verify_recipe(
+            ROOT / "contracts" / "build-recipe.txt", ROOT)
+        self.assertEqual(values["recipe_domain"], gate.RECIPE_DOMAIN)
+        self.assertEqual(values["source_state"], "clean")
+        self.assertEqual(values["dirty_diff_sha256"], "null")
+        self.assertEqual(values["rebuild_command"], gate.REBUILD_COMMAND)
+        self.assertRegex(values["build_id"],
+                         r"^[^+]+\+g[0-9a-f]{12}\.s[0-9a-f]{12}$")
+        self.assertRegex(values["image_index_digest"],
+                         r"^sha256:[0-9a-f]{64}$")
+
+    def test_verify_recipe_refuses_a_changed_build_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "build-recipe.txt"
+            lines = []
+            for line in (ROOT / "contracts" / "build-recipe.txt").read_text(
+            ).splitlines():
+                if line.startswith("build_id="):
+                    lines.append(
+                        "build_id=0.3.0+g000000000000.s0123456789ab")
+                else:
+                    lines.append(line)
+            path.write_text("\n".join(lines) + "\n")
+            with self.assertRaises(gate.KitError) as caught:
+                gate.verify_recipe(path, ROOT)
+        self.assertEqual(caught.exception.code, "recipe-build-id-stale")
 
 
 class SelfCheckTest(unittest.TestCase):

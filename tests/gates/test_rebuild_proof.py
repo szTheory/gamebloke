@@ -49,6 +49,16 @@ def load_kit():
 writer = load_writer()
 kit = load_kit()
 
+# The writer imports phase70_measure from the source root it is given. In these
+# tests that is a throwaway repository, so purge the gate modules afterwards and
+# let the real suite import its own copies.
+GATE_MODULES = ("phase70_measure", "phase35_benchmark", "phase60_measure")
+
+
+def purge_gate_modules() -> None:
+    for name in GATE_MODULES:
+        sys.modules.pop(name, None)
+
 
 def run_writer(argv: List[str]) -> Tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
@@ -117,6 +127,7 @@ class RecipeWriterTest(unittest.TestCase):
         self.original = writer.read_core_build_id
         writer.read_core_build_id = lambda loaded, core: self.build_id
         self.addCleanup(setattr, writer, "read_core_build_id", self.original)
+        self.addCleanup(purge_gate_modules)
 
     def argv(self) -> List[str]:
         return ["--out", str(self.out), "--source-root", str(self.repo),
@@ -182,6 +193,7 @@ class RecipeVerifyTest(unittest.TestCase):
         self.original = writer.read_core_build_id
         writer.read_core_build_id = lambda loaded, core: self.build_id
         self.addCleanup(setattr, writer, "read_core_build_id", self.original)
+        self.addCleanup(purge_gate_modules)
         code, _, err = run_writer([
             "--out", str(self.out), "--source-root", str(self.repo),
             "--build-dir", str(self.build), "--core", str(self.root / "core"),
