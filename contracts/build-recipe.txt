@@ -1,5 +1,5 @@
 recipe_domain=gamebloke-build-recipe-1
-source_revision=76806e1c6c74c7bddbfc92c9bce7d7d3f8183919
+source_revision=b5d78977f279d73d23bc34f30ea75f53bbbfd475
 source_state=clean
 dirty_diff_sha256=null
 host_class=darwin-arm64
@@ -9,6 +9,6 @@ compiler_version=21.0.0
 c_flags=
 c_flags_release=-O3 -DNDEBUG
 image_index_digest=sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c
-kit_sha256=562880143f1f8239ed005b765a7c0892308debc4a2f64914477dae2d69c1424c
-build_id=0.3.0+g76806e1c6c74.s68ca87e7a114
+kit_sha256=4e21392a559219e85b093b16ddbdff905ff365b689987d971f6e9058be7e0aaf
+build_id=0.3.0+gb5d78977f279.s35a900ee0c27
 rebuild_command=cmake --preset ci && cmake --build --preset ci --target gamebloke_libretro gamebloke-run
