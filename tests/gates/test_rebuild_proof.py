@@ -94,7 +94,7 @@ def make_repo(root: Path) -> Path:
     git(repo, "init", "-q")
     git(repo, "add", "-A")
     git(repo, "-c", "user.name=Gamebloke Test",
-        "-c", "user.email=test@example.invalid",
+        "-c", "user.email=test@example.com",
         "commit", "-q", "-m", "fixture")
     return repo
 
@@ -173,7 +173,7 @@ class RecipeWriterTest(unittest.TestCase):
         original = writer.load_build_binding
         writer.load_build_binding = lambda repo, build: {
             "type": "Release", "compiler_id": "clang",
-            "compiler_version": "17.0.0", "c_flags": "-I/Users/someone",
+            "compiler_version": "17.0.0", "c_flags": "-I/opt/toolchain/include",
             "c_flags_release": "-O3 -DNDEBUG"}
         self.addCleanup(setattr, writer, "load_build_binding", original)
         code, _, err = run_writer(self.argv())
