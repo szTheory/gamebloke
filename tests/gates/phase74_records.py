@@ -10,11 +10,15 @@ Two rules keep private content out of those records:
 
 * ``record-path`` -- a token-aware path rule. A raw Markdown record is prose, so
   the phase60 path regexes are not applied to it directly. The text is first
-  tokenized on whitespace, backticks, quotes, brackets, parentheses, and ``@``;
-  each token is then classified. The exact root token ``/`` and a documented set
-  of system prefixes are exempt, so a record may cite ``/proc/pressure/cpu`` or
+  tokenized on whitespace, backticks, quotes, brackets, parentheses, ``@``, and
+  the key/value separators ``=``, ``,``, and ``;``; a token is also classified
+  after its first ``:`` and after the arrow/pipe/angle separators ``->``,
+  ``|``, and ``<``/``>``. The exact root token ``/`` and a documented set of
+  system prefixes are exempt, so a record may cite ``/proc/pressure/cpu`` or
   ``~/.claude/gsd-core/`` without an over-refusal. Every other absolute, home,
-  Windows drive, UNC, parent-directory, or private-directory token refuses.
+  Windows drive, UNC, parent-directory, private-directory, or relative
+  ``./`` path token refuses. A non-``file://`` URI (a ``https://``
+  reference or ``git@host:path``) is not a private path and is exempt.
 * ``record-digest`` -- a ``fixture_sha256``, ``rom_sha256``, ``bios_sha256``, or
   ``bios_digest`` value that is a 64-hex token other than the pinned public
   fixture digest refuses. Other 64-hex values (input, video, PCM, kit, core,
@@ -104,6 +108,15 @@ SKIP_NAME_SUFFIXES = (
 TOKEN_SPLIT = re.compile(r"[\s`\"'\[\](){}@=,;]+")
 WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
 UNC_SHARE = re.compile(r"^\\\\[^\\\s]+\\[^\\\s]+")
+# A path-looking token, anchored on the separators a value can follow. The pipe
+# separator is included so ``|/abs|`` cannot smuggle a path past the classifier;
+# angle brackets are handled as delimiters in ``_classify_path_part`` because a
+# ``<placeholder>/rel`` token is not a host path.
+PATH_ABS = re.compile(
+    r"(?:^|[\s=:,;(\[{'\"|])(?:/|~(?=[/\\]|$)|\.[/\\]|[A-Za-z]:[\\/])")
+# A recognized URI scheme. ``file://`` is not exempt (a local file URI carries
+# a host path), but every other scheme is a reference, not a private path.
+URI_SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://")
 DIGEST_KEY = re.compile(
     r"\b(fixture_sha256|rom_sha256|bios_sha256|bios_digest)\b"
     r"[`'\"\s]*[=:][`'\"\s]*([0-9a-f]{64})\b")
@@ -186,22 +199,59 @@ def classify_token(token: str) -> Optional[str]:
     return None
 
 
+def _is_reference_uri(token: str) -> bool:
+    """True for a non-file URI such as ``https://`` or ``git://``.
+
+    A URL is a reference, not a private path, so the record gate must not
+    refuse it. ``file://`` is deliberately not exempt: it carries a local host
+    path.
+    """
+    match = URI_SCHEME.match(token)
+    return match is not None and match.group(1).lower() != "file"
+
+
 def _classify_token_part(token: str) -> Optional[str]:
     if not token or "$" in token:
         # A shell expansion is a dynamic path, not a literal one; the plan-time
         # path probe reports those separately.
         return None
-    if measure._TRAVERSAL.search(token) or measure._PRIVATE_PATH.search(token):
-        return "record-path"
+    if _is_reference_uri(token):
+        return None
     if WINDOWS_DRIVE.match(token) or UNC_SHARE.match(token):
         return "record-path"
-    match = measure._ABS_PATH.search(token)
+    # A colon-separated value (``note:private/x``) must be classified after the
+    # colon too. The drive check above ran on the unsplit token, so ``C:\...``
+    # is still caught before this split. Splitting at the first colon keeps a
+    # URI in the tail intact for the exemption above.
+    if ":" in token:
+        head, tail = token.split(":", 1)
+        return (_classify_path_part(head) or _classify_path_part(tail))
+    return _classify_path_part(token)
+
+
+def _classify_path_part(token: str) -> Optional[str]:
+    if not token or "$" in token:
+        return None
+    if _is_reference_uri(token):
+        return None
+    # A leading angle bracket or pipe is a Markdown/table delimiter, and ``->``
+    # is an arrow: classify the path after it. A ``<placeholder>/rel`` token
+    # keeps its closing ``>``, which is not a path start.
+    candidate = token.lstrip("<|")
+    if "->" in candidate:
+        candidate = candidate.rsplit("->", 1)[1]
+    if measure._TRAVERSAL.search(candidate) or \
+            measure._PRIVATE_PATH.search(candidate):
+        return "record-path"
+    if WINDOWS_DRIVE.match(candidate) or UNC_SHARE.match(candidate):
+        return "record-path"
+    match = PATH_ABS.search(candidate)
     if match is None:
         return None
-    # ``_ABS_PATH`` may anchor on a leading separator such as ``:``; classify
+    # ``PATH_ABS`` may anchor on a leading separator such as ``:``; classify
     # the path itself, not the key that precedes it.
-    start = match.start() + (1 if match.group(0)[0] in "=:,;([{'\"" else 0)
-    path = token[start:]
+    start = match.start() + (1 if match.group(0)[0] in "=:,;([{'\"|" else 0)
+    path = candidate[start:]
     if path in SYSTEM_PATH_EXACT:
         return None
     if path.startswith(SYSTEM_PATH_PREFIXES):

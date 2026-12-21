@@ -1221,10 +1221,23 @@ is written by `scripts/write-build-recipe.py` and verified by
   recipe is not a second copy of the pinned image.
 - `kit_sha256` is the SHA-256 of `scripts/deck-qualification.py`; `verify-recipe`
   compares it with the blob at `source_revision`, not the working tree.
-- `build_id` is the module's deterministic `library_version`. The writer refuses
-  `recipe-build-id-stale` when the embedded 12-hex revision is not a prefix of
-  `source_revision`, so a recipe can only record a build id produced by a
-  configure at the recorded revision.
+- `build_id` is the source-only build identity, `<version>+g<revision>.s<source
+  fingerprint>`. It covers only the version and the tracked source files, so a
+  Linux container build at the same revision reproduces it; the compiler, CMake
+  version, build type, and flags are deliberately excluded. The writer reads it
+  from `generated/libretro-source-build-id.txt` in the configure output and
+  refuses `recipe-build-id-stale` when the embedded 12-hex revision is not a
+  prefix of `source_revision`, so a recipe can only record a build id produced
+  by a configure at the recorded revision. The built module's
+  `library_version` is compiler-specific and is only a sanity check on the
+  native build host.
+- The manifest `build_id` is the source-only identity and is hashed into
+  `workload_id`; the running core's compiler-specific `library_version` is
+  recorded beside `workload_id` in a summary block, never inside the identity
+  hash. The kit binds a session or block to the manifest by requiring the
+  embedded source revision to match, so a different revision refuses
+  `build-id-mismatch` while a different compiler fingerprint suffix is accepted
+  and recorded.
 - `host_class` is `platform.system().lower() + "-" + platform.machine()`. It
   lives in the recipe, never in the manifest or `workload_id`.
 
@@ -1237,10 +1250,10 @@ The clean-checkout proof is `tests/gates/rebuild_proof.py`. It checks out
 `source_revision` in a temporary worktree, configures and builds the module and
 runner, regenerates the 20-frame fixture from the tracked lock and patch with
 `STAGE=phase70-proof`, and compares the video and PCM hashes to the pinned
-Phase 70 values. It compares the rebuilt build id only when the host class
-matches the recipe and prints a visible skip otherwise; a missing ARM toolchain
-is a visible `toolchain-unavailable` skip, never a silent pass. No committed
-`.so` or `.gba` and no gitignored package is required.
+Phase 70 values. It compares the rebuilt source-only build identity
+unconditionally, because that identity is host-independent; a missing ARM
+toolchain is a visible `toolchain-unavailable` skip, never a silent pass. No
+committed `.so` or `.gba` and no gitignored package is required.
 
 ### Claim ceiling (Phase 72)
 

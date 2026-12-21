@@ -94,6 +94,40 @@ class ScanTest(unittest.TestCase):
         findings = self._scan_text("probe: psi=/proc/pressure/cpu\n")
         self.assertEqual(findings, [])
 
+    def test_separator_form_path_refused(self) -> None:
+        # The colon, arrow, pipe, and angle forms must classify the value after
+        # the separator, not only the token start.
+        for token in ("--rom:private/owner-roms/x.gba",
+                      "note:private/x",
+                      "note:../x",
+                      "output ->/" + "Users/owner/rom.gba",
+                      "|/" + "Users/owner/rom.gba|",
+                      "</" + "Users/owner/rom.gba>"):
+            with self.subTest(token=token):
+                findings = self._scan_text("run: " + token + "\n")
+                self.assertTrue(any("record-path" in item
+                                    for item in findings), findings)
+
+    def test_url_passes(self) -> None:
+        # A URL or scp-style git reference is not a private path.
+        for token in ("https://github.com/szTheory/gamebloke/pull/123",
+                      "http://localhost:8080/",
+                      "git@github.com:szTheory/gamebloke.git"):
+            with self.subTest(token=token):
+                self.assertEqual(self._scan_text("see " + token + "\n"), [])
+
+    def test_file_uri_refused(self) -> None:
+        findings = self._scan_text("see file:///" + "Users/owner/x.gba\n")
+        self.assertTrue(any("record-path" in item for item in findings),
+                        findings)
+
+    def test_classify_token_direct(self) -> None:
+        self.assertEqual(records.classify_token("note:private/x"),
+                         "record-path")
+        self.assertEqual(records.classify_token("note:../x"), "record-path")
+        self.assertIsNone(records.classify_token(
+            "https://example.invalid/a/b"))
+
     def test_non_pinned_digest_refused(self) -> None:
         findings = self._scan_text(
             "rom_sha256=" + NON_PINNED_DIGEST + "\n")

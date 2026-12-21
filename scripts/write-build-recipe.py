@@ -2,11 +2,14 @@
 """Write the durable build recipe for one clean build.
 
 Reads the source revision, clean state, compiler identity and flags, the pinned
-image digest, the kit hash, and the built module's deterministic build id, then
-writes ``contracts/build-recipe.txt`` in a fixed key order and rewrites the
-manifest ``build_id`` to the same value. Refuses a dirty tree and a build id
-produced at another revision. No network, no publication, and no second copy of
-the image digest: it is read from ``scripts/linux-lane.sh``.
+image digest, the kit hash, and the source-only build identity CMake writes for
+the configure, then writes ``contracts/build-recipe.txt`` in a fixed key order
+and rewrites the manifest ``build_id`` to the same value. Refuses a dirty tree
+and a build identity produced at another revision. The recorded identity is
+source-only, so a Linux container build at the same revision reproduces it; the
+built module's compiler-specific ``library_version`` is only a sanity check. No
+network, no publication, and no second copy of the image digest: it is read from
+``scripts/linux-lane.sh``.
 """
 from __future__ import annotations
 
@@ -151,8 +154,31 @@ def load_kit(source_root: Path) -> Any:
 
 
 def read_core_build_id(kit: Any, core: Path) -> str:
-    """Read the module's deterministic build id through the kit's one reader."""
+    """Read the module's compiler-specific build id through the kit's reader.
+
+    This is a sanity check on the native build host: the recorded recipe
+    identity is the source-only value CMake wrote (``read_source_build_id``).
+    """
     return kit.core_library_version(core)
+
+
+# The source-only identity CMake writes at configure time. It covers only the
+# version and the tracked source files, so it is reproducible across hosts.
+SOURCE_ID_RELATIVE = Path("generated") / "libretro-source-build-id.txt"
+
+
+def read_source_build_id(build_dir: Path) -> str:
+    """Read the source-only build identity from the configure output."""
+    path = build_dir / SOURCE_ID_RELATIVE
+    try:
+        value = path.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        refuse("build-id-missing",
+               "%s: %s" % (path.name, exc.__class__.__name__))
+    if not re.fullmatch(r"[^+\s]+\+g[0-9a-f]{12}\.s[0-9a-f]{12}", value):
+        refuse("recipe-build-id-stale",
+               "the generated source build id is malformed")
+    return value
 
 
 def parse_build_id(build_id: str, revision: str) -> Dict[str, str]:
@@ -238,8 +264,13 @@ def write_recipe(args: argparse.Namespace) -> int:
     binding = load_build_binding(source_root, build_dir)
     kit_hash = kit_sha256(source_root)
     kit = load_kit(source_root)
-    build_id = read_core_build_id(kit, core)
-    parse_build_id(build_id, revision)
+    core_build_id = read_core_build_id(kit, core)
+    core_parsed = parse_build_id(core_build_id, revision)
+    build_id = read_source_build_id(build_dir)
+    source_parsed = parse_build_id(build_id, revision)
+    if core_parsed["revision"] != source_parsed["revision"]:
+        refuse("recipe-build-id-stale",
+               "the module build id and the generated source id disagree")
     fields = {
         "recipe_domain": RECIPE_DOMAIN,
         "source_revision": revision,

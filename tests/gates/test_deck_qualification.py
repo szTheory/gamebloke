@@ -211,10 +211,12 @@ void retro_get_system_info(struct retro_system_info *info) {
 
 
 def build_stub_core(path: Path, version: Optional[str] = None) -> Path:
-    """Compile a minimal libretro module so the version path is real.
+    """Compile a minimal libretro module so the version reader path is real.
 
-    The default version is the manifest build id: a real deck run's module
-    version equals the manifest build id the session line echoes.
+    The default version is the manifest's source-only build id. A real core's
+    ``library_version`` is compiler-specific, so the record boundary binds only
+    the embedded source revision; this stub exercises the reader and the
+    compiler-suffix controls.
     """
     if version is None:
         version = gate.manifest_values()["build_id"]
@@ -2824,6 +2826,23 @@ class SessionBindingTest(unittest.TestCase):
         self._assert_refused(self._session(build_id="0.3.0+test"),
                              "build-id-mismatch", core_version="0.3.0+test")
 
+    def test_build_id_different_compiler_suffix_accepted(self) -> None:
+        # A Deck core built by the Linux lane reports the same source revision
+        # with a different compiler fingerprint suffix; it is accepted and
+        # recorded beside the source-only workload_id.
+        manifest_id = gate.manifest_values()["build_id"]
+        revision = gate.build_id_revision(manifest_id)
+        linux_style = "0.3.0+g%s.sffffffffffff" % revision
+        fields = self._qualify(self._session(build_id=linux_style),
+                               core_version=linux_style)
+        self.assertEqual(fields["build_id"], linux_style)
+        self.assertEqual(fields["workload_id"], gate.workload_identity())
+
+    def test_build_id_different_source_revision_refused(self) -> None:
+        self._assert_refused(
+            self._session(build_id="0.3.0+g000000000000.s0123456789ab"),
+            "build-id-mismatch")
+
     def test_rom_digest_mismatch_refused(self) -> None:
         self._assert_refused(self._session(rom_sha256="e" * 64),
                              "rom-digest-mismatch")
@@ -3532,6 +3551,33 @@ class DeckResultTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("result: valid", out)
 
+    def test_non_loadable_core_accepted_by_manifest_binding(self) -> None:
+        # The documented workflow validates a Deck-returned block on the Mac
+        # with a package whose core is a Linux ELF the Mac cannot load. The
+        # record boundary binds the block to the manifest source revision and
+        # the packaged core bytes, never by dlopening the module.
+        foreign = self.tmp / "foreign-package"
+        shutil.copytree(self.package, foreign)
+        core = foreign / "gamebloke_libretro.so"
+        core.write_bytes(b"\x7fELF a foreign host cannot load this core")
+        names = [line.split("  ", 1)[1]
+                 for line in (foreign / "SHA256SUMS").read_text().splitlines()]
+        entries = ["%s  %s" % (sha256_file(foreign / name), name)
+                   for name in names]
+        (foreign / "SHA256SUMS").write_text("\n".join(entries) + "\n")
+        revision = gate.build_id_revision(gate.manifest_values()["build_id"])
+        linux_style = "0.3.0+g%s.sffffffffffff" % revision
+        block = replace_field(result_block(foreign), "core_version",
+                              linux_style)
+        block = replace_field(block, "build_id", linux_style)
+        path = self._write_block(block)
+        with Patched(PINNED_FIXTURE_SHA256=self.fixture_sha):
+            code, out, err = run_gate(
+                ["validate-result", "--block", str(path),
+                 "--package", str(foreign)])
+        self.assertEqual(code, 0, err)
+        self.assertIn("result: valid", out)
+
     def test_posix_absolute_result_path_refused(self) -> None:
         # A home-directory token and a temporary-directory token both refuse.
         home = "/" + "Users/owner/rom.gba"
@@ -3584,6 +3630,51 @@ class DeckResultTest(unittest.TestCase):
             with self.subTest(token=token):
                 block = result_block(self.package, deck_model=token)
                 self._assert_refused(block, "result-path")
+
+    def test_separator_form_result_path_refused(self) -> None:
+        # The colon, arrow, pipe, and angle forms must classify the value after
+        # the separator, not only the token start.
+        for token in ("--rom:private/owner-roms/x.gba",
+                      "note:private/x",
+                      "note:../x",
+                      "output ->/" + "Users/owner/x.gba",
+                      "|/" + "Users/owner/x.gba|",
+                      "</" + "Users/owner/x.gba>"):
+            with self.subTest(token=token):
+                block = result_block(self.package, deck_model=token)
+                self._assert_refused(block, "result-path")
+
+    def test_url_result_path_passes(self) -> None:
+        # A URL or scp-style git reference is not a private path.
+        for token in ("https://github.com/szTheory/gamebloke/pull/123",
+                      "http://localhost:8080/",
+                      "git@github.com:szTheory/gamebloke.git"):
+            with self.subTest(token=token):
+                block = result_block(self.package, deck_model=token)
+                code, out, err = self._validate(block)
+                self.assertEqual(code, 0, err)
+                self.assertIn("result: valid", out)
+
+    def test_file_uri_result_path_refused(self) -> None:
+        # A local file URI carries a host path and still refuses.
+        block = result_block(self.package,
+                             deck_model="file://" + "/Users/owner/x.gba")
+        self._assert_refused(block, "result-path")
+
+    def test_refusal_detail_preserves_urls(self) -> None:
+        url = "https://github.com/szTheory/gamebloke/pull/123"
+        redacted = gate.redact_refusal_detail("see %s for details" % url)
+        self.assertIn(url, redacted)
+
+    def test_refusal_detail_redacts_separator_path(self) -> None:
+        path = "/" + "Users/owner/retroarch.log"
+        for detail in ("note:private/x is unreadable",
+                       "output ->%s" % path,
+                       "|%s|" % path):
+            with self.subTest(detail=detail):
+                redacted = gate.redact_refusal_detail(detail)
+                self.assertNotIn(path, redacted)
+                self.assertNotIn("private/x", redacted)
 
     def test_missing_field_refused(self) -> None:
         block = replace_field(result_block(self.package), "guest_fps", None)
@@ -3714,7 +3805,10 @@ class DeckResultTest(unittest.TestCase):
         self._assert_refused(block, "guest-work-inconsistent")
 
     def test_guest_cycles_outside_frame_bound_refused(self) -> None:
-        block = replace_field(result_block(self.package), "guest_cycles", "1")
+        # Above the frame-derived upper bound and at or above measured_cycles,
+        # so only the new bound catches it (the pre-fix validator accepts it).
+        block = replace_field(result_block(self.package), "guest_cycles",
+                              str(1200 * gate.FRAME_CYCLES + 1))
         self._assert_refused(block, "guest-work-inconsistent")
 
     def test_measured_cycles_outside_frame_bound_refused(self) -> None:
@@ -3732,13 +3826,35 @@ class DeckResultTest(unittest.TestCase):
                               "0.2.9")
         self._assert_refused(block, "core-version-mismatch")
 
-    def test_core_version_not_the_packaged_core_refused(self) -> None:
+    def test_core_version_without_source_revision_refused(self) -> None:
         # The block's core_version and build_id agree with each other and carry
-        # the expected prefix, but neither is the packaged core's version.
+        # the expected prefix, but neither embeds a source revision, so the
+        # block cannot be bound to the tracked manifest.
         block = replace_field(result_block(self.package), "core_version",
                               "0.3.0+test")
         block = replace_field(block, "build_id", "0.3.0+test")
-        self._assert_refused(block, "core-version-mismatch")
+        self._assert_refused(block, "build-id-mismatch")
+
+    def test_linux_style_build_id_suffix_accepted(self) -> None:
+        # A Deck core built by the Linux lane reports the same source revision
+        # with a different compiler-specific fingerprint suffix. The record
+        # boundary accepts it and records the running core's build id.
+        manifest_id = gate.manifest_values()["build_id"]
+        revision = gate.build_id_revision(manifest_id)
+        linux_style = "0.3.0+g%s.sffffffffffff" % revision
+        block = replace_field(result_block(self.package), "core_version",
+                              linux_style)
+        block = replace_field(block, "build_id", linux_style)
+        code, out, err = self._validate(block)
+        self.assertEqual(code, 0, err)
+        self.assertIn("result: valid", out)
+
+    def test_build_id_different_source_revision_refused(self) -> None:
+        block = replace_field(result_block(self.package), "core_version",
+                              "0.3.0+g000000000000.s0123456789ab")
+        block = replace_field(block, "build_id",
+                              "0.3.0+g000000000000.s0123456789ab")
+        self._assert_refused(block, "build-id-mismatch")
 
     def test_fixture_id_mismatch_refused(self) -> None:
         block = replace_field(result_block(self.package), "fixture_id",

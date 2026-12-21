@@ -115,6 +115,13 @@ def build_id_for(repo: Path) -> str:
     return "0.3.0+g%s.s0123456789ab" % revision[:12]
 
 
+def write_source_id(build: Path, build_id: str) -> None:
+    """Write the source-only identity CMake emits at configure time."""
+    generated = build / "generated"
+    generated.mkdir(parents=True, exist_ok=True)
+    (generated / "libretro-source-build-id.txt").write_text(build_id + "\n")
+
+
 class RecipeWriterTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -124,6 +131,7 @@ class RecipeWriterTest(unittest.TestCase):
         self.build = fake_cache(self.root)
         self.out = self.root / "recipe.txt"
         self.build_id = build_id_for(self.repo)
+        write_source_id(self.build, self.build_id)
         self.original = writer.read_core_build_id
         writer.read_core_build_id = lambda loaded, core: self.build_id
         self.addCleanup(setattr, writer, "read_core_build_id", self.original)
@@ -190,6 +198,7 @@ class RecipeVerifyTest(unittest.TestCase):
         self.build = fake_cache(self.root)
         self.out = self.root / "recipe.txt"
         self.build_id = build_id_for(self.repo)
+        write_source_id(self.build, self.build_id)
         self.original = writer.read_core_build_id
         writer.read_core_build_id = lambda loaded, core: self.build_id
         self.addCleanup(setattr, writer, "read_core_build_id", self.original)
@@ -290,22 +299,20 @@ class RebuildProofTest(unittest.TestCase):
             loaded.parse_recipe("\n".join(lines) + "\n")
         self.assertEqual(caught.exception.code, "recipe-order")
 
-    def test_same_host_class_compares_the_build_id(self) -> None:
-        recipe = {"host_class": self.proof.host_class(),
-                  "build_id": "0.3.0+g0123456789ab.s0123456789ab"}
+    def test_source_identity_must_match(self) -> None:
+        # The source-only identity is host-independent, so it is compared
+        # unconditionally.
+        recipe = {"build_id": "0.3.0+g0123456789ab.s0123456789ab"}
         self.assertTrue(self.proof.compare_build_id(recipe, recipe["build_id"]))
         with self.assertRaises(self.proof.ProofError) as caught:
             self.proof.compare_build_id(recipe, "0.3.0+gffffffffffff.s0123456789ab")
         self.assertEqual(caught.exception.code, "rebuild-mismatch")
 
-    def test_different_host_class_skips_the_build_id(self) -> None:
-        recipe = {"host_class": "some-other-host", "build_id": "different"}
-        out = io.StringIO()
-        with redirect_stdout(out):
-            compared = self.proof.compare_build_id(recipe, "different")
-        self.assertFalse(compared)
-        self.assertIn("SKIP phase74-rebuild build-id-host-class-mismatch",
-                      out.getvalue())
+    def test_missing_source_identity_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(self.proof.ProofError) as caught:
+                self.proof.read_source_build_id(Path(tmp) / "no-build")
+        self.assertEqual(caught.exception.code, "rebuild-mismatch")
 
     def test_pinned_hashes_pass(self) -> None:
         text = ("homebrew-rkanoid: phase70-proof frames=20 "

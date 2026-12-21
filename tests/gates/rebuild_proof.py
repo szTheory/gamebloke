@@ -4,16 +4,16 @@
 Checks out the recipe's source revision in a temporary worktree, configures and
 builds the module and runner, regenerates the 20-frame fixture from the tracked
 lock and patch with ``STAGE=phase70-proof``, and compares the video and PCM
-hashes to the pinned Phase 70 values. The rebuilt build id is compared only on
-the recipe's host class. A missing ARM toolchain is a visible skip; a present
-toolchain that fails is a refusal. No committed ``.so``/``.gba`` and no
-gitignored package is read.
+hashes to the pinned Phase 70 values. The rebuilt source-only build identity is
+compared unconditionally: it covers only the version and the tracked source
+files, so a Linux container build at the same revision reproduces it. A missing
+ARM toolchain is a visible skip; a present toolchain that fails is a refusal. No
+committed ``.so``/``.gba`` and no gitignored package is read.
 """
 from __future__ import annotations
 
 import argparse
 import importlib.util
-import platform
 import re
 import shutil
 import sys
@@ -61,10 +61,6 @@ def load_kit(source_root: Path) -> Any:
     return module
 
 
-def host_class() -> str:
-    return platform.system().lower() + "-" + platform.machine()
-
-
 def parse_proof_hashes(text: str) -> Tuple[str, str]:
     video = VIDEO_RE.search(text)
     pcm = PCM_RE.search(text)
@@ -85,14 +81,27 @@ def check_proof_hashes(text: str) -> Tuple[str, str]:
     return video, pcm
 
 
+# The source-only identity CMake writes at configure time. It covers only the
+# version and the tracked source files, so it is reproducible across hosts.
+SOURCE_ID_RELATIVE = Path("generated") / "libretro-source-build-id.txt"
+
+
+def read_source_build_id(build_dir: Path) -> str:
+    """Read the source-only identity the clean rebuild wrote at configure time."""
+    path = build_dir / SOURCE_ID_RELATIVE
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        refuse("rebuild-mismatch",
+               "the rebuilt source identity is missing (%s)" %
+               exc.__class__.__name__)
+
+
 def compare_build_id(recipe: Dict[str, str], rebuilt: str) -> bool:
-    if host_class() != recipe["host_class"]:
-        print("SKIP phase74-rebuild build-id-host-class-mismatch host_class=%s" %
-              recipe["host_class"])
-        return False
+    """Compare the source-only identity; it is host-independent by design."""
     if rebuilt != recipe["build_id"]:
         refuse("rebuild-mismatch",
-               "the rebuilt build id differs from the recipe build id")
+               "the rebuilt source build id differs from the recipe build id")
     return True
 
 
@@ -206,8 +215,8 @@ def run_proof(args: argparse.Namespace) -> int:
         if code != 0:
             refuse("rebuild-mismatch",
                    "the clean-checkout build failed: %s" % text[-300:])
-        module = find_module(build)
-        rebuilt = kit.core_library_version(module)
+        find_module(build)
+        rebuilt = read_source_build_id(build)
         compare_build_id(recipe, rebuilt)
         output = run_builder(src, build, toolchain)
         video, pcm = verify_builder_result(output)

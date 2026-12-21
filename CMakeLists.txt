@@ -35,8 +35,17 @@ file(GLOB GBL_LIBRETRO_ID_FILES CONFIGURE_DEPENDS
 list(SORT GBL_LIBRETRO_ID_FILES)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${GBL_LIBRETRO_ID_FILES}")
+# Two identities are derived from the same file set:
+#   * the binary identity (``library_version``) also covers the toolchain, CMake
+#     version, build type, and flags, so it is compiler/host-specific;
+#   * the source-only identity covers only the version and the tracked source
+#     files, so a Linux container build at the same revision reproduces it.
+# The tracked ``contracts/workload-manifest.txt`` records the source-only value,
+# and the generated file below lets ``scripts/write-build-recipe.py`` read it
+# without loading the module.
 set(GBL_LIBRETRO_ID_INPUT
   "${PROJECT_VERSION}|CMake-${CMAKE_VERSION}|${CMAKE_C_COMPILER_ID}-${CMAKE_C_COMPILER_VERSION}|${CMAKE_BUILD_TYPE}|${CMAKE_C_FLAGS}")
+set(GBL_LIBRETRO_SOURCE_ID_INPUT "${PROJECT_VERSION}")
 string(TOUPPER "${CMAKE_BUILD_TYPE}" gbl_identity_build_type_upper)
 set(gbl_identity_config_flags "CMAKE_C_FLAGS_${gbl_identity_build_type_upper}")
 string(APPEND GBL_LIBRETRO_ID_INPUT "|${${gbl_identity_config_flags}}")
@@ -45,10 +54,16 @@ foreach(gbl_identity_file IN LISTS GBL_LIBRETRO_ID_FILES)
   file(RELATIVE_PATH gbl_identity_relative "${CMAKE_SOURCE_DIR}" "${gbl_identity_file}")
   string(APPEND GBL_LIBRETRO_ID_INPUT
     "|${gbl_identity_relative}:${gbl_identity_file_sha256}")
+  string(APPEND GBL_LIBRETRO_SOURCE_ID_INPUT
+    "|${gbl_identity_relative}:${gbl_identity_file_sha256}")
 endforeach()
 string(SHA256 GBL_LIBRETRO_SOURCE_FINGERPRINT "${GBL_LIBRETRO_ID_INPUT}")
 string(SUBSTRING "${GBL_LIBRETRO_SOURCE_FINGERPRINT}" 0 12
   GBL_LIBRETRO_SOURCE_FINGERPRINT_SHORT)
+string(SHA256 GBL_LIBRETRO_SOURCE_ONLY_FINGERPRINT
+  "${GBL_LIBRETRO_SOURCE_ID_INPUT}")
+string(SUBSTRING "${GBL_LIBRETRO_SOURCE_ONLY_FINGERPRINT}" 0 12
+  GBL_LIBRETRO_SOURCE_ONLY_FINGERPRINT_SHORT)
 execute_process(
   COMMAND git -C "${CMAKE_SOURCE_DIR}" rev-parse --short=12 HEAD
   RESULT_VARIABLE gbl_revision_result
@@ -61,6 +76,14 @@ if(NOT "${gbl_revision_result}" STREQUAL "0" OR
 endif()
 set(GBL_LIBRETRO_BUILD_VERSION
   "${PROJECT_VERSION}+g${GBL_LIBRETRO_SOURCE_REVISION}.s${GBL_LIBRETRO_SOURCE_FINGERPRINT_SHORT}")
+set(GBL_LIBRETRO_SOURCE_BUILD_VERSION
+  "${PROJECT_VERSION}+g${GBL_LIBRETRO_SOURCE_REVISION}.s${GBL_LIBRETRO_SOURCE_ONLY_FINGERPRINT_SHORT}")
+# The recipe writer reads this source-only identity from the build tree. It is
+# host-independent, so the tracked manifest can bind a Mac headless run and a
+# Linux Deck run at the same revision.
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/generated")
+file(WRITE "${CMAKE_BINARY_DIR}/generated/libretro-source-build-id.txt"
+  "${GBL_LIBRETRO_SOURCE_BUILD_VERSION}\n")
 
 # Compiler identity guard. CI sets GBL_EXPECT_C_ID (GNU, Clang, AppleClang) so
 # "Linux GCC" and "macOS arm64" are proven by configure, not assumed from a

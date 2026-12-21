@@ -546,9 +546,15 @@ _PATH_WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
 _PATH_UNC_SHARE = re.compile(r"^\\\\[^\\\s]+\\[^\\\s]+")
 _PATH_PRIVATE = re.compile(r"(?:^|[/\\])private[/\\]")
 _PATH_TRAVERSAL = re.compile(r"(?:^|[/\\])\.\.(?:[/\\]|$)")
-# A path-looking token, anchored on the separators a value can follow.
+# A path-looking token, anchored on the separators a value can follow. The pipe
+# separator is included so ``|/abs|`` cannot smuggle a path past the classifier;
+# angle brackets are handled as delimiters in ``_classify_result_path`` because a
+# ``<placeholder>/rel`` token is not a host path.
 _PATH_ABS = re.compile(
-    r"(?:^|[\s=:,;(\[{'\"])(?:/|~(?=[/\\]|$)|\.[/\\]|[A-Za-z]:[\\/])")
+    r"(?:^|[\s=:,;(\[{'\"|])(?:/|~(?=[/\\]|$)|\.[/\\]|[A-Za-z]:[\\/])")
+# A recognized URI scheme. ``file://`` is not exempt (a local file URI carries
+# a host path), but every other scheme is a reference, not a private path.
+_PATH_URI = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://")
 # A raw frontend log line carries a clock time, either after a bracketed level
 # or after the frontend name.
 _TIMESTAMPED_LOG = (
@@ -1092,20 +1098,56 @@ def _classify_result_token(token: str) -> bool:
     return False
 
 
+def _is_reference_uri(token: str) -> bool:
+    """True for a non-file URI such as ``https://`` or ``git://``.
+
+    A URL is a reference, not a private path, so the record boundary must not
+    refuse or redact it. ``file://`` is deliberately not exempt: it carries a
+    local host path.
+    """
+    match = _PATH_URI.match(token)
+    return match is not None and match.group(1).lower() != "file"
+
+
 def _classify_result_token_part(token: str) -> bool:
     if not token or "$" in token:
         return False
-    if _PATH_TRAVERSAL.search(token) or _PATH_PRIVATE.search(token):
-        return True
+    if _is_reference_uri(token):
+        return False
     if _PATH_WINDOWS_DRIVE.match(token) or _PATH_UNC_SHARE.match(token):
         return True
-    match = _PATH_ABS.search(token)
+    # A colon-separated value (``note:private/x``) must be classified after the
+    # colon too. The drive check above ran on the unsplit token, so ``C:\...``
+    # is still caught before this split. Splitting at the first colon keeps a
+    # URI in the tail intact for the exemption above.
+    if ":" in token:
+        head, tail = token.split(":", 1)
+        return (_classify_result_path(head) or _classify_result_path(tail))
+    return _classify_result_path(token)
+
+
+def _classify_result_path(token: str) -> bool:
+    if not token or "$" in token:
+        return False
+    if _is_reference_uri(token):
+        return False
+    # A leading angle bracket or pipe is a Markdown/table delimiter, and ``->``
+    # is an arrow: classify the path after it. A ``<placeholder>/rel`` token
+    # keeps its closing ``>``, which is not a path start.
+    candidate = token.lstrip("<|")
+    if "->" in candidate:
+        candidate = candidate.rsplit("->", 1)[1]
+    if _PATH_TRAVERSAL.search(candidate) or _PATH_PRIVATE.search(candidate):
+        return True
+    if _PATH_WINDOWS_DRIVE.match(candidate) or _PATH_UNC_SHARE.match(candidate):
+        return True
+    match = _PATH_ABS.search(candidate)
     if match is None:
         return False
     # ``_PATH_ABS`` may anchor on a leading separator such as ``:``; classify
     # the path itself, not the key that precedes it.
-    start = match.start() + (1 if match.group(0)[0] in "=:,;([{'\"" else 0)
-    path = token[start:]
+    start = match.start() + (1 if match.group(0)[0] in "=:,;([{'\"|" else 0)
+    path = candidate[start:]
     if path in SYSTEM_PATH_EXACT:
         return False
     if path.startswith(SYSTEM_PATH_PREFIXES):
@@ -2707,6 +2749,26 @@ def workload_identity() -> str:
     return workload_identity_from_values(manifest_values())
 
 
+# The source revision embedded in a build id. The manifest records the
+# source-only identity ``<version>+g<12hex>.s<12hex>``. The running core's
+# ``library_version`` is compiler-specific, so its fingerprint suffix may
+# differ; only the revision segment binds the core to the manifest.
+BUILD_ID_REVISION_RE = re.compile(r"\+g([0-9a-f]{12})\.s[0-9a-f]{12}$")
+
+
+def build_id_revision(value: str) -> str:
+    """The 12-hex source revision embedded in a build id.
+
+    A missing or malformed value refuses ``build-id-mismatch``: the block or
+    session cannot be bound to the manifest.
+    """
+    match = BUILD_ID_REVISION_RE.search(value or "")
+    if match is None:
+        refuse("build-id-mismatch",
+               "the build id does not embed g<12hex>.s<12hex>")
+    return match.group(1)
+
+
 def parse_recipe(text: str) -> Dict[str, str]:
     """Parse the tracked ``key=value`` build recipe strictly.
 
@@ -3343,9 +3405,14 @@ def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
         refuse("unmeasured-timeline-mismatch",
                "timeline_mismatch: %s is not the pinned digest" % digest)
     manifest = manifest_values()
-    if session.get("build_id") != manifest["build_id"]:
+    # The manifest is the source-only identity authority. The session echoes the
+    # running core's compiler-specific ``library_version``, so bind only the
+    # embedded source revision: a different revision refuses, while a different
+    # compiler fingerprint suffix is accepted and recorded beside workload_id.
+    if build_id_revision(session.get("build_id") or "") != \
+            build_id_revision(manifest["build_id"]):
         refuse("build-id-mismatch",
-               "the session build id differs from the manifest build id")
+               "the session build id embeds a different source revision")
     if session.get("rom_sha256") != fixture_sha:
         refuse("rom-digest-mismatch",
                "the session ROM digest differs from the pinned fixture digest")
@@ -3373,6 +3440,8 @@ def session_fields(session: Dict[str, Any], window: Optional[Dict[str, Any]],
                "the run has no measured window")
     fields["workload_id"] = workload_identity()
     fields["input_timeline_sha256"] = digest
+    # The core's compiler-specific build id is recorded beside the source-only
+    # workload_id; it is never hashed into the identity.
     fields["build_id"] = session["build_id"]
     fields["rom_sha256"] = session["rom_sha256"]
     fields["hle_mask"] = session["hle_mask"]
@@ -4369,6 +4438,15 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
     if fields["build_id"] != fields["core_version"]:
         refuse("build-id-mismatch",
                "build_id is not the recorded core_version")
+    # Bind the block to the tracked manifest's source-only identity. The core's
+    # ``library_version`` is compiler-specific, so compare the embedded source
+    # revision rather than the whole value: a different revision refuses, while
+    # a different compiler fingerprint suffix is accepted and recorded.
+    manifest = manifest_values()
+    if build_id_revision(fields["build_id"]) != \
+            build_id_revision(manifest["build_id"]):
+        refuse("build-id-mismatch",
+               "the block build_id embeds a different source revision")
     if not is_hex64(fields["rom_sha256"]):
         refuse("result-malformed",
                "rom_sha256 is not a lowercase SHA-256 digest")
@@ -4448,7 +4526,7 @@ def parse_result_values(fields: Dict[str, str]) -> Dict[str, Any]:
     if fields["decision_rule"] != DECISION_RULE:
         refuse("result-decision-rule",
                "decision_rule is not %s" % DECISION_RULE)
-    if fields["workload_id"] != workload_identity():
+    if fields["workload_id"] != workload_identity_from_values(manifest):
         refuse("workload-id-mismatch",
                "workload_id is not the canonical manifest identity")
     status = fields["audio_status"]
@@ -4596,17 +4674,12 @@ def validate_result_block(text: str, package: Path) -> Dict[str, Any]:
     if fixture_sha != PINNED_FIXTURE_SHA256:
         refuse("fixture-digest-mismatch",
                "the packaged fixture SHA-256 differs from the pinned digest")
-    # Bind the self-asserted block identity to the bytes and manifest that are
-    # actually tracked. ``package_digests`` has already proven the core bytes
-    # match SHA256SUMS, so reading the version from that module is safe.
-    actual_version = core_library_version(package / "gamebloke_libretro.so")
-    if result["core_version"] != actual_version:
-        refuse("core-version-mismatch",
-               "the block core_version is not the packaged core's "
-               "library_version")
-    if result["build_id"] != manifest_values()["build_id"]:
-        refuse("build-id-mismatch",
-               "the block build_id is not the tracked manifest build_id")
+    # ``parse_result_values`` binds the block's self-asserted ``build_id`` to the
+    # tracked manifest's source revision. The packaged core is deliberately not
+    # loaded here: the package may hold a foreign-architecture module (the
+    # documented Mac-side validation of a Linux Deck package), and the core
+    # bytes are already bound by ``package_digests``/SHA256SUMS. A host-class
+    # mismatch therefore never turns into a ``core-version-unreadable`` refusal.
     return result
 
 
