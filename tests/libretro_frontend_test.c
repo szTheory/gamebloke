@@ -116,6 +116,10 @@ typedef struct frontend_state {
     uint64_t telemetry_window_frames;
     uint64_t telemetry_window_cycles;
     uint64_t telemetry_session_frames;
+    uint64_t telemetry_hle_mask;
+    uint64_t telemetry_guest_cycles;
+    uint64_t telemetry_guest_instructions;
+    char telemetry_semantic_digest[65];
     uint64_t telemetry_window_wall_ns;
     uint64_t telemetry_session_wall_ns;
     uint64_t telemetry_run_mean_ns;
@@ -242,6 +246,31 @@ static bool telemetry_qualification(const char *line)
     return strcmp(text, "off") == 0 || strcmp(text, "canonical-v1") == 0;
 }
 
+/* The build id is one non-empty token; the line parser splits on whitespace,
+ * so a present value cannot contain an embedded space. */
+static bool telemetry_build_id(const char *line)
+{
+    char text[96];
+
+    return telemetry_word(line, "build_id", text, sizeof(text));
+}
+
+/* The run nonce is the literal null or exactly 32 lowercase hex characters. */
+static bool telemetry_run_nonce(const char *line)
+{
+    char text[40];
+    size_t index;
+
+    if (!telemetry_word(line, "run_nonce", text, sizeof(text))) return false;
+    if (strcmp(text, "null") == 0) return true;
+    if (strlen(text) != 32u) return false;
+    for (index = 0u; index < 32u; ++index) {
+        const char c = text[index];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+}
+
 /* The line must end with the named key's value (decimal digits or the literal
  * null) before the newline, so a truncated record that lost its tail fails. */
 static bool telemetry_ends_with_value(const char *line, const char *key)
@@ -295,7 +324,7 @@ static void telemetry_parse_audio(const char *message)
 
 static void test_log(enum retro_log_level level, const char *format, ...)
 {
-    char message[512];
+    char message[1024];
     va_list arguments;
     va_start(arguments, format);
     (void)vsnprintf(message, sizeof(message), format, arguments);
@@ -303,7 +332,7 @@ static void test_log(enum retro_log_level level, const char *format, ...)
     if (strncmp(message, "Gamebloke telemetry", 19) == 0) {
         uint64_t schema = 0u;
 
-        if (strlen(message) >= 511u) frontend.telemetry_truncated = true;
+        if (strlen(message) >= 1023u) frontend.telemetry_truncated = true;
         /* schema=2 is the current contract; a schema=1 line is a failure here
          * rather than a silently accepted older shape. */
         if (!telemetry_value(message, "schema", &schema) || schema != 2u) {
@@ -327,6 +356,9 @@ static void test_log(enum retro_log_level level, const char *format, ...)
             }
         } else if (strstr(message, "kind=session") != NULL) {
             ++frontend.telemetry_session_lines;
+            (void)telemetry_word(message, "semantic_digest",
+                                 frontend.telemetry_semantic_digest,
+                                 sizeof(frontend.telemetry_semantic_digest));
             if (!telemetry_value(message, "session_frames",
                                  &frontend.telemetry_session_frames) ||
                 !telemetry_value(message, "session_wall_ns",
@@ -337,6 +369,16 @@ static void test_log(enum retro_log_level level, const char *format, ...)
                                  &frontend.telemetry_fps_milli) ||
                 !telemetry_hex64_or_null(message, "input_timeline_sha256") ||
                 !telemetry_qualification(message) ||
+                !telemetry_build_id(message) ||
+                !telemetry_hex64_or_null(message, "rom_sha256") ||
+                !telemetry_value(message, "hle_mask",
+                                 &frontend.telemetry_hle_mask) ||
+                !telemetry_run_nonce(message) ||
+                !telemetry_value(message, "guest_cycles",
+                                 &frontend.telemetry_guest_cycles) ||
+                !telemetry_value(message, "guest_instructions",
+                                 &frontend.telemetry_guest_instructions) ||
+                !telemetry_hex64_or_null(message, "semantic_digest") ||
                 !telemetry_ends_with_value(message, "audio_occupancy_min")) {
                 frontend.telemetry_truncated = true;
             }
@@ -2299,6 +2341,10 @@ static void telemetry_status_reset(void)
     frontend.telemetry_window_lines = 0u;
     frontend.telemetry_session_lines = 0u;
     frontend.telemetry_window_cycles = 0u;
+    frontend.telemetry_hle_mask = 0u;
+    frontend.telemetry_guest_cycles = 0u;
+    frontend.telemetry_guest_instructions = 0u;
+    frontend.telemetry_semantic_digest[0] = '\0';
     frontend.telemetry_truncated = false;
     frontend.telemetry_audio_sink[0] = '\0';
     frontend.telemetry_audio_status[0] = '\0';

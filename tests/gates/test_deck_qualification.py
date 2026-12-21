@@ -234,15 +234,25 @@ def sha256_file(path: Path) -> str:
     return sha256_bytes(path.read_bytes())
 
 
-DECK_SESSION_LINE = (
-    "[libretro INFO] Gamebloke telemetry schema=2 kind=session "
-    "session_frames=1200 session_wall_ns=20000000000 run_mean_ns=16666666 "
-    "fps_milli=60000 input_timeline_sha256=" +
-    gate.EXPECTED_INPUT_TIMELINE_SHA256 +
-    " qualification=canonical-v1 audio_sink=batch audio_offered=650505 "
-    "audio_accepted=650505 audio_shortfall=0 audio_dropped=0 "
-    "audio_status=available audio_underrun_likely=0 "
-    "audio_occupancy_min=87")
+def deck_session_line(fixture_sha256: str,
+                      run_nonce: str = "__RUN_NONCE__") -> str:
+    """The exact session shape a deck run reports for the pinned workload.
+
+    ``run_nonce`` defaults to a placeholder the launch stub replaces with the
+    kit-generated nonce from GAMEBLOKE_RUN_NONCE at run time.
+    """
+    return telemetry_line(
+        "session", frames=1200, wall_ns=20_000_000_000,
+        input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
+        qualification="canonical-v1", rom_sha256=fixture_sha256,
+        run_nonce=run_nonce)
+
+
+_UNSET = object()
+
+
+def _telemetry_text(value: Any) -> str:
+    return "null" if value is None else str(value)
 
 
 def telemetry_line(kind: str, frames: int = 600,
@@ -256,20 +266,49 @@ def telemetry_line(kind: str, frames: int = 600,
                    dropped: int = 0,
                    window_cycles: Optional[int] = None,
                    input_timeline_sha256: Optional[str] = None,
-                   qualification: str = "off") -> str:
+                   qualification: str = "off",
+                   build_id: Any = _UNSET,
+                   rom_sha256: Any = _UNSET,
+                   hle_mask: Any = _UNSET,
+                   run_nonce: Any = _UNSET,
+                   guest_cycles: Any = _UNSET,
+                   guest_instructions: Any = _UNSET,
+                   semantic_digest: Any = _UNSET) -> str:
     if fps_milli is None:
         fps_milli = frames * 1000000 // max(1, wall_ns // 1000000)
     if window_cycles is None:
         window_cycles = frames * gate.FRAME_CYCLES
     if input_timeline_sha256 is None:
         input_timeline_sha256 = "null"
+    if build_id is _UNSET:
+        build_id = "0.3.0+test"
+    if rom_sha256 is _UNSET:
+        rom_sha256 = "a" * 64
+    if hle_mask is _UNSET:
+        hle_mask = 32767
+    if run_nonce is _UNSET:
+        run_nonce = "0123456789abcdef0123456789abcdef"
+    if guest_cycles is _UNSET:
+        guest_cycles = frames * gate.FRAME_CYCLES
+    if guest_instructions is _UNSET:
+        guest_instructions = (max(1, guest_cycles // 2)
+                              if isinstance(guest_cycles, int) else None)
+    if semantic_digest is _UNSET:
+        semantic_digest = "b" * 64
     underrun_text = "null" if underrun is None else str(underrun)
     occupancy_text = "null" if occupancy is None else str(occupancy)
     shortfall = max(0, offered - accepted)
     if kind == "session":
         head = ("session_frames=%d session_wall_ns=%d" % (frames, wall_ns))
-        extra = ("input_timeline_sha256=%s qualification=%s " %
-                 (input_timeline_sha256, qualification))
+        extra = ("input_timeline_sha256=%s qualification=%s "
+                 "build_id=%s rom_sha256=%s hle_mask=%s run_nonce=%s "
+                 "guest_cycles=%s guest_instructions=%s semantic_digest=%s " %
+                 (input_timeline_sha256, qualification,
+                  _telemetry_text(build_id), _telemetry_text(rom_sha256),
+                  _telemetry_text(hle_mask), _telemetry_text(run_nonce),
+                  _telemetry_text(guest_cycles),
+                  _telemetry_text(guest_instructions),
+                  _telemetry_text(semantic_digest)))
     else:
         head = ("window_frames=%d window_cycles=%d window_wall_ns=%d" %
                 (frames, window_cycles, wall_ns))
@@ -890,10 +929,7 @@ class StubLaunchTest(unittest.TestCase):
         if fixture is None:
             fixture = self.tmp / "package" / "rkanoid-fast-smoke.gba"
         if session is None:
-            session = telemetry_line(
-                "session", frames=1200, wall_ns=20_000_000_000,
-                input_timeline_sha256=gate.EXPECTED_INPUT_TIMELINE_SHA256,
-                qualification="canonical-v1")
+            session = deck_session_line(sha256_file(fixture))
         if windows is None:
             windows = [telemetry_line("window", frames=300,
                                       wall_ns=5_000_000_000)
@@ -910,12 +946,12 @@ class StubLaunchTest(unittest.TestCase):
 
         initial_session = ""
         if session_before_quit and session:
-            initial_session = ("    log.write(%r + '\\n')\n" % session)
+            initial_session = "    log.write(session + '\\n')\n"
         final_session = ""
         if not session_before_quit:
             final_session = ("with open(log_path, 'a') as log:\n"
-                             "    log.write(%r + '\\n')\n"
-                             "    log.flush()\n" % session)
+                             "    log.write(session + '\\n')\n"
+                             "    log.flush()\n")
 
         bind_udp = (
             "cmd = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
@@ -951,7 +987,7 @@ class StubLaunchTest(unittest.TestCase):
             self.tmp.iterdir())))
         stub.write_text(
             "#!/usr/bin/env python3\n"
-            "import socket, subprocess, sys, threading, time\n"
+            "import os, socket, subprocess, sys, threading, time\n"
             "config = sys.argv[sys.argv.index('--config') + 1]\n"
             "values = {}\n"
             "for line in open(config):\n"
@@ -959,6 +995,10 @@ class StubLaunchTest(unittest.TestCase):
             "        key, value = line.split('=', 1)\n"
             "        values[key.strip()] = value.strip().strip('\"')\n"
             "log_path = values['log_path']\n"
+            "session = %r\n" % session +
+            "nonce = os.environ.get('GAMEBLOKE_RUN_NONCE', '0123456789abcdef0123456789abcdef')\n"
+            "if nonce:\n"
+            "    session = session.replace('__RUN_NONCE__', nonce)\n"
             "with open(log_path, 'a') as log:\n"
             "    log.write('[Core] Version: \"0.3.0+test\"\\n')\n"
             "    log.write('[INFO] Version: 1.19.0\\n')\n"
@@ -1083,7 +1123,7 @@ class StubLaunchTest(unittest.TestCase):
         package, core, fixture, fixture_sha, core_sha = make_package(self.tmp)
         # The exact shape RetroArch 1.22.2 emitted on the Deck: prefixed, with
         # no '[Core] Version:' line anywhere in the log.
-        session = DECK_SESSION_LINE
+        session = deck_session_line(fixture_sha)
         windows = "\n".join(
             "print('[libretro INFO] ' + %r)" %
             telemetry_line("window", frames=300, wall_ns=5_000_000_000)
@@ -1091,7 +1131,7 @@ class StubLaunchTest(unittest.TestCase):
         stub = self.tmp / "retroarch-stub-prefixed"
         stub.write_text(
             "#!/usr/bin/env python3\n"
-            "import socket, sys, time\n"
+            "import os, socket, sys, time\n"
             "config = sys.argv[sys.argv.index('--config') + 1]\n"
             "values = {}\n"
             "for line in open(config):\n"
@@ -1101,7 +1141,11 @@ class StubLaunchTest(unittest.TestCase):
             "print('[INFO] [Core] Version: \"0.3.0+test\"')\n"
             "print('[INFO] Version: 1.19.0')\n" +
             windows + "\n"
-            "print(%r)\n" % session +
+            "session = %r\n" % session +
+            "nonce = os.environ.get('GAMEBLOKE_RUN_NONCE', '0123456789abcdef0123456789abcdef')\n"
+            "if nonce:\n"
+            "    session = session.replace('__RUN_NONCE__', nonce)\n"
+            "print(session)\n"
             "sys.stdout.flush()\n"
             "udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
             "udp.bind(('127.0.0.1', int(values['network_cmd_port'])))\n"

@@ -402,6 +402,13 @@ TELEMETRY_ORDER = (
     "fps_milli",
     "input_timeline_sha256",
     "qualification",
+    "build_id",
+    "rom_sha256",
+    "hle_mask",
+    "run_nonce",
+    "guest_cycles",
+    "guest_instructions",
+    "semantic_digest",
     "audio_sink",
     "audio_offered",
     "audio_accepted",
@@ -420,6 +427,13 @@ SESSION_KEYS = (
     "fps_milli",
     "input_timeline_sha256",
     "qualification",
+    "build_id",
+    "rom_sha256",
+    "hle_mask",
+    "run_nonce",
+    "guest_cycles",
+    "guest_instructions",
+    "semantic_digest",
     "audio_sink",
     "audio_offered",
     "audio_accepted",
@@ -2013,6 +2027,24 @@ def parse_integer(value: str, label: str, low: int = 0,
     return number
 
 
+def _parse_sha256_or_null(value: str, label: str) -> Optional[str]:
+    if value == "null":
+        return None
+    if SHA256_RE.match(value) is None:
+        refuse("telemetry-malformed",
+               "%s is not a lowercase SHA-256 digest or null" % label)
+    return value
+
+
+def _parse_nonce_or_null(value: str) -> Optional[str]:
+    if value == "null":
+        return None
+    if NONCE_RE.match(value) is None:
+        refuse("telemetry-malformed",
+               "run_nonce is not 32 lowercase hex characters or null")
+    return value
+
+
 def parse_telemetry_line(line: str) -> Dict[str, Any]:
     if not line.startswith(TELEMETRY_PREFIX):
         refuse("telemetry-malformed", "line does not start with %s" %
@@ -2055,6 +2087,13 @@ def parse_telemetry_line(line: str) -> Dict[str, Any]:
                                       0, MAX_INTEGER)
     input_timeline_sha256: Optional[str] = None
     qualification: Optional[str] = None
+    build_id: Optional[str] = None
+    rom_sha256: Optional[str] = None
+    hle_mask: Optional[int] = None
+    run_nonce: Optional[str] = None
+    guest_cycles: Optional[int] = None
+    guest_instructions: Optional[int] = None
+    semantic_digest: Optional[str] = None
     if kind == "session":
         digest = values["input_timeline_sha256"]
         if digest == "null":
@@ -2069,6 +2108,21 @@ def parse_telemetry_line(line: str) -> Dict[str, Any]:
         if qualification not in QUALIFICATION_VALUES:
             refuse("telemetry-malformed",
                    "qualification is not off or canonical-v1")
+        build_id = values["build_id"]
+        if not build_id:
+            refuse("telemetry-malformed", "build_id is empty")
+        rom_sha256 = _parse_sha256_or_null(values["rom_sha256"], "rom_sha256")
+        semantic_digest = _parse_sha256_or_null(values["semantic_digest"],
+                                                "semantic_digest")
+        if values["hle_mask"] != "null":
+            hle_mask = parse_integer(values["hle_mask"], "hle_mask", 0, 32767)
+        run_nonce = _parse_nonce_or_null(values["run_nonce"])
+        if values["guest_cycles"] != "null":
+            guest_cycles = parse_integer(values["guest_cycles"],
+                                         "guest_cycles")
+        if values["guest_instructions"] != "null":
+            guest_instructions = parse_integer(values["guest_instructions"],
+                                               "guest_instructions")
     offered = parse_integer(values["audio_offered"], "audio_offered")
     accepted = parse_integer(values["audio_accepted"], "audio_accepted")
     shortfall = parse_integer(values["audio_shortfall"], "audio_shortfall")
@@ -2109,6 +2163,13 @@ def parse_telemetry_line(line: str) -> Dict[str, Any]:
         "fps_milli": fps_milli,
         "input_timeline_sha256": input_timeline_sha256,
         "qualification": qualification,
+        "build_id": build_id,
+        "rom_sha256": rom_sha256,
+        "hle_mask": hle_mask,
+        "run_nonce": run_nonce,
+        "guest_cycles": guest_cycles,
+        "guest_instructions": guest_instructions,
+        "semantic_digest": semantic_digest,
         "audio_status": status,
         "audio_underrun_likely": underrun,
         "audio_occupancy_min": occupancy,
@@ -2968,6 +3029,13 @@ def synthesize_session(startup_log: Optional[Path],
         "fps_milli": str(fps_milli),
         "input_timeline_sha256": "null",
         "qualification": "off",
+        "build_id": "null",
+        "rom_sha256": "null",
+        "hle_mask": "null",
+        "run_nonce": "null",
+        "guest_cycles": "null",
+        "guest_instructions": "null",
+        "semantic_digest": "null",
         "audio_sink": last_tokens["audio_sink"],
         "audio_offered": str(offered),
         "audio_accepted": str(accepted),

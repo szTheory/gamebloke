@@ -12,7 +12,6 @@
  */
 
 enum {
-    GBL_SHA256_BLOCK_BYTES = 64u,
     GBL_SHA256_LENGTH_OFFSET = 56u,
     GBL_SHA256_ROUNDS = 64u
 };
@@ -163,43 +162,77 @@ static bool span_overlaps_output(const uint8_t *data, size_t length,
     return input_start < output_end && output_start < input_end;
 }
 
-bool gbl_sha256_span(const uint8_t *data, size_t length, char *out_hex65)
+void gbl_sha256_init(gbl_sha256_ctx *ctx)
 {
-    static const char hex_digits[] = "0123456789abcdef";
-    uint32_t state[8] = {
+    static const uint32_t initial_state[8] = {
         UINT32_C(0x6a09e667), UINT32_C(0xbb67ae85),
         UINT32_C(0x3c6ef372), UINT32_C(0xa54ff53a),
         UINT32_C(0x510e527f), UINT32_C(0x9b05688c),
         UINT32_C(0x1f83d9ab), UINT32_C(0x5be0cd19)
     };
-    const uintmax_t byte_length = (uintmax_t)length;
+
+    if (ctx == NULL) return;
+    memcpy(ctx->state, initial_state, sizeof initial_state);
+    ctx->total_bytes = 0u;
+    ctx->block_length = 0u;
+    ctx->overflow = false;
+    memset(ctx->block, 0, sizeof ctx->block);
+}
+
+void gbl_sha256_update(gbl_sha256_ctx *ctx, const uint8_t *data, size_t length)
+{
+    size_t offset = 0u;
+    size_t take;
+
+    if (ctx == NULL || ctx->overflow) return;
+    if (data == NULL && length != 0u) {
+        ctx->overflow = true;
+        return;
+    }
+    if ((uintmax_t)length >
+        (uintmax_t)(UINT64_MAX / UINT64_C(8)) - (uintmax_t)ctx->total_bytes) {
+        ctx->overflow = true;
+        return;
+    }
+    ctx->total_bytes += (uint64_t)length;
+    if (ctx->block_length != 0u) {
+        take = GBL_SHA256_BLOCK_BYTES - ctx->block_length;
+        if (take > length) take = length;
+        if (take != 0u) {
+            memcpy(&ctx->block[ctx->block_length], data, take);
+        }
+        ctx->block_length += take;
+        offset += take;
+        if (ctx->block_length == GBL_SHA256_BLOCK_BYTES) {
+            compress_block(ctx->state, ctx->block);
+            ctx->block_length = 0u;
+        }
+    }
+    while (length - offset >= GBL_SHA256_BLOCK_BYTES) {
+        compress_block(ctx->state, &data[offset]);
+        offset += GBL_SHA256_BLOCK_BYTES;
+    }
+    if (offset < length) {
+        memcpy(ctx->block, &data[offset], length - offset);
+        ctx->block_length = length - offset;
+    }
+}
+
+bool gbl_sha256_final(gbl_sha256_ctx *ctx, char *out_hex65)
+{
+    static const char hex_digits[] = "0123456789abcdef";
     uint64_t bit_length;
     uint8_t final_block[GBL_SHA256_BLOCK_BYTES] = {0u};
-    size_t processed = 0u;
-    size_t remainder;
     unsigned int index;
 
-    if (out_hex65 == NULL || (data == NULL && length != 0u) ||
-        byte_length > (uintmax_t)(UINT64_MAX / UINT64_C(8))) {
-        return false;
+    if (ctx == NULL || out_hex65 == NULL || ctx->overflow) return false;
+    bit_length = ctx->total_bytes * UINT64_C(8);
+    if (ctx->block_length != 0u) {
+        memcpy(final_block, ctx->block, ctx->block_length);
     }
-    if (span_overlaps_output(data, length, out_hex65)) {
-        return false;
-    }
-
-    bit_length = (uint64_t)byte_length * UINT64_C(8);
-    while (length - processed >= GBL_SHA256_BLOCK_BYTES) {
-        compress_block(state, &data[processed]);
-        processed += GBL_SHA256_BLOCK_BYTES;
-    }
-
-    remainder = length - processed;
-    if (remainder != 0u) {
-        memcpy(final_block, &data[processed], remainder);
-    }
-    final_block[remainder] = UINT8_C(0x80);
-    if (remainder >= GBL_SHA256_LENGTH_OFFSET) {
-        compress_block(state, final_block);
+    final_block[ctx->block_length] = UINT8_C(0x80);
+    if (ctx->block_length >= GBL_SHA256_LENGTH_OFFSET) {
+        compress_block(ctx->state, final_block);
         memset(final_block, 0, sizeof final_block);
     }
     for (index = 0u; index < 8u; ++index) {
@@ -208,14 +241,14 @@ bool gbl_sha256_span(const uint8_t *data, size_t length, char *out_hex65)
         final_block[GBL_SHA256_LENGTH_OFFSET + (size_t)index] =
             (uint8_t)(bit_length >> shift);
     }
-    compress_block(state, final_block);
+    compress_block(ctx->state, final_block);
 
     for (index = 0u; index < 8u; ++index) {
         unsigned int byte_index;
 
         for (byte_index = 0u; byte_index < 4u; ++byte_index) {
             const uint32_t shift = 24u - (uint32_t)byte_index * 8u;
-            const uint8_t byte = (uint8_t)(state[index] >> shift);
+            const uint8_t byte = (uint8_t)(ctx->state[index] >> shift);
             const size_t output_index = (size_t)index * 8u +
                                         (size_t)byte_index * 2u;
 
@@ -226,4 +259,21 @@ bool gbl_sha256_span(const uint8_t *data, size_t length, char *out_hex65)
     }
     out_hex65[GBL_SHA256_HEX_CAPACITY - 1u] = '\0';
     return true;
+}
+
+bool gbl_sha256_span(const uint8_t *data, size_t length, char *out_hex65)
+{
+    gbl_sha256_ctx ctx;
+    const uintmax_t byte_length = (uintmax_t)length;
+
+    if (out_hex65 == NULL || (data == NULL && length != 0u) ||
+        byte_length > (uintmax_t)(UINT64_MAX / UINT64_C(8))) {
+        return false;
+    }
+    if (span_overlaps_output(data, length, out_hex65)) {
+        return false;
+    }
+    gbl_sha256_init(&ctx);
+    gbl_sha256_update(&ctx, data, length);
+    return gbl_sha256_final(&ctx, out_hex65);
 }
