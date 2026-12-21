@@ -334,6 +334,22 @@ class BuildIdentityTest(unittest.TestCase):
         self.assertEqual(raised.exception.code, "wrong-build-identity")
 
 
+class RunnerStatusTest(unittest.TestCase):
+    def test_complete_accepted(self) -> None:
+        self.assertTrue(profile.runner_status_ok({"status": "COMPLETE"}))
+
+    def test_cycle_budget_timeout_accepted(self) -> None:
+        self.assertTrue(profile.runner_status_ok(
+            {"status": "TIMEOUT", "reason": "cycle-budget"}))
+
+    def test_named_stop_refused(self) -> None:
+        self.assertFalse(profile.runner_status_ok(
+            {"status": "TIMEOUT", "reason": "named-stop"}))
+        self.assertFalse(profile.runner_status_ok(
+            {"status": "REFUSED", "reason": "bad-profile"}))
+        self.assertFalse(profile.runner_status_ok(None))
+
+
 class CliTest(unittest.TestCase):
     def test_parse_then_validate_through_cli(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

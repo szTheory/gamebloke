@@ -496,13 +496,41 @@ def schedule_text(args: argparse.Namespace) -> str:
     return "frames=%d,halt-loop-no-input" % TOTAL_FRAMES
 
 
-def capture_callgrind(work: Path, argv: List[str], name: str
-                      ) -> List[Dict[str, Any]]:
+def runner_status_ok(document: Any) -> bool:
+    """A HALT-loop runner may end on its documented cycle budget.
+
+    The Phase 70 HALT-loop workload runs to its cycle budget and reports
+    ``TIMEOUT`` / ``cycle-budget``; that is the measured workload, not a stop.
+    Any other non-``COMPLETE`` status is a real refusal.
+    """
+    if not isinstance(document, dict):
+        return False
+    status = document.get("status")
+    if status == "COMPLETE":
+        return True
+    return status == "TIMEOUT" and document.get("reason") == "cycle-budget"
+
+
+def capture_callgrind(work: Path, argv: List[str], name: str,
+                      runner_mode: bool = False) -> List[Dict[str, Any]]:
     output = work / name
-    rc, _out, _err, _elapsed = run_bounded(
+    rc, out, _err, _elapsed = run_bounded(
         ["valgrind", "--tool=callgrind", "--callgrind-out-file=" + str(output),
          "--"] + argv, timeout=CALLGRIND_TIMEOUT, check=False)
-    if rc != 0:
+    if runner_mode:
+        if rc not in (0, 1):
+            refuse("profile-tool-failed",
+                   "valgrind callgrind failed on %s (exit %d)" % (name, rc))
+        try:
+            document = strict_json_bytes(out, RECEIPT_LIMIT,
+                                         name + " runner output")
+        except BenchError:
+            refuse("profile-tool-failed",
+                   "the runner produced no JSON under %s" % name)
+        if not runner_status_ok(document):
+            refuse("profile-tool-failed",
+                   "the runner stopped under %s" % name)
+    elif rc != 0:
         refuse("profile-tool-failed", "valgrind callgrind failed on %s" % name)
     annotate_rc, annotate, _aerr, _aelapsed = run_bounded(
         callgrind_annotate_argv(output), timeout=ANNOTATE_TIMEOUT, check=False)
@@ -538,8 +566,10 @@ def run_profile(args: argparse.Namespace) -> None:
     work = Path(args.work_dir) if args.work_dir else Path(args.build_dir) / \
         ("phase75-profile-work-%d" % os.getpid())
     work.mkdir(parents=True, exist_ok=True)
-    warmup = capture_callgrind(work, warmup_argv, "callgrind-warmup.out")
-    total = capture_callgrind(work, total_argv, "callgrind-total.out")
+    warmup = capture_callgrind(work, warmup_argv, "callgrind-warmup.out",
+                               runner_mode=not args.module)
+    total = capture_callgrind(work, total_argv, "callgrind-total.out",
+                              runner_mode=not args.module)
     leaves, _grand = subtract_leaves(total, warmup)
     workload = {
         "fixture_sha256": args.fixture_sha256,
