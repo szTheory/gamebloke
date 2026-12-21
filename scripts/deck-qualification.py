@@ -333,6 +333,36 @@ MANIFEST_KEYS = (
 )
 MANIFEST_LIMIT = 64 * 1024
 
+# The durable build recipe. The tracked contracts/build-recipe.txt is written by
+# scripts/write-build-recipe.py from a clean tree and verified here; the key
+# order is the strict parse contract.
+RECIPE_DOMAIN = "gamebloke-build-recipe-1"
+RECIPE_KEYS = (
+    "recipe_domain",
+    "source_revision",
+    "source_state",
+    "dirty_diff_sha256",
+    "host_class",
+    "build_type",
+    "compiler_id",
+    "compiler_version",
+    "c_flags",
+    "c_flags_release",
+    "image_index_digest",
+    "kit_sha256",
+    "build_id",
+    "rebuild_command",
+)
+RECIPE_LIMIT = 64 * 1024
+REBUILD_COMMAND = (
+    "cmake --preset ci && cmake --build --preset ci --target "
+    "gamebloke_libretro gamebloke-run")
+RECIPE_BUILD_ID_RE = re.compile(r"^[^+]+\+g([0-9a-f]{12})\.s[0-9a-f]{12}$")
+LANE_IMAGE_RE = re.compile(r"GBL_LINUX_IMAGE=[^\n]*@sha256:([0-9a-f]{64})")
+RECIPE_IMAGE_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
 UNMEASURED_MISSING_SESSION = "unmeasured-missing-session"
 UNMEASURED_SHORT_SESSION = "unmeasured-short-session"
 UNMEASURED_HOST_CONTENDED = "unmeasured-host-contended"
@@ -2502,6 +2532,15 @@ def manifest_values() -> Dict[str, str]:
     return parse_manifest(text)
 
 
+def workload_identity_from_values(values: Dict[str, str]) -> str:
+    """Hash parsed manifest values with the canonical domain and layout."""
+    lines = ["%s=%s" % (key, values[key]) for key in MANIFEST_KEYS]
+    digest = hashlib.sha256()
+    digest.update((WORKLOAD_DOMAIN + "\n").encode("utf-8"))
+    digest.update("\n".join(lines).encode("utf-8"))
+    return digest.hexdigest()
+
+
 def workload_identity() -> str:
     """The canonical ``workload_id`` computed from the tracked manifest.
 
@@ -2509,12 +2548,132 @@ def workload_identity() -> str:
     ``key=value`` lines in ``MANIFEST_KEYS`` order are hashed, so a changed line
     changes the id and a reordered or duplicated key refuses.
     """
-    values = manifest_values()
-    lines = ["%s=%s" % (key, values[key]) for key in MANIFEST_KEYS]
-    digest = hashlib.sha256()
-    digest.update((WORKLOAD_DOMAIN + "\n").encode("utf-8"))
-    digest.update("\n".join(lines).encode("utf-8"))
-    return digest.hexdigest()
+    return workload_identity_from_values(manifest_values())
+
+
+def parse_recipe(text: str) -> Dict[str, str]:
+    """Parse the tracked ``key=value`` build recipe strictly.
+
+    Each line splits on the first ``=`` so a value may contain one (the rebuild
+    command does). Blank lines, duplicate keys, unknown keys, and any order
+    other than ``RECIPE_KEYS`` are refused.
+    """
+    values: Dict[str, str] = {}
+    order: List[str] = []
+    for line in text.splitlines():
+        if not line:
+            refuse("recipe-malformed", "the recipe has a blank line")
+        if "=" not in line:
+            refuse("recipe-malformed", "a recipe line is not key=value")
+        key, value = line.split("=", 1)
+        if key in values:
+            refuse("recipe-malformed", "%s appears twice" % key)
+        if key not in RECIPE_KEYS:
+            refuse("recipe-malformed", "unknown recipe key %s" % key)
+        values[key] = value
+        order.append(key)
+    if tuple(order) != RECIPE_KEYS:
+        refuse("recipe-order", "the recipe keys are not the documented order")
+    return values
+
+
+def _git_bytes(source_root: Path, args: Sequence[str],
+               label: str) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(
+            ["git", "-C", str(source_root)] + list(args),
+            capture_output=True, timeout=60.0, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        refuse(label, "git %s failed (%s)" %
+               (args[0], exc.__class__.__name__))
+
+
+def verify_recipe(recipe_path: Path, source_root: Path,
+                  manifest_path_override: Optional[Path] = None) -> Dict[str, str]:
+    """Verify one tracked recipe against the checkout and its manifest.
+
+    The recipe is a claim about a build; every field that can go stale is
+    re-derived here. The revision must be a commit, the image digest must match
+    ``scripts/linux-lane.sh``, the kit hash must match the recorded revision's
+    blob, the build id must embed that revision, and the rebuild command must be
+    the canonical command. The manifest build id must agree with the recipe.
+    """
+    text = read_text_bounded(recipe_path, RECIPE_LIMIT, "recipe")
+    values = parse_recipe(text)
+    if values["recipe_domain"] != RECIPE_DOMAIN:
+        refuse("recipe-domain",
+               "recipe_domain is %r" % values["recipe_domain"])
+    if values["source_state"] != "clean" or values["dirty_diff_sha256"] != "null":
+        refuse("recipe-dirty", "the recipe records a dirty source tree")
+    revision = values["source_revision"]
+    if not HEX40_RE.match(revision):
+        refuse("recipe-revision-missing",
+               "source_revision is not 40 lowercase hex")
+    checked = _git_bytes(source_root,
+                         ["cat-file", "-e", revision + "^{commit}"],
+                         "recipe-revision-missing")
+    if checked.returncode != 0:
+        refuse("recipe-revision-missing",
+               "the source revision is not a commit in this checkout")
+    image = values["image_index_digest"]
+    if not RECIPE_IMAGE_RE.match(image):
+        refuse("recipe-image-stale",
+               "image_index_digest is not sha256:<64 lowercase hex>")
+    lane_path = source_root / "scripts" / "linux-lane.sh"
+    try:
+        lane_text = lane_path.read_text(encoding="utf-8")
+    except OSError:
+        refuse("recipe-image-stale", "scripts/linux-lane.sh is unreadable")
+    lane_match = LANE_IMAGE_RE.search(lane_text)
+    if lane_match is None or ("sha256:" + lane_match.group(1)) != image:
+        refuse("recipe-image-stale",
+               "the recipe image digest differs from scripts/linux-lane.sh")
+    kit = values["kit_sha256"]
+    if not HEX64_RE.match(kit):
+        refuse("recipe-kit-stale", "kit_sha256 is not 64 lowercase hex")
+    shown = _git_bytes(source_root,
+                       ["show", revision + ":scripts/deck-qualification.py"],
+                       "recipe-kit-stale")
+    if shown.returncode != 0:
+        refuse("recipe-kit-stale",
+               "the kit blob is not in the recorded revision")
+    if hashlib.sha256(shown.stdout).hexdigest() != kit:
+        refuse("recipe-kit-stale",
+               "the recipe kit hash differs from the recorded revision")
+    build_id = values["build_id"]
+    if not build_id:
+        refuse("recipe-build-id-missing", "build_id is empty")
+    build_match = RECIPE_BUILD_ID_RE.match(build_id)
+    if build_match is None or not revision.startswith(build_match.group(1)):
+        refuse("recipe-build-id-stale",
+               "the build id revision is not a prefix of source_revision")
+    command = values["rebuild_command"]
+    if not command:
+        refuse("recipe-command-missing", "rebuild_command is empty")
+    if command != REBUILD_COMMAND:
+        refuse("recipe-command-stale",
+               "rebuild_command is not the canonical command")
+    target = manifest_path_override or manifest_path()
+    try:
+        manifest_text = read_text_bounded(target, MANIFEST_LIMIT, "manifest")
+        manifest = parse_manifest(manifest_text)
+    except KitError:
+        refuse("recipe-manifest-mismatch",
+               "the manifest is missing or malformed")
+    if manifest["build_id"] != build_id:
+        refuse("recipe-manifest-mismatch",
+               "the recipe build_id differs from the manifest build_id")
+    return values
+
+
+def verify_recipe_command(args: argparse.Namespace) -> int:
+    recipe = Path(args.recipe)
+    source_root = Path(args.source_root).resolve()
+    manifest = Path(args.manifest) if args.manifest else None
+    values = verify_recipe(recipe, source_root, manifest)
+    print("recipe: valid source_revision=%s build_id=%s" %
+          (values["source_revision"], values["build_id"]))
+    return 0
 
 
 def combine_runs(runs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
@@ -4461,6 +4620,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="validate one headless headroom receipt")
     validate.add_argument("--receipt", required=True)
 
+    verify_recipe_parser = sub.add_parser(
+        "verify-recipe",
+        help="validate the tracked build recipe against the checkout")
+    verify_recipe_parser.add_argument("--recipe", required=True)
+    verify_recipe_parser.add_argument("--source-root", required=True)
+    verify_recipe_parser.add_argument("--manifest", default=None)
+
     validate_result = sub.add_parser(
         "validate-result",
         help="validate one returned Deck summary block against the package")
@@ -4528,6 +4694,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return headless_command(args)
         if args.command == "validate-headroom":
             return validate_headroom_command(args)
+        if args.command == "verify-recipe":
+            return verify_recipe_command(args)
         if args.command == "validate-result":
             return validate_result_command(args)
         if args.command == "record-result":

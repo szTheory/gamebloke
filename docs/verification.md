@@ -1202,6 +1202,46 @@ qualification run that fails any threshold is refused as
 control run records the host block but does not gate. This phase's proof is
 hermetic; the Deck run belongs to Phase 78.
 
+### Build recipe and clean-checkout rebuild (Phase 74, KIT-04)
+
+The tracked `contracts/build-recipe.txt` is a durable claim about one build. It
+is written by `scripts/write-build-recipe.py` and verified by
+`deck-qualification.py verify-recipe`. The recipe records, in this fixed order:
+`recipe_domain=gamebloke-build-recipe-1`, `source_revision`, `source_state`,
+`dirty_diff_sha256`, `host_class`, `build_type`, `compiler_id`,
+`compiler_version`, `c_flags`, `c_flags_release`, `image_index_digest`,
+`kit_sha256`, `build_id`, and `rebuild_command`.
+
+- The writer refuses `source-state-dirty` when `git status --porcelain` is
+  non-empty, so the tracked recipe can only describe a clean tree. Because the
+  writer refuses a dirty tree, `dirty_diff_sha256` is always `null`; the key is
+  kept for schema completeness and a non-null value is unrepresentable.
+- `image_index_digest` is read from the one operational source,
+  `scripts/linux-lane.sh`, and is recorded as `sha256:<64 lowercase hex>`. The
+  recipe is not a second copy of the pinned image.
+- `kit_sha256` is the SHA-256 of `scripts/deck-qualification.py`; `verify-recipe`
+  compares it with the blob at `source_revision`, not the working tree.
+- `build_id` is the module's deterministic `library_version`. The writer refuses
+  `recipe-build-id-stale` when the embedded 12-hex revision is not a prefix of
+  `source_revision`, so a recipe can only record a build id produced by a
+  configure at the recorded revision.
+- `host_class` is `platform.system().lower() + "-" + platform.machine()`. It
+  lives in the recipe, never in the manifest or `workload_id`.
+
+`verify-recipe` refuses a malformed recipe, a wrong key order, a wrong domain, a
+dirty recipe, a missing or short revision, a stale image digest, a stale kit
+hash, a stale build id, a non-canonical or empty rebuild command, and a recipe
+`build_id` that differs from the manifest `build_id`.
+
+The clean-checkout proof is `tests/gates/rebuild_proof.py`. It checks out
+`source_revision` in a temporary worktree, configures and builds the module and
+runner, regenerates the 20-frame fixture from the tracked lock and patch with
+`STAGE=phase70-proof`, and compares the video and PCM hashes to the pinned
+Phase 70 values. It compares the rebuilt build id only when the host class
+matches the recipe and prints a visible skip otherwise; a missing ARM toolchain
+is a visible `toolchain-unavailable` skip, never a silent pass. No committed
+`.so` or `.gba` and no gitignored package is required.
+
 ### Claim ceiling (Phase 72)
 
 The results describe one scripted session, one fixture, one build, and one
