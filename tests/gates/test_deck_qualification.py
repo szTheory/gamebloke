@@ -1237,6 +1237,44 @@ class StubLaunchTest(unittest.TestCase):
         self.assertIn("result: REFUSED", out)
         self.assertNotIn("result: PASS", out)
 
+    def test_host_sampled_before_launch_and_verdict_after_session(self) -> None:
+        events: List[str] = []
+        real_single = gate.single_session_line
+        real_popen = gate.subprocess.Popen
+
+        def spy_single(text: str) -> Dict[str, Any]:
+            result = real_single(text)
+            events.append("session")
+            return result
+
+        def spy_popen(*args: Any, **kwargs: Any) -> Any:
+            events.append("launch")
+            return real_popen(*args, **kwargs)
+
+        def spy_host(*_args: Any, **_kwargs: Any) -> Dict[str, Any]:
+            events.append("host")
+            return dict(FAST_HOST)
+
+        def spy_verdict(*_args: Any, **_kwargs: Any) -> str:
+            events.append("verdict")
+            return "measured"
+
+        # Build the package before the Popen spy is active: the compiler stub
+        # uses subprocess.run, which would otherwise register as the launch.
+        self._package()
+        with unittest.mock.patch.object(
+                gate, "single_session_line", new=spy_single), \
+                unittest.mock.patch.object(
+                    gate.subprocess, "Popen", new=spy_popen):
+            code, _out, err, _packets = self._run_deck(
+                True, work_name="work-order",
+                patched={"host_condition": spy_host,
+                         "idle_verdict": spy_verdict})
+        self.assertEqual(code, 0, err)
+        self.assertLess(events.index("host"), events.index("launch"))
+        self.assertLess(events.index("launch"), events.index("session"))
+        self.assertLess(events.index("session"), events.index("verdict"))
+
     def test_run_nonce_reaches_the_child_environment(self) -> None:
         capture = self.tmp / "child-nonce.txt"
         code, _out, err, _packets = self._run_deck(
@@ -2514,6 +2552,112 @@ class RehearseTest(unittest.TestCase):
                 "1.19.0", "Jupiter", dict(FAST_HOST), 64, 600,
                 "qualification", "windows", "uncapped", "pulse", None)
         self.assertEqual(caught.exception.code, "unmeasured-session-source")
+
+
+class HostConditionTest(unittest.TestCase):
+    """The measured host probes, the idle verdict, and the fixed precision."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-host-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def _write(self, relative: str, text: str) -> Path:
+        path = self.tmp / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def test_idle_boundary_passes_and_above_fails(self) -> None:
+        self.assertEqual(gate.idle_verdict(5.0, 1.0, 0.25), "measured")
+        for psi, load, wall in ((5.01, 1.0, 0.25), (5.0, 1.001, 0.25),
+                                (5.0, 1.0, 0.251)):
+            self.assertEqual(gate.idle_verdict(psi, load, wall),
+                             "unmeasured-host-contended")
+
+    def test_psi_absence_is_unavailable_not_zero(self) -> None:
+        self.assertIsNone(gate.read_psi_cpu(self.tmp))
+        host = gate.host_condition(root=self.tmp, samples=[])
+        self.assertEqual(host["psi_cpu_some_avg10"], "unavailable")
+        self.assertIsNone(host["_psi_raw"])
+
+    def test_psi_missing_some_line_is_none(self) -> None:
+        self._write("proc/pressure/cpu", "full avg10=9.00 avg60=9.00\n")
+        self.assertIsNone(gate.read_psi_cpu(self.tmp))
+
+    def test_psi_malformed_value_is_none(self) -> None:
+        self._write("proc/pressure/cpu", "some avg10=abc avg60=1.00\n")
+        self.assertIsNone(gate.read_psi_cpu(self.tmp))
+
+    def test_psi_present_value_formats_two_decimals(self) -> None:
+        self._write("proc/pressure/cpu",
+                    "some avg10=1.239 avg60=1.00 avg300=1.00\n")
+        self.assertEqual(gate.read_psi_cpu(self.tmp), 1.239)
+        host = gate.host_condition(root=self.tmp, samples=[0.1] * 5)
+        self.assertEqual(host["psi_cpu_some_avg10"], "1.24")
+
+    def test_missing_host_os_release_is_unavailable(self) -> None:
+        values = gate.host_os_release(self.tmp / "run/host/os-release")
+        self.assertEqual(values["host_os_id"], "unavailable")
+        self.assertEqual(values["host_os_version"], "unavailable")
+
+    def test_host_os_release_reads_host_file(self) -> None:
+        path = self._write("run/host/os-release",
+                           'ID=steamos\nVERSION_ID="3.5.0"\n')
+        values = gate.host_os_release(path)
+        self.assertEqual(values["host_os_id"], "steamos")
+        self.assertEqual(values["host_os_version"], "3.5.0")
+
+    def test_empty_power_supply_is_unknown(self) -> None:
+        (self.tmp / "sys/class/power_supply").mkdir(parents=True)
+        self.assertEqual(gate.power_source(self.tmp), "unknown")
+
+    def test_power_supply_reads_ac_and_battery(self) -> None:
+        self._write("sys/class/power_supply/AC/type", "Mains\n")
+        self._write("sys/class/power_supply/AC/online", "1\n")
+        self.assertEqual(gate.power_source(self.tmp), "ac")
+        self._write("sys/class/power_supply/AC/online", "0\n")
+        self._write("sys/class/power_supply/BAT0/type", "Battery\n")
+        self.assertEqual(gate.power_source(self.tmp), "battery")
+
+    def test_refresh_absent_is_unavailable(self) -> None:
+        self.assertEqual(gate.refresh_hz("[INFO] no monitor line"),
+                         "unavailable")
+        self.assertEqual(
+            gate.refresh_hz("[Video] Average monitor Hz: 59.94"), "59.94")
+
+    def test_empty_sample_list_records_unavailable_not_zero(self) -> None:
+        host = gate.host_condition(root=self.tmp, samples=[])
+        for key in ("load_norm_min", "load_norm_median", "load_norm_max",
+                    "load_norm_spread"):
+            self.assertEqual(host[key], "unavailable")
+        self.assertIsNone(host["_load_max_raw"])
+
+    def test_load_samples_discards_the_first(self) -> None:
+        with unittest.mock.patch.object(
+                gate.os, "getloadavg",
+                side_effect=[(1, 0, 0), (2, 0, 0), (3, 0, 0),
+                             (4, 0, 0), (5, 0, 0), (6, 0, 0)]), \
+                unittest.mock.patch.object(
+                    gate.os, "cpu_count", return_value=2), \
+                unittest.mock.patch.object(gate.time, "sleep") as sleep:
+            samples = gate.host_load_samples()
+        self.assertEqual(samples, [1.0, 1.5, 2.0, 2.5, 3.0])
+        self.assertEqual(sleep.call_count, 5)
+
+    def test_precision_compares_the_raw_sample(self) -> None:
+        self.assertEqual("%.3f" % 1.0004, "1.000")
+        self.assertEqual(gate.idle_verdict(0.0, 1.0004, 0.1),
+                         "unmeasured-host-contended")
+        self.assertEqual("%.3f" % 0.2504, "0.250")
+        self.assertEqual(gate.idle_verdict(0.0, 0.5, 0.2504),
+                         "unmeasured-host-contended")
+
+    def test_load_strings_keep_three_decimals(self) -> None:
+        host = gate.host_condition(root=self.tmp, samples=[0.1234] * 5)
+        for key in ("load_norm_min", "load_norm_median", "load_norm_max",
+                    "load_norm_spread"):
+            self.assertRegex(host[key], r"^[0-9]+\.[0-9]{3}$")
+        self.assertEqual(host["load_norm_max"], "0.123")
 
 
 NONCE = "0123456789abcdef0123456789abcdef"
