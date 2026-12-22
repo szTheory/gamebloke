@@ -56,7 +56,7 @@ static void wire_u8(gbl_checkpoint_wire *wire, uint8_t *value)
 
 static void wire_u16(gbl_checkpoint_wire *wire, uint16_t *value)
 {
-    uint8_t bytes[2];
+    uint8_t bytes[2] = {0u, 0u};
 
     if (wire->mode == GBL_CHECKPOINT_ENCODE) {
         bytes[0] = (uint8_t)(*value & UINT16_C(0x00FF));
@@ -71,7 +71,7 @@ static void wire_u16(gbl_checkpoint_wire *wire, uint16_t *value)
 
 static void wire_u32(gbl_checkpoint_wire *wire, uint32_t *value)
 {
-    uint8_t bytes[4];
+    uint8_t bytes[4] = {0u, 0u, 0u, 0u};
 
     if (wire->mode == GBL_CHECKPOINT_ENCODE) {
         bytes[0] = (uint8_t)(*value & UINT32_C(0x000000FF));
@@ -89,7 +89,7 @@ static void wire_u32(gbl_checkpoint_wire *wire, uint32_t *value)
 
 static void wire_u64(gbl_checkpoint_wire *wire, uint64_t *value)
 {
-    uint8_t bytes[8];
+    uint8_t bytes[8] = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
     size_t index;
 
     if (wire->mode == GBL_CHECKPOINT_ENCODE) {
