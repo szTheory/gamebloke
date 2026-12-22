@@ -4,6 +4,20 @@ All notable changes to Gamebloke are recorded here. The file is maintained by
 release-please from Conventional Commit titles on `main`; merging the release
 pull request is the milestone-boundary release decision.
 
+## [0.3.0-alpha.9](https://github.com/szTheory/gamebloke/compare/v0.3.0-alpha.8...v0.3.0-alpha.9) (2026-12-22)
+
+
+### Features
+
+* **73:** workload fidelity and exact window verdict ([#74](https://github.com/szTheory/gamebloke/issues/74)) ([b795be1](https://github.com/szTheory/gamebloke/commit/b795be13844bcb4fdd7c44a677d74e7b1c4e2d01))
+* **74:** evidence integrity and host validity ([#76](https://github.com/szTheory/gamebloke/issues/76)) ([2900821](https://github.com/szTheory/gamebloke/commit/29008219518c551e49376b7f2429233687a980ed))
+* **75:** re-profile, build-configuration A/B, and the Deck handoff ([#77](https://github.com/szTheory/gamebloke/issues/77)) ([59c7f87](https://github.com/szTheory/gamebloke/commit/59c7f8787c8f8a5a62afd9a7c67e776ad71694b4))
+
+
+### Bug Fixes
+
+* **75:** name a sub-1.0 lever as a regression in the gate ([#78](https://github.com/szTheory/gamebloke/issues/78)) ([445f26a](https://github.com/szTheory/gamebloke/commit/445f26ad8a8a795e3cd799aa20d25ea8f93e0bbd))
+
 ## [0.3.0-alpha.8](https://github.com/szTheory/gamebloke/releases/tag/v0.3.0-alpha.8) (2026-12-20)
 
 ### Features
