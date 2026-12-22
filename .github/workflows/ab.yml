@@ -37,7 +37,7 @@ jobs:
         run: |
           cmake --preset ab-baseline
           cmake --build build/ab-baseline --target gamebloke-run \
-            gbl_owned_instruction_images
+            gbl_owned_instruction_images rkanoid_witness
 
       - name: Configure and build the LTO variant
         run: |

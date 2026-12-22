@@ -285,7 +285,7 @@ elif [ "$GBL_PRESET" = ab ]; then
     for variant in ab-baseline ab-lto ab-march; do
         cmake --preset "$variant"
         cmake --build "build/$variant" --target gamebloke-run \
-            gbl_owned_instruction_images --parallel 2
+            gbl_owned_instruction_images rkanoid_witness --parallel 2
     done
     cmake --preset ab-pgo-generate
     cmake --build build/ab-pgo-generate --target gamebloke-run --parallel 2
