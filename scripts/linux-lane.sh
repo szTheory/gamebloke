@@ -36,6 +36,7 @@ usage() {
     echo "linux-lane: usage: linux-lane.sh <workflow-preset|compile|runner-audio> [gcc|clang]" >&2
     echo "linux-lane:        linux-lane.sh retain-module <out-dir> [gcc|clang]" >&2
     echo "linux-lane:        linux-lane.sh profile-attribution <out-dir> [gcc|clang]" >&2
+    echo "linux-lane:        linux-lane.sh ab <out-dir> [gcc|clang]" >&2
     exit 2
 }
 
@@ -45,7 +46,8 @@ case "$preset" in
     '' | *[!a-z0-9_-]*) usage ;;
 esac
 out_dir=
-if [ "$preset" = retain-module ] || [ "$preset" = profile-attribution ]; then
+if [ "$preset" = retain-module ] || [ "$preset" = profile-attribution ] || \
+        [ "$preset" = ab ]; then
     [ "$#" -ge 2 ] && [ "$#" -le 3 ] || usage
     out_dir=$2
     if [ "$#" -eq 3 ]; then
@@ -71,18 +73,20 @@ esac
 case "$preset" in
     ci | compile | runner-audio | retain-module) packages="$packages python3" ;;
     profile-attribution) packages="$packages python3 valgrind" ;;
+    ab) packages="$packages python3" ;;
 esac
 
 root=$(cd "$(dirname "$0")/.." && pwd -P) || exit 1
 
-# retain-module and profile-attribution mount only the caller's new empty
+# retain-module, profile-attribution, and ab mount only the caller's new empty
 # output directory at /out.
 platform_args=
 image_ref=$GBL_LINUX_IMAGE
-if [ "$preset" = retain-module ] || [ "$preset" = profile-attribution ]; then
+if [ "$preset" = retain-module ] || [ "$preset" = profile-attribution ] || \
+        [ "$preset" = ab ]; then
     case "$out_dir" in
         /*) ;;
-        *) echo "linux-lane: retain-module output directory must be absolute" >&2; exit 2 ;;
+        *) echo "linux-lane: $preset output directory must be absolute" >&2; exit 2 ;;
     esac
     case "$out_dir" in
         *[!A-Za-z0-9._/-]*) echo "linux-lane: $preset output directory has an unsupported character" >&2; exit 2 ;;
@@ -127,6 +131,12 @@ if [ "$preset" = retain-module ] || [ "$preset" = profile-attribution ]; then
             exit 2
             ;;
     esac
+fi
+# retain-module and profile-attribution resolve the pinned index's linux/amd64
+# child and run under emulation. The ab lane deliberately stays native: its
+# timing factor is only representative on a native x86_64 host, so an emulated
+# amd64 child on an arm64 host must print ab-timing-unrepresentative instead.
+if [ "$preset" = retain-module ] || [ "$preset" = profile-attribution ]; then
     command -v python3 >/dev/null 2>&1 || {
         echo "linux-lane: $preset needs python3 to resolve the image" >&2
         exit 1
@@ -176,7 +186,8 @@ tar -C "$root" -cf "$snapshot/untracked.tar" --null -T "$snapshot/untracked.list
 tar -C "$snapshot/source" -xf "$snapshot/untracked.tar"
 
 out_mount=
-if [ "$preset" = retain-module ] || [ "$preset" = profile-attribution ]; then
+if [ "$preset" = retain-module ] || [ "$preset" = profile-attribution ] || \
+        [ "$preset" = ab ]; then
     out_mount="-v $out_dir:/out"
 fi
 if ! docker image inspect "$image_ref" >/dev/null 2>&1; then
@@ -268,6 +279,43 @@ elif [ "$GBL_PRESET" = profile-attribution ]; then
         --fixture-sha256 fe9e44216a4cb4ec84adcd8987451cb31025b6cd8ed3b3d1592650ac503cacbe \
         --runner-image ubuntu-26.04-linux-amd64 \
         --output build/profile-attribution/75-PROFILE-HALT.json
+elif [ "$GBL_PRESET" = ab ]; then
+    echo "linux-lane: configure and build the A/B variants"
+    sh scripts/fetch-toolchain.sh --host linux-x64 --root build/toolchains
+    for variant in ab-baseline ab-lto ab-march; do
+        cmake --preset "$variant"
+        cmake --build "build/$variant" --target gamebloke-run \
+            gbl_owned_instruction_images --parallel 2
+    done
+    cmake --preset ab-pgo-generate
+    cmake --build build/ab-pgo-generate --target gamebloke-run --parallel 2
+    cmake -DBIN=build/ab-baseline \
+        -DMANIFEST=tests/fixtures/manifest.json \
+        -DTOOLCHAIN_ROOT="$PWD/build/toolchains/arm-none-eabi/linux-x64-15.2.1-1.1" \
+        -DRETAIN_ARTIFACT_DIR="$PWD/build/rkanoid-retain" \
+        -P tests/gates/rkanoid_witness.cmake
+    build/ab-pgo-generate/gamebloke-run \
+        --rom build/rkanoid-retain/rkanoid-fast-smoke.bin --frames 20 >/dev/null
+    cmake --preset ab-pgo-use
+    cmake --build build/ab-pgo-use --target gamebloke-run --parallel 2
+    mkdir -p build/phase75-ab
+    ab_args="--baseline-runner build/ab-baseline/gamebloke-run
+        --baseline-build-dir build/ab-baseline
+        --variant lto=build/ab-lto/gamebloke-run:build/ab-lto
+        --variant march=build/ab-march/gamebloke-run:build/ab-march
+        --variant pgo=build/ab-pgo-use/gamebloke-run:build/ab-pgo-use
+        --rkanoid build/rkanoid-retain/rkanoid-fast-smoke.bin
+        --halt build/ab-baseline/generated/fixtures/owned-halt-loop.gba"
+    if [ "$(uname -m)" = x86_64 ]; then
+        # shellcheck disable=SC2086
+        python3 -B tests/gates/phase75_ab.py compare $ab_args \
+            --pairs 5 --output build/phase75-ab/75-AB.json
+    else
+        echo "linux-lane: ab-timing-unrepresentative on $(uname -m); hashes only"
+        # shellcheck disable=SC2086
+        python3 -B tests/gates/phase75_ab.py hash $ab_args \
+            --scratch build/phase75-ab
+    fi
 else
     cmake --workflow --preset "$GBL_PRESET"
 fi
@@ -282,5 +330,11 @@ if [ "$preset" = profile-attribution ] && [ "$status" -eq 0 ]; then
         "$out_dir/"
     docker cp "$container_id:/work/build/profile-attribution/75-PROFILE-HALT.json" \
         "$out_dir/"
+fi
+if [ "$preset" = ab ] && [ "$status" -eq 0 ]; then
+    docker cp "$container_id:/work/build/phase75-ab/75-AB.json" "$out_dir/" \
+        2>/dev/null || {
+        echo "linux-lane: ab produced no timing receipt (hash-only host)" >&2
+    }
 fi
 exit "$status"

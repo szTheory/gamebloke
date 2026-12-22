@@ -93,6 +93,46 @@
         "CMAKE_COMPILE_WARNING_AS_ERROR": "ON",
         "GBL_LANE": "local-playable0"
       }
+    },
+    {
+      "name": "ab-baseline",
+      "inherits": "ci",
+      "binaryDir": "${sourceDir}/build/ab-baseline",
+      "cacheVariables": {
+        "CMAKE_C_FLAGS_RELEASE": "-O3 -DNDEBUG"
+      }
+    },
+    {
+      "name": "ab-lto",
+      "inherits": "ci",
+      "binaryDir": "${sourceDir}/build/ab-lto",
+      "cacheVariables": {
+        "CMAKE_C_FLAGS_RELEASE": "-O3 -DNDEBUG -flto"
+      }
+    },
+    {
+      "name": "ab-march",
+      "inherits": "ci",
+      "binaryDir": "${sourceDir}/build/ab-march",
+      "cacheVariables": {
+        "CMAKE_C_FLAGS_RELEASE": "-O3 -DNDEBUG -march=x86-64-v2"
+      }
+    },
+    {
+      "name": "ab-pgo-generate",
+      "inherits": "ci",
+      "binaryDir": "${sourceDir}/build/ab-pgo-generate",
+      "cacheVariables": {
+        "CMAKE_C_FLAGS_RELEASE": "-O3 -DNDEBUG -fprofile-generate=${sourceDir}/build/pgo-data"
+      }
+    },
+    {
+      "name": "ab-pgo-use",
+      "inherits": "ci",
+      "binaryDir": "${sourceDir}/build/ab-pgo-use",
+      "cacheVariables": {
+        "CMAKE_C_FLAGS_RELEASE": "-O3 -DNDEBUG -fprofile-use=${sourceDir}/build/pgo-data -Wno-missing-profile"
+      }
     }
   ],
   "buildPresets": [
@@ -119,6 +159,26 @@
     {
       "name": "local-playable0",
       "configurePreset": "local-playable0"
+    },
+    {
+      "name": "ab-baseline",
+      "configurePreset": "ab-baseline"
+    },
+    {
+      "name": "ab-lto",
+      "configurePreset": "ab-lto"
+    },
+    {
+      "name": "ab-march",
+      "configurePreset": "ab-march"
+    },
+    {
+      "name": "ab-pgo-generate",
+      "configurePreset": "ab-pgo-generate"
+    },
+    {
+      "name": "ab-pgo-use",
+      "configurePreset": "ab-pgo-use"
     }
   ],
   "testPresets": [
