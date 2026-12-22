@@ -298,6 +298,18 @@ class DecideTest(unittest.TestCase):
         result = ab.decide("0.99", "0.50", 0, {"lto": "1.0"})
         self.assertEqual(result["path"], "B")
 
+    def test_sub_one_lever_is_named_a_regression(self) -> None:
+        # A factor below 1.0 measured a slowdown. D2 keeps the literal sum,
+        # so it stays in the arithmetic, but the gate must name it.
+        result = ab.decide("0.99", "0.50", 0,
+                           {"lto": "1.048104", "march": "0.979112"})
+        self.assertEqual(result["lever_regressions"], ["march"])
+        self.assertEqual(result["lever_sum"], "2.027216")
+
+    def test_all_levers_above_one_report_no_regression(self) -> None:
+        result = ab.decide("0.99", "0.50", 0, {"lto": "1.1", "pgo": "1.02"})
+        self.assertEqual(result["lever_regressions"], [])
+
 
 class GateRefusalTest(unittest.TestCase):
     def test_gate_refuses_without_deck_inputs(self) -> None:
