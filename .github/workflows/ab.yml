@@ -20,9 +20,10 @@ jobs:
   ab:
     runs-on: ubuntu-26.04
     # Five configure/builds, the ARM fixture, the PGO training run, the
-    # identical-hash gate, and 30 paired 1200-frame runs. The observed time is
-    # recorded in the Phase 75 A/B record; keep this cap at least 1.5x observed.
-    timeout-minutes: 90
+    # identical-hash gate, and 30 paired 1200-frame runs. Observed 8m 22s
+    # (502 s) on 2026-12-22; 1.5x observed is 753 s (12m 33s), so 20 minutes
+    # bounds a hang with headroom.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
