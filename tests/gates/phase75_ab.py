@@ -346,6 +346,11 @@ def verify_row(row: Any, fixture_id: str) -> Dict[str, Any]:
     return sample
 
 
+def project_sample(sample: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep the documented identical-row fields from a runner sample."""
+    return {field: sample[field] for field in SAMPLE_FIELDS}
+
+
 # ---- the one pure gate function ----------------------------------------------
 
 
@@ -847,6 +852,7 @@ def run_hash_gate(variants: Dict[str, Dict[str, Any]],
                 spec["budget_cycles"], spec["audio_cycles"], spec["profile"],
                 scratch / (label + ".raw"), scratch / (label + ".pcm"),
                 label, spec["sha256"])
+            sample = project_sample(sample)
             verify_row(sample, fixture_id)
             if baseline_row is None:
                 baseline_row = sample
@@ -899,7 +905,8 @@ def run_timed_sample(runner: Path, fixture: Path, budget_cycles: int,
         _convert(exc)
     if not isinstance(document, dict):
         refuse("sample-malformed", "%s: output is not one JSON object" % label)
-    return ended - began, extract_sample(document, label, fixture_sha256)
+    return ended - began, project_sample(
+        extract_sample(document, label, fixture_sha256))
 
 
 def run_paired(variants: Dict[str, Dict[str, Any]],
