@@ -391,6 +391,12 @@ def decide(core_ratio_deck: Any, retroarch_ratio: Any, ppu_share_ppm: int,
     required_lever_sum = (Fraction(1, 1) / core) * Fraction(5, 4)
     lever_sum = sum((Fraction(str(value)) for value in levers.values()),
                     Fraction(0, 1))
+    # A measured factor below 1.0 is a regression, not a gain. D2's rule is a
+    # literal sum, so it stays in the arithmetic, but the gate names every
+    # regression so a reader cannot mistake it for a win.
+    lever_regressions = sorted(
+        name for name, value in levers.items()
+        if Fraction(str(value)) < Fraction(1, 1))
     path_a = core < 1 and lever_sum >= required_lever_sum
     return {
         "core_ratio_deck": six(core),
@@ -402,6 +408,7 @@ def decide(core_ratio_deck: Any, retroarch_ratio: Any, ppu_share_ppm: int,
         "lever_sum": six(lever_sum),
         "levers": {name: six(Fraction(str(value)))
                    for name, value in levers.items()},
+        "lever_regressions": lever_regressions,
         "path": "A" if path_a else "B",
         "frontend_track": bool(frontend > Fraction(115, 100)),
     }
@@ -1216,7 +1223,9 @@ def gate_command(args: argparse.Namespace) -> int:
     retroarch_ratio = load_retroarch_ratio(Path(args.retroarch))
     result = decide(core_ratio, retroarch_ratio, ppu_share_ppm, levers)
     for name in sorted(result["levers"]):
-        print("phase75-ab: lever %s=%s" % (name, result["levers"][name]))
+        print("phase75-ab: lever %s=%s%s" % (
+            name, result["levers"][name],
+            " regression" if name in result["lever_regressions"] else ""))
     print("phase75-ab: gate core_ratio_deck=%s retroarch_ratio=%s "
           "frontend_factor=%s gap=%s ppu_ceiling=%s required_lever_sum=%s "
           "lever_sum=%s path=%s frontend_track=%s"

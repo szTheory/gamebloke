@@ -640,7 +640,10 @@ if(GBL_LANE STREQUAL "ci")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   # 3.2 s observed locally on 2026-12-20; 1.5x observed is 4.8 s, so 60 s
   # bounds a hang with headroom for load.
-  set_tests_properties(gates.phase74.recipe.unit PROPERTIES TIMEOUT 60)
+  # Both this gate and the rebuild gate drive git in this checkout; run them
+  # one at a time so a shared index lock cannot stall either under -j.
+  set_tests_properties(gates.phase74.recipe.unit PROPERTIES
+    TIMEOUT 60 RESOURCE_LOCK phase74-git)
 
   # Phase 74 clean-checkout rebuild: checks out the recipe revision, rebuilds,
   # regenerates the 20-frame fixture from the tracked lock and patch, and
@@ -664,7 +667,8 @@ if(GBL_LANE STREQUAL "ci")
   # 42 s observed locally on 2026-12-20 (configure, build, fixture regeneration,
   # 20-frame run); 1.5x observed is 63 s, so 180 s bounds a hang with headroom
   # for a cold checkout and the pinned-source import.
-  set_tests_properties(gates.phase74.rebuild.unit PROPERTIES TIMEOUT 180)
+  set_tests_properties(gates.phase74.rebuild.unit PROPERTIES
+    TIMEOUT 180 RESOURCE_LOCK phase74-git)
 
   # Phase 44 trace record and options unit tests: hermetic, no private evidence, no Docker, no speed check.
   # 44.2 s observed locally on 2026-12-19; the previous 45 s cap timed out under
