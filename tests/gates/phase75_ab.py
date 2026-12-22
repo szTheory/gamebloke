@@ -58,6 +58,8 @@ DRIVER_OUTPUT_LIMIT = 4 * 1024 * 1024
 HASH_TIMEOUT = 120.0
 TIMING_TIMEOUT = 600.0
 TIMING_FRAMES = 1200
+# The runner refuses an audio capture end beyond its 16,777,216-cycle bound.
+AUDIO_MAX_CYCLES = 16_777_216
 DEFAULT_PAIRS = 5
 MIN_PAIRS = 3
 MAX_PAIRS = 9
@@ -920,7 +922,7 @@ def run_paired(variants: Dict[str, Dict[str, Any]],
                pairs: int) -> Dict[str, Any]:
     """Run the paired ABBA per variant in one session and record the factor."""
     budget_cycles = TIMING_FRAMES * FRAME_CYCLES
-    audio_cycles = budget_cycles
+    audio_cycles = min(budget_cycles, AUDIO_MAX_CYCLES)
     recorded: Dict[str, Any] = {}
     for name in MEASURED_VARIANTS:
         baseline_ns: List[int] = []
