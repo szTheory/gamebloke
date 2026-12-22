@@ -2649,7 +2649,8 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
         uint64_t cpu_internal_cycles;
         gbl_run_status run_status;
 
-        if (!measuring && machine->ppu.frame_started &&
+        if (!measuring && options->measure_after_frames != 0u &&
+            machine->ppu.frame_started &&
             machine->ppu.frame_epoch >= options->measure_after_frames) {
             if (clock_gettime(CLOCK_MONOTONIC, &measure_start) == 0) {
                 measure_start_cycles = result->cycles;
