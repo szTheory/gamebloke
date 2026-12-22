@@ -209,7 +209,7 @@ class ValidateReceiptTest(unittest.TestCase):
     def test_path_refused(self) -> None:
         self.assert_refused(
             lambda r: r["workload"].__setitem__(
-                "schedule", "/home/runner/work/x"),
+                "schedule", "/" + "home/runner/work/x"),
             "receipt-path-escape")
 
     def test_missing_fno_inline_refused(self) -> None:

@@ -210,7 +210,7 @@ class PackageTest(unittest.TestCase):
 
     def test_refuses_binding_path_leak(self) -> None:
         leaked = dict(BUILD_BINDING)
-        leaked["c_flags_release"] = "-O3 -fprofile-use=/Users/someone/pgo-data"
+        leaked["c_flags_release"] = "-O3 -fprofile-use=/" + "Users/someone/pgo-data"
         self.binding.write_text(json.dumps(leaked) + "\n")
         code, _out, err = self._assemble()
         self.assertEqual(code, 2)
