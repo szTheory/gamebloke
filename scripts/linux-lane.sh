@@ -298,7 +298,8 @@ elif [ "$GBL_PRESET" = ab ]; then
         -DRETAIN_ARTIFACT_DIR="$PWD/build/rkanoid-retain" \
         -P tests/gates/rkanoid_witness.cmake
     build/ab-pgo-generate/gamebloke-run \
-        --rom build/rkanoid-retain/rkanoid-fast-smoke.bin --frames 20 >/dev/null
+        --rom build/rkanoid-retain/rkanoid-fast-smoke.bin --frames 20 \
+        >/dev/null || test $? -eq 1
     cmake --preset ab-pgo-use
     cmake --build build/ab-pgo-use --target gamebloke-run --parallel 2
     mkdir -p build/phase75-ab

@@ -72,7 +72,8 @@ jobs:
         run: |
           mkdir -p build/pgo-data
           build/ab-pgo-generate/gamebloke-run \
-            --rom build/rkanoid-retain/rkanoid-fast-smoke.bin --frames 20
+            --rom build/rkanoid-retain/rkanoid-fast-smoke.bin --frames 20 \
+            >/dev/null || test $? -eq 1
 
       - name: Configure and build the PGO use variant
         run: |
