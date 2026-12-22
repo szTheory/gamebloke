@@ -704,6 +704,45 @@ rows stay sorted in `tests/inventory/ci.txt` and `tests/inventory/hygiene.txt`.
 
 Presentation and playability remain `blocking-human`. This is not a playability, audible-output, or RetroArch frontend-qualification claim.
 
+## Phase 75 measurement gates and the Deck handoff
+
+The Phase 75 hermetic gates run in the `ci` lane:
+
+```sh
+ctest --test-dir build/ci -R '^gates\.phase75\.(profile|ab)\.unit$' --output-on-failure
+```
+
+The dated receipts validate hermetically (no host, no network):
+
+```sh
+python3 -B tests/gates/phase75_profile.py validate --receipt \
+  .planning/workstreams/bios-less-service-path/phases/75-re-profile-deck-core-measurement-and-decision-gate/75-PROFILE.json
+python3 -B tests/gates/phase75_profile.py validate --receipt \
+  .planning/workstreams/bios-less-service-path/phases/75-re-profile-deck-core-measurement-and-decision-gate/75-PROFILE-HALT.json
+python3 -B tests/gates/phase75_ab.py validate --receipt \
+  .planning/workstreams/bios-less-service-path/phases/75-re-profile-deck-core-measurement-and-decision-gate/75-AB.json
+```
+
+The decision gate refuses `gate-blocking-human` until the measured Deck inputs
+exist, and prints every number beside the verdict when they do:
+
+```sh
+python3 -B tests/gates/phase75_ab.py gate \
+  --profile .planning/workstreams/bios-less-service-path/phases/75-re-profile-deck-core-measurement-and-decision-gate/75-PROFILE.json \
+  --ab .planning/workstreams/bios-less-service-path/phases/75-re-profile-deck-core-measurement-and-decision-gate/75-AB.json \
+  --deck .planning/workstreams/bios-less-service-path/phases/75-re-profile-deck-core-measurement-and-decision-gate/75-deck-headless.json \
+  --retroarch <summary block>
+```
+
+The owner handoff and resume path is
+`.planning/workstreams/bios-less-service-path/phases/75-re-profile-deck-core-measurement-and-decision-gate/75-DECK-HANDOFF.md`.
+It carries the prerequisites, transfer, preflight, the pre-declared three-run
+protocol, the exact headless and RetroArch commands, the host capture, the
+return format, and the stop conditions. The producers are
+`.github/workflows/profile75.yml` and `.github/workflows/ab.yml`, both on the
+native `ubuntu-26.04` x86_64 runner. PROF-03 and PROF-04 stay `blocking-human`
+until the measured Deck records return; the gate is never taken on an estimate.
+
 ## Slow-lane checks
 
 - `sh scripts/linux-lane.sh asan`: runs the sanitizer workflow in the project's

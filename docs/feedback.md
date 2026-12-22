@@ -233,6 +233,27 @@ recorded as a `no` verdict. `steamos_version` is replaced by
 `host_os_id`/`host_os_version`/`kernel_release`, so archived Phase 72 blocks no
 longer validate against the new field order.
 
+## Phase 75 measurement producers
+
+Two hosted producers write the Phase 75 measurement receipts. Both run on the
+native `ubuntu-26.04` x86_64 GitHub-hosted runner, upload only the sanitized
+receipt (never raw profiler output or a log), and make no Deck, frontend,
+audio-quality, presentation, or speed verdict claim.
+
+- `profile75.yml` builds the `profile-attribution` preset
+  (`-O3 -DNDEBUG -g -fno-inline`) and runs two callgrind captures of the same
+  input schedule; `tests/gates/phase75_profile.py` subtracts the integer counts
+  and writes the sanitized attribution receipt.
+- `ab.yml` builds the `ab-*` variants, runs the identical-hash gate on the
+  pinned 20-frame rkanoid workload and the 6-frame owned HALT loop, then the
+  paired ABBA; `tests/gates/phase75_ab.py` writes the sanitized A/B receipt.
+  The container `ab` mode refuses an unrepresentative timing host: off native
+  x86_64 it prints `ab-timing-unrepresentative` and runs only the hash gate, so
+  an emulated host can never write a timing factor.
+
+The receipts are characterizations of one host class. arm64 and x86_64 numbers
+are never pooled, and wall time is reported and never gates.
+
 ## Residual risk
 
 Redaction recognizes the shapes above, not intent. A log you choose can still
