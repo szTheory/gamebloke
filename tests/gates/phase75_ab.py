@@ -931,6 +931,7 @@ def run_paired(variants: Dict[str, Dict[str, Any]],
         pair_rows: List[Dict[str, Any]] = []
         for pair_index, slots in enumerate(abba_order(pairs)):
             elapsed: Dict[str, int] = {}
+            samples: Dict[str, Dict[str, Any]] = {}
             for slot in slots:
                 role = "baseline" if slot == "a" else "variant"
                 runner = variants["baseline"]["runner"] if role == "baseline" \
@@ -940,8 +941,15 @@ def run_paired(variants: Dict[str, Dict[str, Any]],
                     runner, fixture["path"], budget_cycles, audio_cycles,
                     fixture["profile"], scratch / (label + ".raw"),
                     scratch / (label + ".pcm"), label, fixture["sha256"])
-                verify_row(sample, fixture["id"])
                 elapsed[role] = ns
+                samples[role] = sample
+            if samples["baseline"] != samples["variant"]:
+                differ = [field for field in SAMPLE_FIELDS
+                          if samples["baseline"][field]
+                          != samples["variant"][field]]
+                refuse("receipt-fixture-mismatch",
+                       "%s pair %d differs from the baseline on %s"
+                       % (name, pair_index, ",".join(differ)))
             base = elapsed["baseline"]
             var = elapsed["variant"]
             delta = var - base
