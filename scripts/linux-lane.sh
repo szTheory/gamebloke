@@ -264,21 +264,17 @@ elif [ "$GBL_PRESET" = retain-runner ]; then
     sh scripts/fetch-toolchain.sh --host linux-x64 --root build/toolchains
     cmake --preset deck-runner
     cmake --build build/deck-runner --target gamebloke-run --parallel 2
-    file build/deck-runner/gamebloke-run
-    case "$(file -b build/deck-runner/gamebloke-run)" in
-        *"ELF 64-bit LSB "*"x86-64"*) ;;
-        *)
-            echo "linux-lane: retain-runner: runner-arch-mismatch: not an x86-64 ELF" >&2
-            exit 1
-            ;;
-    esac
-    case "$(file -b build/deck-runner/gamebloke-run)" in
-        *"statically linked"*|*"static-pie linked"*) ;;
-        *)
-            echo "linux-lane: retain-runner: static-link-failed: the runner is dynamically linked" >&2
-            exit 1
-            ;;
-    esac
+    # readelf ships with gcc; the base image has no `file`, so the container
+    # asserts no dynamic dependencies and the host prints and checks `file`
+    # after the container exits.
+    readelf -d build/deck-runner/gamebloke-run >/dev/null 2>&1 || {
+        echo "linux-lane: retain-runner: static-link-unverifiable: readelf failed" >&2
+        exit 1
+    }
+    if readelf -d build/deck-runner/gamebloke-run 2>/dev/null | grep -q NEEDED; then
+        echo "linux-lane: retain-runner: static-link-failed: the runner has dynamic dependencies" >&2
+        exit 1
+    fi
     cp build/deck-runner/gamebloke-run /out/
     # rkanoid_witness is a diagnostics-arm Release target, so the fixture is
     # built from the attribution lane configure (the ab mode route) while the
@@ -386,6 +382,24 @@ set +e
 docker start --attach "$container_id"
 status=$?
 set -e
+if [ "$preset" = retain-runner ] && [ "$status" -eq 0 ]; then
+    # The host's `file` is the binary-format probe; the container has none.
+    file "$out_dir/gamebloke-run"
+    case "$(file -b "$out_dir/gamebloke-run")" in
+        *"ELF 64-bit LSB "*"x86-64"*) ;;
+        *)
+            echo "linux-lane: retain-runner: runner-arch-mismatch: not an x86-64 ELF" >&2
+            exit 1
+            ;;
+    esac
+    case "$(file -b "$out_dir/gamebloke-run")" in
+        *"statically linked"*|*"static-pie linked"*) ;;
+        *)
+            echo "linux-lane: retain-runner: static-link-failed: the runner is dynamically linked" >&2
+            exit 1
+            ;;
+    esac
+fi
 if [ "$preset" = profile-attribution ] && [ "$status" -eq 0 ]; then
     docker cp "$container_id:/work/build/profile-attribution/75-PROFILE.json" \
         "$out_dir/"
