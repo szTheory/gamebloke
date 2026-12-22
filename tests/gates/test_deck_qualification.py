@@ -46,7 +46,7 @@ PINNED_FIXTURE = (
 # The canonical workload id the tracked contracts/workload-manifest.txt
 # recomputes. Pinned so an accidental manifest edit fails this gate.
 EXPECTED_WORKLOAD_ID = (
-    "52742fad0001af3825f4d5ef406fd44d73297bb41ac2fb589daf9e016cf650ff")
+    "49112c9bb4cc3ed015887ea9068a3655e2d976c45f605221acbcb6db9acae698")
 
 # A measured, idle host block for the stub deck runs. The public keys match the
 # kit's HOST_RECORD_FIELDS; the private raw keys feed idle_verdict.
@@ -56,6 +56,9 @@ FAST_HOST: Dict[str, Any] = {
     "load_norm_median": "0.200",
     "load_norm_max": "0.300",
     "load_norm_spread": "0.200",
+    "scaling_governor": "schedutil",
+    "scaling_cur_freq_mhz": "1600",
+    "power_profile": "balanced",
     "_psi_raw": 1.0,
     "_load_max_raw": 0.300,
 }
@@ -2757,6 +2760,67 @@ class HostConditionTest(unittest.TestCase):
             self.assertRegex(host[key], r"^[0-9]+\.[0-9]{3}$")
         self.assertEqual(host["load_norm_max"], "0.123")
 
+    def _write_powerprofilesctl(self, value: str) -> Path:
+        command = self.tmp / "bin" / "powerprofilesctl"
+        command.parent.mkdir(parents=True, exist_ok=True)
+        command.write_text("#!/bin/sh\nprintf '%s\\n'\n" % value)
+        command.chmod(0o755)
+        return command
+
+    def test_scaling_probes_present_round_trip(self) -> None:
+        self._write(
+            "sys/devices/system/cpu/cpu0/cpufreq/scaling_governor",
+            "schedutil\n")
+        self._write(
+            "sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq",
+            "1600000\n")
+        command = self._write_powerprofilesctl("performance")
+        host = gate.host_record(
+            samples=[], root=self.tmp, powerprofilesctl=str(command))
+        self.assertEqual(host["scaling_governor"], "schedutil")
+        self.assertEqual(host["scaling_cur_freq_mhz"], "1600")
+        self.assertEqual(host["power_profile"], "performance")
+
+    def test_scaling_probes_absent_are_unavailable_not_zero(self) -> None:
+        host = gate.host_record(
+            samples=[], root=self.tmp, powerprofilesctl=str(
+                self.tmp / "bin" / "absent-powerprofilesctl"))
+        for key in ("scaling_governor", "scaling_cur_freq_mhz",
+                    "power_profile"):
+            self.assertEqual(host[key], "unavailable")
+            self.assertNotEqual(host[key], "0")
+
+    def test_scaling_cur_freq_malformed_is_unavailable(self) -> None:
+        self._write(
+            "sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", "abc\n")
+        self.assertEqual(gate.read_scaling_cur_freq_mhz(self.tmp),
+                         "unavailable")
+
+    def test_idle_thresholds_match_module_constants(self) -> None:
+        # The thresholds are pinned here so a change to the raw-comparison
+        # constants fails this gate rather than silently moving the bar.
+        self.assertEqual(gate.IDLE_PSI_MAX, 5.0)
+        self.assertEqual(gate.IDLE_LOAD_MAX, 1.0)
+        self.assertEqual(gate.IDLE_KIT_CPU_WALL_MAX, 0.25)
+        self.assertEqual(
+            gate.idle_verdict(gate.IDLE_PSI_MAX, gate.IDLE_LOAD_MAX,
+                              gate.IDLE_KIT_CPU_WALL_MAX),
+            "measured")
+        self.assertEqual(
+            gate.idle_verdict(gate.IDLE_PSI_MAX + 0.001,
+                              gate.IDLE_LOAD_MAX,
+                              gate.IDLE_KIT_CPU_WALL_MAX),
+            "unmeasured-host-contended")
+        self.assertEqual(
+            gate.idle_verdict(gate.IDLE_PSI_MAX,
+                              gate.IDLE_LOAD_MAX + 0.001,
+                              gate.IDLE_KIT_CPU_WALL_MAX),
+            "unmeasured-host-contended")
+        self.assertEqual(
+            gate.idle_verdict(gate.IDLE_PSI_MAX, gate.IDLE_LOAD_MAX,
+                              gate.IDLE_KIT_CPU_WALL_MAX + 0.001),
+            "unmeasured-host-contended")
+
 
 NONCE = "0123456789abcdef0123456789abcdef"
 QUALIFICATION_WINDOW = {
@@ -2906,6 +2970,9 @@ def write_headless_runner(directory: Path, fixture_sha: str,
                           bios_provider: str = "none",
                           profile_version: int = 16,
                           timeline_sha: Optional[str] = None,
+                          measured_cycles: Optional[int] = None,
+                          measured_wall_ns: Optional[int] = None,
+                          warmup_frames: Optional[int] = None,
                           payload: Optional[str] = None) -> Path:
     marker_code = ""
     if marker is not None:
@@ -2932,6 +2999,12 @@ def write_headless_runner(directory: Path, fixture_sha: str,
                       "kind": "script",
                       "sha256": timeline_sha or CANONICAL_EVENT_SHA}},
     }
+    if measured_cycles is not None:
+        document["time"]["measured_cycles"] = str(measured_cycles)
+    if measured_wall_ns is not None:
+        document["time"]["measured_wall_ns"] = str(measured_wall_ns)
+    if warmup_frames is not None:
+        document["time"]["warmup_frames"] = str(warmup_frames)
     text = payload if payload is not None else json.dumps(document)
     script = directory / "headless-runner.py"
     script.write_text(
@@ -2948,12 +3021,16 @@ def write_headless_runner(directory: Path, fixture_sha: str,
 def headless_argv(tmp: Path, runner: Path, build: Path, fixture: Path,
                   profile: Path, work: Path, output: Path,
                   runs: int = 1, frames: int = 600,
-                  time_bound: int = 30) -> List[str]:
-    return ["headless", "--runner", str(runner), "--build-dir", str(build),
+                  time_bound: int = 30,
+                  measure_after_frames: Optional[int] = None) -> List[str]:
+    argv = ["headless", "--runner", str(runner), "--build-dir", str(build),
             "--fixture", str(fixture), "--profile", str(profile),
             "--frames", str(frames), "--runs", str(runs),
             "--work", str(work), "--output", str(output),
             "--time-bound", str(time_bound)]
+    if measure_after_frames is not None:
+        argv.extend(["--measure-after-frames", str(measure_after_frames)])
+    return argv
 
 
 class HeadlessTest(unittest.TestCase):
@@ -3394,6 +3471,231 @@ class HeadroomValidateTest(unittest.TestCase):
         self.assertIn("receipt-malformed", err)
 
 
+DECK_FRAMES = 960
+DECK_DISCARD = 60
+DECK_BUDGET = DECK_FRAMES * 280896
+# 75,497,472 cycles over 5e9 ns is exactly 0.9 against the 16,777,216 Hz clock.
+DECK_MEASURED_CYCLES = 75_497_472
+DECK_MEASURED_WALL_NS = 5_000_000_000
+
+
+def deck_headless_argv(tmp: Path, runner: Path, fixture: Path, work: Path,
+                       output: Path, runs: int = 3,
+                       measure_after_frames: Optional[int] = DECK_DISCARD,
+                       build: Optional[Path] = None,
+                       profile: Optional[Path] = None,
+                       build_binding: Optional[Path] = None,
+                       profile_binding: Optional[Path] = None,
+                       time_bound: int = 30) -> List[str]:
+    argv = ["headless", "--runner", str(runner), "--fixture", str(fixture),
+            "--frames", str(DECK_FRAMES),
+            "--runs", str(runs), "--work", str(work),
+            "--output", str(output), "--time-bound", str(time_bound)]
+    if measure_after_frames is not None:
+        argv.extend(["--measure-after-frames", str(measure_after_frames)])
+    if build is not None:
+        argv.extend(["--build-dir", str(build)])
+    if profile is not None:
+        argv.extend(["--profile", str(profile)])
+    if build_binding is not None:
+        argv.extend(["--build-binding", str(build_binding)])
+    if profile_binding is not None:
+        argv.extend(["--profile-binding", str(profile_binding)])
+    return argv
+
+
+class DeckHeadlessTest(unittest.TestCase):
+    """The Phase 75 measured-window Deck headless path."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="deck-headless75-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def _inputs(self, **stub: Any) -> Dict[str, Any]:
+        fixture = self.tmp / "fixture.bin"
+        fixture.write_bytes(b"fixture bytes")
+        fixture_sha = sha256_file(fixture)
+        defaults: Dict[str, Any] = {
+            "cycles": DECK_BUDGET,
+            "budget_cycles": DECK_BUDGET,
+            "frame_epoch": DECK_FRAMES - 1,
+            "measured_cycles": DECK_MEASURED_CYCLES,
+            "measured_wall_ns": DECK_MEASURED_WALL_NS,
+            "warmup_frames": DECK_DISCARD,
+        }
+        defaults.update(stub)
+        runner = write_headless_runner(self.tmp, fixture_sha, **defaults)
+        build = write_build_dir(self.tmp / "build")
+        profile = ROOT / "profiles" / "agb.json"
+        work = self.tmp / "work"
+        output = self.tmp / "deck-receipt.json"
+        return {"fixture": fixture, "fixture_sha": fixture_sha,
+                "runner": runner, "build": build, "profile": profile,
+                "work": work, "output": output}
+
+    def _run(self, inputs: Dict[str, Any], **kwargs: Any) -> Tuple[int, str, str]:
+        return run_gate(deck_headless_argv(
+            self.tmp, inputs["runner"], inputs["fixture"], inputs["work"],
+            inputs["output"], build=inputs["build"],
+            profile=inputs["profile"], **kwargs))
+
+    def _write_packaged_bindings(self, inputs: Dict[str, Any]) -> Tuple[Path, Path]:
+        build = gate.load_build_binding(inputs["build"])
+        build_path = self.tmp / "build-binding.json"
+        build_path.write_text(json.dumps(build))
+        binding, fast_path = gate.load_expected_bindings("profiles/agb.json")
+        packaged = dict(binding)
+        packaged["fast_path"] = fast_path
+        profile_path = self.tmp / "profile-binding.json"
+        profile_path.write_text(json.dumps(packaged))
+        return build_path, profile_path
+
+    def test_deck_960_60_accepted(self) -> None:
+        inputs = self._inputs()
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs)
+        self.assertEqual(code, 0, err)
+        receipt = json.loads(inputs["output"].read_text())
+        self.assertEqual(receipt["schema"], gate.DECK_HEADLESS_SCHEMA)
+        self.assertEqual(receipt["binding"]["fixture"]["frames"], DECK_FRAMES)
+        self.assertEqual(receipt["runs"][0]["warmup_frames"], DECK_DISCARD)
+        self.assertGreater(receipt["runs"][0]["measured_cycles"], 0)
+        self.assertIn("core_ratio_deck", receipt["stats"])
+        self.assertEqual(receipt["stats"]["median_core_ratio_deck"],
+                         "0.900000")
+        self.assertIn("median_core_ratio_deck", out)
+
+    def test_zero_measured_wall_refused(self) -> None:
+        inputs = self._inputs(measured_wall_ns=0)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs)
+        self.assertEqual(code, 2)
+        self.assertIn("headless-malformed", out)
+        self.assertIn("headless-malformed", err)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_missing_measured_wall_refused(self) -> None:
+        inputs = self._inputs(measured_wall_ns=None)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs)
+        self.assertEqual(code, 2)
+        self.assertIn("headless-malformed", out)
+        self.assertIn("headless-malformed", err)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_wrong_warmup_refused(self) -> None:
+        inputs = self._inputs(warmup_frames=DECK_DISCARD + 1)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = self._run(inputs)
+        self.assertEqual(code, 2)
+        self.assertIn("frame-window-mismatch", out)
+        self.assertIn("frame-window-mismatch", err)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_frames_without_discard_refused(self) -> None:
+        inputs = self._inputs()
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, _err = self._run(inputs, measure_after_frames=0)
+        self.assertEqual(code, 2)
+        self.assertIn("frames-invalid", out)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_packaged_binding_accepted(self) -> None:
+        inputs = self._inputs()
+        build_path, profile_path = self._write_packaged_bindings(inputs)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = run_gate(deck_headless_argv(
+                self.tmp, inputs["runner"], inputs["fixture"], inputs["work"],
+                inputs["output"], build_binding=build_path,
+                profile_binding=profile_path))
+        self.assertEqual(code, 0, err)
+        receipt = json.loads(inputs["output"].read_text())
+        self.assertEqual(receipt["binding"]["build"]["type"], "Release")
+        self.assertEqual(receipt["binding"]["profile"]["profile"],
+                         "profiles/agb.json")
+
+    def test_packaged_binding_missing_refused(self) -> None:
+        inputs = self._inputs()
+        _build_path, profile_path = self._write_packaged_bindings(inputs)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = run_gate(deck_headless_argv(
+                self.tmp, inputs["runner"], inputs["fixture"], inputs["work"],
+                inputs["output"],
+                build_binding=self.tmp / "absent-build-binding.json",
+                profile_binding=profile_path))
+        self.assertEqual(code, 2)
+        self.assertIn("build-binding-missing", err)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_profile_binding_missing_refused(self) -> None:
+        inputs = self._inputs()
+        build_path, _profile_path = self._write_packaged_bindings(inputs)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = run_gate(deck_headless_argv(
+                self.tmp, inputs["runner"], inputs["fixture"], inputs["work"],
+                inputs["output"], build_binding=build_path,
+                profile_binding=self.tmp / "absent-profile-binding.json"))
+        self.assertEqual(code, 2)
+        self.assertIn("profile-binding-missing", err)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_binding_conflict_refused(self) -> None:
+        inputs = self._inputs()
+        build_path, _profile_path = self._write_packaged_bindings(inputs)
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, out, err = run_gate(deck_headless_argv(
+                self.tmp, inputs["runner"], inputs["fixture"], inputs["work"],
+                inputs["output"], build=inputs["build"],
+                build_binding=build_path))
+        self.assertEqual(code, 2)
+        self.assertIn("binding-conflict", err)
+        self.assertFalse(inputs["output"].exists())
+
+    def test_deck_statistics_median(self) -> None:
+        runs = [
+            {"measured_cycles": 67_108_864,
+             "measured_wall_ns": DECK_MEASURED_WALL_NS},
+            {"measured_cycles": 75_497_472,
+             "measured_wall_ns": DECK_MEASURED_WALL_NS},
+            {"measured_cycles": 83_886_080,
+             "measured_wall_ns": DECK_MEASURED_WALL_NS},
+        ]
+        stats = gate.deck_statistics(runs)
+        self.assertEqual(stats["median_core_ratio_deck"], "0.900000")
+        self.assertEqual(stats["core_ratio_deck"]["min"], 0.8)
+        self.assertEqual(stats["core_ratio_deck"]["max"], 1.0)
+
+    def test_core_ratio_recompute_mismatch_refused(self) -> None:
+        inputs = self._inputs()
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, _out, err = self._run(inputs)
+        self.assertEqual(code, 0, err)
+        receipt = json.loads(inputs["output"].read_text())
+        receipt["runs"][0]["core_ratio_deck"] = "1.234567"
+        path = self.tmp / "mutated.json"
+        path.write_text(json.dumps(receipt))
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, _out, err = run_gate(
+                ["validate-headroom", "--receipt", str(path)])
+        self.assertEqual(code, 2)
+        self.assertIn("sample-mismatch", err)
+
+    def test_median_recompute_mismatch_refused(self) -> None:
+        inputs = self._inputs()
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, _out, err = self._run(inputs)
+        self.assertEqual(code, 0, err)
+        receipt = json.loads(inputs["output"].read_text())
+        receipt["stats"]["median_core_ratio_deck"] = "0.123456"
+        path = self.tmp / "mutated.json"
+        path.write_text(json.dumps(receipt))
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, _out, err = run_gate(
+                ["validate-headroom", "--receipt", str(path)])
+        self.assertEqual(code, 2)
+        self.assertIn("stat-mismatch", err)
+
+
 def package_sums(package: Path) -> Dict[str, str]:
     sums: Dict[str, str] = {}
     for line in (package / "SHA256SUMS").read_text().splitlines():
@@ -3487,6 +3789,9 @@ def result_block(package: Path, frames: int = 1200,
         "refresh_hz": "60.00",
         "flatpak_ref": "org.libretro.RetroArch/x86_64/stable",
         "flatpak_commit": "deadbeef",
+        "scaling_governor": "schedutil",
+        "scaling_cur_freq_mhz": "1600",
+        "power_profile": "balanced",
         "time_bound_s": 600,
         "run_nonce": run_nonce,
         "pacing_options_sha256": pacing_options_sha256,

@@ -1,0 +1,95 @@
+name: Profile 75
+
+# Produces the dated Phase 75 attribution receipts: the rkanoid scripted-play
+# workload and the owned HALT-heavy workload, each profiled with two callgrind
+# captures (300-frame warm-up, 600-frame total, 300 measured) on the attribution build. The
+# runner is native x86_64; arm64 sample/xctrace shares are never pooled with
+# these instruction counts. Only the two sanitized receipts are uploaded, never
+# raw callgrind output, the fixture, or the build.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'gsd/phase-75-*'
+
+permissions:
+  contents: read
+
+jobs:
+  profile:
+    runs-on: ubuntu-26.04
+    # Four callgrind captures (300-frame warm-up plus 600-frame total for each
+    # of two workloads) on the native runner. Raised from the initial 60-minute
+    # placeholder before the first successful run; the observed job time and the
+    # 1.5x bound are recorded in the Phase 75 profile record.
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch the ARM toolchain
+        run: |
+          sh scripts/fetch-toolchain.sh --host linux-x64 --root build/toolchains
+
+      - name: Configure the attribution lane
+        run: |
+          cmake --preset profile-attribution
+
+      - name: Build the consumer, module, witness, runner, and owned fixtures
+        run: |
+          cmake --build build/profile-attribution --target libretro_session \
+            gamebloke_libretro rkanoid_witness gamebloke-run \
+            gbl_owned_instruction_images
+
+      - name: Build the Arkanoid fixture
+        run: |
+          cmake -DBIN=build/profile-attribution \
+            -DMANIFEST=tests/fixtures/manifest.json \
+            -DTOOLCHAIN_ROOT="$PWD/build/toolchains/arm-none-eabi/linux-x64-15.2.1-1.1" \
+            -DRETAIN_ARTIFACT_DIR="$PWD/build/rkanoid-retain" \
+            -P tests/gates/rkanoid_witness.cmake
+
+      - name: Install valgrind
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y valgrind
+
+      - name: Report the profiler version
+        run: |
+          valgrind --version
+
+      - name: Profile the rkanoid workload
+        run: |
+          python3 -B tests/gates/phase75_profile.py run \
+            --consumer build/profile-attribution/libretro_session \
+            --module build/profile-attribution/gamebloke_libretro.so \
+            --rom build/rkanoid-retain/rkanoid-fast-smoke.bin \
+            --facts tests/witness/rkanoid-witness-facts.txt \
+            --build-dir build/profile-attribution \
+            --label rkanoid-fast-smoke \
+            --fixture-sha256 b04e923227224d4306c2ce11a459be408ae97f514c18d8ff14426093d3a97b48 \
+            --runner-image ubuntu-26.04 \
+            --output build/profile-attribution/75-PROFILE.json
+
+      - name: Profile the HALT-heavy workload
+        run: |
+          python3 -B tests/gates/phase75_profile.py run \
+            --consumer build/profile-attribution/gamebloke-run \
+            --rom build/profile-attribution/generated/fixtures/owned-halt-loop.gba \
+            --profile profiles/agb-hle.json \
+            --build-dir build/profile-attribution \
+            --label owned-halt-loop \
+            --fixture-sha256 fe9e44216a4cb4ec84adcd8987451cb31025b6cd8ed3b3d1592650ac503cacbe \
+            --runner-image ubuntu-26.04 \
+            --output build/profile-attribution/75-PROFILE-HALT.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: phase75-profile
+          path: |
+            build/profile-attribution/75-PROFILE.json
+            build/profile-attribution/75-PROFILE-HALT.json
+          if-no-files-found: error

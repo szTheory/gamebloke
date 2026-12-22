@@ -21,7 +21,7 @@
 #include <unistd.h>
 
 enum {
-    GBL_RUNNER_TEST_COUNT = 46u,
+    GBL_RUNNER_TEST_COUNT = 50u,
     GBL_RUNNER_TEST_PATH_CAPACITY = 1024u,
     GBL_RUNNER_TEST_WATCHDOG_TICKS = 300u
 };
@@ -5320,6 +5320,190 @@ static bool gbl_test_cli_cancel(const char *runner_path,
                "trace-write-failed", trace_path);
 }
 
+/* Read one quoted integer-string field from a result document. */
+static bool gbl_test_json_u64_field(const char *json, const char *field,
+                                    uint64_t *value_out)
+{
+    char needle[64];
+    const char *cursor;
+    uint64_t value = 0u;
+    size_t digits = 0u;
+    int written;
+
+    written = snprintf(needle, sizeof needle, "\"%s\":\"", field);
+    if (written < 0 || (size_t)written >= sizeof needle) {
+        return false;
+    }
+    cursor = strstr(json, needle);
+    if (cursor == NULL) {
+        return false;
+    }
+    cursor += strlen(needle);
+    while (cursor[digits] >= '0' && cursor[digits] <= '9') {
+        const uint64_t digit = (uint64_t)(cursor[digits] - '0');
+
+        if (value > (UINT64_MAX - digit) / 10u) {
+            return false;
+        }
+        value = value * 10u + digit;
+        digits++;
+    }
+    if (digits == 0u) {
+        return false;
+    }
+    *value_out = value;
+    return true;
+}
+
+/* Run the production runner on the owned HALT loop and capture both streams. */
+static bool gbl_test_cli_measured_span(const char *runner_path,
+                                       const char *fixture_directory,
+                                       const char *directory,
+                                       const char *name,
+                                       const char *frames,
+                                       const char *discard,
+                                       char *output, size_t output_capacity,
+                                       char *error, size_t error_capacity,
+                                       int *exit_code_out)
+{
+    char rom_path[GBL_RUNNER_TEST_PATH_CAPACITY];
+    char output_path[GBL_RUNNER_TEST_PATH_CAPACITY];
+    char error_path[GBL_RUNNER_TEST_PATH_CAPACITY];
+    char output_name[64];
+    char error_name[64];
+    pid_t child;
+    int status = 0;
+    int out_fd;
+    int err_fd;
+
+    if (snprintf(output_name, sizeof output_name, "%s.json", name) < 0 ||
+        snprintf(error_name, sizeof error_name, "%s.stderr", name) < 0 ||
+        !gbl_test_path(rom_path, sizeof rom_path, fixture_directory,
+                       "owned-halt-loop.gba") ||
+        !gbl_test_path(output_path, sizeof output_path, directory,
+                       output_name) ||
+        !gbl_test_path(error_path, sizeof error_path, directory, error_name)) {
+        return false;
+    }
+    child = fork();
+    if (child < 0) {
+        return false;
+    }
+    if (child == 0) {
+        out_fd = open(output_path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        err_fd = open(error_path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        if (out_fd < 0 || err_fd < 0 || dup2(out_fd, STDOUT_FILENO) < 0 ||
+            dup2(err_fd, STDERR_FILENO) < 0) {
+            _exit(126);
+        }
+        (void)close(out_fd);
+        (void)close(err_fd);
+        execl(runner_path, "gamebloke-run-control", "--rom", rom_path,
+              "--frames", frames, "--measure-after-frames", discard,
+              "--profile", GBL_RUNNER_TEST_AGB_HLE_PROFILE, (char *)NULL);
+        _exit(127);
+    }
+    if (waitpid(child, &status, 0) != child || !WIFEXITED(status)) {
+        return false;
+    }
+    *exit_code_out = WEXITSTATUS(status);
+    return gbl_test_read_file(output_path, output, output_capacity) &&
+           gbl_test_read_file(error_path, error, error_capacity);
+}
+
+static bool gbl_test_measured_window_json_contract(void)
+{
+    char json[16384];
+    gbl_runner_result result;
+    const char *time_json;
+
+    memset(&result, 0, sizeof result);
+    result.measured_cycles = UINT64_C(12345);
+    result.measured_wall_ns = UINT64_C(67890);
+    result.warmup_frames = UINT64_C(60);
+    if (!gbl_test_serialize_result(&result, json, sizeof json) ||
+        (time_json = strstr(json, "\"time\":{")) == NULL) {
+        return false;
+    }
+    return strstr(time_json, "\"measured_cycles\":\"12345\"") != NULL &&
+           strstr(time_json, "\"measured_wall_ns\":\"67890\"") != NULL &&
+           strstr(time_json, "\"warmup_frames\":\"60\"") != NULL;
+}
+
+static bool gbl_test_measured_span_positive(const char *runner_path,
+                                            const char *fixture_directory,
+                                            const char *directory)
+{
+    char output[16384];
+    char error[4096];
+    uint64_t cycles = 0u;
+    uint64_t wall_ns = 0u;
+    int code = -1;
+
+    if (!gbl_test_cli_measured_span(runner_path, fixture_directory, directory,
+                                    "measured-positive", "6", "1", output,
+                                    sizeof output, error, sizeof error,
+                                    &code)) {
+        return false;
+    }
+    /* The HALT loop ends on the cycle budget, so the runner exits 1. */
+    return code == 1 &&
+           gbl_test_json_u64_field(output, "measured_cycles", &cycles) &&
+           gbl_test_json_u64_field(output, "measured_wall_ns", &wall_ns) &&
+           cycles > 0u && wall_ns > 0u &&
+           strstr(output, "\"warmup_frames\":\"1\"") != NULL;
+}
+
+static bool gbl_test_measured_span_budget_refused(const char *runner_path,
+                                                  const char *fixture_directory,
+                                                  const char *directory)
+{
+    char output[4096];
+    char error[4096];
+    int code = -1;
+
+    if (!gbl_test_cli_measured_span(runner_path, fixture_directory, directory,
+                                    "measured-refused", "6", "6", output,
+                                    sizeof output, error, sizeof error,
+                                    &code)) {
+        return false;
+    }
+    return code == 2 && strstr(error, "usage:") != NULL;
+}
+
+static bool gbl_test_measured_span_discard_honored(
+    const char *runner_path, const char *fixture_directory,
+    const char *directory)
+{
+    char first[16384];
+    char second[16384];
+    char error[4096];
+    uint64_t discard_60 = 0u;
+    uint64_t discard_61 = 0u;
+    int code = -1;
+
+    /* --measure-after-frames 60 versus --measure-after-frames 61 must report
+     * different measured_cycles: the one-frame difference proves the discard
+     * boundary moved rather than being ignored. */
+    if (!gbl_test_cli_measured_span(runner_path, fixture_directory, directory,
+                                    "measured-discard-60", "960", "60", first,
+                                    sizeof first, error, sizeof error,
+                                    &code) ||
+        code != 1 ||
+        !gbl_test_json_u64_field(first, "measured_cycles", &discard_60)) {
+        return false;
+    }
+    if (!gbl_test_cli_measured_span(runner_path, fixture_directory, directory,
+                                    "measured-discard-61", "960", "61", second,
+                                    sizeof second, error, sizeof error,
+                                    &code) ||
+        code != 1 ||
+        !gbl_test_json_u64_field(second, "measured_cycles", &discard_61)) {
+        return false;
+    }
+    return discard_60 > discard_61;
+}
+
 static bool gbl_test_cli_trace_write_limit(const char *runner_path,
                                            const char *pass_path,
                                            const char *directory)
@@ -5989,6 +6173,17 @@ static bool gbl_test_execute_all(const char *fixture_directory,
         "executed instruction causes reach the shared real JSON writer with claim and time");
     gbl_test_case(gbl_test_cli_cancel(runner_path, path, scratch_directory),
                   "CLI converts SIGINT to CANCELLED before watchdog expiry");
+    gbl_test_case(gbl_test_measured_window_json_contract(),
+                  "measured window: additive time keys serialize as integer strings");
+    gbl_test_case(gbl_test_measured_span_positive(
+                      runner_path, fixture_directory, scratch_directory),
+                  "measured window: a real HALT run reports a positive span and warmup_frames=1");
+    gbl_test_case(gbl_test_measured_span_budget_refused(
+                      runner_path, fixture_directory, scratch_directory),
+                  "measured window: a discard at the frame budget is a usage error");
+    gbl_test_case(gbl_test_measured_span_discard_honored(
+                      runner_path, fixture_directory, scratch_directory),
+                  "measured window: discard 60 reports more measured cycles than discard 61");
 
     okay = gbl_test_timer0_runner_observe(scratch_directory,
                                           &timer0_observations);

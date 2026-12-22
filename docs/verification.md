@@ -933,6 +933,145 @@ not an error. The x86_64 record is a dated characterization beside the arm64
 records, and arm64 and x86_64 numbers are never pooled. It carries no
 real-time, frontend, audio, hardware, Deck or speed verdict claim.
 
+## Phase 75 attribution profile method
+
+`tests/gates/phase75_profile.py` produces the dated re-profile (PROF-02). It is
+a characterization of one owned workload on one x86_64 host, not a gate, and it
+carries no speed verdict.
+
+- Host: the native `ubuntu-26.04` x86_64 GitHub-hosted runner. The receipt
+  records the runner image, CPU model, and kernel; a non-x86_64 host is refused.
+- Tool: `valgrind --tool=callgrind` with
+  `callgrind_annotate --inclusive=no --auto=no`. The receipt names the tool and
+  its version.
+- Build: the `profile-attribution` preset, Release with
+  `-O3 -DNDEBUG -g -fno-inline`. `-fno-inline` keeps callees as separate leaves;
+  the optimized flags alone are refused with `wrong-build-identity`. Absolute
+  counts from this build are not comparable to the optimized build; only shares
+  and the dominance verdict are meaningful.
+- Window: two callgrind captures of the same input schedule, at 300 frames
+  (warm-up) and 600 frames (total). Because the build and schedule are identical
+  the first 300 frames cancel, leaving a 300-frame measured window. This is the
+  documented fallback from a 1200-frame total, which exceeded the bounded
+  callgrind process timeout on the native runner; the receipt records the window
+  it used rather than clamping a timed-out capture.
+- Subtraction rule: subtract the integer `self` instruction counts per symbol
+  and recompute `share_ppm` from the subtracted total. Percentages are never
+  subtracted, and a negative remainder is refused with
+  `receipt-subtraction-mismatch` instead of being clamped.
+- Cost unit: a leaf's `self` is a callgrind instruction count and `total_self`
+  is the sum of the recorded leaves; `share_ppm = self * 1000000 // total_self`.
+- Cluster mapping: each leaf is mapped by symbol prefix to `ppu` (`gbl_ppu_`),
+  `bus` (`gbl_bus_`), `cpu_loop` (`gbl_cpu_`), or `audio` (`gbl_audio_`);
+  everything else is `other`. The mapping is recorded in the receipt so a reader
+  can audit it.
+- Bar: a leaf is dominant when it clears 20 percent of `total_self`. The
+  producer computes the verdict and `validate` recomputes it; `no-dominant-cost`
+  is a passing verdict, never an error.
+- Sanitization: every receipt is scanned with `scan_paths`; raw callgrind output
+  stays in the ephemeral work directory and is never uploaded.
+
+Validate either dated receipt (hermetic, no host, no network):
+
+```sh
+python3 -B tests/gates/phase75_profile.py validate \
+  --receipt .planning/workstreams/bios-less-service-path/phases/75-re-profile-deck-core-measurement-and-decision-gate/75-PROFILE.json
+python3 -B tests/gates/phase75_profile.py validate \
+  --receipt .planning/workstreams/bios-less-service-path/phases/75-re-profile-deck-core-measurement-and-decision-gate/75-PROFILE-HALT.json
+```
+
+The producer is `.github/workflows/profile75.yml`. The two workloads (rkanoid and
+the owned HALT loop) are reported separately and never pooled. A macOS arm64
+`sample`/`xctrace` and `/usr/bin/time -l` cross-check is recorded in
+`75-PROFILE.md`; it is a different tool, host, and unit and is never pooled with
+the x86_64 callgrind counts. The profile is a characterization: it does not show
+a speed verdict, real-time throughput, frontend presentation, or Deck behavior.
+
+## Phase 75 build-configuration A/B method
+
+`tests/gates/phase75_ab.py` produces the build-configuration A/B (PROF-05). Its
+only gate is identical output; the factor is characterization and wall time
+never gates.
+
+- Variants inherit the `ci` lane and add exactly one named lever over the
+  baseline Release flags `-O3 -DNDEBUG`: `ab-baseline` (`-O3 -DNDEBUG`),
+  `ab-lto` (`-flto`), `ab-march` (`-march=x86-64-v2`), and the PGO pair
+  `ab-pgo-generate` then `ab-pgo-use` (`-fprofile-use=<pgo-data>
+  -Wno-missing-profile`). The PGO pair counts as one lever; the absolute profile
+  directory is normalized to `<pgo-data>` before recording.
+- Only `-march=x86-64-v2` is accepted. `-march=native` is refused with
+  `march-native-refused`, and any other `-march` with `march-unsupported`. Any
+  second differing flag is refused with `build-delta-mismatch`.
+- Identical-hash gate: every variant runs the pinned 20-frame `rkanoid-fast-smoke`
+  workload and the 6-frame owned HALT loop and must reproduce the Phase 70 video
+  SHA-256, PCM SHA-256, semantic state, and guest-work counters. A difference is
+  `receipt-fixture-mismatch`.
+- Paired ABBA: baseline and variant run in one session over a 1200-frame rkanoid
+  workload with alternating order. The factor is
+  `factor = baseline_median / variant_median`; a factor above 1 means the
+  variant is faster, and the raw medians are recorded beside it.
+- Validate: `python3 -B tests/gates/phase75_ab.py validate --receipt
+  .planning/workstreams/bios-less-service-path/phases/75-re-profile-deck-core-measurement-and-decision-gate/75-AB.json`.
+
+The producer is `.github/workflows/ab.yml`. The native `ubuntu-26.04` x86_64
+runner is the timing host; the container `ab` mode prints
+`ab-timing-unrepresentative` and runs only the hash gate off native x86_64, so an
+emulated host can never write a timing factor. The record is a characterization:
+it does not show a speed verdict, a threshold, Deck behavior, audio content
+(both fixtures are silent), or real-time throughput.
+
+## Phase 75 decision gate
+
+The gate is one pure function, `phase75_ab.decide`, over exact `Fraction`
+arithmetic. It prints every factor, the literal sum, the required value, the
+corrected gap, the PPU ceiling, the frontend factor, and the verdict. The
+operator is the literal arithmetic sum of the named lever factors, not a
+multiplicative product:
+
+```
+frontend_factor    = core_ratio_deck / realtime_ratio_deck_retroarch
+gap                = 1 / core_ratio_deck
+ppu_ceiling        = 1 / (1 - ppu_cluster_share)
+required_lever_sum = (1.0 / core_ratio_deck) x 1.25
+lever_sum          = lto + march + pgo          (literal arithmetic sum)
+path_a             = core_ratio_deck < 1.0 and lever_sum >= required_lever_sum
+frontend_track     = frontend_factor > 1.15
+path               = "A" if path_a else "B"
+```
+
+- Path A requires median `core_ratio_deck` **below** 1.0 and the named lever
+  factors summing to at least `(1.0 / core_ratio_deck) x 1.25`; otherwise Path B.
+  `core_ratio_deck` exactly 1.0 is not Path A.
+- A `frontend_factor` above 1.15 opens a frontend track regardless of Path A or
+  Path B; exactly 1.15 does not.
+- The corrected gap is `1 / core_ratio_deck`. The 2.11x figure from 28.316 FPS
+  and the retired 5.35x Deck-versus-Mac figure are historical observations, not
+  the corrected baseline. The Phase 72 `realtime_ratio: 0.474` is on the retired
+  startup-burst workload and old build and is not the comparable frontend ratio.
+- Without the measured Deck headless receipt (`--deck`) and the RetroArch
+  summary (`--retroarch`), the gate refuses `gate-blocking-human` and exits 2. It
+  records no Path A or Path B until the measured, unedited Deck records return,
+  and the phase-end `checkpoint:human-verify` is the only place the verdict is
+  taken. A missing record or a refusal is recorded as the result and the phase
+  stays In Progress; the gate is never taken on an estimate.
+
+### Deck handoff
+
+`75-DECK-HANDOFF.md` in the phase directory is the one executable owner handoff
+and resume path. It carries the prerequisites (Desktop Mode, AC power, the Steam
+power/TDP setting recorded, an otherwise-idle host, one session), the transfer
+contents, the preflight, the pre-declared three-run protocol (one
+`headless --runs 3` invocation with no retries plus one RetroArch kit run on the
+same build and workload), the exact headless and RetroArch commands, the host
+capture, the return format, the stop conditions, the method limits, and the
+resume command. The headless run discards 60 of 960 frames (900 measured) and
+reports median `core_ratio_deck` from the runner's own `CLOCK_MONOTONIC` span;
+the RetroArch run keeps its 300-frame discard of a 1200-frame window. Both
+windows are recorded, and the difference is stated.
+
+The handoff is `blocking-human` by design: no Deck access occurs here, and no
+Deck result is claimed until the owner returns the measured records.
+
 ## Speed steps proof and characterization (Phase 70)
 
 Phase 70 changes two CPU hot-path details: each direct CPU unit quotes its bus

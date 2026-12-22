@@ -1,0 +1,101 @@
+name: A/B 75
+
+# Produces the dated Phase 75 build-configuration A/B receipt. The job builds
+# the baseline, LTO, -march=x86-64-v2, and PGO variants of gamebloke-run on the
+# native x86_64 runner, proves identical rkanoid and HALT-loop video/PCM/
+# semantic-state/counter output for every variant, then records the paired
+# ABBA factor. Wall time is characterization only and never gates. Only the
+# sanitized receipt is uploaded; raw logs, fixtures, and the build never are.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'gsd/phase-75-*'
+
+permissions:
+  contents: read
+
+jobs:
+  ab:
+    runs-on: ubuntu-26.04
+    # Five configure/builds, the ARM fixture, the PGO training run, the
+    # identical-hash gate, and 30 paired 1200-frame runs. Observed 8m 22s
+    # (502 s) on 2026-12-22; 1.5x observed is 753 s (12m 33s), so 20 minutes
+    # bounds a hang with headroom.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch the ARM toolchain
+        run: |
+          sh scripts/fetch-toolchain.sh --host linux-x64 --root build/toolchains
+
+      - name: Configure and build the baseline variant
+        run: |
+          cmake --preset ab-baseline
+          cmake --build build/ab-baseline --target gamebloke-run \
+            gbl_owned_instruction_images
+
+      - name: Configure and build the LTO variant
+        run: |
+          cmake --preset ab-lto
+          cmake --build build/ab-lto --target gamebloke-run
+
+      - name: Configure and build the -march=x86-64-v2 variant
+        run: |
+          cmake --preset ab-march
+          cmake --build build/ab-march --target gamebloke-run
+
+      - name: Configure and build the PGO generate variant
+        run: |
+          cmake --preset ab-pgo-generate
+          cmake --build build/ab-pgo-generate --target gamebloke-run
+
+      - name: Configure and build the fixture witness
+        run: |
+          cmake --preset profile-attribution
+          cmake --build build/profile-attribution --target rkanoid_witness \
+            gamebloke-run phase35_rkanoid
+
+      - name: Build the Arkanoid fixture
+        run: |
+          cmake -DBIN=build/profile-attribution \
+            -DMANIFEST=tests/fixtures/manifest.json \
+            -DTOOLCHAIN_ROOT="$PWD/build/toolchains/arm-none-eabi/linux-x64-15.2.1-1.1" \
+            -DRETAIN_ARTIFACT_DIR="$PWD/build/rkanoid-retain" \
+            -P tests/gates/rkanoid_witness.cmake
+
+      - name: Train the PGO profile on the rkanoid fixture
+        run: |
+          mkdir -p build/pgo-data
+          build/ab-pgo-generate/gamebloke-run \
+            --rom build/rkanoid-retain/rkanoid-fast-smoke.bin --frames 20 \
+            >/dev/null || test $? -eq 1
+
+      - name: Configure and build the PGO use variant
+        run: |
+          cmake --preset ab-pgo-use
+          cmake --build build/ab-pgo-use --target gamebloke-run
+
+      - name: Run the identical-hash gate and the paired ABBA
+        run: |
+          python3 -B tests/gates/phase75_ab.py compare \
+            --baseline-runner build/ab-baseline/gamebloke-run \
+            --baseline-build-dir build/ab-baseline \
+            --variant lto=build/ab-lto/gamebloke-run:build/ab-lto \
+            --variant march=build/ab-march/gamebloke-run:build/ab-march \
+            --variant pgo=build/ab-pgo-use/gamebloke-run:build/ab-pgo-use \
+            --rkanoid build/rkanoid-retain/rkanoid-fast-smoke.bin \
+            --halt build/ab-baseline/generated/fixtures/owned-halt-loop.gba \
+            --pairs 5 \
+            --output build/phase75-ab/75-AB.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: phase75-ab
+          path: build/phase75-ab/75-AB.json
+          if-no-files-found: error

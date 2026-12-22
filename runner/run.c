@@ -1,9 +1,15 @@
+#if defined(__linux__)
+#define _GNU_SOURCE
+#endif
+#define _POSIX_C_SOURCE 200809L
+#define _DARWIN_C_SOURCE
 #include "run.h"
 
 #include <errno.h>
 #include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "sha256.h"
 #include "audio_internal.h"
@@ -2622,7 +2628,15 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
     gbl_runner_set_reason(result, "cycle-budget");
     gbl_runner_set_termination(result, "timeout");
 
-    for (;;) {
+    /* The measured span starts at the discard boundary and ends at loop exit.
+     * CLOCK_MONOTONIC is captured inside the loop so the denominator is the
+     * runner's own span, never subprocess wall time. */
+    {
+        struct timespec measure_start = { 0, 0 };
+        uint64_t measure_start_cycles = 0u;
+        bool measuring = false;
+
+        for (;;) {
         gbl_run_options run_options;
         gbl_run_result run_result;
         gbl_trace_buffer trace_buffer;
@@ -2635,6 +2649,15 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
         uint64_t cpu_internal_cycles;
         gbl_run_status run_status;
 
+        if (!measuring && options->measure_after_frames != 0u &&
+            machine->ppu.frame_started &&
+            machine->ppu.frame_epoch >= options->measure_after_frames) {
+            if (clock_gettime(CLOCK_MONOTONIC, &measure_start) == 0) {
+                measure_start_cycles = result->cycles;
+                measuring = true;
+                result->warmup_frames = options->measure_after_frames;
+            }
+        }
         result->semantic = gbl_mailbox_read(machine);
         if (!result->register_observation.present &&
             gbl_runner_semantic_terminal(result->semantic)) {
@@ -2781,6 +2804,32 @@ gbl_runner_status gbl_runner_execute(const gbl_runner_options *options,
             gbl_runner_set_reason(result, "cycle-budget");
             gbl_runner_set_termination(result, "timeout");
             break;
+        }
+    }
+
+        if (measuring) {
+            struct timespec measure_end;
+
+            if (clock_gettime(CLOCK_MONOTONIC, &measure_end) == 0 &&
+                (measure_end.tv_sec > measure_start.tv_sec ||
+                 (measure_end.tv_sec == measure_start.tv_sec &&
+                  measure_end.tv_nsec >= measure_start.tv_nsec))) {
+                uint64_t delta_seconds =
+                    (uint64_t)(measure_end.tv_sec - measure_start.tv_sec);
+                int64_t delta_nanoseconds =
+                    (int64_t)measure_end.tv_nsec -
+                    (int64_t)measure_start.tv_nsec;
+
+                if (delta_nanoseconds < 0) {
+                    delta_seconds -= 1u;
+                    delta_nanoseconds += INT64_C(1000000000);
+                }
+                result->measured_wall_ns =
+                    delta_seconds * UINT64_C(1000000000) +
+                    (uint64_t)delta_nanoseconds;
+            }
+            result->measured_cycles = result->cycles - measure_start_cycles;
+            result->warmup_frames = options->measure_after_frames;
         }
     }
 

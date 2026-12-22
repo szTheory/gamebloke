@@ -11,7 +11,11 @@ One executable path with five subcommands:
   architecture.
 * ``package`` copies exactly the kit script, the canonical
   ``workload-manifest.txt``, the core, the ``.gba`` fixture, the two renamed
-  notices, and a ``SHA256SUMS`` manifest.
+  notices, and a ``SHA256SUMS`` manifest. The Phase 75 Deck shape adds the
+  static ``gamebloke-run``, the packaged ``agb-hle.json`` profile, the
+  container-written ``build-binding.json``, and a generated
+  ``profile-binding.json``; every file is refused when it is outside the
+  allowlist or carries a host path.
 * ``deck`` runs from the package directory alone, refuses a run it cannot
   verify, launches RetroArch on loopback, sends Start/A/Right over Remote
   RetroPad, and prints one summary block.
@@ -147,6 +151,12 @@ HOST_RECORD_FIELDS = (
     "refresh_hz",
     "flatpak_ref",
     "flatpak_commit",
+    # The CPU frequency, governor, and power profile are measured host state
+    # added in Phase 75 (PROF-03). An absent probe records ``unavailable``,
+    # never a fabricated zero.
+    "scaling_governor",
+    "scaling_cur_freq_mhz",
+    "power_profile",
 )
 
 # The one summary field order shared by the deck qualification path and
@@ -391,6 +401,11 @@ HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 UNMEASURED_MISSING_SESSION = "unmeasured-missing-session"
 UNMEASURED_SHORT_SESSION = "unmeasured-short-session"
 UNMEASURED_HOST_CONTENDED = "unmeasured-host-contended"
+# The pre-declared idle thresholds. ``idle_verdict`` compares the raw sample
+# against these, so a value above a threshold cannot pass by formatting.
+IDLE_PSI_MAX = 5.0
+IDLE_LOAD_MAX = 1.0
+IDLE_KIT_CPU_WALL_MAX = 0.25
 UNMEASURED_CODES = (
     "unmeasured-missing-session",
     "unmeasured-short-session",
@@ -419,7 +434,13 @@ SELF_CHECK_DEFAULT_TIME_BOUND = 180
 # measured on this development Mac. It records a characterization receipt; it
 # never turns the finish line into a threshold or a speed verdict.
 HEADROOM_SCHEMA = "gamebloke.phase72-headroom/1"
+# The Phase 75 Deck headless receipt. It keeps the same binding and guest-work
+# proof as the Mac headroom receipt but measures the runner's own loop span
+# with a 60-frame discard over a 960-frame budget.
+DECK_HEADLESS_SCHEMA = "gamebloke.phase75-deck-headless/1"
 HEADLESS_DEFAULT_FRAMES = 600
+HEADLESS_MEASURED_DISCARD_FRAMES = 60
+HEADLESS_DECK_FRAMES = 960
 HEADLESS_DEFAULT_RUNS = 3
 HEADLESS_MIN_RUNS = 1
 HEADLESS_MAX_RUNS = 12
@@ -491,9 +512,20 @@ HEADROOM_INPUT_SCRIPT_KEYS = frozenset(("sha256", "lines"))
 HEADROOM_RUN_KEYS = frozenset((
     "elapsed_ns", "cycles", "instructions", "frame_epoch", "semantic_state",
     "termination", "guest_fps", "realtime_ratio", "budget_cycles",
-    "reported_bios_provider", "reported_contract_version"))
+    "reported_bios_provider", "reported_contract_version",
+    "measured_cycles", "measured_wall_ns", "warmup_frames", "core_ratio_deck"))
 HEADROOM_STATS_KEYS = frozenset(("guest_fps", "realtime_ratio"))
 HEADROOM_STAT_KEYS = frozenset(("min", "median", "max", "spread"))
+DECK_STATS_KEYS = frozenset(("min", "median", "max", "spread"))
+DECK_STATS_TOP_KEYS = frozenset(("core_ratio_deck",
+                                 "median_core_ratio_deck"))
+DECK_RUN_KEYS = frozenset((
+    "measured_cycles", "measured_wall_ns", "warmup_frames", "core_ratio_deck",
+    "cycles", "instructions", "frame_epoch", "semantic_state", "termination",
+    "budget_cycles", "reported_bios_provider", "reported_contract_version"))
+DECK_HEADLESS_TOP_KEYS = frozenset((
+    "schema", "status", "created_utc", "binding", "runs", "stats",
+    "ceiling", "not_measured", "error"))
 HEADROOM_HEADROOM_KEYS = frozenset((
     "median_realtime_ratio", "finish_line_ratio", "meets_finish_line"))
 HEADROOM_CEILING_KEYS = frozenset(HEADROOM_CEILING)
@@ -933,6 +965,10 @@ HEADLESS_SUMMARY_FIELDS = (
     "realtime_ratio_median",
     "realtime_ratio_max",
     "meets_finish_line",
+    "core_ratio_deck_min",
+    "core_ratio_deck_median",
+    "core_ratio_deck_max",
+    "median_core_ratio_deck",
     "host_system",
     "host_machine",
     "host_cpu_model",
@@ -999,6 +1035,59 @@ def load_build_binding(build_dir: Path) -> Dict[str, str]:
         return phase70_measure.build_binding(build_dir, "build")
     except Exception as exc:
         convert_gate_error(exc)
+
+
+def load_packaged_json(path: Path, label: str, limit: int) -> Any:
+    """Read one packaged binding without a build tree or tracked profile."""
+    info = lstat_regular(path, label)
+    check_private(path, label)
+    if info.st_size > limit:
+        refuse("receipt-too-large",
+               "the %s exceeds %d bytes" % (label, limit))
+    return strict_json_bytes(read_bytes_bounded(path, limit, label), limit,
+                             label)
+
+
+def load_packaged_build_binding(path: Path) -> Dict[str, str]:
+    data = load_packaged_json(path, "build-binding", HEADROOM_RECEIPT_LIMIT)
+    check_keys(data, HEADROOM_BUILD_KEYS, "build-binding.")
+    binding: Dict[str, str] = {}
+    for key in sorted(HEADROOM_BUILD_KEYS):
+        binding[key] = need(data, key, str, "build-binding.")
+    return binding
+
+
+def load_packaged_profile_binding(path: Path) -> Tuple[Dict[str, Any],
+                                                       Dict[str, Any]]:
+    data = load_packaged_json(path, "profile-binding",
+                              HEADROOM_RECEIPT_LIMIT)
+    if not isinstance(data, dict):
+        refuse("profile-binding-malformed",
+               "profile binding is not an object")
+    fast_path = data.get("fast_path")
+    if not isinstance(fast_path, dict):
+        refuse("profile-binding-malformed",
+               "profile binding has no fast_path object")
+    binding = {key: value for key, value in data.items()
+               if key != "fast_path"}
+    check_keys(binding, HEADROOM_PROFILE_KEYS | {"contract_version"},
+               "profile-binding.")
+    for key in ("profile", "id", "bios_provider"):
+        if not need(binding, key, str, "profile-binding."):
+            refuse("profile-binding-malformed",
+                   "profile-binding.%s is empty" % key)
+    need(binding, "profile_version", int, "profile-binding.")
+    if "contract_version" in binding:
+        need(binding, "contract_version", int, "profile-binding.")
+    check_keys(fast_path, HEADROOM_FAST_PATH_KEYS, "profile-binding.fast_path.")
+    need(fast_path, "cpu_path", str, "profile-binding.fast_path.")
+    services = need(fast_path, "hle_services", list,
+                    "profile-binding.fast_path.")
+    for service in services:
+        if not isinstance(service, str) or not service:
+            refuse("profile-binding-malformed",
+                   "profile-binding.fast_path.hle_services has a non-string")
+    return binding, fast_path
 
 
 def parse_fixture_spec(text: str) -> Dict[str, Any]:
@@ -1333,14 +1422,27 @@ def checked_epoch(value: int, label: str) -> int:
     return value
 
 
+def parse_uint_string(value: Any, label: str, name: str) -> int:
+    """Parse one bounded integer string from a runner result document."""
+    if not isinstance(value, str) or \
+            re.fullmatch(r"(0x[0-9a-fA-F]{1,16}|[0-9]{1,16})",
+                         value) is None:
+        refuse("headless-malformed",
+               "%s: %s is not an integer string" % (label, name))
+    return int(value, 16) if value.startswith("0x") else int(value, 10)
+
+
 def run_headless_replay(runner: Path, fixture: Path, frames: int,
                         script: Path, label: str, fixture_sha256: str,
                         time_bound: int, profile: Path,
-                        expected_binding: Dict[str, Any]) -> Dict[str, Any]:
+                        expected_binding: Dict[str, Any],
+                        measure_after_frames: int = 0) -> Dict[str, Any]:
     """Run one fresh-process bounded replay and return its measured sample."""
     global _ACTIVE_PROCESS
     argv = [str(runner), "--rom", str(fixture), "--frames", str(frames),
             "--input-script", str(script), "--profile", str(profile)]
+    if measure_after_frames:
+        argv.extend(["--measure-after-frames", str(measure_after_frames)])
     began = time.monotonic_ns()
     completed: Optional[subprocess.Popen] = None
     try:
@@ -1431,20 +1533,42 @@ def run_headless_replay(runner: Path, fixture: Path, frames: int,
                label)
     elapsed_ns = ended - began
     cycles = sample["cycles"]
-    return {
-        "elapsed_ns": elapsed_ns,
+    run = {
         "cycles": cycles,
         "instructions": sample["instructions"],
         "frame_epoch": sample["frame_epoch"],
         "semantic_state": sample["semantic_state"],
         "termination": sample["termination"],
-        "guest_fps": cycles / FRAME_CYCLES / (elapsed_ns / 1e9),
-        "realtime_ratio": (
-            cycles / REALTIME_CYCLES_PER_SECOND / (elapsed_ns / 1e9)),
         "budget_cycles": budget_cycles,
         "reported_bios_provider": sample["reported_bios_provider"],
         "reported_contract_version": sample["reported_contract_version"],
     }
+    if measure_after_frames:
+        measured_cycles = parse_uint_string(
+            time_block.get("measured_cycles"), label,
+            "time.measured_cycles")
+        measured_wall_ns = parse_uint_string(
+            time_block.get("measured_wall_ns"), label,
+            "time.measured_wall_ns")
+        warmup_frames = parse_uint_string(
+            time_block.get("warmup_frames"), label, "time.warmup_frames")
+        if measured_wall_ns == 0:
+            refuse("headless-malformed",
+                   "%s: time.measured_wall_ns is zero" % label)
+        if warmup_frames != measure_after_frames:
+            refuse("frame-window-mismatch",
+                   "%s: warmup_frames is not the requested discard" % label)
+        run["measured_cycles"] = measured_cycles
+        run["measured_wall_ns"] = measured_wall_ns
+        run["warmup_frames"] = warmup_frames
+        run["core_ratio_deck"] = "%.6f" % float(
+            window_ratio(measured_cycles, measured_wall_ns))
+    else:
+        run["elapsed_ns"] = elapsed_ns
+        run["guest_fps"] = cycles / FRAME_CYCLES / (elapsed_ns / 1e9)
+        run["realtime_ratio"] = (
+            cycles / REALTIME_CYCLES_PER_SECOND / (elapsed_ns / 1e9))
+    return run
 
 
 def headroom_statistics(
@@ -1464,6 +1588,21 @@ def headroom_statistics(
         "meets_finish_line": median >= HEADROOM_FINISH_LINE_RATIO,
     }
     return stats, headroom
+
+
+def deck_statistics(
+        runs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Summarize the runner-measured core_ratio_deck over the runs."""
+    if not runs:
+        refuse("observation-empty", "no runs to summarize")
+    ratios = [float(window_ratio(run["measured_cycles"],
+                                 run["measured_wall_ns"]))
+              for run in runs]
+    core = headroom_stats(ratios)
+    return {
+        "core_ratio_deck": core,
+        "median_core_ratio_deck": "%.6f" % float(core["median"]),
+    }
 
 
 def build_headroom_receipt(runner_sha256: str, host: Dict[str, str],
@@ -1499,6 +1638,44 @@ def build_headroom_receipt(runner_sha256: str, host: Dict[str, str],
         "runs": list(runs),
         "stats": stats,
         "headroom": headroom,
+        "ceiling": dict(HEADROOM_CEILING),
+        "not_measured": [dict(item) for item in HEADROOM_NOT_MEASURED],
+        "error": None,
+    }
+
+
+def build_deck_headless_receipt(runner_sha256: str, host: Dict[str, str],
+                                build: Dict[str, str],
+                                fixture: Dict[str, Any],
+                                profile: Dict[str, Any],
+                                fast_path: Dict[str, Any], script_sha: str,
+                                runs: Sequence[Dict[str, Any]],
+                                stats: Dict[str, Any]) -> Dict[str, Any]:
+    """Build the versioned Deck headless receipt with the measured span."""
+    return {
+        "schema": DECK_HEADLESS_SCHEMA,
+        "status": "measured",
+        "created_utc": now_utc(),
+        "binding": {
+            "host": host,
+            "build": build,
+            "fixture": fixture,
+            "profile": profile,
+            "fast_path": fast_path,
+            "schedule": {
+                "label": HEADROOM_SCHEDULE_LABEL,
+                "events": list(HEADROOM_EVENTS),
+                "digest": script_sha,
+            },
+            "input_script": {
+                "sha256": script_sha,
+                "lines": len(HEADROOM_EVENTS),
+            },
+            "load_condition": HEADLESS_LOAD_CONDITION,
+            "runner_sha256": runner_sha256,
+        },
+        "runs": list(runs),
+        "stats": stats,
         "ceiling": dict(HEADROOM_CEILING),
         "not_measured": [dict(item) for item in HEADROOM_NOT_MEASURED],
         "error": None,
@@ -1562,12 +1739,16 @@ def validate_headroom_receipt(receipt: Any) -> Dict[str, Any]:
     """Check one headless receipt; raise KitError on any refusal."""
     if not isinstance(receipt, dict):
         refuse("receipt-malformed", "receipt is not an object")
-    if receipt.get("schema") != HEADROOM_SCHEMA:
+    schema = receipt.get("schema")
+    if schema not in (HEADROOM_SCHEMA, DECK_HEADLESS_SCHEMA):
         refuse("receipt-schema-mismatch",
-               "schema is not %s" % HEADROOM_SCHEMA)
+               "schema is not %s or %s" %
+               (HEADROOM_SCHEMA, DECK_HEADLESS_SCHEMA))
+    deck = schema == DECK_HEADLESS_SCHEMA
     scan_receipt_paths(receipt)
     check_claim_keys(receipt)
-    check_keys(receipt, HEADROOM_TOP_KEYS, "")
+    check_keys(receipt,
+               DECK_HEADLESS_TOP_KEYS if deck else HEADROOM_TOP_KEYS, "")
     if need(receipt, "status", str, "") != "measured":
         refuse("receipt-not-measured", "status is not measured")
     created = need(receipt, "created_utc", str, "")
@@ -1601,9 +1782,10 @@ def validate_headroom_receipt(receipt: Any) -> Dict[str, Any]:
     if need(fixture, "bytes", int, "binding.fixture.") <= 0:
         refuse("fixture-binding-invalid", "fixture bytes is not positive")
     frames = need(fixture, "frames", int, "binding.fixture.")
-    if frames != HEADLESS_DEFAULT_FRAMES:
+    expected_frames = HEADLESS_DECK_FRAMES if deck else HEADLESS_DEFAULT_FRAMES
+    if frames != expected_frames:
         refuse("fixture-binding-invalid",
-               "fixture frames is not %d" % HEADLESS_DEFAULT_FRAMES)
+               "fixture frames is not %d" % expected_frames)
     if need(fixture, "budget_cycles", int, "binding.fixture.") != \
             frames * FRAME_CYCLES:
         refuse("fixture-binding-invalid",
@@ -1663,10 +1845,7 @@ def validate_headroom_receipt(receipt: Any) -> Dict[str, Any]:
     guest_work = []
     for index, run in enumerate(runs):
         where = "runs[%d]." % index
-        check_keys(run, HEADROOM_RUN_KEYS, where)
-        elapsed = need(run, "elapsed_ns", int, where)
-        if elapsed <= 0:
-            refuse("run-malformed", "%selapsed_ns is not positive" % where)
+        check_keys(run, DECK_RUN_KEYS if deck else HEADROOM_RUN_KEYS, where)
         cycles = need(run, "cycles", int, where)
         instructions = need(run, "instructions", int, where)
         frame_epoch = need(run, "frame_epoch", int, where)
@@ -1687,20 +1866,43 @@ def validate_headroom_receipt(receipt: Any) -> Dict[str, Any]:
         termination = need(run, "termination", str, where)
         if termination != "timeout":
             refuse("run-malformed", "%stermination is not timeout" % where)
-        guest_fps = need(run, "guest_fps", "number", where)
-        ratio = need(run, "realtime_ratio", "number", where)
         reported_provider = need(run, "reported_bios_provider", str, where)
         reported_contract = need(run, "reported_contract_version", int, where)
         check_reported_headless_binding(
             {"reported_bios_provider": reported_provider,
              "reported_contract_version": reported_contract},
             expected_binding, where)
-        expected_fps = cycles / FRAME_CYCLES / (elapsed / 1e9)
-        expected_ratio = cycles / REALTIME_CYCLES_PER_SECOND / (elapsed / 1e9)
-        if guest_fps != expected_fps or ratio != expected_ratio:
-            refuse("sample-mismatch",
-                   "%sguest_fps or realtime_ratio does not match cycles and "
-                   "elapsed_ns" % where)
+        if deck:
+            measured_cycles = need(run, "measured_cycles", int, where)
+            measured_wall_ns = need(run, "measured_wall_ns", int, where)
+            warmup = need(run, "warmup_frames", int, where)
+            if measured_cycles <= 0 or measured_wall_ns <= 0:
+                refuse("run-malformed",
+                       "%sthe measured span is not positive" % where)
+            if warmup != HEADLESS_MEASURED_DISCARD_FRAMES:
+                refuse("frame-window-mismatch",
+                       "%swarmup_frames is not the requested discard" % where)
+            core_text = need(run, "core_ratio_deck", str, where)
+            expected_core = "%.6f" % float(
+                window_ratio(measured_cycles, measured_wall_ns))
+            if core_text != expected_core:
+                refuse("sample-mismatch",
+                       "%score_ratio_deck does not match the measured "
+                       "integers" % where)
+        else:
+            elapsed = need(run, "elapsed_ns", int, where)
+            if elapsed <= 0:
+                refuse("run-malformed",
+                       "%selapsed_ns is not positive" % where)
+            guest_fps = need(run, "guest_fps", "number", where)
+            ratio = need(run, "realtime_ratio", "number", where)
+            expected_fps = cycles / FRAME_CYCLES / (elapsed / 1e9)
+            expected_ratio = cycles / REALTIME_CYCLES_PER_SECOND / \
+                (elapsed / 1e9)
+            if guest_fps != expected_fps or ratio != expected_ratio:
+                refuse("sample-mismatch",
+                       "%sguest_fps or realtime_ratio does not match cycles "
+                       "and elapsed_ns" % where)
         guest_work.append(
             (cycles, instructions, frame_epoch, semantic, termination))
     if len(set(guest_work)) != 1:
@@ -1708,34 +1910,55 @@ def validate_headroom_receipt(receipt: Any) -> Dict[str, Any]:
                "runs do not agree on the guest-work counters")
 
     stats = need(receipt, "stats", dict, "")
-    check_keys(stats, HEADROOM_STATS_KEYS, "stats.")
-    expected_stats = {
-        "guest_fps": headroom_stats([run["guest_fps"] for run in runs]),
-        "realtime_ratio": headroom_stats(
-            [run["realtime_ratio"] for run in runs]),
-    }
-    for name in sorted(HEADROOM_STATS_KEYS):
-        check_stat_object(stats[name], "stats.%s." % name)
-        if stats[name] != expected_stats[name]:
+    if deck:
+        check_keys(stats, DECK_STATS_TOP_KEYS, "stats.")
+        expected_stats = deck_statistics(runs)
+        core_stats = need(stats, "core_ratio_deck", dict, "stats.")
+        check_keys(core_stats, DECK_STATS_KEYS, "stats.core_ratio_deck.")
+        for key in sorted(DECK_STATS_KEYS):
+            number = need(core_stats, key, "number", "stats.core_ratio_deck.")
+            if not math.isfinite(float(number)) or number < 0:
+                refuse("receipt-malformed",
+                       "stats.core_ratio_deck.%s is not a finite nonnegative "
+                       "number" % key)
+        if core_stats != expected_stats["core_ratio_deck"]:
             refuse("stat-mismatch",
-                   "stats.%s does not match the samples" % name)
+                   "stats.core_ratio_deck does not match the run ratios")
+        median_text = need(stats, "median_core_ratio_deck", str, "stats.")
+        if median_text != expected_stats["median_core_ratio_deck"]:
+            refuse("stat-mismatch",
+                   "stats.median_core_ratio_deck does not recompute from the "
+                   "run ratios")
+    else:
+        check_keys(stats, HEADROOM_STATS_KEYS, "stats.")
+        expected_stats = {
+            "guest_fps": headroom_stats([run["guest_fps"] for run in runs]),
+            "realtime_ratio": headroom_stats(
+                [run["realtime_ratio"] for run in runs]),
+        }
+        for name in sorted(HEADROOM_STATS_KEYS):
+            check_stat_object(stats[name], "stats.%s." % name)
+            if stats[name] != expected_stats[name]:
+                refuse("stat-mismatch",
+                       "stats.%s does not match the samples" % name)
 
-    headroom = need(receipt, "headroom", dict, "")
-    check_keys(headroom, HEADROOM_HEADROOM_KEYS, "headroom.")
-    median = need(headroom, "median_realtime_ratio", "number", "headroom.")
-    finish = need(headroom, "finish_line_ratio", "number", "headroom.")
-    meets = need(headroom, "meets_finish_line", bool, "headroom.")
-    if median != expected_stats["realtime_ratio"]["median"]:
-        refuse("headroom-mismatch",
-               "headroom.median_realtime_ratio is not the median sample ratio")
-    if finish != HEADROOM_FINISH_LINE_RATIO:
-        refuse("headroom-mismatch",
-               "headroom.finish_line_ratio is not %s" %
-               HEADROOM_FINISH_LINE_RATIO)
-    if meets != (median >= HEADROOM_FINISH_LINE_RATIO):
-        refuse("headroom-mismatch",
-               "headroom.meets_finish_line is inconsistent with the median "
-               "ratio")
+        headroom = need(receipt, "headroom", dict, "")
+        check_keys(headroom, HEADROOM_HEADROOM_KEYS, "headroom.")
+        median = need(headroom, "median_realtime_ratio", "number", "headroom.")
+        finish = need(headroom, "finish_line_ratio", "number", "headroom.")
+        meets = need(headroom, "meets_finish_line", bool, "headroom.")
+        if median != expected_stats["realtime_ratio"]["median"]:
+            refuse("headroom-mismatch",
+                   "headroom.median_realtime_ratio is not the median sample "
+                   "ratio")
+        if finish != HEADROOM_FINISH_LINE_RATIO:
+            refuse("headroom-mismatch",
+                   "headroom.finish_line_ratio is not %s" %
+                   HEADROOM_FINISH_LINE_RATIO)
+        if meets != (median >= HEADROOM_FINISH_LINE_RATIO):
+            refuse("headroom-mismatch",
+                   "headroom.meets_finish_line is inconsistent with the "
+                   "median ratio")
 
     ceiling = need(receipt, "ceiling", dict, "")
     check_keys(ceiling, HEADROOM_CEILING_KEYS, "ceiling.")
@@ -1990,10 +2213,32 @@ def headless_command(args: argparse.Namespace) -> int:
                    (HEADLESS_MIN_RUNS, HEADLESS_MAX_RUNS))
         if args.frames < 1:
             refuse("frames-invalid", "frames must be positive")
-        if args.frames != HEADLESS_DEFAULT_FRAMES:
+        # The Mac headroom receipt keeps the 600-frame no-discard window; the
+        # Deck receipt is the 960-frame budget with the first 60 discarded, a
+        # 900-frame measured span. Any other pair is refused.
+        if args.frames == HEADLESS_DEFAULT_FRAMES and \
+                args.measure_after_frames == 0:
+            deck = False
+        elif args.frames == HEADLESS_DECK_FRAMES and \
+                args.measure_after_frames == HEADLESS_MEASURED_DISCARD_FRAMES:
+            deck = True
+        else:
             refuse("frames-invalid",
-                   "frames must be %d for the pinned receipt" %
-                   HEADLESS_DEFAULT_FRAMES)
+                   "frames/discard must be %d/0 or %d/%d" %
+                   (HEADLESS_DEFAULT_FRAMES, HEADLESS_DECK_FRAMES,
+                    HEADLESS_MEASURED_DISCARD_FRAMES))
+        if args.build_dir is not None and args.build_binding is not None:
+            refuse("binding-conflict",
+                   "both --build-dir and --build-binding were supplied")
+        if args.build_dir is None and args.build_binding is None:
+            refuse("build-binding-missing",
+                   "no --build-dir or --build-binding was supplied")
+        if args.profile is not None and args.profile_binding is not None:
+            refuse("binding-conflict",
+                   "both --profile and --profile-binding were supplied")
+        if args.profile is None and args.profile_binding is None:
+            refuse("profile-binding-missing",
+                   "no --profile or --profile-binding was supplied")
         if args.time_bound < 1:
             refuse("time-bound-invalid", "the time bound must be positive")
 
@@ -2019,24 +2264,35 @@ def headless_command(args: argparse.Namespace) -> int:
         write_partial("validate-fixture")
 
         progress(3, total, "load profile")
-        profile = resolve_cli_path(args.profile)
-        lstat_regular(profile, "profile")
-        check_private(profile, "profile")
-        binding, fast_path = load_expected_bindings(str(profile))
-        try:
-            relative_profile = profile.resolve().relative_to(ROOT.resolve())
-        except ValueError:
-            refuse("profile-not-tracked",
-                   "the profile is outside the tracked repository")
-        binding["profile"] = relative_profile.as_posix()
+        if args.profile_binding is not None:
+            binding, fast_path = load_packaged_profile_binding(
+                resolve_cli_path(args.profile_binding))
+            # The packaged binding names the package-relative runner profile.
+            profile = Path(binding["profile"])
+        else:
+            profile = resolve_cli_path(args.profile)
+            lstat_regular(profile, "profile")
+            check_private(profile, "profile")
+            binding, fast_path = load_expected_bindings(str(profile))
+            try:
+                relative_profile = profile.resolve().relative_to(
+                    ROOT.resolve())
+            except ValueError:
+                refuse("profile-not-tracked",
+                       "the profile is outside the tracked repository")
+            binding["profile"] = relative_profile.as_posix()
         state["profile"] = binding["profile"]
         state["profile_version"] = binding["profile_version"]
         write_partial("load-profile")
 
         progress(4, total, "read build")
-        build_dir = resolve_cli_path(args.build_dir)
-        lstat_directory(build_dir, "build")
-        build = load_build_binding(build_dir)
+        if args.build_binding is not None:
+            build = load_packaged_build_binding(
+                resolve_cli_path(args.build_binding))
+        else:
+            build_dir = resolve_cli_path(args.build_dir)
+            lstat_directory(build_dir, "build")
+            build = load_build_binding(build_dir)
         state["build_type"] = build["type"]
         state["compiler_id"] = build["compiler_id"]
         state["compiler_version"] = build["compiler_version"]
@@ -2060,19 +2316,31 @@ def headless_command(args: argparse.Namespace) -> int:
             runs.append(run_headless_replay(
                 runner, fixture, args.frames, script_path,
                 "run-%d" % (index + 1), fixture_sha256, args.time_bound,
-                profile, binding))
-        stats, headroom = headroom_statistics(runs)
-        state["runs"] = len(runs)
-        state["guest_fps_min"] = "%.3f" % stats["guest_fps"]["min"]
-        state["guest_fps_median"] = "%.3f" % stats["guest_fps"]["median"]
-        state["guest_fps_max"] = "%.3f" % stats["guest_fps"]["max"]
-        state["realtime_ratio_min"] = "%.3f" % \
-            stats["realtime_ratio"]["min"]
-        state["realtime_ratio_median"] = "%.3f" % \
-            stats["realtime_ratio"]["median"]
-        state["realtime_ratio_max"] = "%.3f" % \
-            stats["realtime_ratio"]["max"]
-        state["meets_finish_line"] = headroom["meets_finish_line"]
+                profile, binding, args.measure_after_frames))
+        if deck:
+            stats = deck_statistics(runs)
+            state["runs"] = len(runs)
+            state["core_ratio_deck_min"] = "%.6f" % \
+                stats["core_ratio_deck"]["min"]
+            state["core_ratio_deck_median"] = "%.6f" % \
+                stats["core_ratio_deck"]["median"]
+            state["core_ratio_deck_max"] = "%.6f" % \
+                stats["core_ratio_deck"]["max"]
+            state["median_core_ratio_deck"] = \
+                stats["median_core_ratio_deck"]
+        else:
+            stats, headroom = headroom_statistics(runs)
+            state["runs"] = len(runs)
+            state["guest_fps_min"] = "%.3f" % stats["guest_fps"]["min"]
+            state["guest_fps_median"] = "%.3f" % stats["guest_fps"]["median"]
+            state["guest_fps_max"] = "%.3f" % stats["guest_fps"]["max"]
+            state["realtime_ratio_min"] = "%.3f" % \
+                stats["realtime_ratio"]["min"]
+            state["realtime_ratio_median"] = "%.3f" % \
+                stats["realtime_ratio"]["median"]
+            state["realtime_ratio_max"] = "%.3f" % \
+                stats["realtime_ratio"]["max"]
+            state["meets_finish_line"] = headroom["meets_finish_line"]
         write_partial("run-headless-replay")
 
         host = headroom_host()
@@ -2087,9 +2355,14 @@ def headless_command(args: argparse.Namespace) -> int:
             "frames": args.frames,
             "budget_cycles": args.frames * FRAME_CYCLES,
         }
-        receipt = build_headroom_receipt(
-            runner_sha256, host, build, fixture_binding, binding, fast_path,
-            script_sha, runs, stats, headroom)
+        if deck:
+            receipt = build_deck_headless_receipt(
+                runner_sha256, host, build, fixture_binding, binding,
+                fast_path, script_sha, runs, stats)
+        else:
+            receipt = build_headroom_receipt(
+                runner_sha256, host, build, fixture_binding, binding,
+                fast_path, script_sha, runs, stats, headroom)
 
         progress(7, total, "validate receipt")
         validate_headroom_receipt(receipt)
@@ -2136,6 +2409,11 @@ def validate_headroom_command(args: argparse.Namespace) -> int:
         raw = handle.read()
     receipt = strict_json_bytes(raw, HEADROOM_RECEIPT_LIMIT, "receipt")
     validate_headroom_receipt(receipt)
+    if receipt["schema"] == DECK_HEADLESS_SCHEMA:
+        print("deck-headless: valid runs=%d median_core_ratio_deck=%s" %
+              (len(receipt["runs"]),
+               receipt["stats"]["median_core_ratio_deck"]))
+        return 0
     ratio = receipt["stats"]["realtime_ratio"]["median"]
     meets = receipt["headroom"]["meets_finish_line"]
     print("headroom: valid runs=%d realtime_ratio_median=%.3f "
@@ -2263,18 +2541,84 @@ def build_core_command(args: argparse.Namespace) -> int:
 
 # --- Package ----------------------------------------------------------------
 
+# The Phase 72 transfer shape: the kit, the manifest, the core, the fixture, and
+# the two renamed fixture notices.
+PACKAGE_BASE_NAMES = (
+    "deck-qualification.py",
+    "workload-manifest.txt",
+    "gamebloke_libretro.so",
+    "rkanoid-fast-smoke.gba",
+    "rkanoid-fast-smoke-NOTICE.md",
+    "rkanoid-fast-smoke-LICENSE.txt",
+)
+# The Phase 75 Deck shape adds the static headless runner, the packaged profile
+# copy, the container-written build binding, and the generated profile binding.
+PACKAGE_DECK_NAMES = (
+    "gamebloke-run",
+    "agb-hle.json",
+    "build-binding.json",
+    "profile-binding.json",
+)
+PACKAGE_PROFILE_NAME = "agb-hle.json"
+PACKAGE_ALLOWED_NAMES = frozenset(
+    PACKAGE_BASE_NAMES + PACKAGE_DECK_NAMES + ("SHA256SUMS",))
 
-def package_sources(core: Path, fixture: Path) -> List[Tuple[Path, str]]:
-    return [
-        (KIT_PATH, "deck-qualification.py"),
-        (manifest_path(), "workload-manifest.txt"),
-        (core, "gamebloke_libretro.so"),
-        (fixture, "rkanoid-fast-smoke.gba"),
-        (ROOT / "tests" / "fixtures" / "rkanoid-homebrew-NOTICE.md",
-         "rkanoid-fast-smoke-NOTICE.md"),
-        (ROOT / "tests" / "fixtures" / "rkanoid-MIT-LICENSE.txt",
-         "rkanoid-fast-smoke-LICENSE.txt"),
-    ]
+
+def package_input(path: Path, label: str) -> os.stat_result:
+    """Require one named package input, refusing an absent or linked file."""
+    try:
+        info = path.lstat()
+    except OSError:
+        refuse("package-missing-input", "the %s input is missing" % label)
+    if stat.S_ISLNK(info.st_mode):
+        refuse("package-input-symlink", "%s must not be a symlink" % label)
+    if not stat.S_ISREG(info.st_mode):
+        refuse("package-input-not-regular", "%s must be a regular file" % label)
+    check_private(path, label)
+    return info
+
+
+def _binding_value_leaks(value: str) -> bool:
+    """True when a binding string carries an absolute or private path token."""
+    if _classify_result_token(value):
+        return True
+    for part in _PATH_TOKEN_SPLIT.split(value):
+        # A GCC-style single-letter flag prefix (``-I``, ``-L``) is not part
+        # of the path.
+        candidate = re.sub(r"^-[A-Za-z]", "", part)
+        if _PATH_PRIVATE.search(candidate) or _PATH_TRAVERSAL.search(candidate):
+            return True
+    return False
+
+
+def check_binding_paths(value: Any, label: str) -> None:
+    """Refuse a host path anywhere in a packaged binding.
+
+    A repo-relative profile label such as ``profiles/agb-hle.json`` is allowed;
+    an absolute, home, Windows-drive, private, or parent path is not.
+    """
+    if isinstance(value, dict):
+        for key, item in value.items():
+            check_binding_paths(key, label)
+            check_binding_paths(item, label)
+    elif isinstance(value, list):
+        for item in value:
+            check_binding_paths(item, label)
+    elif isinstance(value, str):
+        if _binding_value_leaks(value):
+            refuse("binding-path-leak",
+                   "the %s contains a host path" % label)
+
+
+def check_package_output(out: Path, expected: Sequence[str]) -> None:
+    """Refuse any file in the assembled package outside the allowlist."""
+    try:
+        present = {entry.name for entry in out.iterdir()}
+    except OSError as exc:
+        refuse("package-unreadable", exc.__class__.__name__)
+    if present - set(expected):
+        refuse("package-extra-file",
+               "the package contains a file outside the allowlist")
 
 
 def package_command(args: argparse.Namespace) -> int:
@@ -2289,6 +2633,33 @@ def package_command(args: argparse.Namespace) -> int:
     if fixture_sha256 != PINNED_FIXTURE_SHA256:
         refuse("fixture-digest-mismatch",
                "fixture SHA-256 differs from the pinned digest")
+    manifest = manifest_path() if args.manifest is None else \
+        resolve_cli_path(args.manifest)
+    package_input(manifest, "manifest")
+    runner = None
+    if args.runner is not None:
+        runner = resolve_cli_path(args.runner)
+        package_input(runner, "runner")
+    profile_copy = None
+    profile_binding = None
+    if args.profile is not None:
+        profile_copy = resolve_cli_path(args.profile)
+        package_input(profile_copy, "profile")
+        binding, fast_path = load_expected_bindings(args.profile)
+        # The packaged copy is named beside the kit, so the binding names the
+        # copy rather than the tracked repo-relative path.
+        binding["profile"] = PACKAGE_PROFILE_NAME
+        profile_binding = dict(binding)
+        profile_binding["fast_path"] = fast_path
+        check_binding_paths(profile_binding, "profile-binding")
+    build_binding = None
+    if args.build_binding is not None:
+        build_binding = resolve_cli_path(args.build_binding)
+        package_input(build_binding, "build-binding")
+        # The binding is copied byte-for-byte after its keys and path tokens
+        # are validated.
+        check_binding_paths(
+            load_packaged_build_binding(build_binding), "build-binding")
     check_private(out, "out")
     if out.exists():
         lstat_directory(out, "out")
@@ -2303,7 +2674,22 @@ def package_command(args: argparse.Namespace) -> int:
             out.mkdir(parents=True)
         except OSError as exc:
             refuse("output-unwritable", exc.__class__.__name__)
-    sources = package_sources(core, fixture)
+    sources: List[Tuple[Path, str]] = [
+        (KIT_PATH, "deck-qualification.py"),
+        (manifest, "workload-manifest.txt"),
+        (core, "gamebloke_libretro.so"),
+        (fixture, "rkanoid-fast-smoke.gba"),
+        (ROOT / "tests" / "fixtures" / "rkanoid-homebrew-NOTICE.md",
+         "rkanoid-fast-smoke-NOTICE.md"),
+        (ROOT / "tests" / "fixtures" / "rkanoid-MIT-LICENSE.txt",
+         "rkanoid-fast-smoke-LICENSE.txt"),
+    ]
+    if runner is not None:
+        sources.append((runner, "gamebloke-run"))
+    if profile_copy is not None:
+        sources.append((profile_copy, PACKAGE_PROFILE_NAME))
+    if build_binding is not None:
+        sources.append((build_binding, "build-binding.json"))
     for source, _name in sources:
         lstat_regular(source, "package-source")
         check_private(source, "package-source")
@@ -2316,8 +2702,22 @@ def package_command(args: argparse.Namespace) -> int:
             refuse("output-unwritable", "%s: %s" %
                    (name, exc.__class__.__name__))
         entries.append("%s  %s" % (sha256_file(destination), name))
+    expected_names = [name for _source, name in sources]
+    if profile_binding is not None:
+        try:
+            atomic_write_json(out / "profile-binding.json", profile_binding)
+        except KitError:
+            raise
+        except OSError as exc:
+            refuse("output-unwritable",
+                   "profile-binding.json: %s" % exc.__class__.__name__)
+        entries.append("%s  %s" % (sha256_file(out / "profile-binding.json"),
+                                   "profile-binding.json"))
+        expected_names.append("profile-binding.json")
     atomic_write_bytes(out / "SHA256SUMS",
                        ("\n".join(entries) + "\n").encode("utf-8"))
+    expected_names.append("SHA256SUMS")
+    check_package_output(out, expected_names)
     print("deck-qualification: packaged %d files in %s" %
           (len(entries), out.name))
     return 0
@@ -3297,13 +3697,89 @@ def host_condition(root: Path = Path("/"),
     return host
 
 
-def host_record(samples: Optional[Sequence[float]] = None) -> Dict[str, Any]:
+def read_scaling_governor(root: Path = Path("/")) -> str:
+    """The first readable ``cpu0`` cpufreq governor line, or ``unavailable``.
+
+    A missing, symlinked, or unreadable file is ``unavailable``, never a
+    fabricated value. The first non-empty line is the recorded governor.
+    """
+    path = Path(root) / "sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
+    try:
+        if not path.is_file() or path.is_symlink():
+            return "unavailable"
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "unavailable"
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped:
+            return stripped
+    return "unavailable"
+
+
+def read_scaling_cur_freq_mhz(root: Path = Path("/")) -> str:
+    """The ``cpu0`` current frequency in integer MHz, or ``unavailable``.
+
+    The kernel reports ``scaling_cur_freq`` in kHz. A missing, unreadable, or
+    malformed value is ``unavailable``, never a fabricated zero.
+    """
+    path = Path(root) / "sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"
+    try:
+        if not path.is_file() or path.is_symlink():
+            return "unavailable"
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "unavailable"
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            khz = int(stripped, 10)
+        except ValueError:
+            return "unavailable"
+        if khz < 0:
+            return "unavailable"
+        return str(khz // 1000)
+    return "unavailable"
+
+
+def read_power_profile(executable: Optional[str] = None) -> str:
+    """The ``powerprofilesctl get`` value, or ``unavailable``.
+
+    ``executable`` is a test seam; production resolves ``powerprofilesctl`` on
+    ``PATH``. An absent command, a non-zero exit, or empty output is
+    ``unavailable``, never a fabricated value.
+    """
+    command = executable if executable is not None else shutil.which(
+        "powerprofilesctl")
+    if not command:
+        return "unavailable"
+    try:
+        completed = subprocess.run(
+            [command, "get"], capture_output=True, text=True, timeout=5.0,
+            check=False)
+    except (OSError, subprocess.SubprocessError):
+        return "unavailable"
+    if completed.returncode != 0:
+        return "unavailable"
+    text = completed.stdout.strip()
+    if not text:
+        return "unavailable"
+    return text.splitlines()[0].strip() or "unavailable"
+
+
+def host_record(samples: Optional[Sequence[float]] = None,
+                root: Path = Path("/"),
+                powerprofilesctl: Optional[str] = None) -> Dict[str, Any]:
     """The full pre-launch host block: probes, load samples, and defaults.
 
     ``refresh_hz`` and ``kit_cpu_wall`` are filled after the run: the refresh
     value is parsed from the log and the CPU/wall ratio spans the measured run.
+    The governor, current frequency, and power profile are measured here; an
+    absent probe records ``unavailable`` rather than a fabricated zero.
     """
-    host = host_condition(samples=samples)
+    host = host_condition(root=root, samples=samples)
     host.update(host_os_release())
     host.update(flatpak_identity())
     host["kernel_release"] = kernel_release()
@@ -3311,6 +3787,9 @@ def host_record(samples: Optional[Sequence[float]] = None) -> Dict[str, Any]:
     host["power_source"] = power_source()
     host["refresh_hz"] = "unavailable"
     host["kit_cpu_wall"] = "unavailable"
+    host["scaling_governor"] = read_scaling_governor(root)
+    host["scaling_cur_freq_mhz"] = read_scaling_cur_freq_mhz(root)
+    host["power_profile"] = read_power_profile(powerprofilesctl)
     return host
 
 
@@ -3322,11 +3801,11 @@ def idle_verdict(psi_raw: Optional[float], load_max_raw: Optional[float],
     may not. A raw value above a threshold fails even when its formatted string
     would round down.
     """
-    if psi_raw is not None and psi_raw > 5.0:
+    if psi_raw is not None and psi_raw > IDLE_PSI_MAX:
         return UNMEASURED_HOST_CONTENDED
-    if load_max_raw is None or load_max_raw > 1.0:
+    if load_max_raw is None or load_max_raw > IDLE_LOAD_MAX:
         return UNMEASURED_HOST_CONTENDED
-    if kit_cpu_wall is None or kit_cpu_wall > 0.25:
+    if kit_cpu_wall is None or kit_cpu_wall > IDLE_KIT_CPU_WALL_MAX:
         return UNMEASURED_HOST_CONTENDED
     return "measured"
 
@@ -4243,25 +4722,24 @@ def deck_command(args: argparse.Namespace) -> int:
 
 def package_digests(package: Path) -> Tuple[str, str, str]:
     lstat_directory(package, "package")
-    allowed = {
-        "deck-qualification.py",
-        "workload-manifest.txt",
-        "gamebloke_libretro.so",
-        "rkanoid-fast-smoke.gba",
-        "rkanoid-fast-smoke-NOTICE.md",
-        "rkanoid-fast-smoke-LICENSE.txt",
-        "SHA256SUMS",
-    }
+    allowed = PACKAGE_ALLOWED_NAMES
     try:
         present = {entry.name for entry in package.iterdir()}
     except OSError as exc:
         refuse("package-unreadable", exc.__class__.__name__)
-    if present != allowed:
+    # Both package shapes verify: the Phase 72 shape is a subset of the
+    # allowlist, and the Phase 75 shape adds the runner and the two bindings.
+    if not present <= allowed:
         refuse("package-allowlist",
-               "the package does not contain exactly the allowlisted files")
+               "the package contains a file outside the allowlist")
     sums = read_sha256sums(package / "SHA256SUMS")
-    if set(sums) != allowed - {"SHA256SUMS"}:
+    if set(sums) != present - {"SHA256SUMS"}:
         refuse("package-allowlist", "SHA256SUMS does not cover the package")
+    required = {"deck-qualification.py", "gamebloke_libretro.so",
+                "rkanoid-fast-smoke.gba"}
+    if not required <= set(sums):
+        refuse("package-allowlist",
+               "the package is missing a required kit, core, or fixture file")
     for name, digest in sums.items():
         # An allowlisted name that is a symlink to a file outside the package
         # would otherwise be read and hashed through the link.
@@ -4937,11 +5415,14 @@ def build_parser() -> argparse.ArgumentParser:
     headless = sub.add_parser(
         "headless", help="measure headless real-time headroom")
     headless.add_argument("--runner", required=True)
-    headless.add_argument("--build-dir", required=True)
+    headless.add_argument("--build-dir", default=None)
+    headless.add_argument("--build-binding", default=None)
     headless.add_argument("--fixture", required=True)
-    headless.add_argument("--profile", required=True)
+    headless.add_argument("--profile", default=None)
+    headless.add_argument("--profile-binding", default=None)
     headless.add_argument("--frames", type=int,
                           default=HEADLESS_DEFAULT_FRAMES)
+    headless.add_argument("--measure-after-frames", type=int, default=0)
     headless.add_argument("--runs", type=int, default=HEADLESS_DEFAULT_RUNS)
     headless.add_argument("--work", required=True)
     headless.add_argument("--output", required=True)
@@ -4988,6 +5469,14 @@ def build_parser() -> argparse.ArgumentParser:
     package.add_argument("--core", required=True)
     package.add_argument("--fixture", required=True)
     package.add_argument("--out", required=True)
+    package.add_argument("--runner", default=None,
+                         help="the static gamebloke-run to package")
+    package.add_argument("--manifest", default=None,
+                         help="the workload manifest to package")
+    package.add_argument("--profile", default=None,
+                         help="the tracked profile to copy and bind")
+    package.add_argument("--build-binding", default=None,
+                         help="the container-written build binding to package")
 
     deck = sub.add_parser("deck", help="run the Deck session")
     deck.add_argument("--core", required=True)

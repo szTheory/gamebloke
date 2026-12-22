@@ -556,6 +556,40 @@ if(GBL_LANE STREQUAL "ci")
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
   set_tests_properties(gates.phase69.profile.unit PROPERTIES TIMEOUT 60)
 
+  # Phase 75 attribution profile: hermetic two-capture subtraction, cluster,
+  # build-identity, pinned-fixture, path, and dominance controls.
+  gbl_add_test(
+    NAME gates.phase75.profile.unit
+    LABELS gate unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase75_profile
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  # 0.03 s observed locally on 2026-12-21; 1.5x observed is 0.05 s, so 60 s
+  # bounds a hang with headroom for load.
+  set_tests_properties(gates.phase75.profile.unit PROPERTIES TIMEOUT 60)
+
+  # Phase 75 build-configuration A/B: hermetic schema, pinned-hash, semantic,
+  # one/two-flag delta, -march, ABBA, factor, path, claim, and decide controls.
+  gbl_add_test(
+    NAME gates.phase75.ab.unit
+    LABELS gate unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_phase75_ab
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  # 0.04 s observed locally on 2026-12-21; 1.5x observed is 0.06 s, so 60 s
+  # bounds a hang with headroom for load.
+  set_tests_properties(gates.phase75.ab.unit PROPERTIES TIMEOUT 60)
+
+  # Phase 75 Deck package: hermetic allowlist, SHA256SUMS, copied and generated
+  # binding, and refusal controls over temporary stub files. No Docker, build
+  # tree, or real binary.
+  gbl_add_test(
+    NAME gates.phase75.deck-package.unit
+    LABELS gate unit
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest -v test_deck_package
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/gates")
+  # 0.16 s observed locally on 2026-12-22; 1.5x observed is 0.24 s, so 60 s
+  # bounds a hang with headroom for load.
+  set_tests_properties(gates.phase75.deck-package.unit PROPERTIES TIMEOUT 60)
+
   # Phase 70 ABBA speed receipt: hermetic schema, guest-work, revision-pin,
   # ceiling, path, and recomputed-statistic controls.
   gbl_add_test(
