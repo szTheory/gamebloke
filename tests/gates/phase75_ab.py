@@ -536,6 +536,10 @@ def check_variant_binding(value: Any, name: str,
         refuse("build-delta-mismatch",
                "%sallowed_tokens are not the documented lever tokens" % where)
     build = check_build(need(value, "build", dict, where), where + "build.")
+    if build["c_flags_release"] != flags:
+        refuse("build-delta-mismatch",
+               "%sbuild.c_flags_release differs from the recorded flags"
+               % where)
     runner_sha = need(value, "runner_sha256", "hex", where)
     return {"flags": flags, "allowed_tokens": list(allowed),
             "runner_sha256": runner_sha, "build": build}
@@ -802,6 +806,8 @@ def collect_variants(args: argparse.Namespace) -> Dict[str, Dict[str, Any]]:
             refuse("build-delta-mismatch",
                    "%s build flags are %r, expected %r"
                    % (name, flags, " ".join(VARIANTS[name]["flags"])))
+        binding = dict(binding)
+        binding["c_flags_release"] = flags
         result[name] = {
             "runner": runner,
             "build_dir": build_dir,

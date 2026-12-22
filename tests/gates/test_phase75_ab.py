@@ -74,11 +74,13 @@ def valid_receipt() -> Dict[str, Any]:
         }
     variant_bindings = {}
     for index, name in enumerate(ab.VARIANT_NAMES):
+        build = copy.deepcopy(BUILD)
+        build["c_flags_release"] = " ".join(ab.VARIANTS[name]["flags"])
         variant_bindings[name] = {
             "flags": " ".join(ab.VARIANTS[name]["flags"]),
             "allowed_tokens": list(ab.VARIANTS[name]["allowed_tokens"]),
             "runner_sha256": ("%x" % (index + 1)) * 64,
-            "build": copy.deepcopy(BUILD),
+            "build": build,
         }
     return {
         "schema": ab.SCHEMA,
