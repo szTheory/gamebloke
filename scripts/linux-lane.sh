@@ -80,7 +80,8 @@ case "$compiler" in
     *) usage ;;
 esac
 case "$preset" in
-    ci | compile | runner-audio | retain-module | retain-runner) packages="$packages python3" ;;
+    ci | compile | runner-audio | retain-module) packages="$packages python3" ;;
+    retain-runner) packages="$packages python3 patch" ;;
     profile-attribution) packages="$packages python3 valgrind" ;;
     ab) packages="$packages python3" ;;
 esac
