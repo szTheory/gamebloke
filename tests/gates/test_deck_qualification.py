@@ -46,7 +46,7 @@ PINNED_FIXTURE = (
 # The canonical workload id the tracked contracts/workload-manifest.txt
 # recomputes. Pinned so an accidental manifest edit fails this gate.
 EXPECTED_WORKLOAD_ID = (
-    "a0eace24e629ff87ee0b5af00b620de90605758cc47120aa5ef52b662a7d686e")
+    "835f365547a9332eb96bc79e40c606549918a81febbb150aef7cd44438448380")
 
 # A measured, idle host block for the stub deck runs. The public keys match the
 # kit's HOST_RECORD_FIELDS; the private raw keys feed idle_verdict.
