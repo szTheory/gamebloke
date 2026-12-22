@@ -11,7 +11,11 @@ One executable path with five subcommands:
   architecture.
 * ``package`` copies exactly the kit script, the canonical
   ``workload-manifest.txt``, the core, the ``.gba`` fixture, the two renamed
-  notices, and a ``SHA256SUMS`` manifest.
+  notices, and a ``SHA256SUMS`` manifest. The Phase 75 Deck shape adds the
+  static ``gamebloke-run``, the packaged ``agb-hle.json`` profile, the
+  container-written ``build-binding.json``, and a generated
+  ``profile-binding.json``; every file is refused when it is outside the
+  allowlist or carries a host path.
 * ``deck`` runs from the package directory alone, refuses a run it cannot
   verify, launches RetroArch on loopback, sends Start/A/Right over Remote
   RetroPad, and prints one summary block.
@@ -2537,18 +2541,84 @@ def build_core_command(args: argparse.Namespace) -> int:
 
 # --- Package ----------------------------------------------------------------
 
+# The Phase 72 transfer shape: the kit, the manifest, the core, the fixture, and
+# the two renamed fixture notices.
+PACKAGE_BASE_NAMES = (
+    "deck-qualification.py",
+    "workload-manifest.txt",
+    "gamebloke_libretro.so",
+    "rkanoid-fast-smoke.gba",
+    "rkanoid-fast-smoke-NOTICE.md",
+    "rkanoid-fast-smoke-LICENSE.txt",
+)
+# The Phase 75 Deck shape adds the static headless runner, the packaged profile
+# copy, the container-written build binding, and the generated profile binding.
+PACKAGE_DECK_NAMES = (
+    "gamebloke-run",
+    "agb-hle.json",
+    "build-binding.json",
+    "profile-binding.json",
+)
+PACKAGE_PROFILE_NAME = "agb-hle.json"
+PACKAGE_ALLOWED_NAMES = frozenset(
+    PACKAGE_BASE_NAMES + PACKAGE_DECK_NAMES + ("SHA256SUMS",))
 
-def package_sources(core: Path, fixture: Path) -> List[Tuple[Path, str]]:
-    return [
-        (KIT_PATH, "deck-qualification.py"),
-        (manifest_path(), "workload-manifest.txt"),
-        (core, "gamebloke_libretro.so"),
-        (fixture, "rkanoid-fast-smoke.gba"),
-        (ROOT / "tests" / "fixtures" / "rkanoid-homebrew-NOTICE.md",
-         "rkanoid-fast-smoke-NOTICE.md"),
-        (ROOT / "tests" / "fixtures" / "rkanoid-MIT-LICENSE.txt",
-         "rkanoid-fast-smoke-LICENSE.txt"),
-    ]
+
+def package_input(path: Path, label: str) -> os.stat_result:
+    """Require one named package input, refusing an absent or linked file."""
+    try:
+        info = path.lstat()
+    except OSError:
+        refuse("package-missing-input", "the %s input is missing" % label)
+    if stat.S_ISLNK(info.st_mode):
+        refuse("package-input-symlink", "%s must not be a symlink" % label)
+    if not stat.S_ISREG(info.st_mode):
+        refuse("package-input-not-regular", "%s must be a regular file" % label)
+    check_private(path, label)
+    return info
+
+
+def _binding_value_leaks(value: str) -> bool:
+    """True when a binding string carries an absolute or private path token."""
+    if _classify_result_token(value):
+        return True
+    for part in _PATH_TOKEN_SPLIT.split(value):
+        # A GCC-style single-letter flag prefix (``-I``, ``-L``) is not part
+        # of the path.
+        candidate = re.sub(r"^-[A-Za-z]", "", part)
+        if _PATH_PRIVATE.search(candidate) or _PATH_TRAVERSAL.search(candidate):
+            return True
+    return False
+
+
+def check_binding_paths(value: Any, label: str) -> None:
+    """Refuse a host path anywhere in a packaged binding.
+
+    A repo-relative profile label such as ``profiles/agb-hle.json`` is allowed;
+    an absolute, home, Windows-drive, private, or parent path is not.
+    """
+    if isinstance(value, dict):
+        for key, item in value.items():
+            check_binding_paths(key, label)
+            check_binding_paths(item, label)
+    elif isinstance(value, list):
+        for item in value:
+            check_binding_paths(item, label)
+    elif isinstance(value, str):
+        if _binding_value_leaks(value):
+            refuse("binding-path-leak",
+                   "the %s contains a host path" % label)
+
+
+def check_package_output(out: Path, expected: Sequence[str]) -> None:
+    """Refuse any file in the assembled package outside the allowlist."""
+    try:
+        present = {entry.name for entry in out.iterdir()}
+    except OSError as exc:
+        refuse("package-unreadable", exc.__class__.__name__)
+    if present - set(expected):
+        refuse("package-extra-file",
+               "the package contains a file outside the allowlist")
 
 
 def package_command(args: argparse.Namespace) -> int:
@@ -2563,6 +2633,33 @@ def package_command(args: argparse.Namespace) -> int:
     if fixture_sha256 != PINNED_FIXTURE_SHA256:
         refuse("fixture-digest-mismatch",
                "fixture SHA-256 differs from the pinned digest")
+    manifest = manifest_path() if args.manifest is None else \
+        resolve_cli_path(args.manifest)
+    package_input(manifest, "manifest")
+    runner = None
+    if args.runner is not None:
+        runner = resolve_cli_path(args.runner)
+        package_input(runner, "runner")
+    profile_copy = None
+    profile_binding = None
+    if args.profile is not None:
+        profile_copy = resolve_cli_path(args.profile)
+        package_input(profile_copy, "profile")
+        binding, fast_path = load_expected_bindings(args.profile)
+        # The packaged copy is named beside the kit, so the binding names the
+        # copy rather than the tracked repo-relative path.
+        binding["profile"] = PACKAGE_PROFILE_NAME
+        profile_binding = dict(binding)
+        profile_binding["fast_path"] = fast_path
+        check_binding_paths(profile_binding, "profile-binding")
+    build_binding = None
+    if args.build_binding is not None:
+        build_binding = resolve_cli_path(args.build_binding)
+        package_input(build_binding, "build-binding")
+        # The binding is copied byte-for-byte after its keys and path tokens
+        # are validated.
+        check_binding_paths(
+            load_packaged_build_binding(build_binding), "build-binding")
     check_private(out, "out")
     if out.exists():
         lstat_directory(out, "out")
@@ -2577,7 +2674,22 @@ def package_command(args: argparse.Namespace) -> int:
             out.mkdir(parents=True)
         except OSError as exc:
             refuse("output-unwritable", exc.__class__.__name__)
-    sources = package_sources(core, fixture)
+    sources: List[Tuple[Path, str]] = [
+        (KIT_PATH, "deck-qualification.py"),
+        (manifest, "workload-manifest.txt"),
+        (core, "gamebloke_libretro.so"),
+        (fixture, "rkanoid-fast-smoke.gba"),
+        (ROOT / "tests" / "fixtures" / "rkanoid-homebrew-NOTICE.md",
+         "rkanoid-fast-smoke-NOTICE.md"),
+        (ROOT / "tests" / "fixtures" / "rkanoid-MIT-LICENSE.txt",
+         "rkanoid-fast-smoke-LICENSE.txt"),
+    ]
+    if runner is not None:
+        sources.append((runner, "gamebloke-run"))
+    if profile_copy is not None:
+        sources.append((profile_copy, PACKAGE_PROFILE_NAME))
+    if build_binding is not None:
+        sources.append((build_binding, "build-binding.json"))
     for source, _name in sources:
         lstat_regular(source, "package-source")
         check_private(source, "package-source")
@@ -2590,8 +2702,22 @@ def package_command(args: argparse.Namespace) -> int:
             refuse("output-unwritable", "%s: %s" %
                    (name, exc.__class__.__name__))
         entries.append("%s  %s" % (sha256_file(destination), name))
+    expected_names = [name for _source, name in sources]
+    if profile_binding is not None:
+        try:
+            atomic_write_json(out / "profile-binding.json", profile_binding)
+        except KitError:
+            raise
+        except OSError as exc:
+            refuse("output-unwritable",
+                   "profile-binding.json: %s" % exc.__class__.__name__)
+        entries.append("%s  %s" % (sha256_file(out / "profile-binding.json"),
+                                   "profile-binding.json"))
+        expected_names.append("profile-binding.json")
     atomic_write_bytes(out / "SHA256SUMS",
                        ("\n".join(entries) + "\n").encode("utf-8"))
+    expected_names.append("SHA256SUMS")
+    check_package_output(out, expected_names)
     print("deck-qualification: packaged %d files in %s" %
           (len(entries), out.name))
     return 0
@@ -4596,25 +4722,24 @@ def deck_command(args: argparse.Namespace) -> int:
 
 def package_digests(package: Path) -> Tuple[str, str, str]:
     lstat_directory(package, "package")
-    allowed = {
-        "deck-qualification.py",
-        "workload-manifest.txt",
-        "gamebloke_libretro.so",
-        "rkanoid-fast-smoke.gba",
-        "rkanoid-fast-smoke-NOTICE.md",
-        "rkanoid-fast-smoke-LICENSE.txt",
-        "SHA256SUMS",
-    }
+    allowed = PACKAGE_ALLOWED_NAMES
     try:
         present = {entry.name for entry in package.iterdir()}
     except OSError as exc:
         refuse("package-unreadable", exc.__class__.__name__)
-    if present != allowed:
+    # Both package shapes verify: the Phase 72 shape is a subset of the
+    # allowlist, and the Phase 75 shape adds the runner and the two bindings.
+    if not present <= allowed:
         refuse("package-allowlist",
-               "the package does not contain exactly the allowlisted files")
+               "the package contains a file outside the allowlist")
     sums = read_sha256sums(package / "SHA256SUMS")
-    if set(sums) != allowed - {"SHA256SUMS"}:
+    if set(sums) != present - {"SHA256SUMS"}:
         refuse("package-allowlist", "SHA256SUMS does not cover the package")
+    required = {"deck-qualification.py", "gamebloke_libretro.so",
+                "rkanoid-fast-smoke.gba"}
+    if not required <= set(sums):
+        refuse("package-allowlist",
+               "the package is missing a required kit, core, or fixture file")
     for name, digest in sums.items():
         # An allowlisted name that is a symlink to a file outside the package
         # would otherwise be read and hashed through the link.
@@ -5344,6 +5469,14 @@ def build_parser() -> argparse.ArgumentParser:
     package.add_argument("--core", required=True)
     package.add_argument("--fixture", required=True)
     package.add_argument("--out", required=True)
+    package.add_argument("--runner", default=None,
+                         help="the static gamebloke-run to package")
+    package.add_argument("--manifest", default=None,
+                         help="the workload manifest to package")
+    package.add_argument("--profile", default=None,
+                         help="the tracked profile to copy and bind")
+    package.add_argument("--build-binding", default=None,
+                         help="the container-written build binding to package")
 
     deck = sub.add_parser("deck", help="run the Deck session")
     deck.add_argument("--core", required=True)
