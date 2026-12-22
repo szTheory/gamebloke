@@ -839,8 +839,9 @@ def resolve_fixtures(rkanoid: str, halt: str) -> Dict[str, Dict[str, Any]]:
         if digest != PINNED_FIXTURE_SHA256[fixture_id]:
             refuse("receipt-fixture-mismatch",
                    "%s digest differs from the pinned fixture" % fixture_id)
-        result[fixture_id] = {"path": path, "sha256": digest,
-                              "bytes": len(raw), **WORKLOADS[fixture_id]}
+        result[fixture_id] = {"id": fixture_id, "path": path,
+                              "sha256": digest, "bytes": len(raw),
+                              **WORKLOADS[fixture_id]}
     return result
 
 
