@@ -21,10 +21,10 @@ jobs:
     runs-on: ubuntu-26.04
     # One container run: ARM toolchain fetch, the static deck-runner configure
     # and build, the attribution configure, the rkanoid fixture build, and one
-    # witness run. Estimated from the 8m 22s (502 s) observed Phase 75 A/B job
-    # of comparable shape; 1.5x that estimate is 753 s (12m 33s), so 60
-    # minutes bounds a hang with wide headroom.
-    timeout-minutes: 60
+    # witness run. Observed 1m12s (72 s) on 2026-12-22; 1.5x observed is 108 s,
+    # so 15 minutes bounds a hang with headroom for a cold image pull and the
+    # 307 MB toolchain download.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,9 +60,9 @@ jobs:
     needs: build-static
     runs-on: ubuntu-26.04
     # One 20-frame native x86_64 run of the static artifact plus the pinned-hash
-    # compare. The Phase 75 A/B job ran 30 timing pairs in 8m 22s; 1.5x a
-    # one-minute estimate is 90 s, so 30 minutes bounds a hang with headroom.
-    timeout-minutes: 30
+    # compare. Observed 9 s on 2026-12-22; 1.5x observed is 14 s, so 5 minutes
+    # bounds a hang with headroom.
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
