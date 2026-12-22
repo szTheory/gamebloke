@@ -6,21 +6,29 @@
 #
 #   sh scripts/linux-lane.sh <workflow-preset|compile|runner-audio> [gcc|clang]
 #   sh scripts/linux-lane.sh retain-module <out-dir> [gcc|clang]
+#   sh scripts/linux-lane.sh retain-runner <out-dir> [gcc|clang]
 #
 # The default compiler is clang for the asan preset, gcc otherwise. The working
 # Git-selected snapshot is mounted read-only at /src and copied to /work, so
 # a run never writes into the source tree or into the macOS build directories.
 # The container runs on the host's native architecture (no --platform) in every
-# mode except retain-module: that mode passes --platform linux/amd64 and the
-# pinned index's linux/amd64 child manifest so an arm64 host builds the Deck's
-# x86-64 module under Docker's QEMU/binfmt support. An emulated sanitizer run
-# would be slow and unrepresentative, so every other mode stays native. The
-# x86_64 Linux proof is the ubuntu-26.04 CI runner.
+# mode except retain-module and retain-runner: those modes pass --platform
+# linux/amd64 and the pinned index's linux/amd64 child manifest so an arm64 host
+# builds the Deck's x86-64 artifacts under Docker's QEMU/binfmt support. An
+# emulated sanitizer run would be slow and unrepresentative, so every other mode
+# stays native. The x86_64 Linux proof is the ubuntu-26.04 CI runner.
 #
 # retain-module <out-dir> configures and builds the ci preset's
 # gamebloke_libretro target and copies build/ci/gamebloke_libretro.so to the
 # caller's new empty output directory, which is mounted read-write at /out. It
 # never mounts the checkout or a private path.
+#
+# retain-runner <out-dir> configures and builds the static deck-runner preset's
+# gamebloke-run, builds the pinned rkanoid fixture, and writes the three
+# artifacts the Deck package consumes: gamebloke-run, fixture/rkanoid-fast-smoke.bin,
+# and build-binding.json (the build cache's pinned fields). A static-link
+# failure exits non-zero with a named message; a dynamic binary is never
+# substituted silently.
 # Heavy local work retains the producer-proof bound: four CPUs and eight GiB.
 # GNU Arm's verified host build needs ordinary make in addition to Ninja.
 #
@@ -35,6 +43,7 @@ GBL_LINUX_IMAGE=${GBL_LINUX_IMAGE:-ubuntu:26.04@sha256:6a06111c3b0a8600feadb270a
 usage() {
     echo "linux-lane: usage: linux-lane.sh <workflow-preset|compile|runner-audio> [gcc|clang]" >&2
     echo "linux-lane:        linux-lane.sh retain-module <out-dir> [gcc|clang]" >&2
+    echo "linux-lane:        linux-lane.sh retain-runner <out-dir> [gcc|clang]" >&2
     echo "linux-lane:        linux-lane.sh profile-attribution <out-dir> [gcc|clang]" >&2
     echo "linux-lane:        linux-lane.sh ab <out-dir> [gcc|clang]" >&2
     exit 2
@@ -46,8 +55,8 @@ case "$preset" in
     '' | *[!a-z0-9_-]*) usage ;;
 esac
 out_dir=
-if [ "$preset" = retain-module ] || [ "$preset" = profile-attribution ] || \
-        [ "$preset" = ab ]; then
+if [ "$preset" = retain-module ] || [ "$preset" = retain-runner ] || \
+        [ "$preset" = profile-attribution ] || [ "$preset" = ab ]; then
     [ "$#" -ge 2 ] && [ "$#" -le 3 ] || usage
     out_dir=$2
     if [ "$#" -eq 3 ]; then
@@ -71,19 +80,19 @@ case "$compiler" in
     *) usage ;;
 esac
 case "$preset" in
-    ci | compile | runner-audio | retain-module) packages="$packages python3" ;;
+    ci | compile | runner-audio | retain-module | retain-runner) packages="$packages python3" ;;
     profile-attribution) packages="$packages python3 valgrind" ;;
     ab) packages="$packages python3" ;;
 esac
 
 root=$(cd "$(dirname "$0")/.." && pwd -P) || exit 1
 
-# retain-module, profile-attribution, and ab mount only the caller's new empty
-# output directory at /out.
+# retain-module, retain-runner, profile-attribution, and ab mount only the
+# caller's new empty output directory at /out.
 platform_args=
 image_ref=$GBL_LINUX_IMAGE
-if [ "$preset" = retain-module ] || [ "$preset" = profile-attribution ] || \
-        [ "$preset" = ab ]; then
+if [ "$preset" = retain-module ] || [ "$preset" = retain-runner ] || \
+        [ "$preset" = profile-attribution ] || [ "$preset" = ab ]; then
     case "$out_dir" in
         /*) ;;
         *) echo "linux-lane: $preset output directory must be absolute" >&2; exit 2 ;;
@@ -132,11 +141,13 @@ if [ "$preset" = retain-module ] || [ "$preset" = profile-attribution ] || \
             ;;
     esac
 fi
-# retain-module and profile-attribution resolve the pinned index's linux/amd64
-# child and run under emulation. The ab lane deliberately stays native: its
-# timing factor is only representative on a native x86_64 host, so an emulated
-# amd64 child on an arm64 host must print ab-timing-unrepresentative instead.
-if [ "$preset" = retain-module ] || [ "$preset" = profile-attribution ]; then
+# retain-module, retain-runner, and profile-attribution resolve the pinned
+# index's linux/amd64 child and run under emulation. The ab lane deliberately
+# stays native: its timing factor is only representative on a native x86_64
+# host, so an emulated amd64 child on an arm64 host must print
+# ab-timing-unrepresentative instead.
+if [ "$preset" = retain-module ] || [ "$preset" = retain-runner ] || \
+        [ "$preset" = profile-attribution ]; then
     command -v python3 >/dev/null 2>&1 || {
         echo "linux-lane: $preset needs python3 to resolve the image" >&2
         exit 1
@@ -186,8 +197,8 @@ tar -C "$root" -cf "$snapshot/untracked.tar" --null -T "$snapshot/untracked.list
 tar -C "$snapshot/source" -xf "$snapshot/untracked.tar"
 
 out_mount=
-if [ "$preset" = retain-module ] || [ "$preset" = profile-attribution ] || \
-        [ "$preset" = ab ]; then
+if [ "$preset" = retain-module ] || [ "$preset" = retain-runner ] || \
+        [ "$preset" = profile-attribution ] || [ "$preset" = ab ]; then
     out_mount="-v $out_dir:/out"
 fi
 if ! docker image inspect "$image_ref" >/dev/null 2>&1; then
@@ -244,6 +255,52 @@ elif [ "$GBL_PRESET" = retain-module ]; then
     cmake --preset ci
     cmake --build --preset ci --target gamebloke_libretro --parallel 2
     cp build/ci/gamebloke_libretro.so /out/
+elif [ "$GBL_PRESET" = retain-runner ]; then
+    echo "linux-lane: configure and build the static Deck runner"
+    [ "$(uname -m)" = x86_64 ] || {
+        echo "linux-lane: retain-runner requires x86_64" >&2
+        exit 1
+    }
+    sh scripts/fetch-toolchain.sh --host linux-x64 --root build/toolchains
+    cmake --preset deck-runner
+    cmake --build build/deck-runner --target gamebloke-run --parallel 2
+    file build/deck-runner/gamebloke-run
+    case "$(file -b build/deck-runner/gamebloke-run)" in
+        *"ELF 64-bit LSB "*"x86-64"*) ;;
+        *)
+            echo "linux-lane: retain-runner: runner-arch-mismatch: not an x86-64 ELF" >&2
+            exit 1
+            ;;
+    esac
+    case "$(file -b build/deck-runner/gamebloke-run)" in
+        *"statically linked"*|*"static-pie linked"*) ;;
+        *)
+            echo "linux-lane: retain-runner: static-link-failed: the runner is dynamically linked" >&2
+            exit 1
+            ;;
+    esac
+    cp build/deck-runner/gamebloke-run /out/
+    # rkanoid_witness is a diagnostics-arm Release target, so the fixture is
+    # built from the attribution lane configure (the ab mode route) while the
+    # runner comes from the static deck-runner preset.
+    cmake --preset profile-attribution
+    cmake --build build/profile-attribution --target rkanoid_witness --parallel 2
+    cmake -DBIN=build/profile-attribution \
+        -DMANIFEST=tests/fixtures/manifest.json \
+        -DTOOLCHAIN_ROOT="$PWD/build/toolchains/arm-none-eabi/linux-x64-15.2.1-1.1" \
+        -DRETAIN_ARTIFACT_DIR=/out/fixture \
+        -P tests/gates/rkanoid_witness.cmake
+    python3 -B - <<PY
+import json, sys
+from pathlib import Path
+sys.path.insert(0, "/work/tests/gates")
+import phase70_measure
+binding = phase70_measure.build_binding(Path("build/deck-runner"),
+                                        "deck-runner")
+with open("/out/build-binding.json", "w", encoding="utf-8") as stream:
+    json.dump(binding, stream, indent=2, sort_keys=True)
+    stream.write("\n")
+PY
 elif [ "$GBL_PRESET" = profile-attribution ]; then
     echo "linux-lane: configure and build the attribution profile"
     [ "$(uname -m)" = x86_64 ] || {

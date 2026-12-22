@@ -95,6 +95,14 @@
       }
     },
     {
+      "name": "deck-runner",
+      "inherits": "ci",
+      "binaryDir": "${sourceDir}/build/deck-runner",
+      "cacheVariables": {
+        "CMAKE_EXE_LINKER_FLAGS": "-static"
+      }
+    },
+    {
       "name": "ab-baseline",
       "inherits": "ci",
       "binaryDir": "${sourceDir}/build/ab-baseline",
@@ -159,6 +167,10 @@
     {
       "name": "local-playable0",
       "configurePreset": "local-playable0"
+    },
+    {
+      "name": "deck-runner",
+      "configurePreset": "deck-runner"
     },
     {
       "name": "ab-baseline",
