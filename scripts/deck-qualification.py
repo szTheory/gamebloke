@@ -1005,7 +1005,10 @@ def convert_gate_error(exc: Exception) -> None:
 
 
 def _add_repo_gates_path() -> None:
-    gates = str(ROOT / "tests" / "gates")
+    # Isolated Python (-I) omits the script directory from sys.path.
+    # A standalone Deck kit carries its measurement modules beside the script.
+    gates = str(KIT_PATH.parent if (KIT_PATH.parent / "SHA256SUMS").is_file()
+                else ROOT / "tests" / "gates")
     if gates not in sys.path:
         sys.path.insert(0, gates)
 
@@ -1800,7 +1803,16 @@ def validate_headroom_receipt(receipt: Any) -> Dict[str, Any]:
     if Path(profile_path).is_absolute():
         refuse("receipt-malformed",
                "binding.profile.profile is not repository-relative")
-    expected_binding, expected_fast = load_expected_bindings(profile_path)
+    if deck and profile_path == PACKAGE_PROFILE_NAME:
+        # Keep the receipt portable while validating the actual kit copy.
+        # A repository checkout has no packaged copy beside the script.
+        packaged = KIT_PATH.parent / PACKAGE_PROFILE_NAME
+        if not (KIT_PATH.parent / "SHA256SUMS").is_file():
+            packaged = ROOT / "profiles" / PACKAGE_PROFILE_NAME
+        expected_binding, expected_fast = load_expected_bindings(str(packaged))
+        expected_binding["profile"] = PACKAGE_PROFILE_NAME
+    else:
+        expected_binding, expected_fast = load_expected_bindings(profile_path)
     if profile != expected_binding:
         refuse("profile-binding-mismatch",
                "binding.profile differs from the tracked profile")
@@ -2267,8 +2279,9 @@ def headless_command(args: argparse.Namespace) -> int:
         if args.profile_binding is not None:
             binding, fast_path = load_packaged_profile_binding(
                 resolve_cli_path(args.profile_binding))
-            # The packaged binding names the package-relative runner profile.
             profile = Path(binding["profile"])
+            if profile == Path(PACKAGE_PROFILE_NAME):
+                profile = KIT_PATH.parent / PACKAGE_PROFILE_NAME
         else:
             profile = resolve_cli_path(args.profile)
             lstat_regular(profile, "profile")
@@ -2553,12 +2566,17 @@ PACKAGE_BASE_NAMES = (
 )
 # The Phase 75 Deck shape adds the static headless runner, the packaged profile
 # copy, the container-written build binding, and the generated profile binding.
+PACKAGE_MEASURE_MODULES = (
+    "phase35_benchmark.py",
+    "phase60_measure.py",
+    "phase70_measure.py",
+)
 PACKAGE_DECK_NAMES = (
     "gamebloke-run",
     "agb-hle.json",
     "build-binding.json",
     "profile-binding.json",
-)
+) + PACKAGE_MEASURE_MODULES
 PACKAGE_PROFILE_NAME = "agb-hle.json"
 PACKAGE_ALLOWED_NAMES = frozenset(
     PACKAGE_BASE_NAMES + PACKAGE_DECK_NAMES + ("SHA256SUMS",))
@@ -2686,6 +2704,8 @@ def package_command(args: argparse.Namespace) -> int:
     ]
     if runner is not None:
         sources.append((runner, "gamebloke-run"))
+        for name in PACKAGE_MEASURE_MODULES:
+            sources.append((ROOT / "tests" / "gates" / name, name))
     if profile_copy is not None:
         sources.append((profile_copy, PACKAGE_PROFILE_NAME))
     if build_binding is not None:

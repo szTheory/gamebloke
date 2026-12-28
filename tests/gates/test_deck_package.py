@@ -17,6 +17,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -42,6 +43,9 @@ DECK_NAMES = [
     "agb-hle.json",
     "build-binding.json",
     "profile-binding.json",
+    "phase35_benchmark.py",
+    "phase60_measure.py",
+    "phase70_measure.py",
 ]
 BUILD_BINDING = {
     "type": "Release",
@@ -148,6 +152,18 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(kit_sha, sha256_file(self.out / "deck-qualification.py"))
         self.assertEqual(core_sha, sha256_file(self.out / "gamebloke_libretro.so"))
         self.assertEqual(fixture_sha, sha256_file(self.out / "rkanoid-fast-smoke.gba"))
+
+    def test_isolated_kit_loads_measurement_dependencies(self) -> None:
+        code, _out, err = self._assemble()
+        self.assertEqual(code, 0, err)
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", "-c",
+             "import runpy; kit = runpy.run_path('deck-qualification.py'); "
+             "kit['load_packaged_profile_binding'](kit['Path']('profile-binding.json')); "
+             "kit['load_packaged_build_binding'](kit['Path']('build-binding.json')); "
+             "kit['load_measure_module']()"],
+            cwd=self.out, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_old_shape_still_verifies(self) -> None:
         code, _out, err = self._assemble(
