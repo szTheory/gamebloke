@@ -3680,6 +3680,27 @@ class DeckHeadlessTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("sample-mismatch", err)
 
+    def test_repo_validates_kit_receipt(self) -> None:
+        binding, fast_path = gate.load_expected_bindings(
+            "profiles/agb-hle.json")
+        inputs = self._inputs(
+            bios_provider=binding["bios_provider"],
+            profile_version=binding["contract_version"])
+        inputs["profile"] = ROOT / "profiles" / "agb-hle.json"
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, _out, err = self._run(inputs)
+        self.assertEqual(code, 0, err)
+        # The kit records the packaged profile name, not the repository path.
+        receipt = json.loads(inputs["output"].read_text())
+        receipt["binding"]["profile"] = dict(binding, profile="agb-hle.json")
+        self.assertEqual(receipt["binding"]["fast_path"], fast_path)
+        path = self.tmp / "kit-receipt.json"
+        path.write_text(json.dumps(receipt))
+        with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
+            code, _out, err = run_gate(
+                ["validate-headroom", "--receipt", str(path)])
+        self.assertEqual(code, 0, err)
+
     def test_median_recompute_mismatch_refused(self) -> None:
         inputs = self._inputs()
         with Patched(PINNED_FIXTURE_SHA256=inputs["fixture_sha"]):
