@@ -49,9 +49,10 @@ def _resolve_phase_dir(phase_dir: str) -> Path:
 
 
 def _resolve_requirements() -> Path:
-    """Use the live requirements, else the archived milestone that holds the rows."""
+    """Use the live requirements while they carry the rows, else the archive."""
     active = WORKSTREAM / "REQUIREMENTS.md"
-    if active.is_file():
+    # A later milestone replaces the live file, so its presence proves nothing.
+    if active.is_file() and "SPD-03" in active.read_text(encoding="utf-8"):
         return active
     for candidate in sorted(
             (WORKSTREAM / "milestones").glob("*-REQUIREMENTS.md"), reverse=True):

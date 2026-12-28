@@ -131,5 +131,18 @@ class CliTests(DeferralCase):
         self.assertIn("traceability-status", err)
 
 
+class ResolveTests(unittest.TestCase):
+    def test_later_milestone_falls_back_to_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "milestones").mkdir()
+            (root / "REQUIREMENTS.md").write_text("KIT-01\n", encoding="utf-8")
+            archived = root / "milestones" / "v19.0-REQUIREMENTS.md"
+            archived.write_text("SPD-03 Deferred (69-PROFILE.md)\n",
+                                encoding="utf-8")
+            with mock.patch.object(deferral, "WORKSTREAM", root):
+                self.assertEqual(deferral._resolve_requirements(), archived)
+
+
 if __name__ == "__main__":
     unittest.main()
