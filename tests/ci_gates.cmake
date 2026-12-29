@@ -629,7 +629,9 @@ if(GBL_LANE STREQUAL "ci")
   # 1.5x observed is 81 s, so 120 s bounds a hang with headroom for load.
   # Re-measured 46 s locally on 2026-12-20 after the Phase 74 additions (264
   # tests); 1.5x observed is 69 s, so the 120 s cap still has headroom.
-  set_tests_properties(gates.phase72.deck-kit.unit PROPERTIES TIMEOUT 120)
+  # Hosted macOS on 2026-12-28/29: 74.6, 80.1, and 82.7 s; 1.5x the maximum is
+  # 124 s, so the cap is 130 s. Trim or split the suite before raising it again.
+  set_tests_properties(gates.phase72.deck-kit.unit PROPERTIES TIMEOUT 130)
 
   # Phase 74 build recipe: hermetic writer, parser, and refusal controls. No
   # build tree, runner, fixture, Docker, or network.
