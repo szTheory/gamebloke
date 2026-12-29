@@ -104,6 +104,44 @@ gbl_add_test(NAME diagnostics.dependency.controls LABELS control diagnostics
   COMMAND "${CMAKE_COMMAND}" -DCASE=all "-DSRC=${CMAKE_SOURCE_DIR}"
     "-DBIN=${CMAKE_BINARY_DIR}" -P "${CMAKE_SOURCE_DIR}/tests/gates/diagnostic_dependency.cmake")
 
+# One definition for both users: the admitted Release lane runs these drivers,
+# and the ci lane only builds them so a compile break shows before hosted ARM.
+function(gbl_add_diagnostic_drivers)
+  add_executable(phase35_rkanoid
+    tests/benchmarks/phase35_rkanoid.c
+    tests/benchmarks/phase35_libretro.c
+    runner/sha256.c
+    "${gbl_checkpoint_build_header}")
+  target_include_directories(phase35_rkanoid PRIVATE
+    include src runner third_party/libretro "${gbl_checkpoint_gen}")
+  # The benchmark compiles the adapter source, so it shares the module's
+  # generated header; the dependency keeps one generator for both.
+  add_dependencies(phase35_rkanoid gamebloke_libretro)
+  target_compile_definitions(phase35_rkanoid PRIVATE
+    "GBL_LIBRETRO_BUILD_VERSION=\"${GBL_LIBRETRO_BUILD_VERSION}\"")
+  target_link_libraries(phase35_rkanoid PRIVATE gamebloke_core gbl_warnings)
+  add_executable(rkanoid_witness
+    tests/witness/rkanoid_witness.c
+    runner/sha256.c)
+  target_include_directories(rkanoid_witness PRIVATE include src runner)
+  target_link_libraries(rkanoid_witness PRIVATE gamebloke_core gbl_warnings)
+  add_executable(rkanoid_measure
+    tests/witness/rkanoid_measure.c
+    runner/sha256.c)
+  target_include_directories(rkanoid_measure PRIVATE include src runner)
+  target_link_libraries(rkanoid_measure PRIVATE gamebloke_core gbl_warnings)
+  # Headless Libretro session consumer: exercises only the built module, so
+  # it links no core library and needs no gamebloke include directory.
+  add_executable(libretro_session
+    tests/libretro_session.c
+    runner/sha256.c)
+  target_include_directories(libretro_session PRIVATE runner third_party/libretro)
+  target_link_libraries(libretro_session PRIVATE gbl_warnings ${CMAKE_DL_LIBS})
+endfunction()
+if(GBL_LANE STREQUAL "ci")
+  gbl_add_diagnostic_drivers()
+endif()
+
 if(GBL_LANE STREQUAL "diagnostics" AND GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
   gbl_add_test(
     NAME homebrew.rkanoid.witness
@@ -143,36 +181,7 @@ if(GBL_LANE STREQUAL "diagnostics" AND GBL_DIAGNOSTIC_GROUP STREQUAL "arm")
   set_tests_properties(homebrew.rkanoid.libretro-session-controls PROPERTIES TIMEOUT 60)
   if(GBL_DIAGNOSTIC_STAGE STREQUAL "admitted" AND
      CMAKE_BUILD_TYPE STREQUAL "Release")
-    add_executable(phase35_rkanoid
-      tests/benchmarks/phase35_rkanoid.c
-      tests/benchmarks/phase35_libretro.c
-      runner/sha256.c
-      "${gbl_checkpoint_build_header}")
-    target_include_directories(phase35_rkanoid PRIVATE
-      include src runner third_party/libretro "${gbl_checkpoint_gen}")
-    # The benchmark compiles the adapter source, so it shares the module's
-    # generated header; the dependency keeps one generator for both.
-    add_dependencies(phase35_rkanoid gamebloke_libretro)
-    target_compile_definitions(phase35_rkanoid PRIVATE
-      "GBL_LIBRETRO_BUILD_VERSION=\"${GBL_LIBRETRO_BUILD_VERSION}\"")
-    target_link_libraries(phase35_rkanoid PRIVATE gamebloke_core gbl_warnings)
-    add_executable(rkanoid_witness
-      tests/witness/rkanoid_witness.c
-      runner/sha256.c)
-    target_include_directories(rkanoid_witness PRIVATE include src runner)
-    target_link_libraries(rkanoid_witness PRIVATE gamebloke_core gbl_warnings)
-    add_executable(rkanoid_measure
-      tests/witness/rkanoid_measure.c
-      runner/sha256.c)
-    target_include_directories(rkanoid_measure PRIVATE include src runner)
-    target_link_libraries(rkanoid_measure PRIVATE gamebloke_core gbl_warnings)
-    # Headless Libretro session consumer: exercises only the built module, so
-    # it links no core library and needs no gamebloke include directory.
-    add_executable(libretro_session
-      tests/libretro_session.c
-      runner/sha256.c)
-    target_include_directories(libretro_session PRIVATE runner third_party/libretro)
-    target_link_libraries(libretro_session PRIVATE gbl_warnings ${CMAKE_DL_LIBS})
+    gbl_add_diagnostic_drivers()
     set_tests_properties(homebrew.rkanoid.gameplay PROPERTIES
       ENVIRONMENT
         "GBL_PHASE35_OUTPUT=${CMAKE_BINARY_DIR}/phase35-armed/collection.json;GBL_PHASE35_SAMPLES=1")
